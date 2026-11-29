@@ -74,6 +74,7 @@ private struct SetUpComputerRow: View {
             } icon: {
                 SettingsIconTile(symbol: "checklist", color: .accentColor)
             }
+            .labelStyle(.settingsRow)
         }
         .foregroundStyle(.primary) // a row like its neighbours, not a tinted link
         .accessibilityIdentifier("settings.setUpComputer")
@@ -443,34 +444,28 @@ struct ConnectionSettings: View {
                 NavigationLink {
                     TailscaleAccountScreen()
                 } label: {
-                    HStack {
-                        Text("Tailscale Account")
-                        Spacer()
-                        Text(account.isSignedIn ? "Signed In" : "Not Signed In").foregroundStyle(.secondary)
-                    }
+                    // A labeled row stacks its value under its name at the largest sizes; an
+                    // HStack broke both inside words ("Tailsc ale Ac-count").
+                    LabeledContent("Tailscale Account", value: account.isSignedIn ? "Signed In" : "Not Signed In")
                 }
                 .settingsAnchor("Tailscale Account")
             } footer: {
                 Text("Add Macs and PCs from your Tailscale device list without typing their addresses.")
             }
             Section {
-                HStack {
-                    Text("Tailscale")
-                    Spacer()
+                LabeledContent("Tailscale") {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(reachability.isActive ? Color.green : Color.secondary)
                             .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
                         Text(reachability.isActive ? "Connected" : "Not Connected")
                     }
-                    .foregroundStyle(.secondary)
                 }
                 .settingsAnchor("Tailscale")
                 if let address = reachability.address {
-                    HStack {
-                        Text("This Device")
-                        Spacer()
-                        Text(address).foregroundStyle(.secondary).monospacedDigit()
+                    LabeledContent("This Device") {
+                        Text(address).monospacedDigit()
                     }
                 }
                 #if os(macOS)
@@ -517,16 +512,16 @@ struct ConnectionSettings: View {
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 } label: {
-                    HStack {
-                        Text("Paste from Other Apps")
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        Text("Settings")
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "arrow.up.forward")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
+                    LabeledContent {
+                        HStack(spacing: 4) {
+                            Text("Settings")
+                            Image(systemName: "arrow.up.forward")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    } label: {
+                        Text("Paste from Other Apps").foregroundStyle(Color.primary)
                     }
                 }
                 .accessibilityHint("Opens Casement's page in the Settings app.")
@@ -580,6 +575,7 @@ struct SecuritySettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.lockDelay")
+                    .settingsAnchor("Lock")
                 }
             } footer: {
                 if requireBiometrics {
@@ -636,7 +632,7 @@ struct SecuritySettings: View {
         } header: {
             Text("iCloud")
         } footer: {
-            Text("Keeps your saved computers, their passwords and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
+            Text("Keeps your saved computers, their passwords, your shortcuts and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
         }
     }
 }
@@ -797,13 +793,13 @@ struct HelpScreen: View {
             FAQEntry("Can I unlock a locked Mac?",
                      "If the Mac is asleep at its lock screen, \(typePasswordGesture): Casement types your saved password through Screen Sharing. That needs the account name and password saved for this Mac and Screen Sharing turned on."),
             FAQEntry("How do I log in after a restart?",
-                     "At the login window the Mac's own Tailscale isn't running yet, so Casement can't connect. Add the Mac's home network address (like 192.168.1.20) in its settings, keep a Tailscale subnet router at home (an always-on PC or Apple TV advertising your home network), then \(logInGesture) and choose Log In with Screen Sharing. Casement types your password there and tells you when the Mac is ready to connect. When you open a Mac that's waiting at its login window, Casement offers Log In to it right there and connects once it's ready. It doesn't offer that for a minute and a half after it last reached Casement Host, because the Mac was logged in then and the password would go to whatever app is open."),
+                     "At the login window the Mac's own Tailscale isn't running yet, so Casement can't connect. Add the Mac's home network address (like 192.168.1.20) in its settings, keep a Tailscale subnet router at home (an always-on PC or Apple TV advertising your home network), then \(logInGesture) and choose Log In with Screen Sharing. Casement types your password there and tells you when the Mac is ready to connect. When you open a Mac that's waiting at its login window, Casement offers Log In to it right there and connects once it's ready. It doesn't offer that when Casement Host said it was quitting, or for a minute and a half after it last reached Casement Host, because the Mac was logged in then and the password would go to whatever app is open."),
             FAQEntry("What does Restart Safely do?",
                      "It's in Casement Host's menu and settings, and it's offered when you restart while connected. You enter your Mac password once, FileVault unlocks by itself for that one restart, and the Mac comes back at the login window instead of the FileVault screen. From there, Log In with Screen Sharing gets you back in."),
         ]),
         FAQSection("Curtain", [
             FAQEntry("What does Curtain do?",
-                     "It blacks out the computer's own screen and ignores its own keyboard and mouse while you work, so someone near it can't see or touch what you're doing. What you see in Casement stays the same. Turn it on in the session menu, or in a computer's settings to have it on from the moment you connect. The computer's speakers still play, and the pointer may still show on a Mac's screen.", picture: .curtain),
+                     "It blacks out the computer's own screen and ignores its own keyboard and mouse while you work, so someone near it can't see or touch what you're doing. What you see in Casement stays the same. Turn it on in the \(sessionPlace), or in a computer's settings to have it on from the moment you connect. The computer's speakers still play, and the pointer may still show on a Mac's screen.", picture: .curtain),
             FAQEntry("How does Curtain end?",
                      "Turning it off lifts it straight away. A Mac locks itself a minute after your last device leaves, then lifts it, and someone at the Mac can press Control-Option-Command-L to lock it and lift it sooner. A PC stays curtained for your next connection, because a locked PC can't be unlocked from your device; pressing Windows-L at the PC locks it and lifts the curtain."),
         ]),
@@ -813,7 +809,7 @@ struct HelpScreen: View {
             FAQEntry("Where do files end up?",
                      "On a Mac, in Downloads, or the folder chosen in Casement Host's Settings → Files; the Mac can show them in Finder or open them as they arrive. On a PC, in Downloads or the folder chosen in Casement Host's settings. Files from the computer land \(receivedFilesPlace). A transfer cut off by a dropped connection picks up where it stopped, and a file only appears once it has arrived whole."),
             FAQEntry("Can I hear the Mac's or PC's sound?",
-                     "Yes. Turn on Mac Audio (PC Audio for a PC) in the control strip or the session menu, and the computer's sound plays on \(LocalDevice.this) while you're connected (the computer keeps playing it too). Casement remembers the choice for each Mac and PC, and you can set it ahead of time in a computer's settings. A PC sends its sound with Casement Host 1.3 or later; an older one dims the button and says why."),
+                     "Yes. Turn on Mac Audio (PC Audio for a PC) in the control strip or the \(sessionPlace), and the computer's sound plays on \(LocalDevice.this) while you're connected (the computer keeps playing it too). Casement remembers the choice for each Mac and PC, and you can set it ahead of time in a computer's settings. A PC sends its sound with Casement Host 1.3 or later; an older one dims the button and says why."),
             FAQEntry("How does the clipboard work?",
                      clipboardAnswer, picture: .clipboard),
         ]),
@@ -845,9 +841,16 @@ struct HelpScreen: View {
 }
 
 extension HelpScreen {
+    /// Where the rest of a session's settings are: the session panel on iPhone and iPad, the
+    /// session menu on the Mac and Vision Pro (GLOSSARY.md).
+    #if os(iOS)
+    private static let sessionPlace = "session panel"
+    #else
+    private static let sessionPlace = "session menu"
+    #endif
     private static let dictationHistoryEntry = FAQEntry(
         "Can I get back something I dictated?",
-        "Yes. The clock in the dictation panel, or Dictation History… in the session menu, lists the last \(DictationHistory.limit) dictations you sent, each with Copy and Send. They're kept on \(LocalDevice.this) only and never synced. Turn off Save Dictation History in Settings → Controls to stop keeping them, which also deletes them.")
+        "Yes. The clock in the dictation panel, or Dictation History… in the \(sessionPlace), lists the last \(DictationHistory.limit) dictations you sent, each with Copy and Send. They're kept on \(LocalDevice.this) only and never synced. Turn off Save Dictation History in Settings → Controls to stop keeping them, which also deletes them.")
 
     #if os(macOS)
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or Spotlight?",
@@ -898,7 +901,7 @@ extension HelpScreen {
     private static let receivedFilesPlace = "in the Files app, under On My iPad (or On My iPhone) › Casement › Received"
     private static let listMenuGesture = "long-press"
     #endif
-    private static let sendFilesAnswer = "Use Send Files in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the session menu shows their progress."
+    private static let sendFilesAnswer = "Use Send Files in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
     private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, come back to Casement after copying something in another app and a button by the control strip offers to send it (Send, or Paste to paste it on the computer too); it goes away by itself. Or use Send Clipboard in the control strip or the session panel. Casement only reads what you copied when you tap one of those. iOS asks before Casement reads another app's copy; to stop it asking, set Settings → Apps → Casement → Paste from Other Apps to Allow (Settings → Connection in Casement has a shortcut). Turn the offer off in Settings → Connection → Offer to Send What I Copy. Text, rich text, and images are supported; files go through Send Files instead."
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []
@@ -909,7 +912,7 @@ extension HelpScreen {
                 FAQEntry("How do I right-click or middle-click?",
                          "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
                 FAQEntry("How do I switch apps on the Mac?",
-                         "Tap Apps in the control strip (the small stack of icons) to see every app open on the Mac, the one in front marked with a dot. Tap one to bring it forward, or touch and hold it to hide or quit it. If you've taken Apps off the strip, it's in the session menu too. To have each window you switch to fill the Mac's screen, turn on Fill Windows in the session menu or the Mac's settings in Casement; Casement Host puts the windows back when you turn it off or disconnect."),
+                         "Tap Apps in the control strip (the small stack of icons) to see every app open on the Mac, the one in front marked with a dot. Tap one to bring it forward, or touch and hold it to hide or quit it. If you've taken Apps off the strip, it's in the \(sessionPlace) too. To have each window you switch to fill the Mac's screen, turn on Fill Windows in the \(sessionPlace) or the Mac's settings in Casement; Casement Host puts the windows back when you turn it off or disconnect."),
                 FAQEntry("Why doesn't the keyboard come up when I tap a text field?",
                          "Casement opens the keyboard when the Mac says your tap landed in a text field, unless a keyboard is attached. Chrome, Slack, VS Code and other apps built on Chromium or Electron don't tell macOS where their text fields are, so tap the keyboard button in those. Turn it off in Settings → Controls → Show Keyboard for Text Fields."),
                 FAQEntry("Can I use a monitor or TV?",

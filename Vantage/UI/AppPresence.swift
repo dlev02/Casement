@@ -74,6 +74,7 @@ final class AppPresence {
         TransferBackgroundActivity.shared.start()
         followLock()
         followPairingLinks()
+        followConnectionRequests()
         refreshCurtains()
         // A launch asks for Face ID as soon as the app is in front.
         if UIApplication.shared.applicationState == .active { lock.authenticate() } else { returning = true }
@@ -168,6 +169,36 @@ final class AppPresence {
         ExternalDisplay.shared.isCovered = lock.isLocked || !awayScenes.isEmpty
     }
 
+    // MARK: Computers chosen from outside the list
+
+    /// A widget, Siri, a shortcut or Pair in a pairing link's sheet chose a computer
+    /// (`PendingConnection`). The list's own `onChange` for it is held while a session covers the
+    /// list, so it would only run once that session closed: a Pair mid-session did nothing, then
+    /// Disconnect opened the new computer. Acted on here at once, unless the app is locked (then
+    /// on unlock, `followLock`).
+    private func followConnectionRequests() {
+        _ = withObservationTracking {
+            PendingConnection.shared.requestedMacID
+        } onChange: {
+            Task { @MainActor in
+                AppPresence.shared.followConnectionRequests()
+                AppPresence.shared.openRequestedComputer()
+            }
+        }
+    }
+
+    /// Once the pairing link's sheet has gone (Pair dismisses it), so the session under it isn't
+    /// closed mid-animation.
+    private func openRequestedComputer() {
+        guard PendingConnection.shared.requestedMacID != nil, !lock.isLocked else { return }
+        if pairingController != nil {
+            opensAfterPairingSheet = true
+            return
+        }
+        openRequested?()
+    }
+    private var opensAfterPairingSheet = false
+
     // MARK: Pairing links
 
     private func followPairingLinks() {
@@ -192,6 +223,10 @@ final class AppPresence {
         controller.onDismissed = { [weak self] in
             self?.pairingController = nil
             if PairingLinkInbox.shared.opened == link { PairingLinkInbox.shared.opened = nil }
+            if self?.opensAfterPairingSheet == true {
+                self?.opensAfterPairingSheet = false
+                self?.openRequestedComputer()
+            }
         }
         controller.presentationController?.delegate = controller
         pairingController = controller

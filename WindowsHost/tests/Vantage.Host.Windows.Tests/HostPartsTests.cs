@@ -18,8 +18,8 @@ public class TailscaleJsonTests
     [InlineData("LOCALHOST")]
     public void IpadLocalhostUsesItsTailnetName(string hostname)
     {
-        var json = $$"""{ "Node": { "Hostinfo": { "Hostname": "{{hostname}}" }, "ComputedName": "drews-ipad" } }""";
-        Assert.Equal("drews-ipad", TailscaleJson.ParseWhois(json)!.DeviceName);
+        var json = $$"""{ "Node": { "Hostinfo": { "Hostname": "{{hostname}}" }, "ComputedName": "alexs-ipad" } }""";
+        Assert.Equal("alexs-ipad", TailscaleJson.ParseWhois(json)!.DeviceName);
     }
 
     [Fact]
@@ -27,16 +27,16 @@ public class TailscaleJsonTests
     {
         const string json = """
             {
-              "Node": { "ID": 1, "Name": "drews-ipad.tail1234.ts.net.", "ComputedName": "drews-ipad",
-                        "Hostinfo": { "OS": "iOS", "Hostname": "Drew's iPad Pro" } },
-              "UserProfile": { "ID": 2, "LoginName": "drew@example.com", "DisplayName": "Drew" }
+              "Node": { "ID": 1, "Name": "alexs-ipad.tail1234.ts.net.", "ComputedName": "alexs-ipad",
+                        "Hostinfo": { "OS": "iOS", "Hostname": "Alex's iPad Pro" } },
+              "UserProfile": { "ID": 2, "LoginName": "you@example.com", "DisplayName": "Drew" }
             }
             """;
         var identity = TailscaleJson.ParseWhois(json)!;
-        Assert.Equal("drew@example.com", identity.LoginName);
+        Assert.Equal("you@example.com", identity.LoginName);
         Assert.Equal("Drew", identity.DisplayName);
-        Assert.Equal("Drew's iPad Pro", identity.DeviceName);
-        Assert.Equal("drew@example.com", identity.TailnetName);
+        Assert.Equal("Alex's iPad Pro", identity.DeviceName);
+        Assert.Equal("you@example.com", identity.TailnetName);
     }
 
     [Fact]
@@ -60,14 +60,14 @@ public class TailscaleJsonTests
         const string json = """
             {
               "BackendState": "Running",
-              "Self": { "HostName": "drew-pc", "DNSName": "drew-pc.tail1234.ts.net.",
+              "Self": { "HostName": "desk-pc", "DNSName": "desk-pc.tail1234.ts.net.",
                         "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.64.0.20"] }
             }
             """;
         var self = TailscaleJson.ParseStatus(json)!;
         Assert.True(self.IsRunning);
-        Assert.Equal("drew-pc", self.HostName);
-        Assert.Equal("drew-pc.tail1234.ts.net", self.DnsName);
+        Assert.Equal("desk-pc", self.HostName);
+        Assert.Equal("desk-pc.tail1234.ts.net", self.DnsName);
         Assert.Equal("100.64.0.20", self.PrimaryAddress);
         Assert.Equal(["100.64.0.20", "fd7a:115c:a1e0::1"], self.Addresses);
     }
@@ -75,7 +75,7 @@ public class TailscaleJsonTests
     [Fact]
     public void StoppedTailscale()
     {
-        var self = TailscaleJson.ParseStatus("""{ "BackendState": "Stopped", "Self": { "HostName": "drew-pc" } }""")!;
+        var self = TailscaleJson.ParseStatus("""{ "BackendState": "Stopped", "Self": { "HostName": "desk-pc" } }""")!;
         Assert.False(self.IsRunning);
         Assert.Null(self.PrimaryAddress);
     }

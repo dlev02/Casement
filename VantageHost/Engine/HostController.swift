@@ -85,7 +85,7 @@ final class HostController {
     /// A FileVault unlock key is waiting for the next restart, so don't ask again.
     private(set) var safeRestartStaged = false
 
-    /// This Mac's name as Sharing settings has it ("Drew's MacBook Pro"); never `Host.current()`,
+    /// This Mac's name as Sharing settings has it ("Alex's MacBook Pro"); never `Host.current()`,
     /// which can block on DNS.
     let computerName = readComputerName()
 
@@ -253,6 +253,32 @@ final class HostController {
         guard status != .idle else { return }
         listener.stop()
         startListener()
+    }
+
+    /// The sessions to tell why Casement Host is going away (`sayGoingAway(_:to:)`).
+    var sessionsToSayGoodbyeTo: [HostSession] { sessions }
+
+    /// Tells every screen session why Casement Host is going away, waiting at most half a second:
+    /// the app is quitting, and a dead connection mustn't hold the quit up. Off the main actor:
+    /// while AppKit waits for `terminateLater`'s answer it runs a modal loop that doesn't run
+    /// main-actor work.
+    nonisolated static func sayGoingAway(_ reason: HostGoingAway, to sessions: [HostSession]) async {
+        guard !sessions.isEmpty else { return }
+        Log(.controller).info("going away: \(reason.rawValue, privacy: .public); telling \(sessions.count) session(s)")
+        let once = OSAllocatedUnfairLock(initialState: false)
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            let finish: @Sendable () -> Void = { if once.withLock({ let first = !$0; $0 = true; return first }) { finished.resume() } }
+            Task.detached {
+                await withTaskGroup(of: Void.self) { group in
+                    for session in sessions { group.addTask { await session.sayGoingAway(reason) } }
+                }
+                finish()
+            }
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(500))
+                finish()
+            }
+        }
     }
 
     func stop() {
@@ -998,7 +1024,7 @@ nonisolated enum DeviceSymbol {
             // Anything else ("arm64", which a simulator from before 2026-11-29 reported) says
             // nothing: the name decides.
         }
-        // A name says "Drew's iPad Pro" or "Files Mac iPad": the most specific word wins.
+        // A name says "Alex's iPad Pro" or "Files Mac iPad": the most specific word wins.
         for (word, symbol) in [("iPad", "ipad.landscape"), ("iPhone", "iphone"), ("Vision", "vision.pro"),
                                ("MacBook", "laptopcomputer"), ("iMac", "desktopcomputer"), ("Mac", "desktopcomputer")]
         where name.localizedStandardContains(word) { return symbol }

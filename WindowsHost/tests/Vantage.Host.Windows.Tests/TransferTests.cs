@@ -32,23 +32,23 @@ public class HostTransferListTests
     private void Progress(Guid id, ulong bytes, double afterSeconds)
     {
         _time.Advance(TimeSpan.FromSeconds(afterSeconds));
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Progress(id, bytes));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Progress(id, bytes));
     }
 
     [Fact]
     public void AQueuedSendWaitsThenMovesWithASmoothedSpeedAndTimeLeft()
     {
         English();
-        _list.Queue(Channel, "Drew's iPad", Item(Report, "Report.pdf", 48 * MiB, FileDirection.Sending));
+        _list.Queue(Channel, "Alex's iPad", Item(Report, "Report.pdf", 48 * MiB, FileDirection.Sending));
         Assert.Equal(HostTransferState.Waiting, Row(Report).State);
-        Assert.Equal("Waiting · 48.0 MB · To Drew's iPad", Row(Report).Detail);
+        Assert.Equal("Waiting · 48.0 MB · To Alex's iPad", Row(Report).Detail);
 
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 48 * MiB, FileDirection.Sending)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 48 * MiB, FileDirection.Sending)));
         Progress(Report, 0, 0);
         Progress(Report, 1 * MiB, 0.25);
         // Under half a second of progress: no speed yet, so it says where it's going instead.
         Assert.Null(Row(Report).BytesPerSecond);
-        Assert.Equal("1.00 MB of 48.0 MB · To Drew's iPad", Row(Report).Detail);
+        Assert.Equal("1.00 MB of 48.0 MB · To Alex's iPad", Row(Report).Detail);
 
         Progress(Report, 4 * MiB, 0.75);
         Assert.Equal(4.0 * MiB, Row(Report).BytesPerSecond!.Value, 3);
@@ -63,39 +63,39 @@ public class HostTransferListTests
     public void ACutOffFileIsPausedLeftOutOfTheRingAndCarriesOnWhenItResumes()
     {
         English();
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 100 * MiB, FileDirection.Sending)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 100 * MiB, FileDirection.Sending)));
         Progress(Movie, 0, 0);
         Progress(Movie, 45 * MiB + 1, 1);
         Assert.NotNull(_list.Activity);
 
-        _list.Pause(new FileTransferPause(Channel, Movie, FileDirection.Sending, "Drew's iPad", "fp", _time.GetUtcNow().AddHours(1)));
+        _list.Pause(new FileTransferPause(Channel, Movie, FileDirection.Sending, "Alex's iPad", "fp", _time.GetUtcNow().AddHours(1)));
         Assert.Equal(HostTransferState.Paused, Row(Movie).State);
         Assert.True(Row(Movie).IsActive);
-        Assert.Equal("Paused at 45% · resumes when Drew's iPad reconnects", Row(Movie).Detail);
+        Assert.Equal("Paused at 45% · resumes when Alex's iPad reconnects", Row(Movie).Detail);
         Assert.Null(_list.Activity);
         Assert.Null(_list.Summary);
 
         // The same id on a new channel: it picks up where it was.
         var newChannel = Guid.NewGuid();
         _time.Advance(TimeSpan.FromMinutes(10));
-        Assert.Null(_list.Apply(newChannel, "Drew's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 100 * MiB, FileDirection.Sending))));
+        Assert.Null(_list.Apply(newChannel, "Alex's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 100 * MiB, FileDirection.Sending))));
         Assert.Equal(HostTransferState.Moving, Row(Movie).State);
         Assert.Equal(newChannel, Row(Movie).ChannelId);
         Assert.Equal(45 * MiB + 1, Row(Movie).BytesDone);
         Assert.Null(Row(Movie).ResumesBefore);
         Assert.Equal("Sending Movie.mov, 45%", _list.Summary);
 
-        var ended = _list.Apply(newChannel, "Drew's iPad", new FileTransferEvent.Finished(Movie, new FileTransferOutcome.Sent("Movie.mov")));
+        var ended = _list.Apply(newChannel, "Alex's iPad", new FileTransferEvent.Finished(Movie, new FileTransferOutcome.Sent("Movie.mov")));
         Assert.Equal(HostTransferState.Done, ended!.State);
-        Assert.Equal("Sent to Drew's iPad", ended.Detail);
+        Assert.Equal("Sent to Alex's iPad", ended.Detail);
         Assert.Equal(1.0, ended.Fraction);
     }
 
     [Fact]
     public void APausedFileThatNeverComesBackFailsOnce()
     {
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
-        _list.Pause(new FileTransferPause(Channel, Report, FileDirection.Receiving, "Drew's iPad", "fp", _time.GetUtcNow().AddHours(1)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
+        _list.Pause(new FileTransferPause(Channel, Report, FileDirection.Receiving, "Alex's iPad", "fp", _time.GetUtcNow().AddHours(1)));
         _time.Advance(TimeSpan.FromMinutes(59));
         Assert.Empty(_list.Tick());
         _time.Advance(TimeSpan.FromMinutes(1));
@@ -108,10 +108,10 @@ public class HostTransferListTests
     [Fact]
     public void FinishedRowsStayAMinuteAndLateEventsDontReviveThem()
     {
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
-        Assert.NotNull(_list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Failed("The disk is full."))));
-        Assert.Null(_list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Progress(Report, 5)));
-        Assert.Null(_list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Failed("Again."))));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
+        Assert.NotNull(_list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Failed("The disk is full."))));
+        Assert.Null(_list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Progress(Report, 5)));
+        Assert.Null(_list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Failed("Again."))));
         Assert.Equal("The disk is full.", Row(Report).Detail);
         Assert.Equal(0UL, Row(Report).BytesDone);
 
@@ -128,25 +128,25 @@ public class HostTransferListTests
     public void AReceivedFileNamesWhereItWasSaved()
     {
         var saved = Path.Combine(Path.GetTempPath(), "Downloads", "Report (2).pdf");
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Received(saved)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Report, "Report.pdf", 10, FileDirection.Receiving)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Finished(Report, new FileTransferOutcome.Received(saved)));
         Assert.Equal("Report (2).pdf", Row(Report).DisplayName);
-        Assert.Equal("Received from Drew's iPad · in Downloads", Row(Report).Detail);
+        Assert.Equal("Received from Alex's iPad · in Downloads", Row(Report).Detail);
         Assert.Equal(saved, Row(Report).SavedPath);
     }
 
     [Fact]
     public void CancellingHereSettlesOnlyFilesWithNothingMoving()
     {
-        _list.Queue(Channel, "Drew's iPad", Item(Report, "Report.pdf", 10, FileDirection.Sending));
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 10, FileDirection.Sending)));
+        _list.Queue(Channel, "Alex's iPad", Item(Report, "Report.pdf", 10, FileDirection.Sending));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Started(Item(Movie, "Movie.mov", 10, FileDirection.Sending)));
         _list.MarkCancelled(Report);
         _list.MarkCancelled(Movie);
         Assert.Equal("Cancelled", Row(Report).Detail);
         Assert.False(Row(Report).IsActive);
         // A moving one is settled by the engine's own Cancelled.
         Assert.Equal(HostTransferState.Moving, Row(Movie).State);
-        _list.Apply(Channel, "Drew's iPad", new FileTransferEvent.Finished(Movie, new FileTransferOutcome.Cancelled(false)));
+        _list.Apply(Channel, "Alex's iPad", new FileTransferEvent.Finished(Movie, new FileTransferOutcome.Cancelled(false)));
         Assert.Equal(HostTransferState.Cancelled, Row(Movie).State);
     }
 

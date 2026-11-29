@@ -144,7 +144,7 @@ internal static class PreviewCapture
 /// <summary>Made-up devices and files for a <c>--preview-state</c>.</summary>
 internal sealed record PreviewFixture
 {
-    private static readonly TailscaleSelf Fictional = new("Running", "drew-pc", "drew-pc.tail1234.ts.net", ["100.64.0.7"]);
+    private static readonly TailscaleSelf Fictional = new("Running", "desk-pc", "desk-pc.tail1234.ts.net", ["100.64.0.7"]);
 
     public IReadOnlyList<SessionSnapshot> Sessions { get; init; } = [];
     public IReadOnlyList<FileChannelSnapshot> FileChannels { get; init; } = [];
@@ -170,14 +170,14 @@ internal sealed record PreviewFixture
     {
         var paired = new List<TrustedClient>
         {
-            new("e5f8a4df59acc24b", "iPad", DateTimeOffset.Now.AddDays(-30), "drew-ipad-pro"),
-            new("833f0757d1eb1386", "iPhone", DateTimeOffset.Now.AddDays(-12), "drew-iphone"),
-            new("9a6ac13dbf60c5cd", "MacBook Pro", DateTimeOffset.Now.AddDays(-2), "drews-macbook-pro"),
+            new("e5f8a4df59acc24b", "iPad", DateTimeOffset.Now.AddDays(-30), "alex-ipad-pro"),
+            new("833f0757d1eb1386", "iPhone", DateTimeOffset.Now.AddDays(-12), "alex-iphone"),
+            new("9a6ac13dbf60c5cd", "MacBook Pro", DateTimeOffset.Now.AddDays(-2), "alexs-macbook-pro"),
         };
         var ipad = Guid.NewGuid();
         var channel = Guid.NewGuid();
-        var one = new SessionSnapshot(ipad, "drew-ipad-pro", "e5f8a4df59acc24b", IPAddress.Parse("100.64.0.12"), false, DateTimeOffset.Now, null);
-        var ipadChannel = new FileChannelSnapshot(channel, ipad, "drew-ipad-pro", "e5f8a4df59acc24b", "", false, false);
+        var one = new SessionSnapshot(ipad, "alex-ipad-pro", "e5f8a4df59acc24b", IPAddress.Parse("100.64.0.12"), false, DateTimeOffset.Now, null);
+        var ipadChannel = new FileChannelSnapshot(channel, ipad, "alex-ipad-pro", "e5f8a4df59acc24b", "", false, false);
         return state switch
         {
             "empty" => new PreviewFixture(),
@@ -189,7 +189,7 @@ internal sealed record PreviewFixture
                 Sessions =
                 [
                     one,
-                    new SessionSnapshot(Guid.NewGuid(), "drew-iphone", "833f0757d1eb1386", IPAddress.Parse("100.64.0.13"), true, DateTimeOffset.Now, null),
+                    new SessionSnapshot(Guid.NewGuid(), "alex-iphone", "833f0757d1eb1386", IPAddress.Parse("100.64.0.13"), true, DateTimeOffset.Now, null),
                     new SessionSnapshot(Guid.NewGuid(), "A device with a really long name that goes on for a while", "9a6ac13dbf60c5cd", IPAddress.Parse("100.64.0.14"), false, DateTimeOffset.Now, null),
                 ],
                 FileChannels = [ipadChannel],
@@ -205,17 +205,17 @@ internal sealed record PreviewFixture
         if (!WithTransfers) return;
         var channel = FileChannels[0].Id;
         var moving = new FileTransferItem(Guid.NewGuid(), "Quarterly report final v3.pdf", 48_000_000, FileDirection.Receiving);
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Started(moving));
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Progress(moving.Id, 21_000_000));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Started(moving));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Progress(moving.Id, 21_000_000));
 
         var paused = new FileTransferItem(Guid.NewGuid(), "Holiday video.mov", 900_000_000, FileDirection.Sending);
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Started(paused));
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Progress(paused.Id, 400_000_000));
-        list.Pause(new FileTransferPause(channel, paused.Id, FileDirection.Sending, "drew-ipad-pro", "e5f8a4df59acc24b", DateTimeOffset.Now.AddHours(1)));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Started(paused));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Progress(paused.Id, 400_000_000));
+        list.Pause(new FileTransferPause(channel, paused.Id, FileDirection.Sending, "alex-ipad-pro", "e5f8a4df59acc24b", DateTimeOffset.Now.AddHours(1)));
 
         var done = new FileTransferItem(Guid.NewGuid(), "Boarding pass.pdf", 180_000, FileDirection.Receiving);
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Started(done));
-        list.Apply(channel, "drew-ipad-pro", new FileTransferEvent.Finished(done.Id, new FileTransferOutcome.Received(@"C:\Users\Public\Downloads\Boarding pass.pdf")));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Started(done));
+        list.Apply(channel, "alex-ipad-pro", new FileTransferEvent.Finished(done.Id, new FileTransferOutcome.Received(@"C:\Users\Public\Downloads\Boarding pass.pdf")));
     }
 }
 #endif

@@ -150,7 +150,7 @@ import Testing
     #expect(!VantageNetwork.isTailscaleAddress(.ipv4(.init("100.128.0.1")!)))
     #expect(!VantageNetwork.isTailscaleAddress(.ipv4(.init("192.168.1.1")!)))
     #expect(VantageNetwork.isTailscaleAddress(.ipv6(.init("fd7a:115c:a1e0::2")!)))
-    #expect(VantageNetwork.isTailscaleAddress(.name("drews-macbook-pro-1.tail1234.ts.net", nil)))
+    #expect(VantageNetwork.isTailscaleAddress(.name("alexs-macbook-pro-1.tail1234.ts.net", nil)))
 }
 
 @Test func hidKeyMapCoversModifiersAndLetters() {

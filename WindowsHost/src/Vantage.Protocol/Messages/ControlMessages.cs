@@ -398,6 +398,12 @@ public sealed record HostStatus : IMessage
     /// <c>isSecureInputActive</c> stays false. Null from Macs, older hosts and PCs without it.
     /// </summary>
     [JsonPropertyName("controlsSecureDesktop")] public bool? ControlsSecureDesktop { get; init; }
+    /// <summary>
+    /// Sent once by a Mac host just before it closes every connection: "quitting" (the Mac stays
+    /// logged in), "restarting", "loggingOut" or "shuttingDown". The Windows host doesn't send it
+    /// yet; the device treats nothing said like a crash.
+    /// </summary>
+    [JsonPropertyName("goingAway")] public string? GoingAway { get; init; }
 }
 
 public sealed record HostCommandMessage : IMessage

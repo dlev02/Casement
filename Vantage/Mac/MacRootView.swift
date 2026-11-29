@@ -44,7 +44,7 @@ struct MacRootView: View {
             // Runs before the window root's onAppear hands the router its openWindow.
             MacWindowRouter.shared.attach(openWindow)
             FileTransferCenter.shared.onHostKeyVerified = { id, key in DeviceStore.shared.recordHostKey(key, for: id) }
-            if let host = ClientOptions.takeAutoConnectHost(), let device = store.devices.first(where: { $0.host == host }) {
+            if let host = ClientOptions.takeAutoConnectHost(), let device = ClientOptions.savedDevice(host, in: store.devices) {
                 selectionID = device.id.uuidString
                 MacWindowRouter.shared.connect(to: device)
             }

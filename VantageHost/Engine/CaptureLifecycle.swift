@@ -127,6 +127,8 @@ nonisolated struct CaptureLifecycle: Sendable {
     /// The monitor's last word, and the last status the device was told.
     private var baseStatus: HostStatus?
     private var lastSent: HostStatus?
+    /// The status the device last heard, to repeat with a goodbye (`HostSession.sayGoingAway`).
+    var lastSentStatus: HostStatus? { lastSent }
 
     init(restartsByDisplayID: Bool, timing: Timing = Timing()) {
         self.restartsByDisplayID = restartsByDisplayID

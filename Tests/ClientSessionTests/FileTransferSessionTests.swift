@@ -137,7 +137,7 @@ private final class MockFileHost: @unchecked Sendable {
     private func primary(_ channel: MessageChannel, hello: Hello, peer: String) async throws {
         lock.withLock { primaries.append(channel); hellos.append(hello) }
         defer { lock.withLock { primariesClosed += 1 } }
-        let identity = DeviceIdentity()
+        let identity = MockHost.identity
         let filesOnly = hello.features?.filesOnly == true && keepsFiles
         try await channel.send(.challenge(MockHost.challenge(for: hello, identity: identity, hostName: "Mock Mac",
                                                              isPaired: !(filesOnly && refusesFilesOnlyUnpaired)).0))

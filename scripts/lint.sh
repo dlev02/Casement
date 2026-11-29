@@ -38,6 +38,10 @@ TS_IPV6='fd7a:115c:a1e0:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}'
 TAILNET='[A-Za-z0-9-]+\.ts\.net'
 TAILNET_OK='(tail1234|example|tailnet|studio|mullvad)\.ts\.net'
 EMAIL='[A-Za-z0-9._%+-]+@(gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|proton|protonmail)\.(com|me)'
+# The owner's own computers and devices go by their first name ("drew-pc", "Drew's iPad Pro",
+# "drews-macbook-pro"); examples use made-up ones (Desk-PC, Alex's iPad). docs/app-store/ is the
+# release copy's, still to be corrected there (two lines in screenshots.md), so it's left out for now.
+DEVICE_NAME="drew(['’]?s)?[- ]?(pc|ipad|iphone|mac|macbook|studio|imac|mini)"
 
 personal_in_lines() { # stdin: "where:line:text" lines
   local lines; lines="$(cat)"
@@ -52,6 +56,8 @@ personal_in_lines() { # stdin: "where:line:text" lines
        done || true)"
   report "A personal email address (use you@your-pc)" \
     "$(printf '%s\n' "$lines" | grep -E "$EMAIL" | allowed)"
+  report "A real device's name (use Desk-PC, Alex's iPad)" \
+    "$(printf '%s\n' "$lines" | grep -iE "$DEVICE_NAME" | grep -v '^docs/app-store/' | allowed)"
 }
 
 grep_files() { # pattern, pathspecs…
@@ -62,7 +68,7 @@ grep_files() { # pattern, pathspecs…
 
 if [ "$mode" != commits ]; then
   # Personal data, anywhere tracked (this script names the patterns, so skip it).
-  everything="$(grep_files '100\.|fd7a:|\.ts\.net|@' . ':!scripts/lint.sh')"
+  everything="$(grep_files '100\.|fd7a:|\.ts\.net|@|[Dd][Rr][Ee][Ww]' . ':!scripts/lint.sh')"
   personal_in_lines <<< "$everything"
 
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------

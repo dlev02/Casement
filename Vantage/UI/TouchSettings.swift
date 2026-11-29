@@ -371,6 +371,27 @@ struct ScrollSpeedRow: View {
         } maximumValueLabel: {
             Image(systemName: "hare.fill").accessibilityHidden(true)
         }
-        .accessibilityValue("\(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Scrolling Speed")
+        .accessibilityValue("\(SpeedWords.word(for: (ScrollSpeed.sliderValue(for: scrollSpeed) - ScrollSpeed.sliderRange.lowerBound) / (ScrollSpeed.sliderRange.upperBound - ScrollSpeed.sliderRange.lowerBound))), \(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+        .accessibilityAdjustableAction { direction in
+            let range = ScrollSpeed.sliderRange, step = (range.upperBound - range.lowerBound) / 10
+            let now = ScrollSpeed.sliderValue(for: scrollSpeed)
+            let next = direction == .increment ? min(range.upperBound, now + step) : max(range.lowerBound, now - step)
+            scrollSpeed = ScrollSpeed.speed(forSliderValue: next)
+        }
+    }
+}
+
+/// Slowest…Fastest for VoiceOver, as the tortoise and hare at a speed slider's ends say it.
+enum SpeedWords {
+    static func word(for fraction: Double) -> String {
+        switch fraction {
+        case ..<0.1: "Slowest"
+        case ..<0.4: "Slow"
+        case ..<0.6: "Medium"
+        case ..<0.9: "Fast"
+        default: "Fastest"
+        }
     }
 }

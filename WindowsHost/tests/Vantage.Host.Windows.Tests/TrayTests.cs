@@ -11,8 +11,8 @@ public class TrayMenuModelTests
     [Fact]
     public void IdleMenu()
     {
-        var items = TrayMenuModel.Build(new TrayState("drew-pc", true, null, [], []));
-        Assert.Equal(["Casement Host: Listening on drew-pc", "", "Show pairing code…", "", "Open receive folder", "", "Settings…", "Quit Casement Host"],
+        var items = TrayMenuModel.Build(new TrayState("desk-pc", true, null, [], []));
+        Assert.Equal(["Casement Host: Listening on desk-pc", "", "Show pairing code…", "", "Open receive folder", "", "Settings…", "Quit Casement Host"],
                      items.Select(i => i.Text));
         Assert.False(items[0].IsEnabled);
         Assert.True(items[1].IsSeparator);
@@ -24,10 +24,10 @@ public class TrayMenuModelTests
     [Fact]
     public void ConnectedMenuHasTheClientSendFileAndDisconnect()
     {
-        var state = new TrayState("drew-pc", true, null, [new TrayClient(Session, "Drew's iPad")], [new TrayFileTarget(Channel, "Drew's iPad")]);
+        var state = new TrayState("desk-pc", true, null, [new TrayClient(Session, "Alex's iPad")], [new TrayFileTarget(Channel, "Alex's iPad")]);
         var items = TrayMenuModel.Build(state);
-        Assert.Equal(["Casement Host: Listening on drew-pc", "Connected: Drew's iPad", "", "Show pairing code…",
-                      "Send File to Drew's iPad…", "Disconnect Drew's iPad", "", "Open receive folder", "", "Settings…", "Quit Casement Host"],
+        Assert.Equal(["Casement Host: Listening on desk-pc", "Connected: Alex's iPad", "", "Show pairing code…",
+                      "Send File to Alex's iPad…", "Disconnect Alex's iPad", "", "Open receive folder", "", "Settings…", "Quit Casement Host"],
                      items.Select(i => i.Text));
         Assert.False(items[1].IsEnabled);
         Assert.Equal(new TrayCommand(TrayCommandKind.SendFile, Channel), items[4].Command);
@@ -37,18 +37,18 @@ public class TrayMenuModelTests
     [Fact]
     public void NotListeningExplainsWhyAndDisablesPairing()
     {
-        var items = TrayMenuModel.Build(new TrayState("drew-pc", false, "Port 47820 is in use", [], []));
+        var items = TrayMenuModel.Build(new TrayState("desk-pc", false, "Port 47820 is in use", [], []));
         Assert.Equal("Casement Host: Port 47820 is in use", items[0].Text);
         Assert.False(items.Single(i => i.Command.Kind == TrayCommandKind.ShowPairingCode).IsEnabled);
-        Assert.Equal("Casement Host: Starting…", TrayMenuModel.Headline(TrayState.Starting("drew-pc")));
+        Assert.Equal("Casement Host: Starting…", TrayMenuModel.Headline(TrayState.Starting("desk-pc")));
     }
 
     [Fact]
     public void Tooltips()
     {
         Assert.Equal("Casement Host — ready", TrayMenuModel.Tooltip(new TrayState("pc", true, null, [], [])));
-        Assert.Equal("Casement Host — Drew's iPad connected",
-                     TrayMenuModel.Tooltip(new TrayState("pc", true, null, [new TrayClient(Session, "Drew's iPad")], [])));
+        Assert.Equal("Casement Host — Alex's iPad connected",
+                     TrayMenuModel.Tooltip(new TrayState("pc", true, null, [new TrayClient(Session, "Alex's iPad")], [])));
         Assert.Equal("Casement Host — 2 devices connected",
                      TrayMenuModel.Tooltip(new TrayState("pc", true, null, [new TrayClient(Session, "A"), new TrayClient(Guid.NewGuid(), "B")], [])));
         var longName = new string('x', 300);
@@ -68,21 +68,21 @@ public class TrayMenuModelTests
     [Fact]
     public void FilesSectionListsEachFileWithWhatCanBeDoneWithIt()
     {
-        var state = new TrayState("drew-pc", true, null, [], [])
+        var state = new TrayState("desk-pc", true, null, [], [])
         {
             Transfers =
             [
                 new TrayTransfer(Moving, "Report.pdf", "12.4 MB of 48.0 MB · 6.20 MB/s · 5 sec left", true, false),
-                new TrayTransfer(Paused, "Movie.mov", "Paused at 45% · resumes when Drew's iPad reconnects", true, false),
-                new TrayTransfer(Received, "Photo.heic", "Received from Drew's iPad · in Downloads", false, true),
+                new TrayTransfer(Paused, "Movie.mov", "Paused at 45% · resumes when Alex's iPad reconnects", true, false),
+                new TrayTransfer(Received, "Photo.heic", "Received from Alex's iPad · in Downloads", false, true),
                 new TrayTransfer(Failed, "Big.zip", "The disk is full.", false, false),
             ],
         };
         var items = TrayMenuModel.Build(state);
         var files = items.SkipWhile(i => i.Command.Kind != TrayCommandKind.ShowPairingCode).Skip(2).TakeWhile(i => !i.IsSeparator).ToList();
         Assert.Equal(["Report.pdf: 12.4 MB of 48.0 MB · 6.20 MB/s · 5 sec left", "Cancel Report.pdf",
-                      "Movie.mov: Paused at 45% · resumes when Drew's iPad reconnects", "Cancel Movie.mov",
-                      "Photo.heic: Received from Drew's iPad · in Downloads", "Show Photo.heic in folder",
+                      "Movie.mov: Paused at 45% · resumes when Alex's iPad reconnects", "Cancel Movie.mov",
+                      "Photo.heic: Received from Alex's iPad · in Downloads", "Show Photo.heic in folder",
                       "Big.zip: The disk is full.",
                       "Open receive folder"],
                      files.Select(i => i.Text));
@@ -98,9 +98,9 @@ public class TrayMenuModelTests
     public void ALongQueueShowsTheNewestFilesAndPointsToTheRest()
     {
         var transfers = Enumerable.Range(1, 8)
-            .Select(n => new TrayTransfer(Guid.NewGuid(), $"File {n}.txt", "Waiting · 1.00 KB · To Drew's iPad", true, false)).ToList();
-        var items = TrayMenuModel.Build(new TrayState("drew-pc", true, null, [], []) { Transfers = transfers });
-        var labels = items.Where(i => i.Text.EndsWith("To Drew's iPad", StringComparison.Ordinal)).Select(i => i.Text[..i.Text.IndexOf(':')]).ToList();
+            .Select(n => new TrayTransfer(Guid.NewGuid(), $"File {n}.txt", "Waiting · 1.00 KB · To Alex's iPad", true, false)).ToList();
+        var items = TrayMenuModel.Build(new TrayState("desk-pc", true, null, [], []) { Transfers = transfers });
+        var labels = items.Where(i => i.Text.EndsWith("To Alex's iPad", StringComparison.Ordinal)).Select(i => i.Text[..i.Text.IndexOf(':')]).ToList();
         Assert.Equal(["File 4.txt", "File 5.txt", "File 6.txt", "File 7.txt", "File 8.txt"], labels);
         var more = Assert.Single(items, i => i.Command.Kind == TrayCommandKind.ShowTransfers);
         Assert.Equal("3 more files…", more.Text);
@@ -109,21 +109,21 @@ public class TrayMenuModelTests
     [Fact]
     public void TooltipSaysWhatIsMovingFirst()
     {
-        var state = new TrayState("pc", true, null, [new TrayClient(Session, "Drew's iPad")], []) { TransferSummary = "Receiving Report.pdf, 45%" };
+        var state = new TrayState("pc", true, null, [new TrayClient(Session, "Alex's iPad")], []) { TransferSummary = "Receiving Report.pdf, 45%" };
         Assert.Equal("Casement Host — Receiving Report.pdf, 45%", TrayMenuModel.Tooltip(state));
     }
 
     [Fact]
     public void TrayRowsComeFromTheTransferList()
     {
-        var done = new HostTransfer(Received, "Photo.heic", Vantage.Protocol.Files.FileDirection.Receiving, "Drew's iPad")
+        var done = new HostTransfer(Received, "Photo.heic", Vantage.Protocol.Files.FileDirection.Receiving, "Alex's iPad")
         {
             State = HostTransferState.Done,
             SavedPath = Path.Combine(Path.GetTempPath(), "Downloads", "Photo (2).heic"),
         };
-        Assert.Equal(new TrayTransfer(Received, "Photo (2).heic", "Received from Drew's iPad · in Downloads", false, true), TrayTransfer.From(done));
+        Assert.Equal(new TrayTransfer(Received, "Photo (2).heic", "Received from Alex's iPad · in Downloads", false, true), TrayTransfer.From(done));
         var paused = done with { State = HostTransferState.Paused, SavedPath = null, ByteCount = 100, BytesDone = 45 };
-        Assert.Equal(new TrayTransfer(Received, "Photo.heic", "Paused at 45% · resumes when Drew's iPad reconnects", true, false), TrayTransfer.From(paused));
+        Assert.Equal(new TrayTransfer(Received, "Photo.heic", "Paused at 45% · resumes when Alex's iPad reconnects", true, false), TrayTransfer.From(paused));
     }
 }
 

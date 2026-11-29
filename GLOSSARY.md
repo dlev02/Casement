@@ -131,6 +131,10 @@ _Avoid_: screen (for the panel itself), monitor (unless it really is one)
 The floating row of buttons over the screen (shortcuts, keyboard, dictation, files, sound) that docks in a corner and can be rearranged per computer. Code name: `ControlStrip`.
 _Avoid_: session controls, toolbar, dock, palette
 
+**Going away**:
+What Casement Host tells a session as it quits: quitting (the Mac stays logged in), or the Mac restarting, logging out or shutting down. Decides whether the device offers Log In. Code: `HostStatus.goingAway`, `HostGoingAway`.
+_Avoid_: goodbye reason, shutdown notice
+
 **Session menu**:
 The menu at the end of the control strip with everything else a session can do: on the Mac (also the menu bar's Session menu) and Vision Pro. On iPhone and iPad the same button opens the session panel.
 Its button is named Session Panel on iPhone and iPad and Session Menu elsewhere.

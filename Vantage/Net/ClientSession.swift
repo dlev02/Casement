@@ -67,6 +67,23 @@ final class ClientSession {
     /// How this device paired on this connection (a code, a link, the Apple Account); nil when it
     /// was already paired. The session screen keeps it in `ConnectionHistory` for Info.
     private(set) var pairedBy: PairingMethod?
+    /// The computer's new identity, when the person chose to replace a changed one with a pairing
+    /// link's (`PairingLinkInbox.remember(_:for:replacesIdentity:)`) and this connection proved it:
+    /// the computer signed with the link's key and then took the link's proof (or already trusted
+    /// this device). The session screen writes it over the saved key (`DeviceStore.replaceHostKey`).
+    /// Never set for a link whose key or proof failed: the saved identity stays as it was.
+    private(set) var replacedHostKey: Data?
+    /// Why the session failed, when the connecting card can offer something better than Try Again.
+    private(set) var refusal: Refusal?
+
+    enum Refusal: Equatable, Sendable {
+        /// The computer proved a key other than the saved one.
+        case identityChanged
+        /// Too many wrong pairing codes: pairing opens again at `until`.
+        case pairingPaused(until: Date)
+        /// Too many wrong pairing codes: someone at the computer must allow pairing again.
+        case pairingLocked
+    }
     private(set) var lastRTTMillis: Double = 0
     /// How the current connection reaches the computer; nil until one is open.
     private(set) var route: HostRoute?
@@ -81,6 +98,10 @@ final class ClientSession {
     /// keyboard, and nothing asks for a picture.
     private(set) var isInputOnly = false
     private(set) var hostStatus: HostStatus?
+    /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
+    /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
+    /// power cut looks the same), and again once a connection is open.
+    private(set) var goingAway: HostGoingAway?
 
     private var channel: MessageChannel?
     private var device: SavedDevice?
@@ -195,6 +216,8 @@ final class ClientSession {
         pairingError = nil
         lastFailure = nil
         failingSince = nil
+        refusal = nil
+        replacedHostKey = nil
         self.device = device
         fileLink.update(device)
         log.notice("connecting to \(device.name, privacy: .private(mask: .hash)) (\(String(describing: device.platform), privacy: .public), \(ReportRedactor.addressKind(device.host), privacy: .public)\(self.isInputOnly ? ", trackpad and keyboard only" : "", privacy: .public))")
@@ -634,6 +657,7 @@ final class ClientSession {
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
+                goingAway = nil
                 state = .connected
                 hasConnected = true
                 lastFailure = nil
@@ -672,6 +696,7 @@ final class ClientSession {
                 log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .private)")
                 self.channel = nil
                 fileLink.screenDidEnd()
+                refusal = Self.refusal(of: error)
                 state = .failed(error.message)
                 return
             } catch {
@@ -757,6 +782,9 @@ final class ClientSession {
         // A pairing link scanned or pasted for this computer: the hello names it, so a computer
         // off Tailscale lets this unpaired device get as far as a challenge.
         let link = device.flatMap { PairingLinkInbox.shared.link(for: $0.id) }
+        // The person chose to replace this computer's changed identity with the link's: the link's
+        // key is the one the computer must prove, instead of the saved one.
+        let replacing = link != nil && device.map { PairingLinkInbox.shared.replacesIdentity(for: $0.id) } == true
         // Off Tailscale an unpaired device must also name an Apple Account pairing secret before
         // any challenge: the one held for the key on record (never one learned here), and only
         // when this device has never signed in to the computer, so a paired device's hellos
@@ -786,10 +814,14 @@ final class ClientSession {
         // The host proves it holds the key it names, and that key must be the one this device was
         // first connected to. Only then is anything signed or a pairing code sent.
         do {
-            hostPublicKey = try exchange.verify(challenge, expected: device?.hostPublicKey)
+            hostPublicKey = try exchange.verify(challenge, expected: replacing ? link?.hostPublicKey : device?.hostPublicKey)
+            // A key learned on this first connection holds for the rest of the session too: a
+            // reconnection used to compare against the copy taken before it was learned (none) and
+            // accepted whatever key answered next.
+            if device?.hostPublicKey == nil { device?.hostPublicKey = hostPublicKey }
         } catch let failure as HostIdentityCheck.Failure {
             log.error("the computer's identity check failed: \(String(describing: failure), privacy: .public)")
-            throw ProtocolErrorMessage(code: "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
+            throw ProtocolErrorMessage(code: failure == .changed ? Self.identityChangedCode : "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
                                                                                       host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
         // Not paired yet and no link: the Apple Account pairing secret the person's iCloud Keychain
@@ -828,6 +860,13 @@ final class ClientSession {
         switch result.status {
         case .ok:
             if !challenge.isPaired { pairedBy = typedCode != nil ? .code : link != nil ? .link : account != nil ? .appleAccount : nil }
+            // The link's key, proved by its signature above, and its secret by the host's answer
+            // (or the computer already trusted this device under that key).
+            if replacing, let key = hostPublicKey, key == link?.hostPublicKey, challenge.isPaired || pairedBy == .link {
+                replacedHostKey = key
+                device?.hostPublicKey = key // reconnections in this session expect it from now on
+                log.notice("replaced the computer's identity with the pairing link's")
+            }
             displays = result.displays ?? []
             capabilities = result.capabilities
             if let platform = result.capabilities?.platform { hostPlatform = platform }
@@ -844,6 +883,17 @@ final class ClientSession {
         default:
             throw ProtocolErrorMessage(code: result.status.rawValue, message: result.message ?? "Authentication failed")
         }
+    }
+
+    private static let identityChangedCode = "hostIdentityChanged"
+
+    private static func refusal(of error: ProtocolErrorMessage) -> Refusal? {
+        if error.code == identityChangedCode { return .identityChanged }
+        guard error.code == AuthStatus.denied.rawValue else { return nil }
+        if let minutes = SessionAdmission.pausedMinutes(in: error.message) {
+            return .pairingPaused(until: Date().addingTimeInterval(TimeInterval(minutes * 60)))
+        }
+        return error.message == SessionAdmission.lockedResult.message ? .pairingLocked : nil
     }
 
     /// What to say when the computer turns the hello away. A Casement Host from before pairing
@@ -896,7 +946,12 @@ final class ClientSession {
             default: break
             }
             #endif
-            hostStatus = status
+            if let reason = status.goingAway {
+                goingAway = reason
+                log.notice("the computer is going away: \(reason.rawValue, privacy: .public)")
+            } else {
+                hostStatus = status
+            }
         case .curtainStatus(let status):
             curtainStatus = status
         case .appList, .appIcon, .textFocus:
@@ -977,7 +1032,7 @@ extension HostIdentityCheck.Failure {
         case .badSignature:
             "\(deviceName) couldn't prove its identity, so Casement didn't sign in. Check that this is the right \(host.name) and try again."
         case .changed:
-            "\(deviceName)'s identity has changed since Casement last connected to it. If Casement Host was reinstalled there, edit \(deviceName) in Casement and choose Forget Identity. Otherwise, don't connect."
+            "\(deviceName)'s identity has changed since Casement last connected to it. If Casement Host was reinstalled or reset there, scan its pairing QR code. Otherwise, don't connect."
         case .unencrypted:
             "Update Casement Host on \(deviceName) to connect over the local network."
         }

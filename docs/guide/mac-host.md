@@ -98,7 +98,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `WDA_EXCLUDEFROMCAPTURE` and click-through, low-level hooks dropping non-injected input. A locked
   PC can't be unlocked from a device, so the curtain waits with nobody connected, and comes down when
   the PC locks (Windows-L, Ctrl+Alt+Del's Lock); `CurtainGuard` locks if the host dies; unattended
-  updates wait while it's up. Checked on Drew-PC with a throwaway client: affinity reads back 0x11,
+  updates wait while it's up. Checked on the test PC with a throwaway client: affinity reads back 0x11,
   WGC still sees the desktop under it, 102 frames in 1.8 s while up, 0 windows and guards after. Limits:
   the pointer still draws over a Mac's curtain; on Windows the curtain is z-band 1 while Start and Search
   are band 6 and a firewall prompt's dim band 4, so those can draw above it
@@ -109,8 +109,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
 - **Help** (Settings' last tab, `HelpSettingsTab`; and More › Save a Report… / Report a Problem… in
-  the menu): what happened, what a report includes, Show Report…, Save a Report… (save panel, then
-  Finder), Report a Problem… (the bug form, prefilled), Logs with Clear Logs; see
+  the menu): what happened, what a report includes with Show Report… and Save… (save panel, then
+  Finder) beside it, Report a Problem… (the bug form, prefilled) as the section's one prominent action, Logs with Clear Logs; see
   [diagnostics.md](diagnostics.md). The host's log is `~/Library/Logs/Casement Host/casement.log`.
 - **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation, Agents
   (`AgentsSettingsTab`, see [agents.md](agents.md)), Help;
@@ -287,8 +287,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Casement Host** (`LogInOffer.loggedInEvidence`, 2026-11-29): the host runs only inside a logged-in
   session, so the Mac was logged in moments ago (the host quit, crashed or is restarting for an
   update) and nothing is offered; a restart to the login window takes longer, so the offer still comes
-  then, and a session that never reached the host (opened at launch) is offered as before. That is
-  the only signal the device has: a host quitting sends no goodbye, and Screen Sharing's handshake
+  then, and a session that never reached the host (opened at launch) is offered as before. **The
+  host's goodbye** (2026-11-29, `HostStatus.goingAway`, golden vector `hostStatusGoingAway`): on its
+  way out the Mac host sends every screen session one last `hostStatus` with `goingAway`
+  (`quitting` for a quit by hand or an update's relaunch, else `restarting`, `loggingOut`,
+  `shuttingDown` from the quit Apple event's `kAEQuitReason`; `RestartGuard.systemQuitReason`).
+  `applicationShouldTerminate` answers `terminateLater` and sends it off the main actor
+  (`HostController.sayGoingAway(_:to:)`, at most 500 ms), replying through
+  `RunLoop.main.perform(inModes: [.common, .modalPanel])`: AppKit waits for that answer in a modal
+  loop that runs no main-actor work (a `Task { @MainActor }` there hung the quit). After
+  `quitting` the device offers nothing for the whole outage and the card says "Casement Host was
+  quit on the Mac. Open it there to connect."; anything else, or nothing (a crash or power cut),
+  keeps the 90 s rule, and whenever Log In shows the card's sentence says why ("If Studio restarted,
+  log in to start Casement Host"; "Studio is restarting."). A SIGTERM or force quit says nothing.
+  The Windows host doesn't send it (the C# record carries the field). Checked on the iPhone
+  simulator with `-VantageLogInFixture 1`: `--exit-after 20` (a real `NSApp.terminate`) → device log
+  "going away: quitting", nothing offered at 115 s; `kill -9` → offered at ~95 s with the "If … restarted"
+  sentence. Before this the only signal was the clock, and Screen Sharing's handshake
   before signing in didn't help (a logged-in Mac offers security types 30, 33, 36, 35; the login
   window's list hasn't been read). Before this the offer appeared 4 s into any reconnect while
   Screen Sharing was on (the integration test's "Save Password…" over a quit host). The Face ID

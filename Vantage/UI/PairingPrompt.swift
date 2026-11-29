@@ -47,6 +47,7 @@ struct PairingPrompt: View {
             // For VoiceOver and a hardware keyboard's Return; a finger never needs it.
             Button("Pair") { send() }
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .keyboardShortcut(.defaultAction)
                 .disabled(code.count != Self.length || sent)
         }

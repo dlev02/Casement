@@ -20,6 +20,18 @@ enum ClientOptions {
         return autoConnectHost
     }
     private static var autoConnectTaken = false
+
+    /// The computer a `-VantageSeedHost`/`-VantageAutoConnect` value names: `host` or `host:port`,
+    /// split as Add Computer splits it, so the port never ends up inside the saved address.
+    static func seedDevice(_ text: String) -> SavedDevice? {
+        (try? ConnectionAddress(host: text, port: String(VantageProtocol.defaultPort)))
+            .map { SavedDevice(name: "My Mac", host: $0.host, port: $0.port) }
+    }
+
+    /// The saved computer a debug flag's `host[:port]` names.
+    static func savedDevice(_ text: String, in devices: [SavedDevice]) -> SavedDevice? {
+        seedDevice(text).flatMap { seed in devices.first { DeviceMerge.hasSameAddress($0, seed) } }
+    }
     static var pairingCode: String? { value(for: "-VantagePairingCode") }
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
     /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard
@@ -35,11 +47,11 @@ enum ClientOptions {
         #if DEBUG
         guard ProcessInfo.processInfo.arguments.contains("-VantageTailscaleFixture") else { return nil }
         return [
-            TailscaleDevice(id: "1", name: "studio-mac.example.ts.net.", hostname: "Studio Mac", os: "macOS", addresses: ["100.64.0.10", "fd7a:115c:a1e0::1"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "drew@example.com", tags: nil),
-            TailscaleDevice(id: "2", name: "office-mac.example.ts.net.", hostname: "Office Mac", os: "macOS", addresses: ["100.64.0.11"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400)), authorized: true, user: "drew@example.com", tags: nil),
-            TailscaleDevice(id: "3", name: "drew-pc.example.ts.net.", hostname: "Drew-PC", os: "windows", addresses: ["100.64.0.20"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "drew@example.com", tags: nil),
-            TailscaleDevice(id: "4", name: "homelab.example.ts.net.", hostname: "homelab", os: "linux", addresses: ["100.64.0.30"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "drew@example.com", tags: ["tag:server"]),
-            TailscaleDevice(id: "5", name: "drews-ipad.example.ts.net.", hostname: "Drew's iPad Pro", os: "iOS", addresses: ["100.64.0.40"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "drew@example.com", tags: nil),
+            TailscaleDevice(id: "1", name: "studio-mac.example.ts.net.", hostname: "Studio Mac", os: "macOS", addresses: ["100.64.0.10", "fd7a:115c:a1e0::1"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "you@example.com", tags: nil),
+            TailscaleDevice(id: "2", name: "office-mac.example.ts.net.", hostname: "Office Mac", os: "macOS", addresses: ["100.64.0.11"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400)), authorized: true, user: "you@example.com", tags: nil),
+            TailscaleDevice(id: "3", name: "desk-pc.example.ts.net.", hostname: "Desk-PC", os: "windows", addresses: ["100.64.0.20"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "you@example.com", tags: nil),
+            TailscaleDevice(id: "4", name: "homelab.example.ts.net.", hostname: "homelab", os: "linux", addresses: ["100.64.0.30"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "you@example.com", tags: ["tag:server"]),
+            TailscaleDevice(id: "5", name: "alexs-ipad.example.ts.net.", hostname: "Alex's iPad Pro", os: "iOS", addresses: ["100.64.0.40"], clientVersion: "1.90.0", lastSeen: ISO8601DateFormatter().string(from: Date()), authorized: true, user: "you@example.com", tags: nil),
         ]
         #else
         return nil

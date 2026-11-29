@@ -614,16 +614,16 @@ public class HostListenerTests
     [Fact]
     public async Task WhoisNamesTheDeviceInTheTrustListSessionsAndSavedFiles()
     {
-        await using var host = new TestHost(peers: new FixedPeers(new PeerIdentity("drew@example.com", "Drew", "Drew's iPad Pro")));
+        await using var host = new TestHost(peers: new FixedPeers(new PeerIdentity("you@example.com", "Drew", "Alex's iPad Pro")));
         var client = new TestClient();
         var (connection, challenge, result) = await client.ConnectAsync(host.Port, "246810").WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(AuthStatus.Ok, result.Status);
-        Assert.Equal("drew@example.com", challenge.PeerTailnetName);
+        Assert.Equal("you@example.com", challenge.PeerTailnetName);
         var trusted = Assert.Single(host.Listener.Environment.Trust.List());
         Assert.Equal("Test iPad", trusted.Name);
-        Assert.Equal("Drew's iPad Pro", trusted.DeviceName);
-        Assert.Equal("Drew's iPad Pro", trusted.DisplayName);
-        Assert.Equal("Drew's iPad Pro", Assert.Single(host.Listener.Sessions).ClientName);
+        Assert.Equal("Alex's iPad Pro", trusted.DeviceName);
+        Assert.Equal("Alex's iPad Pro", trusted.DisplayName);
+        Assert.Equal("Alex's iPad Pro", Assert.Single(host.Listener.Sessions).ClientName);
 
         var channel = await FramedConnection.ConnectAsync("127.0.0.1", host.Port);
         await channel.SendAsync(new AttachMedia { SessionToken = result.SessionToken! });
@@ -633,7 +633,7 @@ public class HostListenerTests
         await File.WriteAllTextAsync(file, "hi");
         var outcome = await engine.SendAsync(file).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(outcome.IsSuccess, outcome.ToString());
-        lock (host.Files.Saved) Assert.Equal(new FileSender("Drew's iPad Pro", trusted.Fingerprint), Assert.Single(host.Files.Saved).Sender);
+        lock (host.Files.Saved) Assert.Equal(new FileSender("Alex's iPad Pro", trusted.Fingerprint), Assert.Single(host.Files.Saved).Sender);
         engine.Close();
         connection.Close();
     }

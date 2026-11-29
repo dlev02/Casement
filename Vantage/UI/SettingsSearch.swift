@@ -69,7 +69,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    @ViewBuilder var destination: some View {
+    var destination: some View { page.settingsPickers() }
+
+    @ViewBuilder private var page: some View {
         switch self {
         case .appearance: AppearanceSettings()
         case .controls: ControlSettings()
@@ -99,7 +101,52 @@ struct SettingsPageLabel: View {
         } icon: {
             SettingsIconTile(symbol: page.symbol, color: page.color)
         }
+        .labelStyle(.settingsRow)
     }
+}
+
+/// A Settings row's tile beside its words, or above them at the accessibility sizes: beside them,
+/// "Appearance" at the largest size broke inside the word ("Appear-ance").
+struct SettingsRowLabelStyle: LabelStyle {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                configuration.icon
+                configuration.title
+            }
+        } else {
+            Label { configuration.title } icon: { configuration.icon }
+        }
+    }
+}
+
+extension View {
+    /// Settings' menu pickers at the accessibility sizes open a list of their own instead: in the
+    /// row, the chosen value was cut to a few letters ("Unic…e Text"). A picker that sets its own
+    /// style (the inline ones) keeps it.
+    func settingsPickers() -> some View { modifier(SettingsPickers()) }
+}
+
+private struct SettingsPickers: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.navigationLink)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension LabelStyle where Self == SettingsRowLabelStyle {
+    static var settingsRow: SettingsRowLabelStyle { SettingsRowLabelStyle() }
 }
 
 /// A white symbol on a small coloured rounded square, like the system's Settings.
@@ -138,11 +185,9 @@ struct SettingsHeaderRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Casement")
                         .font(.title3.weight(.semibold))
-                    HStack(spacing: 5) {
-                        Image(systemName: syncSymbol)
-                        Text(syncLine)
-                    }
-                    .font(.subheadline)
+                    // One text, so the glyph wraps with the words instead of standing beside a column.
+                    Text("\(Image(systemName: syncSymbol)) \(syncLine)")
+                        .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }
             }
@@ -182,6 +227,9 @@ struct SettingsSearchItem: Identifiable {
     let page: SettingsPage
     let section: String?
     let keywords: String
+    /// Set for something chosen per computer or in a session rather than here ("In the session
+    /// panel and Edit Computer"): the result says where, and opens the help about it.
+    let elsewhere: String?
     var id: String { "\(page.rawValue)|\(title)" }
 
     init(_ title: String, _ page: SettingsPage, section: String? = nil, keywords: String = "") {
@@ -189,10 +237,19 @@ struct SettingsSearchItem: Identifiable {
         self.page = page
         self.section = section
         self.keywords = keywords
+        elsewhere = nil
     }
 
-    /// "Controls › Touch".
-    var path: String { [page.name, section].compactMap { $0 }.joined(separator: " › ") }
+    init(_ title: String, elsewhere: String, keywords: String) {
+        self.title = title
+        page = .help
+        section = nil
+        self.keywords = keywords
+        self.elsewhere = elsewhere
+    }
+
+    /// "Controls › Touch", or where else it's set.
+    var path: String { elsewhere ?? [page.name, section].compactMap { $0 }.joined(separator: " › ") }
 
     func matches(_ words: [String]) -> Bool {
         let text = [title, path, keywords].joined(separator: " ")
@@ -297,6 +354,7 @@ extension SettingsSearchItem {
         #if !os(macOS)
         items += [
             .init(SecuritySettings.lockTitle, .privacy, keywords: "app lock face id touch id optic id passcode lock"),
+            .init("Lock", .privacy, keywords: "app lock delay immediately after minutes timeout when"),
         ]
         #endif
         items += [
@@ -313,7 +371,33 @@ extension SettingsSearchItem {
             .init("About Casement", .about, keywords: "version website source code privacy policy"),
         ]
         #endif
+        items += elsewhereItems
         return items
+    }
+
+    /// What's chosen for each computer, or while connected, rather than in Settings.
+    private static var elsewhereItems: [SettingsSearchItem] {
+        #if os(iOS)
+        let session = "the session panel"
+        #else
+        let session = "the session menu"
+        #endif
+        let both = "In \(session) and Edit Computer"
+        return [
+            .init("Quality", elsewhere: both, keywords: "picture sharp text fluid balanced bitrate bit rate blurry smooth"),
+            .init("Codec", elsewhere: "In Edit Computer", keywords: "hevc h.264 h264 video encoding"),
+            .init("Curtain", elsewhere: both, keywords: "privacy black screen hide blank"),
+            .init("Mac Audio", elsewhere: both, keywords: "sound audio speakers pc audio play music volume"),
+            .init("Virtual Display", elsewhere: both, keywords: "fit display resolution betterdisplay screen size"),
+            .init("Display Size", elsewhere: "In \(session)", keywords: "larger text more space scale zoom bigger smaller"),
+            .init("Fill Windows", elsewhere: both, keywords: "window full maximize maximise"),
+            .init("Siri", elsewhere: "In \(session), for a Mac", keywords: "siri voice assistant"),
+            .init("Mac Password", elsewhere: "In Edit Computer", keywords: "log in login password account sign in screen sharing type password"),
+            .init("Private Address", elsewhere: "In Edit Computer", keywords: "vpn address ip home network wireguard"),
+            .init("Connect When Casement Opens", elsewhere: "In Edit Computer", keywords: "launch open start automatic auto connect"),
+            .init("Disconnect", elsewhere: "In \(session)", keywords: "end close leave quit session"),
+            .init("Sleep Display", elsewhere: "In \(session)", keywords: "wake sleep display screen off"),
+        ]
     }
 }
 
@@ -334,6 +418,10 @@ struct SettingsSearchResults: View {
                         if item.page == .help && item.title == "Set Up a Computer" {
                             Button(action: onSetUpComputer) { result(item) }
                                 .foregroundStyle(.primary)
+                        } else if item.elsewhere != nil {
+                            NavigationLink {
+                                HelpScreen(query: item.title)
+                            } label: { result(item) }
                         } else {
                             NavigationLink {
                                 item.page.destination
@@ -354,6 +442,7 @@ struct SettingsSearchResults: View {
                             } icon: {
                                 SettingsIconTile(symbol: SettingsPage.help.symbol, color: SettingsPage.help.color)
                             }
+                            .labelStyle(.settingsRow)
                         }
                     }
                 }
@@ -377,6 +466,7 @@ struct SettingsSearchResults: View {
         } icon: {
             SettingsIconTile(symbol: item.page.symbol, color: item.page.color)
         }
+        .labelStyle(.settingsRow)
         .accessibilityElement(children: .combine)
     }
 }

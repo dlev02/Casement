@@ -17,7 +17,7 @@ namespace Vantage.Host.Windows.Gpu;
 /// <c>VIDEO_SUPPORT | BGRA_SUPPORT</c> and multithread-protected, since MF drives it from its own threads.
 /// </summary>
 /// <remarks>
-/// drew-pc has an NVIDIA RTX 5070 Ti and an AMD iGPU: the adapter is found by the output whose
+/// desk-pc has an NVIDIA RTX 5070 Ti and an AMD iGPU: the adapter is found by the output whose
 /// <c>HMONITOR</c> is the captured monitor, never "the first adapter", so capture never crosses
 /// adapters and the encoder is the GPU the monitor is plugged into.
 /// </remarks>

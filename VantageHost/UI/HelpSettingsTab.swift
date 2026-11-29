@@ -2,7 +2,7 @@ import SwiftUI
 import VantageCore
 
 /// Settings › Help: report a problem (what happened, what the report holds, the report itself
-/// one click away, Save a Report… and Report a Problem…), the log's size with Clear Logs, and
+/// and Save… beside what it holds, Report a Problem… as the one action), the log's size with Clear Logs, and
 /// the help and privacy pages.
 struct HelpSettingsTab: View {
     let controller: HostController
@@ -40,14 +40,17 @@ struct HelpSettingsTab: View {
                 HStack {
                     Text("Included")
                     Spacer()
+                    // Looking at or keeping the report is secondary; sending it is the section's one action.
                     Button("Show Report…") { showingReport = true }
                         .controlSize(.small)
                         .disabled(report == nil)
+                    Button("Save…") { HostDiagnostics.saveReport(controller: controller, whatHappened: whatHappened) }
+                        .controlSize(.small)
+                        .help("Save the report as a file")
                 }
             } footer: {
                 HStack {
                     Spacer()
-                    Button("Save a Report…") { HostDiagnostics.saveReport(controller: controller, whatHappened: whatHappened) }
                     Button("Report a Problem…") { HostDiagnostics.openIssue(controller: controller, whatHappened: whatHappened) }
                         .buttonStyle(.borderedProminent)
                 }

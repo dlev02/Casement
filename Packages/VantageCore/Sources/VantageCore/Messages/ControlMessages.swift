@@ -473,10 +473,15 @@ public struct HostStatus: Codable, Sendable, Equatable {
     /// administrator prompts, Ctrl+Alt+Del), so a locked PC can be unlocked from here and
     /// `isSecureInputActive` stays false. Nil from Macs, older hosts and PCs without it.
     public var controlsSecureDesktop: Bool?
+    /// Sent once, just before the host closes every connection on its way out: Casement Host is
+    /// quitting (the Mac stays logged in, so the device doesn't offer Log In for this outage), or
+    /// the Mac is restarting, logging out or shutting down. Nil in every other status, from older
+    /// hosts and from PCs; older devices ignore it.
+    public var goingAway: HostGoingAway?
 
     public init(isScreenLocked: Bool, isSecureInputActive: Bool, inputPath: HostInputPath, message: String? = nil,
                 isDisplayAsleep: Bool? = nil, isScreenUnavailable: Bool? = nil, blockedAdminApp: String? = nil,
-                controlsSecureDesktop: Bool? = nil) {
+                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil) {
         self.isScreenLocked = isScreenLocked
         self.isSecureInputActive = isSecureInputActive
         self.inputPath = inputPath
@@ -485,7 +490,26 @@ public struct HostStatus: Codable, Sendable, Equatable {
         self.isScreenUnavailable = isScreenUnavailable
         self.blockedAdminApp = blockedAdminApp
         self.controlsSecureDesktop = controlsSecureDesktop
+        self.goingAway = goingAway
     }
+}
+
+/// Why the host is closing every connection (`HostStatus.goingAway`). A string on the wire, so a
+/// reason a later host adds still decodes.
+public struct HostGoingAway: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// Casement Host quit (by hand, or to install an update) and the Mac stays logged in.
+    public static let quitting = HostGoingAway(rawValue: "quitting")
+    public static let restarting = HostGoingAway(rawValue: "restarting")
+    public static let loggingOut = HostGoingAway(rawValue: "loggingOut")
+    public static let shuttingDown = HostGoingAway(rawValue: "shuttingDown")
 }
 
 public enum HostCommand: String, Codable, Sendable {

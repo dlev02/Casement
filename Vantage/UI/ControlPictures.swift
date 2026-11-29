@@ -119,10 +119,25 @@ struct SpeedSlider: View {
             } maximumValueLabel: {
                 Image(systemName: "hare.fill").foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .accessibilityValue(spokenValue)
+            // One adjustable element with a value in words: the slider's own value was its raw
+            // position ("0.4").
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(title))
+            .accessibilityValue("\(SpeedWords.word(for: fraction)), \(spokenValue)")
+            .accessibilityAdjustableAction { direction in
+                let step = (range.upperBound - range.lowerBound) / 10
+                switch direction {
+                case .increment: value = min(range.upperBound, value + step)
+                case .decrement: value = max(range.lowerBound, value - step)
+                @unknown default: break
+                }
+            }
         }
         .padding(.vertical, 2)
     }
+
+    private var fraction: Double { (value - range.lowerBound) / (range.upperBound - range.lowerBound) }
+
 }
 
 // MARK: Drawing

@@ -39,7 +39,7 @@ public sealed record HostIdentity(byte[] Seed, byte[] PublicKey);
 /// <param name="Fingerprint">Lowercase hex of the first 8 bytes of SHA-256(raw public key): 16 characters.</param>
 /// <param name="Name"><c>Hello.clientName</c> when it paired (iOS says just "iPad"; the UI may show the whois name instead).</param>
 /// <param name="AddedAt">When it paired.</param>
-/// <param name="DeviceName">The tailnet's name for the device (whois <c>Hostinfo.Hostname</c>, e.g. "Drew's iPad Pro") when it was known at pairing; show it before <paramref name="Name"/>.</param>
+/// <param name="DeviceName">The tailnet's name for the device (whois <c>Hostinfo.Hostname</c>, e.g. "Alex's iPad Pro") when it was known at pairing; show it before <paramref name="Name"/>.</param>
 public sealed record TrustedClient(string Fingerprint, string Name, DateTimeOffset AddedAt, string? DeviceName = null)
 {
     /// <summary>The best name to show: the tailnet device name, else the hello name.</summary>

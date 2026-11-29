@@ -17,6 +17,7 @@ struct LogInStatusBadge: View {
             if progress.phase == .ready {
                 Button("Connect", action: onConnect)
                     .buttonStyle(.onCardProminent)
+                    .prominentFill()
                     .controlSize(.small)
             }
         }

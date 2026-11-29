@@ -54,6 +54,7 @@ struct HostStatusBanner: View {
                 }
                 .font(.callout.weight(.semibold))
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .disabled(offer.isBusy)
                 .accessibilityIdentifier("session.unlock")
             }
@@ -384,6 +385,7 @@ struct PastePermissionNote: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button("Settings", action: onOpenSettings)
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .controlSize(.small)
                 .accessibilityLabel("Open Casement's Settings")
                 .accessibilityIdentifier("session.pasteNote.settings")

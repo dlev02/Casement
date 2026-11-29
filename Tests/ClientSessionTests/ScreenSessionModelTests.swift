@@ -105,7 +105,7 @@ private final class MockScreenHost: @unchecked Sendable {
 
     private func screen(_ channel: MessageChannel, hello: Hello, peer: String) async throws {
         let number = lock.withLock { screens += 1; screenChannel = channel; return screens }
-        try await channel.send(.challenge(MockHost.challenge(for: hello, identity: DeviceIdentity(), hostName: "Mock Mac", isPaired: true,
+        try await channel.send(.challenge(MockHost.challenge(for: hello, identity: MockHost.identity, hostName: "Mock Mac", isPaired: true,
                                                              hostPlatform: platform).0))
         guard case .authenticate? = try await channel.receive() else { throw ChannelError.closed }
         let owner = MockOwner()

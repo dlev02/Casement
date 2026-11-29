@@ -122,7 +122,7 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/received/\(
 @Suite struct ArrivalBatcherTests {
     let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
 
-    private func arrival(_ name: String, from device: String = "Drew's iPad") -> ArrivalBatcher.Arrival {
+    private func arrival(_ name: String, from device: String = "Alex's iPad") -> ArrivalBatcher.Arrival {
         .init(url: url(name), device: device, byteCount: 10)
     }
 
@@ -241,40 +241,40 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/received/\(
 
 @Suite struct ArrivalSummaryTests {
     @Test func oneFile() {
-        let summary = ArrivalSummary(files: [url("Report.pdf")], devices: ["Drew's iPad"], folderName: "Downloads", isDownloads: true)
+        let summary = ArrivalSummary(files: [url("Report.pdf")], devices: ["Alex's iPad"], folderName: "Downloads", isDownloads: true)
         #expect(summary.notificationTitle == "Received Report.pdf")
-        #expect(summary.notificationBody == "From Drew's iPad. It's in Downloads.")
-        #expect(summary.subtitle == "From Drew's iPad · in Downloads")
-        #expect(summary.announcement == "Received Report.pdf from Drew's iPad")
+        #expect(summary.notificationBody == "From Alex's iPad. It's in Downloads.")
+        #expect(summary.subtitle == "From Alex's iPad · in Downloads")
+        #expect(summary.announcement == "Received Report.pdf from Alex's iPad")
     }
 
     @Test func aBatchListsTheFirstFewIntoAChosenFolder() {
-        let two = ArrivalSummary(files: [url("a.pdf"), url("b.jpg")], devices: ["Drew's iPad", "Drew's iPad"],
+        let two = ArrivalSummary(files: [url("a.pdf"), url("b.jpg")], devices: ["Alex's iPad", "Alex's iPad"],
                                  folderName: "Projects", isDownloads: false)
         #expect(two.notificationTitle == "Received 2 Files")
-        #expect(two.notificationBody == "a.pdf and b.jpg, from Drew's iPad. They're in “Projects”.")
+        #expect(two.notificationBody == "a.pdf and b.jpg, from Alex's iPad. They're in “Projects”.")
 
-        let four = ArrivalSummary(files: [url("a.pdf"), url("b.jpg"), url("c.mov"), url("d.txt")], devices: ["Drew's iPad"],
+        let four = ArrivalSummary(files: [url("a.pdf"), url("b.jpg"), url("c.mov"), url("d.txt")], devices: ["Alex's iPad"],
                                   folderName: "Downloads", isDownloads: true)
-        #expect(four.notificationBody == "a.pdf, b.jpg and 2 more, from Drew's iPad. They're in Downloads.")
+        #expect(four.notificationBody == "a.pdf, b.jpg and 2 more, from Alex's iPad. They're in Downloads.")
         #expect(four.headline == "4 Files")
-        #expect(four.announcement == "Received 4 files from Drew's iPad")
+        #expect(four.announcement == "Received 4 files from Alex's iPad")
     }
 
     @Test func saysWhyAFileWasShownInsteadOfOpened() {
-        let one = ArrivalSummary(files: [url("Tool.app")], devices: ["Drew's iPad"], folderName: "Downloads",
+        let one = ArrivalSummary(files: [url("Tool.app")], devices: ["Alex's iPad"], folderName: "Downloads",
                                  isDownloads: true, notOpenedCount: 1)
-        #expect(one.notificationBody == "From Drew's iPad. It's in Downloads. Casement only opens documents and media by itself, so it's shown in Finder.")
+        #expect(one.notificationBody == "From Alex's iPad. It's in Downloads. Casement only opens documents and media by itself, so it's shown in Finder.")
 
-        let mixed = ArrivalSummary(files: [url("a.pdf"), url("b.app"), url("c.sh")], devices: ["Drew's iPad"],
+        let mixed = ArrivalSummary(files: [url("a.pdf"), url("b.app"), url("c.sh")], devices: ["Alex's iPad"],
                                    folderName: "Downloads", isDownloads: true, notOpenedCount: 2)
         #expect(mixed.notOpenedNote == "Casement only opens documents and media by itself, so 2 are shown in Finder.")
 
-        let many = ArrivalSummary(files: (1...6).map { url("\($0).jpg") }, devices: ["Drew's iPad"], folderName: "Downloads",
+        let many = ArrivalSummary(files: (1...6).map { url("\($0).jpg") }, devices: ["Alex's iPad"], folderName: "Downloads",
                                   isDownloads: true, tooManyToOpen: true)
         #expect(many.notOpenedNote == "That's more than Casement opens at once, so they're shown in Finder.")
 
-        let opened = ArrivalSummary(files: [url("a.pdf")], devices: ["Drew's iPad"], folderName: "Downloads", isDownloads: true)
+        let opened = ArrivalSummary(files: [url("a.pdf")], devices: ["Alex's iPad"], folderName: "Downloads", isDownloads: true)
         #expect(opened.notOpenedNote == nil)
         #expect(opened.shortNotOpenedNote == nil)
         #expect(one.shortNotOpenedNote == "Shown instead of opened")
@@ -282,8 +282,8 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/received/\(
     }
 
     @Test func namesEverySender() {
-        let summary = ArrivalSummary(files: [url("a.pdf"), url("b.pdf")], devices: ["Drew's iPad", "Drew's iPhone"],
+        let summary = ArrivalSummary(files: [url("a.pdf"), url("b.pdf")], devices: ["Alex's iPad", "Alex's iPhone"],
                                      folderName: "Downloads", isDownloads: true)
-        #expect(summary.sender == "Drew's iPad and Drew's iPhone")
+        #expect(summary.sender == "Alex's iPad and Alex's iPhone")
     }
 }

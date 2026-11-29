@@ -109,7 +109,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   ceiling now reaches the encoder just before an encode, not when the mode flips. Scrolling re-arms
   it every frame, so it costs nothing while the screen moves; on the Mac a 2560×1600 text refine
   near QP 24 cost ~0.2–0.6 MB once and lifted luma PSNR by 3–9 dB. **NVENC ignores
-  `AVEncVideoMaxQP`** (checked on Drew-PC's RTX 5070 Ti, 2026-11-22, HEVC and H.264, CBR and
+  `AVEncVideoMaxQP`** (checked on the test PC's RTX 5070 Ti, 2026-11-22, HEVC and H.264, CBR and
   low-delay VBR): every call returns S_OK and changes nothing, even QP 4 for the pass or QP 10 from
   the first frame, so there the pass is a 2–20 KB P-frame that scores the same as the frame before
   (42.6 dB against a screenshot of the text; a forced IDR instead was 182 KB at 31.7 dB, worse).
@@ -175,7 +175,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   listener's `FileSendQueued` (a send waiting its turn), `FileTransfer` and `FileTransferPaused`;
   speed and time left are the Mac's `record` (≥ 0.5 s samples, 0.6 old + 0.4 new), and
   `HostTransferText` words everything as the Mac does ("12.4 MB of 48.0 MB · 6.20 MB/s · 5 sec
-  left", "Paused at 45% · resumes when Drew's iPad reconnects", "Received from Drew's iPad · in
+  left", "Paused at 45% · resumes when Alex's iPad reconnects", "Received from Alex's iPad · in
   Downloads"; sizes 1,024-based and cut like Explorer's). The listener reports a send's `Finished`
   itself (the engine's is lost when the connection closes under it) and a cut-off send or receive
   as `FileTransferPaused` instead of a failure, so no "Couldn't send" notification; the next
@@ -290,7 +290,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   which `publish.ps1` and `make-release.ps1` call, into the host's folder. Users of the old task
   (`HostSettings.ControlAdminApps`, `AdminLaunch`, `Program.ShouldRelaunchElevated`) keep it until they
   turn the switch off and on; the relaunch is skipped once the service is installed. Test:
-  `HelperPipeTests` (the pipe format). On Drew-PC (2026-11-22) the PC solution, WinUI app included,
+  `HelperPipeTests` (the pipe format). On the test PC (2026-11-22) the PC solution, WinUI app included,
   builds clean, 561/565 tests pass (4 opt-in skips) and the trimmed service publishes (13.4 MB), but it
   has **never been installed or run**: nobody was at the PC to approve the install prompt. Still to
   check there, with someone ready to click Yes twice (install, then uninstall): the service starts a
@@ -325,7 +325,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **Restart guard** (the Mac's `RestartGuard`; `Desktop/RestartGuard.cs`, pure `RestartGuardPolicy`):
   Windows has no veto, so while a screen session is up the guard registers a block reason
   (`ShutdownBlockReasonCreate` on `MessageWindow`, a hidden top-level window: message-only ones
-  never get `WM_QUERYENDSESSION`) naming the device ("Drew's iPad is connected through Casement
+  never get `WM_QUERYENDSESSION`) naming the device ("Alex's iPad is connected through Casement
   Host. …", or "2 devices …") and answers `WM_QUERYENDSESSION` FALSE, so an interactive sign-out,
   restart or shutdown (Windows Update's too) stops on Windows' "This app is preventing restart"
   screen, where the person at the PC cancels or goes ahead. `ENDSESSION_CRITICAL` (`shutdown /f`)
@@ -379,7 +379,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **Display fitting** (the Mac's virtual display; Windows has none without a signed Indirect Display
   Driver): `selectDisplay{fitViewport, useVirtualDisplay: true}` switches the main display's mode and
   scale. **Scale** (`DisplayScales`): Windows App (RDP) makes its own session at the device's pixels
-  and scale (`RdpCoreTS` event 168 on Drew-PC: an iPad at 2420×1570; a Mac session running at 192 DPI),
+  and scale (`RdpCoreTS` event 168 on the test PC: an iPad at 2420×1570; a Mac session running at 192 DPI),
   which is why its taskbar looks right on an iPad; a mode alone gave 2560×1600 at 100%, far smaller.
   `DisplayScales.Choose` picks the step giving the desktop about the device's own points (floor 1024×720
   points), through the undocumented `DisplayConfigSetDeviceInfo` type -4. The value is relative to the
@@ -417,7 +417,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   closes the screen with `disconnect` (`ClientSession.disconnect(endingSession: true)`), so a
   deliberate close restores at once (~15 ms, the mode back ~1 s later) while a drop or the app going
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or
-  the secure desktop is up; seen on Drew-PC) used to be forgotten, leaving the PC in the fitted mode
+  the secure desktop is up; seen on the test PC) used to be forgotten, leaving the PC in the fitted mode
   until the host exited; `DisplayFitter` now keeps it and tries again every 2 s, and a fit on that
   display meanwhile starts from the user's mode it remembers. A
   refit comes from the `selectDisplay` Casement resends when its viewport changes
@@ -430,7 +430,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   1376×1032@2 viewport got 2560×1600 (2048×1536 is listed but too small at 150%), Windows dropped the
   scale to 100% in that mode (2560×1600 points), frames arrived at 2560×1600 within ~0.9 s, and
   `restoreDisplays` brought back 3840×2160 at 150%. Tests: `DisplayFittingTests` (fake fitter; the
-  grace on a `FakeTimeProvider`). Measured on Drew-PC (2026-11-22, 1366×1024@2 → 2048×1536 at
+  grace on a `FakeTimeProvider`). Measured on the test PC (2026-11-22, 1366×1024@2 → 2048×1536 at
   150%): the taskbar finishes redrawing ~1.24–1.33 s after Windows reports the new scale; with a
   600 ms settle the first frame showed it mid-redraw 3 of 3 times, with 1200 ms it was final 3 of 3
   (request → first frame ~2.3–2.5 s). A dropped connection reconnecting at 2.5 s kept the mode with no
@@ -464,7 +464,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   minus the packet when flagged or missing), and reopens on an `IMMNotificationClient` default-device
   change or an invalidated device (backing off to 4 s, ~8 s in all, then `onStopped`). All COM is by
   vtable (`WasapiInterop.cs`, callbacks through `NativeCallbackObject`). `--audio auto|process|endpoint|off`
-  (`run-dev.ps1 -Audio`). Checked on Drew's PC (default output a SteelSeries Sonar virtual device)
+  (`run-dev.ps1 -Audio`). Checked on Desk PC (default output a SteelSeries Sonar virtual device)
   with SAPI speech: `audioConfig` 13 ms after the request, 100.3 packets/s, 159 bytes a packet
   (3–261), every step 10 ms except two 250 ms jumps at sentence breaks (the gate), 0 packets in the
   2.5 s of silence before speech, decoded RMS ~0.02 while speaking, 0.1–0.3 ms per encode; process

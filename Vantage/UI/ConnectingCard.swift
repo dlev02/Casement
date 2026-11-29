@@ -17,9 +17,12 @@ struct ConnectingCard<LogInOffer: View>: View {
     let onRetry: () -> Void
     let onClose: () -> Void
     let onPairingCode: (String) -> Void
+    /// Log In (or Save Password to Log In) is on the card: its sentence then says why.
+    var offersLogIn = false
     @ViewBuilder var logInOffer: () -> LogInOffer
 
     @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
+    @Environment(DeviceStore.self) private var store: DeviceStore?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var check = ConnectionCheck()
     @State private var showsCheck = false
@@ -27,6 +30,8 @@ struct ConnectingCard<LogInOffer: View>: View {
     @State private var isSlow = false
     /// A reconnection has been failing long enough to stop calling it one.
     @State private var hasGivenUpCallingItReconnecting = false
+    @State private var confirmsForgettingIdentity = false
+    @State private var scanning = false
 
     /// How long before the ways forward appear on a first attempt that hasn't failed yet.
     static var slowAfter: Duration { .milliseconds(2500) }
@@ -170,11 +175,23 @@ struct ConnectingCard<LogInOffer: View>: View {
 
     /// What's being tried, or why it isn't working, in one or two plain sentences.
     private var reason: String {
+        if case .pairingPaused(let until)? = session.refusal, case .failed = session.state {
+            return "Too many wrong pairing codes. Pairing with \(device.name) opens again at \(until.formatted(date: .omitted, time: .shortened))."
+        }
         if case .failed(let message) = session.state { return message }
         if tailscaleIsOff, usesTailscale {
             return "Tailscale isn't connected on \(LocalDevice.this)."
         }
         guard phase == .notAnswering, let failure = session.lastFailure else { return routeLine }
+        // Never "Casement Host isn't running" beside a Log In button without saying why logging in helps.
+        if offersLogIn {
+            return switch session.goingAway {
+            case .restarting?: "\(device.name) is restarting. Log in to start Casement Host."
+            case .loggingOut?: "\(device.name) logged out. Log in to start Casement Host."
+            default: "If \(device.name) restarted, log in to start Casement Host."
+            }
+        }
+        if session.goingAway == .quitting { return "Casement Host was quit on \(host.the). Open it there to connect." }
         switch failure {
         case .noAnswer:
             return "It may be asleep or turned off, or not on \(usesTailscale ? "Tailscale" : "this network") right now."
@@ -189,6 +206,7 @@ struct ConnectingCard<LogInOffer: View>: View {
     private var routeLine: String {
         guard let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
               let port = NWEndpoint.Port(rawValue: address.port) else { return "" }
+        if let name = ConnectionHistory.Route.testHostName(address.host) { return "On \(name)" }
         var saved = device
         saved.host = address.host
         let kinds = HostRoute.candidates(for: saved, port: port).map(\.kind)
@@ -223,25 +241,80 @@ struct ConnectingCard<LogInOffer: View>: View {
                 }
                 .buttonStyle(.onCardProminent)
             }
-            if phase == .notAnswering || phase == .failed {
-                Button(action: retry) { Text("Try Again").frame(maxWidth: .infinity) }
+            if phase == .failed, session.refusal == .identityChanged {
+                identityChangedWays
+            } else if phase == .failed, case .pairingPaused(let until)? = session.refusal {
+                // Nothing pairs until then, the pairing QR code included: the button says when.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = until.timeIntervalSince(context.date)
+                    Button(action: retry) {
+                        Text(left > 0 ? "Try Again in \(Duration.seconds(left.rounded(.up)).formatted(.time(pattern: .minuteSecond)))" : "Try Again")
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity)
+                    }
                     .buttonStyle(.onCardProminent)
+                    .prominentFill()
+                    .disabled(left > 0)
                     .accessibilityIdentifier("session.tryAgain")
+                }
+            } else {
+                if phase == .notAnswering || phase == .failed {
+                    Button(action: retry) { Text("Try Again").frame(maxWidth: .infinity) }
+                        .buttonStyle(.onCardProminent)
+                        .prominentFill()
+                        .accessibilityIdentifier("session.tryAgain")
+                }
+                logInOffer()
+                // A refusal the network has nothing to do with: checking it can't help.
+                if session.refusal == nil {
+                    Button {
+                        showsCheck = true
+                        Task { await runCheck() }
+                    } label: {
+                        Text(check.steps.isEmpty ? "Check Connection" : "Check Again").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.onCard)
+                    .disabled(check.isRunning)
+                    .accessibilityIdentifier("session.checkConnection")
+                }
             }
-            logInOffer()
-            Button {
-                showsCheck = true
-                Task { await runCheck() }
-            } label: {
-                Text(check.steps.isEmpty ? "Check Connection" : "Check Again").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.onCard)
-            .disabled(check.isRunning)
-            .accessibilityIdentifier("session.checkConnection")
             if phase == .failed { ReportProblemButton() }
         }
         .controlSize(.large)
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    /// The computer proved another identity: Try Again would meet the same one. What helps is its
+    /// new pairing QR code (which replaces the identity once it proves itself), or forgetting the
+    /// old identity so the next connection over Tailscale learns the new one.
+    @ViewBuilder private var identityChangedWays: some View {
+        #if os(iOS)
+        if PairingCodeScanner.isAvailable {
+            Button { scanning = true } label: { Text("Scan Pairing QR Code").frame(maxWidth: .infinity) }
+                .buttonStyle(.onCardProminent)
+                .prominentFill()
+                .accessibilityIdentifier("session.scanPairingCode")
+                .sheet(isPresented: $scanning) {
+                    PairingCodeScanner { link in
+                        scanning = false
+                        PairingLinkInbox.shared.opened = link
+                    }
+                }
+        }
+        #endif
+        if store != nil {
+            Button { confirmsForgettingIdentity = true } label: { Text("Forget Identity…").frame(maxWidth: .infinity) }
+                .buttonStyle(.onCard)
+                .accessibilityIdentifier("session.forgetIdentity")
+                .confirmationDialog("Forget \(device.name)'s identity?", isPresented: $confirmsForgettingIdentity, titleVisibility: .visible) {
+                    Button("Forget Identity", role: .destructive) {
+                        store?.forgetHostKey(for: device.id)
+                        onRetry()
+                    }
+                } message: {
+                    Text("Do this only if Casement Host was reinstalled or reset on \(device.name). The next connection over Tailscale trusts the identity it finds there.")
+                }
+        }
     }
 
     private func retry() {
