@@ -44,6 +44,10 @@ final class ClientSession {
     private(set) var lastRTTMillis: Double = 0
     /// How the current connection reaches the computer; nil until one is open.
     private(set) var route: HostRoute?
+    /// Where the current connection actually goes (Tailscale, a private network, …); nil until one is open.
+    private(set) var path: HostRoute.PathReach?
+    /// The connection is outside Tailscale: the local network, a cable or the person's own VPN.
+    var isOffTailnet: Bool? { path.map { $0 != .tailnet } }
     /// The address the current connection reached, as the path resolved it (an IP for a name or a
     /// Bonjour service); nil until one is open.
     private(set) var remoteAddress: String?
@@ -290,6 +294,7 @@ final class ClientSession {
         hostStatus = nil
         stopAwaitingFittedStream()
         route = nil
+        path = nil
         Task {
             if saysGoodbye { try? await oldChannel?.send(.disconnect(DisconnectMessage(reason: "closed"))) }
             await oldChannel?.close()
@@ -542,10 +547,10 @@ final class ClientSession {
                         opened = try await handshake(channel: channel, viewport: viewport, id: id, route: candidate)
                         route = candidate
                         break
-                    } catch where candidate.isLocal && index + 1 < routes.count && connectionID == id && !Task.isCancelled {
+                    } catch where index + 1 < routes.count && connectionID == id && !Task.isCancelled {
                         timeout?.cancel()
                         await channel.close()
-                        log.info("local connection didn't work (\(error.localizedDescription, privacy: .public)); trying Tailscale")
+                        log.info("\(candidate, privacy: .public) route didn't work (\(error.localizedDescription, privacy: .public)); trying the next")
                     }
                 }
                 guard let opened else { throw ClientHandshakeError.badHandshake }
@@ -620,6 +625,7 @@ final class ClientSession {
             guard connectionID == id, !Task.isCancelled else { return }
             self.channel = nil
             route = nil
+            path = nil
             remoteAddress = nil
             fileLink.screenDidDrop() // an older Mac's file channel goes too; files wait for the next one
             if isHeldInBackground {
@@ -647,8 +653,21 @@ final class ClientSession {
     /// and the keys sealing this connection when it's encrypted.
     private func handshake(channel: MessageChannel, viewport: Viewport, id: UUID,
                            route: HostRoute) async throws -> (authenticated: Bool, fileToken: Data?, keys: SessionKeys?) {
-        let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
-                                       requiresEncryption: route.isLocal)
+        // Where this connection really goes decides what it may do: only over Tailscale may a key
+        // this device has never seen be accepted, or the six-digit code sent.
+        let path = HostRoute.pathReach(of: channel)
+        let rules: HostRoute.Rules
+        do {
+            rules = try route.rules(on: path)
+            if device?.hostPublicKey == nil, !rules.mayLearnKey { throw HostRoute.Refusal.needsPairing }
+        } catch let refusal as HostRoute.Refusal {
+            log.error("not signing in over \(path, privacy: .public) (\(route, privacy: .public)): \(String(describing: refusal), privacy: .public)")
+            throw ProtocolErrorMessage(code: "route", message: refusal.message(deviceName: device?.name ?? "the computer",
+                                                                                 host: device?.hostNoun ?? HostNoun(.macOS)))
+        }
+        self.path = path
+        let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
+                                       requiresEncryption: rules.requiresEncryption)
         let features = isInputOnly
             ? ClientFeatures(dictation: true, inputOnly: true)
             : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true)
@@ -673,6 +692,12 @@ final class ClientSession {
             throw ProtocolErrorMessage(code: "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
                                                                                       host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
+        // Off Tailscale the code would only go to a computer this device can't tell from one in
+        // the middle, so it stays here; that computer pairs this device over Tailscale.
+        if !challenge.isPaired, !rules.mayLearnKey {
+            throw ProtocolErrorMessage(code: "route", message: HostRoute.Refusal.needsPairing.message(
+                deviceName: device?.name ?? challenge.hostName, host: HostNoun(challenge.hostPlatform ?? .macOS)))
+        }
         let signature = try identity.sign(exchange.transcript(for: challenge, purpose: .screen))
         let auth = Authenticate(signature: signature, pairingCode: challenge.isPaired ? nil : pairingCode)
         // Sealed from here when the host answered the key share; the pairing code with it.
@@ -690,8 +715,9 @@ final class ClientSession {
             onCursorShape?(nil) // until the host sends the pointer it leaves out of the video
             return (true, result.sessionToken, keys)
         case .pairingRequired, .badPairingCode:
+            // The host says why (wrong, or expired); older hosts' wording was always one of those.
             pairingError = result.status == .badPairingCode
-                ? "Incorrect pairing code. Check the code in Casement Host on your Mac and try again."
+                ? result.message ?? "Incorrect pairing code. Check the code in Casement Host on \(HostNoun(hostPlatform ?? .macOS).the) and try again."
                 : nil
             state = .pairingRequired
             return (false, nil, nil)

@@ -936,7 +936,7 @@ final class ScreenSessionModel {
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS })
         if state == .connected {
             store.markConnected(device)
-            ConnectionHistory.recordConnection(for: device.id, local: session.route?.isLocal == true)
+            ConnectionHistory.recordConnection(for: device.id, local: session.isOffTailnet == true)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
             if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }

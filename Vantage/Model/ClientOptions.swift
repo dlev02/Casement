@@ -99,6 +99,11 @@ enum ClientOptions {
     /// a session's connecting screen then offers Log In; start the host to see it connect by itself.
     static var logInFixture: Bool { value(for: "-VantageLogInFixture") == "1" }
 
+    /// `-VantageLoopbackIsPrivate 1`: a computer saved at 127.0.0.1 meets the rules of a home-network
+    /// or VPN address (encryption required, no six-digit code, no key learned from the network), so a
+    /// test against a synthetic host started with `--loopback-as-private` runs them.
+    static var loopbackIsPrivate: Bool { value(for: "-VantageLoopbackIsPrivate") == "1" }
+
     static var seedSampleDevices: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-VantageSeedSamples")

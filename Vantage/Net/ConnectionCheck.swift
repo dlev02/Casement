@@ -76,7 +76,7 @@ final class ConnectionCheck {
 
         var plan: [Step] = []
         if localRoute != nil { plan.append(Step(kind: .localNetwork)) }
-        plan.append(Step(kind: savedRoute.isLocal ? .savedAddress : .tailscale))
+        plan.append(Step(kind: savedRoute.looksPrivate ? .savedAddress : .tailscale))
         if device.platform != .windows {
             plan.append(Step(kind: .screenSharing))
             if home != nil { plan.append(Step(kind: .screenSharingHome)) }
@@ -92,7 +92,7 @@ final class ConnectionCheck {
                     return (.localNetwork, Self.outcome(result.availability, time: result.connectTime, host: host))
                 }
             }
-            let savedKind: Step.Kind = savedRoute.isLocal ? .savedAddress : .tailscale
+            let savedKind: Step.Kind = savedRoute.looksPrivate ? .savedAddress : .tailscale
             group.addTask {
                 let result = await HostAvailabilityProbe.probe(savedRoute, device: device, identity: identity, timeout: .seconds(6))
                 return (savedKind, Self.outcome(result.availability, time: result.connectTime, host: host))

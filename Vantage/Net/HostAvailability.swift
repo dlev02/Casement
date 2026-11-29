@@ -62,8 +62,12 @@ enum HostAvailability: Equatable, Sendable {
                 let started = ContinuousClock.now
                 try await channel.start()
                 connectTime = ContinuousClock.now - started
-                let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
-                                               requiresEncryption: route.isLocal)
+                // Nothing goes to a public address, and off Tailscale a computer this device has no
+                // key for isn't contacted at all: it needs pairing first.
+                guard let rules = try? route.rules(on: HostRoute.pathReach(of: channel)) else { return .unavailable }
+                if device.hostPublicKey == nil, !rules.mayLearnKey { return .pairingRequired }
+                let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
+                                               requiresEncryption: rules.requiresEncryption)
                 try await channel.send(.hello(exchange.prepare(Hello(clientName: "Casement availability", deviceModel: "client", appVersion: "1.0",
                     clientPublicKey: identity.publicKeyData, supportedCodecs: [.hevc, .h264], maxDecodeWidth: 0,
                     maxDecodeHeight: 0, viewport: nil, isReadinessProbe: true))))
