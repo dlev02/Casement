@@ -25,7 +25,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   code's own rules are `PairingCodes` beside it. `HostSession` only sends what it says, and the
   client tests' mock hosts (`MockHost` in `ClientSessionTests`) run the same module, so there is
   one copy of the host's rules in Swift; `SessionAdmissionTests` cover pairing, the five-miss burn,
-  purpose binding, older clients and files-only sessions. Trust reaches it as `PairingAuthority`.
+  the lockout across codes, purpose binding, older clients and files-only sessions. Trust reaches it as `PairingAuthority`.
   First connection needs a 6-digit pairing code shown on the Mac; after
   that the key is trusted. The Mac keeps trusted keys in the Keychain (`TrustStore`, moved once from
   `vantage.trustedClients` in defaults), since any program this user runs can rewrite defaults;
@@ -33,7 +33,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   called that takes its tailnet machine name (`TrustStore.adoptTailnetName`; iOS peers report
   Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "drew-ipad-pro"),
   and Casement Host → Settings → Devices can rename it (`TrustStore.rename`). A pairing code expires after 10 minutes and is burned after 5 wrong
-  guesses (`PairingCodes`, kept by `TrustStore`); each miss also costs the peer a second. The listener
+  guesses (`PairingCodes`, kept by `TrustStore`); each miss also costs the peer a second. On the Mac,
+  `PairingLockout` (beside `PairingCodes`, pure) guards across codes: 3 wrong codes in a row pause
+  pairing for 5 minutes (the code on show is withdrawn, no code is accepted, Pair a Device says when
+  it opens again), and 10 with no pairing in between lock it until someone at the Mac chooses Allow
+  Pairing Again (menu's Needs Attention, Settings › Devices); a pairing clears the count, and paired
+  devices never meet it (they present no code). A check with no code on show counts for nothing. The
+  device hears `denied` with "Too many wrong pairing codes…" and how long, or what to do on the Mac:
+  `denied` rather than `badPairingCode`, so the client shows the message with Retry instead of
+  putting the code prompt straight back (it shows its own fixed "Incorrect pairing code" wording for
+  any `badPairingCode`, the expired answer included, and an availability check still reads such a
+  device as needing pairing). `TrustStore` keeps the count in the Keychain (account
+  `pairing-lockout`, wall-clock dated, so it survives a relaunch and a pause can't be stretched by a
+  clock set back) for the reason the paired devices are there, a synthetic host in its defaults suite;
+  one that can't be read counts as locked (fail closed), and Allow Pairing Again holds for the run
+  even if it can't be saved. Pausing and locking post a notification on the Mac (a synthetic host only
+  logs it). **The Windows host keeps only the per-code rules this round** (five misses, a second
+  each); bringing `PairingLockout` there needs its own store under DPAPI. The listener
   rejects any peer outside Tailscale's CGNAT/ULA ranges; loopback is accepted only in DEBUG builds.
   Revoking a device (`HostController.revoke`) also ends whatever it has open: each of its sessions
   sends `disconnect` ("This device was removed from the Mac.") and tears down

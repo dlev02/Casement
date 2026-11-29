@@ -40,7 +40,7 @@ struct SessionAdmissionTests {
         return Authenticate(signature: signature, pairingCode: code)
     }
 
-    private func challenged(_ hello: Hello, trust: Trust) throws -> (Challenge, SessionAdmission.Pending) {
+    private func challenged(_ hello: Hello, trust: some PairingAuthority) throws -> (Challenge, SessionAdmission.Pending) {
         guard case .challenged(let challenge, let pending) = try SessionAdmission.begin(hello: hello, identity: host, hostName: "Studio",
                                                                                          platform: .macOS, isPaired: trust.isTrusted(hello.clientPublicKey)) else {
             throw Failure.refusedEarly
@@ -137,6 +137,109 @@ struct SessionAdmissionTests {
         var ungranted = abilities
         ungranted.screenRecordingGranted = false
         #expect(SessionAdmission.screenRefusal(host: ungranted)?.status == .denied)
+    }
+
+    /// The pairing code's rules under the lockout across codes, as the Mac's trust store keeps them.
+    private final class GuardedTrust: PairingAuthority, @unchecked Sendable {
+        private let lock = NSLock()
+        private var trusted: Set<String> = []
+        private var codes = PairingCodes()
+        var lockout = PairingLockout()
+        var wallClock = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+        @discardableResult func show() -> String { lock.withLock { codes.issue(now: .now) } }
+        var current: String? { lock.withLock { codes.current } }
+        func isTrusted(_ publicKey: Data) -> Bool { lock.withLock { trusted.contains(DeviceIdentity.fingerprint(of: publicKey)) } }
+        func consumePairingCode(_ code: String) -> PairingCheck {
+            lock.withLock { lockout.check(code, codes: &codes, now: .now, wallClock: wallClock).result }
+        }
+        func trust(_ publicKey: Data, name: String, model: String?) { lock.withLock { _ = trusted.insert(DeviceIdentity.fingerprint(of: publicKey)) } }
+    }
+
+    @Test func threeWrongCodesPausePairingAndTenLockItUntilAllowedAgain() throws {
+        let trust = GuardedTrust()
+        let hello = hello()
+        let (challenge, pending) = try challenged(hello, trust: trust)
+        func attempt(_ code: String) throws -> SessionAdmission.Outcome {
+            pending.finish(try answer(challenge, hello: hello, code: code), pairing: trust, now: trust.wallClock)
+        }
+        func refusal(_ code: String) throws -> AuthResult? {
+            if case .refused(let result, _) = try attempt(code) { result } else { nil }
+        }
+
+        // Two misses, then a pairing: the count starts over.
+        trust.show()
+        #expect(try refusal("000000")?.status == .badPairingCode)
+        #expect(try refusal("000001")?.status == .badPairingCode)
+        guard case .admitted(.screen, true) = try attempt(trust.current ?? "") else { Issue.record("the right code didn't pair"); return }
+        #expect(trust.lockout == PairingLockout())
+
+        // Three in a row pause pairing for five minutes, across new codes, and withdraw the code on show.
+        let other = GuardedTrust()
+        let (otherChallenge, otherPending) = try challenged(hello, trust: other)
+        func miss(_ code: String = "999999") throws -> AuthResult? {
+            if case .refused(let result, _) = otherPending.finish(try answer(otherChallenge, hello: hello, code: code), pairing: other, now: other.wallClock) { result } else { nil }
+        }
+        other.show()
+        #expect(try miss()?.status == .badPairingCode)
+        other.show() // a fresh code doesn't reset the count
+        #expect(try miss()?.status == .badPairingCode)
+        let paused = try miss()
+        #expect(paused?.status == .denied && paused?.message?.contains("try again in 5 minutes") == true)
+        #expect(other.current == nil)
+        // While paused even the right code is refused; it doesn't add to the count.
+        let code = other.show()
+        other.wallClock += 60
+        #expect(try miss(code)?.message?.contains("try again in 4 minutes") == true)
+        #expect(other.lockout.missesSincePairing == 3)
+        // The pause survives a relaunch (it's saved as it is) and a clock set back a day can't stretch it.
+        let reloaded = try JSONDecoder().decode(PairingLockout.self, from: JSONEncoder().encode(other.lockout))
+        #expect(reloaded == other.lockout)
+        if case .paused(let until) = reloaded.state(at: other.wallClock - 86_400) {
+            #expect(until <= other.wallClock - 86_400 + PairingLockout.pauseLength)
+        } else { Issue.record("a clock set back ended the pause") }
+
+        // After the pause, three more pause again (6), three more (9), and the tenth locks.
+        for _ in 0..<2 {
+            other.wallClock += PairingLockout.pauseLength
+            other.show()
+            for _ in 0..<2 { #expect(try miss()?.status == .badPairingCode) }
+            #expect(try miss()?.message?.contains("paused") == true)
+        }
+        other.wallClock += PairingLockout.pauseLength
+        other.show()
+        let locked = try miss()
+        #expect(locked?.status == .denied && locked?.message?.contains("Allow Pairing Again") == true)
+        #expect(other.lockout.state(at: other.wallClock) == .locked)
+        // Locked stays locked however long it waits; the right code does nothing.
+        other.wallClock += 86_400 * 30
+        let lockedCode = other.show()
+        #expect(try miss(lockedCode)?.message?.contains("Allow Pairing Again") == true)
+        // Someone at the Mac allows it again: the code pairs.
+        other.lockout.allowAgain()
+        guard case .admitted(.screen, true) = otherPending.finish(try answer(otherChallenge, hello: hello, code: lockedCode), pairing: other) else {
+            Issue.record("Allow Pairing Again didn't let the code pair"); return
+        }
+        #expect(other.lockout == PairingLockout())
+    }
+
+    @Test func pairedDevicesConnectWhilePairingIsLocked() throws {
+        let trust = GuardedTrust()
+        let stranger = hello()
+        let (challenge, pending) = try challenged(stranger, trust: trust)
+        trust.show()
+        for _ in 0..<PairingLockout.lockAfter {
+            trust.wallClock += PairingLockout.pauseLength // never waits on a pause
+            if trust.current == nil { trust.show() }
+            _ = pending.finish(try answer(challenge, hello: stranger, code: "999999"), pairing: trust, now: trust.wallClock)
+        }
+        #expect(trust.lockout.state(at: trust.wallClock) == .locked)
+        // A device paired before (it presents no code) is admitted as always.
+        trust.trust(device.publicKeyData, name: "iPad", model: nil)
+        let paired = hello()
+        let (pairedChallenge, pairedPending) = try challenged(paired, trust: trust)
+        #expect(pairedChallenge.isPaired)
+        guard case .admitted(.screen, false) = pairedPending.finish(try answer(pairedChallenge, hello: paired), pairing: trust) else { Issue.record("a paired device was refused"); return }
     }
 }
 

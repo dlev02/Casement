@@ -35,6 +35,7 @@ struct HostMenuView: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.connectedDevices.map(\.id))
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: showsPairedDevices)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.trustedClients.map(\.id))
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.pairingLockout)
         .task {
             controller.refreshTailscale()
             while !Task.isCancelled {
@@ -154,20 +155,37 @@ struct HostMenuView: View {
         } else {
             // The iPad's pairing prompt and the Windows host call this Show Pairing Code.
             // Glass, not a tinted bar: pairing is occasional, so it shouldn't outshout the status.
-            Button { controller.generatePairingCode() } label: {
-                Label {
-                    Text("Pair a Device")
-                } icon: {
-                    Image(systemName: "plus.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Color.accentColor)
+            VStack(spacing: 6) {
+                Button { controller.generatePairingCode() } label: {
+                    Label {
+                        Text("Pair a Device")
+                    } icon: {
+                        Image(systemName: "plus.circle.fill")
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .disabled(controller.pairingLockout != .open)
+                .help("Show Pairing Code: a one-time code to enter in Casement on a new iPad, iPhone, or Mac")
+                .accessibilityHint("Shows a one-time code to enter in Casement")
+                if let blocked = pairingBlockedLine {
+                    blocked
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .help("Show Pairing Code: a one-time code to enter in Casement on a new iPad, iPhone, or Mac")
-            .accessibilityHint("Shows a one-time code to enter in Casement")
+        }
+    }
+
+    /// When Pair a Device can be used again, while wrong codes have paused or locked pairing.
+    private var pairingBlockedLine: Text? {
+        switch controller.pairingLockout {
+        case .open: nil
+        case .paused(let until): Text("Available again at \(Text(until, style: .time))")
+        case .locked: Text("Locked after too many wrong codes")
         }
     }
 
@@ -177,10 +195,27 @@ struct HostMenuView: View {
     private var notices: some View {
         let needsScreen = !controller.hasScreenPermission, needsInput = !controller.hasInputPermission
         let failed: String? = if case .error(let message) = controller.status { message } else { nil }
-        if failed != nil || !controller.tailscaleRunning || needsScreen || needsInput {
+        let pairingBlocked = controller.pairingLockout != .open
+        if failed != nil || !controller.tailscaleRunning || needsScreen || needsInput || pairingBlocked {
             GroupedSection(title: "Needs Attention") {
                 if let failed {
                     SettingsRow("Can't accept connections", subtitle: failed, symbol: "exclamationmark.triangle.fill", color: .red)
+                }
+                switch controller.pairingLockout {
+                case .open:
+                    EmptyView()
+                case .paused(let until):
+                    Button { controller.allowPairingAgain() } label: {
+                        SettingsRow("Pairing paused", subtitle: "Opens again at \(until.formatted(date: .omitted, time: .shortened)).",
+                                    symbol: "hand.raised.fill", color: .orange) { RowAction("Allow") }
+                    }
+                    .help("Three wrong codes paused pairing. Allow Pairing Again now; paired devices connect as usual.")
+                case .locked:
+                    Button { controller.allowPairingAgain() } label: {
+                        SettingsRow("Pairing locked", subtitle: "Too many wrong codes.",
+                                    symbol: "lock.fill", color: .red) { RowAction("Allow") }
+                    }
+                    .help("Allow Pairing Again: show codes and pair devices again. Paired devices connect as usual.")
                 }
                 if !controller.tailscaleRunning {
                     Button { controller.openTailscale() } label: {
@@ -265,8 +300,15 @@ struct HostMenuView: View {
             if !isFirstPairing, controller.pairingCode == nil {
                 // The iPad's pairing prompt and the Windows host call this Show Pairing Code.
                 Button { controller.generatePairingCode() } label: {
-                    SettingsRow("Pair a Device", symbol: "plus", color: .blue)
+                    SettingsRow("Pair a Device", symbol: "plus", color: .blue) {
+                        switch controller.pairingLockout {
+                        case .open: EmptyView()
+                        case .paused(let until): Text("Until \(Text(until, style: .time))")
+                        case .locked: Text("Locked")
+                        }
+                    }
                 }
+                .disabled(controller.pairingLockout != .open)
                 .help("Show Pairing Code: a one-time code to enter in Casement on a new iPad, iPhone, or Mac")
                 .accessibilityHint("Shows a one-time code to enter in Casement")
             }

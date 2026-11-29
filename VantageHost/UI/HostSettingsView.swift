@@ -214,6 +214,24 @@ private struct DevicesSettingsTab: View {
 
     var body: some View {
         Form {
+            if controller.pairingLockout != .open {
+                Section {
+                    LabeledContent {
+                        Button("Allow Pairing Again") { controller.allowPairingAgain() }
+                    } label: {
+                        switch controller.pairingLockout {
+                        case .paused(let until):
+                            Text("Pairing paused")
+                            Text("Opens again at \(Text(until, style: .time))")
+                        default:
+                            Text("Pairing locked")
+                            Text("After too many wrong codes")
+                        }
+                    }
+                } footer: {
+                    Footer("Three wrong pairing codes in a row pause pairing for five minutes; ten with no pairing in between lock it until you allow it again. Paired devices connect as usual.")
+                }
+            }
             Section {
                 if controller.trustedClients.isEmpty {
                     ContentUnavailableView("No Paired Devices", systemImage: "ipad.and.iphone",
