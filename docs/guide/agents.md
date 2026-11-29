@@ -140,9 +140,13 @@ status-bar level, top right): Deny, Always Allow, Allow Once, a countdown.
 Device: `Vantage/Model/AgentActivity.swift` (fed by `ClientSession.onAgents`, sends through
 `ScreenSessionModel`), `Vantage/UI/AgentBanner.swift`: the banner leads with the most pressing
 agent (waiting, working, paused for you, paused), "+N" opens a short list, Pause/Resume; one
-`AgentApprovalCard` per approval (Deny, Allow, Always when the host allows remembering, a
-countdown ring; Always asks for Face ID first with App Lock on; announces itself; haptic
-`agentNeedsYou`); `AgentPointers` rings in the agent's colour over the picture for agents working on
+`AgentApprovalCard` per approval (Deny, Allow, Always when the host allows remembering, the time
+left as minutes and seconds like the Mac's panel, `Countdown`; the host's detail only when it adds
+to the title, so "Let Claude use Notes?" no longer comes with "Claude wants to use Notes."; Always
+asks for Face ID first with App Lock on; announces itself; haptic `agentNeedsYou`); an agent waiting
+for your answer reads "Waiting for you" in orange with a raised hand, plainly apart from an agent's own
+"Waiting" (`AgentStateLine`); on an upright iPhone the picture moves below the banner and cards while
+they're up (Picture on a phone held upright in client.md); `AgentPointers` rings in the agent's colour over the picture for agents working on
 the display being shown. The banner sits in the session's top banner stack, slides in, stays 10 s
 after every agent is idle, fades with Reduce Motion, and shows in View Only.
 

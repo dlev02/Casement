@@ -70,10 +70,7 @@ struct AgentBanner: View {
                         Text(lead.name)
                             .font(.callout.weight(.semibold))
                             .lineLimit(1)
-                        Text(agents.isPaused ? "Paused" : AgentActivity.line(for: lead, host: host))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        AgentStateLine(agent: lead, host: host, isPaused: agents.isPaused)
                             .contentTransition(.opacity)
                     }
                     Spacer(minLength: 0)
@@ -122,10 +119,7 @@ struct AgentBanner: View {
                     AgentDot(agent: agent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(agent.name).font(.callout.weight(.medium))
-                        Text(AgentActivity.line(for: agent, host: host))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        AgentStateLine(agent: agent, host: host, isPaused: false)
                     }
                     Spacer(minLength: 0)
                 }
@@ -134,6 +128,30 @@ struct AgentBanner: View {
         }
         .padding(14)
         .platformGlass(in: .rect(cornerRadius: 22))
+    }
+}
+
+/// What an agent is doing, under its name. One that needs an answer from you reads plainly
+/// apart from one merely waiting on the screen ("Waiting", the agent's own pause): orange, with a
+/// hand raised.
+private struct AgentStateLine: View {
+    let agent: AgentSummary
+    let host: HostNoun
+    let isPaused: Bool
+
+    var body: some View {
+        let needsYou = !isPaused && agent.state == .waiting
+        Group {
+            if needsYou {
+                Label(AgentActivity.line(for: agent, host: host), systemImage: "hand.raised.fill")
+                    .foregroundStyle(.orange)
+            } else {
+                Text(isPaused ? "Paused" : AgentActivity.line(for: agent, host: host))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(needsYou ? .caption.weight(.semibold) : .caption)
+        .lineLimit(1)
     }
 }
 
@@ -162,7 +180,7 @@ struct AgentDot: View {
 }
 
 /// An agent asks to do something: what, from whom, and Deny, Allow and (for an app) Always.
-/// The ring runs down to the moment it's denied by itself. With App Lock on, Always asks for
+/// The time left runs down to the moment it's denied by itself. With App Lock on, Always asks for
 /// Face ID first, since it changes what the agent may do from then on.
 struct AgentApprovalCard: View {
     let approval: AgentApproval
@@ -180,7 +198,7 @@ struct AgentApprovalCard: View {
                     Text(approval.title)
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = approval.detail {
+                    if let detail = shownDetail {
                         Text(detail)
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -188,7 +206,7 @@ struct AgentApprovalCard: View {
                     }
                 }
                 Spacer(minLength: 0)
-                CountdownRing(total: 120, startingAt: secondsLeft)
+                Countdown(secondsLeft: secondsLeft)
             }
             HStack(spacing: 8) {
                 Button("Deny", role: .cancel, action: onDeny)
@@ -217,6 +235,15 @@ struct AgentApprovalCard: View {
         }
     }
 
+    /// The host's detail when it adds something to the title. "Let Claude use Notes?" came with
+    /// "Claude wants to use Notes.", the same thing twice; a reason ("Ask Before Every Action is
+    /// on…") still shows.
+    private var shownDetail: String? {
+        guard let detail = approval.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else { return nil }
+        if let name = agent?.name, detail.hasPrefix("\(name) wants to ") { return nil }
+        return detail
+    }
+
     private func always() async {
         guard UserDefaults.standard.bool(forKey: AppLock.settingKey) else { return onAllow(true) }
         confirming = true
@@ -231,28 +258,20 @@ struct AgentApprovalCard: View {
     }
 }
 
-/// A ring that empties as an approval's time runs out.
-private struct CountdownRing: View {
-    let total: Int
-    let startingAt: Int
-    @State private var start = Date.now
+/// The time left to answer, counting down in minutes and seconds as on the Mac's own approval
+/// panel (the phone used to show an unlabelled ring).
+private struct Countdown: View {
+    let secondsLeft: Int
+    @State private var deadline = Date.now
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let left = max(0, Double(startingAt) - context.date.timeIntervalSince(start))
-            ZStack {
-                Circle().stroke(.quaternary, lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: left / Double(max(total, 1)))
-                    .stroke(.secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 1), value: left)
-            }
-            .frame(width: 22, height: 22)
-        }
-        .onChange(of: startingAt) { start = .now }
-        .accessibilityLabel("Time to answer")
-        .accessibilityValue("\(startingAt) seconds")
+        Text(timerInterval: Date.now...max(deadline, .now), countsDown: true)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .onAppear { deadline = .now.addingTimeInterval(TimeInterval(secondsLeft)) }
+            .onChange(of: secondsLeft) { _, left in deadline = .now.addingTimeInterval(TimeInterval(left)) }
+            .accessibilityLabel("Time to answer")
+            .accessibilityValue("\(secondsLeft) seconds")
     }
 }
 
