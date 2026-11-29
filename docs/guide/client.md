@@ -265,7 +265,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
   offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
   entering that state. Attempts carry on with the usual backoff and the first that gets through
-  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card.
+  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card. At accessibility sizes
+  the card takes the width it's given, scrolls inside the height and stops growing at accessibility3
+  (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
+  bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
+  own; the dictation panel's review field keeps 3 lines and scrolls. Checked on the iPhone 18 Pro
+  simulator at the largest size: the list, setup, the connecting card, the pairing prompt, Info, the
+  session panel and the dictation panel.
 - **Pairing prompt** (`PairingPrompt`, audit #5): "Pair with ⟨name⟩", the host's instruction, then
   six 44 × 56 boxes the code fills; one clear `TextField` laid over them takes the typing
   (`.numberPad`, `.oneTimeCode`, so AutoFill and Paste work) and is VoiceOver's single element,

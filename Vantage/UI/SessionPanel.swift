@@ -100,21 +100,30 @@ struct SessionPanel: View {
         Button {
             model.isShowingConnection.toggle()
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isLocal ? "wifi" : "network")
-                    .accessibilityHidden(true)
-                Text(statusText)
-                    .monospacedDigit()
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                Image(systemName: "lock.fill")
-                    .imageScale(.small)
-                    .accessibilityHidden(true)
-                Text("Encrypted")
-                if !model.isInputOnly {
-                    Image(systemName: "chevron.down")
-                        .imageScale(.small)
-                        .rotationEffect(.degrees(model.isShowingConnection ? 180 : 0))
+            // At accessibility sizes the route and Encrypted take a line each: side by side they
+            // broke inside words ("Lo-cal Ne…").
+            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: isLocal ? "wifi" : "network")
                         .accessibilityHidden(true)
+                    Text(statusText)
+                        .monospacedDigit()
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                        .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                    Text("Encrypted")
+                    if !model.isInputOnly {
+                        Image(systemName: "chevron.down")
+                            .imageScale(.small)
+                            .rotationEffect(.degrees(model.isShowingConnection ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .font(.subheadline)
@@ -134,7 +143,7 @@ struct SessionPanel: View {
         let route = model.session.route?.kind == .privateAddress ? String(localized: "Private Address")
             : isLocal ? String(localized: "Local Network") : "Tailscale"
         guard let millis = model.connectionDetails?.roundTripMillis else { return route }
-        return "\(route) · \(Int(millis.rounded())) ms"
+        return "\(route) · \(Int(millis.rounded()))\u{00A0}ms"
     }
 
     // MARK: Toggles

@@ -27,6 +27,7 @@ struct PairingPrompt: View {
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text("On your \(host.name), \(host.pairingInstruction)")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

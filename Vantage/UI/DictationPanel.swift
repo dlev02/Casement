@@ -169,7 +169,9 @@ struct DictationPanel: View {
         switch dictation.phase {
         case .review:
             TextField("Nothing was recognized. Try again, or type here.", text: $dictation.text, axis: .vertical)
-                .lineLimit(1...7)
+                // Seven lines at the largest sizes outgrew the panel and ran under its buttons; past
+                // the limit the field scrolls.
+                .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 3 : 7))
                 .focused($editorFocused)
                 .font(wordsFont)
                 .accessibilityLabel("Transcript")

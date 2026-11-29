@@ -142,14 +142,18 @@ struct DeviceInfoSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(spacing: 10) {
                 ForEach(items) { item in
+                    // Words only: beside a symbol they broke inside the word ("Track-pad", "Senc").
                     Button(action: item.action) {
-                        Label(item.title, systemImage: item.symbol).frame(maxWidth: .infinity)
+                        Text(item.title)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
                     .accessibilityIdentifier(item.identifier)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
         } else {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(items) { item in

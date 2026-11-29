@@ -20,6 +20,7 @@ struct ConnectingCard<LogInOffer: View>: View {
     @ViewBuilder var logInOffer: () -> LogInOffer
 
     @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var check = ConnectionCheck()
     @State private var showsCheck = false
     /// The first attempt has been going long enough that the person should see the ways forward.
@@ -49,15 +50,19 @@ struct ConnectingCard<LogInOffer: View>: View {
 
             ScrollView {
                 content
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
                     .padding(.bottom, 24)
                     .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
         }
-        .frame(maxWidth: 360)
-        .fixedSize(horizontal: false, vertical: true)
+        // At accessibility sizes the card takes the width it's given and scrolls inside the height,
+        // and stops growing at accessibility3: past it "Check Connection" broke inside the word on a
+        // phone, and the title cut off.
+        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 360)
+        .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .platformGlass(in: .rect(cornerRadius: 24))
         .environment(\.colorScheme, .dark)
         .animation(.smooth(duration: 0.3), value: phase)
@@ -129,6 +134,7 @@ struct ConnectingCard<LogInOffer: View>: View {
                     Text(title)
                         .font(.headline)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("session.connectingTitle")
                 }
                 Text(reason)
