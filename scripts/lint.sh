@@ -39,8 +39,7 @@ TAILNET='[A-Za-z0-9-]+\.ts\.net'
 TAILNET_OK='(tail1234|example|tailnet|studio|mullvad)\.ts\.net'
 EMAIL='[A-Za-z0-9._%+-]+@(gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|proton|protonmail)\.(com|me)'
 # The owner's own computers and devices go by their first name ("drew-pc", "Drew's iPad Pro",
-# "drews-macbook-pro"); examples use made-up ones (Desk-PC, Alex's iPad). docs/app-store/ is the
-# release copy's, still to be corrected there (two lines in screenshots.md), so it's left out for now.
+# "drews-macbook-pro"); examples use made-up ones (Desk-PC, Alex's iPad).
 DEVICE_NAME="drew(['’]?s)?[- ]?(pc|ipad|iphone|mac|macbook|studio|imac|mini)"
 
 personal_in_lines() { # stdin: "where:line:text" lines
@@ -57,7 +56,7 @@ personal_in_lines() { # stdin: "where:line:text" lines
   report "A personal email address (use you@your-pc)" \
     "$(printf '%s\n' "$lines" | grep -E "$EMAIL" | allowed)"
   report "A real device's name (use Desk-PC, Alex's iPad)" \
-    "$(printf '%s\n' "$lines" | grep -iE "$DEVICE_NAME" | grep -v '^docs/app-store/' | allowed)"
+    "$(printf '%s\n' "$lines" | grep -iE "$DEVICE_NAME" | allowed)"
 }
 
 grep_files() { # pattern, pathspecs…
