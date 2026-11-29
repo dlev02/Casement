@@ -87,6 +87,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Controls → Mouse → Set Up a Mouse on iPhone). Pure parts: `MouseInputTests`. Unverified without
   hardware: whether iPadOS grants the lock to this presentation, the sign of `GCMouse` deltas and
   wheel values, notch size, and what an iPhone app receives from an AssistiveTouch mouse.
+- **System swipes never click** (2026-11-29): swiping up for Home or the app switcher, or down for
+  Control Center, starts as an ordinary touch that iOS cancels once it claims it. In Direct touch a
+  drag pressed the button as it began and let go on the cancel, so the computer got a click where the
+  swipe started (the integration test saw a text field focus). A drag that begins within the top or
+  bottom safe-area inset (at least 20 pt) plus 12 pt now holds its press for 250 ms
+  (`pendingEdgePress` in `RemoteInteractionView.handlePan`): cancelled before then, nothing is sent;
+  a drag that lasts presses where it began and carries on; one that ends sooner presses and lets go
+  as a drag. Taps were never affected (a cancelled tap recognizer doesn't fire), nor Trackpad mode
+  (a pan presses nothing). `preferredScreenEdgesDeferringSystemGestures` on the session's view
+  controller has no effect: the session's UIKit cover never asks its children, so iOS's swipes keep
+  priority, which is what's wanted. The simulator can't perform Home by touch (AXe's HID swipe from
+  the bottom stays in the app), so the cancel was checked with a throwaway hook that cancelled the
+  pan 80 ms in: three swipes from the bottom edge, no click on the synthetic host; an uncancelled
+  edge drag and a tap still arrived. Needs a device check on a real iPhone's home swipe.
 - **Touch and Hold** (Settings → Controls, `TouchAndHold`, `vantage.touchAndHold`): a finger held
   0.35 s either picks up (`.drag`, the default and what it always did: Direct Touch presses at the
   finger and follows it; Trackpad, and the deck's trackpad, presses where the pointer is, moves it

@@ -288,16 +288,48 @@ final class RemoteInteractionView: UIView {
 
     private var lastPanPoint: CGPoint = .zero
 
+    /// A drag that started at the screen's top or bottom edge and hasn't pressed the button yet.
+    /// Swiping up for Home or the app switcher, or down for Control Center, starts as an ordinary
+    /// touch that iOS cancels once it claims it; pressing at once and letting go on the cancel sent
+    /// the computer a click where the swipe began (the integration test's text field). So the press
+    /// waits `edgePressDelay`: a swipe the system takes sends nothing.
+    private var pendingEdgePress: (point: CGPoint, at: ContinuousClock.Instant)?
+    private static let edgePressDelay: Duration = .milliseconds(250)
+
+    /// Within the strip at the top or bottom of the screen where iOS's own swipes start.
+    private func startsAtSystemEdge(_ location: CGPoint) -> Bool {
+        guard let window else { return false }
+        let y = convert(location, to: window).y
+        let insets = window.safeAreaInsets
+        let zone: CGFloat = 12
+        return y <= max(insets.top, 20) + zone || y >= window.bounds.height - max(insets.bottom, 20) - zone
+    }
+
+    /// Presses where a held-back edge drag began, once it has lasted long enough to be the person's.
+    private func pressPendingEdgeDrag(force: Bool) -> Bool {
+        guard let pending = pendingEdgePress else { return true }
+        guard force || ContinuousClock.now - pending.at >= Self.edgePressDelay else { return false }
+        pendingEdgePress = nil
+        input.moveAbsolute(viewPoint: pending.point, action: .down, modifiers: heldModifiers)
+        return true
+    }
+
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         let location = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
             lastPanPoint = location
+            pendingEdgePress = nil
             if pointsAbsolutely {
-                input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
+                if startsAtSystemEdge(location) {
+                    pendingEdgePress = (location, .now)
+                } else {
+                    input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
+                }
             }
         case .changed:
             if pointsAbsolutely {
+                guard pressPendingEdgeDrag(force: false) else { return }
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
             } else {
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
@@ -306,11 +338,16 @@ final class RemoteInteractionView: UIView {
             }
         case .ended:
             if pointsAbsolutely {
+                _ = pressPendingEdgeDrag(force: true) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
             }
         case .cancelled:
-            // A system gesture took the touch: let go where the pointer is rather than trusting
-            // the location of a touch that's gone.
+            // A system gesture took the touch. Nothing pressed yet: nothing to send, so no click.
+            // Otherwise let go where the pointer is rather than trusting a touch that's gone.
+            if pendingEdgePress != nil {
+                pendingEdgePress = nil
+                return
+            }
             if pointsAbsolutely { input.release(modifiers: heldModifiers) }
         default:
             break
