@@ -35,7 +35,7 @@ public static class RestartGuardPolicy
 
     /// <summary>
     /// The text Windows shows under Casement Host on its restart screen, or null when nothing is
-    /// connected: "Drew's iPad is connected through Casement Host. …", or "2 devices are connected …".
+    /// connected: "Alex's iPad is connected through Casement Host. …", or "2 devices are connected …".
     /// A name long enough to overflow the limit falls back to the count.
     /// </summary>
     /// <param name="connectedDevices">The devices with a screen session, one entry each.</param>

@@ -138,9 +138,9 @@ public class AuthTests
             Assert.False(trust.Rename(original.Fingerprint, "  "));
             Assert.False(trust.Rename(original.Fingerprint, new string('x', 101)));
             Assert.False(trust.Rename("unknown", "Another device"));
-            Assert.True(trust.Rename(original.Fingerprint, "  Drew's iPad  "));
+            Assert.True(trust.Rename(original.Fingerprint, "  Alex's iPad  "));
             var renamed = new ProtectedTrustStore(storage, TimeProvider.System).List().Single();
-            Assert.Equal("Drew's iPad", renamed.DisplayName);
+            Assert.Equal("Alex's iPad", renamed.DisplayName);
             Assert.Equal(original.Fingerprint, renamed.Fingerprint);
             Assert.Equal(original.AddedAt, renamed.AddedAt);
             Assert.Equal(1, changes);

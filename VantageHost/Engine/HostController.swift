@@ -85,7 +85,7 @@ final class HostController {
     /// A FileVault unlock key is waiting for the next restart, so don't ask again.
     private(set) var safeRestartStaged = false
 
-    /// This Mac's name as Sharing settings has it ("Drew's MacBook Pro"); never `Host.current()`,
+    /// This Mac's name as Sharing settings has it ("Alex's MacBook Pro"); never `Host.current()`,
     /// which can block on DNS.
     let computerName = readComputerName()
 
@@ -1024,7 +1024,7 @@ nonisolated enum DeviceSymbol {
             // Anything else ("arm64", which a simulator from before 2026-11-29 reported) says
             // nothing: the name decides.
         }
-        // A name says "Drew's iPad Pro" or "Files Mac iPad": the most specific word wins.
+        // A name says "Alex's iPad Pro" or "Files Mac iPad": the most specific word wins.
         for (word, symbol) in [("iPad", "ipad.landscape"), ("iPhone", "iphone"), ("Vision", "vision.pro"),
                                ("MacBook", "laptopcomputer"), ("iMac", "desktopcomputer"), ("Mac", "desktopcomputer")]
         where name.localizedStandardContains(word) { return symbol }

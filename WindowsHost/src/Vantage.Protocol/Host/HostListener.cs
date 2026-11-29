@@ -559,7 +559,7 @@ public sealed record SessionSnapshot(Guid Id, string ClientName, string Fingerpr
 /// <param name="FileChannelId">The channel it was on (closed by now).</param>
 /// <param name="TransferId">The transfer id; the same when it resumes.</param>
 /// <param name="Direction">Which way it was going.</param>
-/// <param name="ClientName">The device it resumes with ("Drew's iPad").</param>
+/// <param name="ClientName">The device it resumes with ("Alex's iPad").</param>
 /// <param name="Fingerprint">That device's key fingerprint.</param>
 /// <param name="ResumesBefore">After this it won't resume: count it as failed.</param>
 public sealed record FileTransferPause(Guid FileChannelId, Guid TransferId, FileDirection Direction, string ClientName, string Fingerprint,

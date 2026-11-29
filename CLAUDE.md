@@ -224,6 +224,6 @@ decode, input, or Tailscale code.
   topic guides name what else does).
 - Windows host (1.3, 2026-11-04): the lock screen, UAC prompts and administrator apps need the opt-in
   Casement Host Service (2026-11-22, ADR 0006), whose live checks are in `windows-host.md`. HEVC, the PC's
-  sound, display fitting and the restart guard were checked on Drew-PC with the console host and a
+  sound, display fitting and the restart guard were checked on the test PC with the console host and a
   throwaway client, not yet from a real iPad or through a real restart; the transfer UI was only
   compiled.

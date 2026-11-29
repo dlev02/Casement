@@ -49,12 +49,12 @@ public class GoldenVectorTests
         }),
         ("challenge", new Challenge
         {
-            HostName = "DREW-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = false,
-            PeerTailnetName = "drew@example.com", HostPlatform = "windows",
+            HostName = "DESK-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = false,
+            PeerTailnetName = "you@example.com", HostPlatform = "windows",
         }),
         ("challengeSigned", new Challenge
         {
-            HostName = "DREW-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = true,
+            HostName = "DESK-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = true,
             HostPlatform = "windows", HostSignature = Signature64,
         }),
         ("helloKeyShare", new Hello

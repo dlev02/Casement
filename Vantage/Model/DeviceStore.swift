@@ -133,7 +133,7 @@ final class DeviceStore {
                 SavedDevice(name: "Office Mac", host: "office-mac.example.ts.net", os: "macOS", lastConnected: Date().addingTimeInterval(-86_400 * 3), connectionCount: 7,
                             model: "iMac (24-inch, 2024)"),
                 SavedDevice(name: "MacBook Air", host: "macbook-air.example.ts.net", lastConnected: nil, connectionCount: 0),
-                SavedDevice(name: "Drew's PC", host: "drew-pc.example.ts.net", os: "Windows", lastConnected: Date().addingTimeInterval(-3_600), connectionCount: 3),
+                SavedDevice(name: "Desk PC", host: "desk-pc.example.ts.net", os: "Windows", lastConnected: Date().addingTimeInterval(-3_600), connectionCount: 3),
             ])
         }
     }

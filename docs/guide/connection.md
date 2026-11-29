@@ -31,7 +31,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `vantage.trustedClients` in defaults), since any program this user runs can rewrite defaults;
   synthetic hosts keep theirs in a defaults suite of their own, one per port (`HostOptions.testDefaults`, `com.benjaminlevinson.vantage.synthetic.<port>`), so test hosts in other worktrees never overwrite each other's lists. iOS names every device "iPad"/"iPhone", so a paired device still
   called that takes its tailnet machine name (`TrustStore.adoptTailnetName`; iOS peers report
-  Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "drew-ipad-pro"),
+  Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "alex-ipad-pro"),
   and Casement Host → Settings → Devices can rename it (`TrustStore.rename`). A pairing code expires after 10 minutes and is burned after 5 wrong
   guesses (`PairingCodes`, kept by `TrustStore`); each miss also costs the peer a second. On the Mac,
   `PairingLockout` (beside `PairingCodes`, pure) guards across codes: 3 wrong codes in a row pause
@@ -269,7 +269,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   restores its mode and scale on that alone) and on a Mac host follows with `restoreDisplays` to
   disconnect the virtual display. The
   default path streams the main display immediately; never put BetterDisplay's CLI back on the
-  connect path unconditionally — on Drew's Mac it answers "Failed." to everything and the old
+  connect path unconditionally — on the development Mac it answers "Failed." to everything and the old
   15 s poll made every connect take 16 s. When the toggle is on, a connected non-built-in display
   whose point size already matches the viewport is reused without touching the CLI (so a reconnect
   or the same window size again switches nothing; a Mac host also leaves its virtual display
@@ -309,7 +309,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Keychain. `TailscaleAccountScreen` offers the two key kinds as separate pages (`TailscaleOAuthSetup`, `TailscaleTokenSetup`); the fixture also accepts any key there so sign-in can be exercised. `TailscaleDevicesSheet` lists Macs and PCs (probed with `HostAvailabilityProbe`) and greys out
   other platforms. Debug flags: `-VantageTailscaleFixture 1` serves a fictional tailnet,
   `-VantageOpenTailscaleDevices 1` opens the picker on launch (`-VantageTailscaleJustAdded 1` adds
-  its Studio Mac and Drew-PC, showing the "Next Step" pairing rows, which name Casement Host's
+  its Studio Mac and Desk-PC, showing the "Next Step" pairing rows, which name Casement Host's
   button through `HostNoun.pairingCommand`/`pairingInstruction`),
   `-VantageOpenScreen settings|controls|security|help|about|tailscale|tailscaleOAuth|tailscaleToken|addDevice|controlStrip|controlStripMac|controlStripPC|editPC|transfers` presents one
   screen as a sheet for screenshots (AXe taps don't reach this app in the simulator; swipes do;
@@ -491,7 +491,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   of being delivered (releases still are), except for 2 s after Sleep Display; the Wake command
   always wakes. Waking is `IOPMAssertionDeclareUserActivity(kIOPMUserActiveLocal)` re-using one
   assertion id (Remote lights the display on macOS 27 too; a fresh id per call leaked an assertion
-  every time). On Drew's Mac display sleep also posts `com.apple.screenIsLocked` + Secure Input
+  every time). On the development Mac display sleep also posts `com.apple.screenIsLocked` + Secure Input
   even with screen lock off; both clear on wake. **Awake but no picture** (capture won't start;
   once seen after a wake, when SCK listed no displays for 10+ s): the lifecycle's watchdog
   retries (0.5 s doubling to 5 s) for the whole session, logs every attempt as "capture

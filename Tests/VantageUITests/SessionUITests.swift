@@ -599,7 +599,7 @@ nonisolated final class SessionUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Studio Mac"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Not Supported Yet"].exists)
-        XCTAssertTrue(app.staticTexts["Drew-PC"].exists)
+        XCTAssertTrue(app.staticTexts["Desk-PC"].exists)
         let add = app.buttons["Add"].firstMatch
         if add.exists { add.tap() }
         XCTAssertTrue(app.staticTexts["Added"].firstMatch.waitForExistence(timeout: 3))

@@ -125,7 +125,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     private func previewArrivalForTesting() {
         let files = HostOptions.shared.previewArrival.map { URL(fileURLWithPath: $0) }
         let folder = files[0].deletingLastPathComponent()
-        let summary = ArrivalSummary(files: files, devices: ["Drew's iPad Pro"],
+        let summary = ArrivalSummary(files: files, devices: ["Alex's iPad Pro"],
                                      folderName: FileManager.default.displayName(atPath: folder.path(percentEncoded: false)),
                                      isDownloads: false)
         ArrivalNotice.shared.show(summary, files: files, lingers: true)

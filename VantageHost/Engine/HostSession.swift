@@ -1178,7 +1178,7 @@ nonisolated final class ResumeFolders: Sendable {
 struct HostFileChannel: Sendable, Identifiable {
     let session: HostSession
     let engine: FileTransferEngine
-    /// Who is on the other end ("Drew's iPad Pro").
+    /// Who is on the other end ("Alex's iPad Pro").
     let clientName: String
     /// The iPad's key fingerprint, the same on every connection it makes.
     let clientKey: String

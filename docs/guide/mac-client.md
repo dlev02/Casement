@@ -146,7 +146,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   it. ⌘, and Casement › Settings… still open the Settings window, which works with any window
   in front. Both are the Mac's pages, never the iPad's `SettingsScreen` list (which also hides
   Help & FAQ and About there). The sheet has only been compiled and laid out offscreen: an
-  unsigned Mac client can't be run on Drew's Mac without reading the installed app's Keychain
+  unsigned Mac client can't be run on the development Mac without reading the installed app's Keychain
   identity, so it still needs a look in a signed build. The iPad
   build installed on an Apple silicon Mac ("Designed for iPad", runs from a `Wrapper/` bundle) is
   an iOS app and still shows the iPad screens; `#if os(macOS)` never reaches it. Controls on the Mac:

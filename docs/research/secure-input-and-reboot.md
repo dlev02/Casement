@@ -9,7 +9,7 @@ iPadOS 27 client, Tailscale-only transport.
 **Research host:** macOS 27.0 (build 26A5421a), Apple silicon (arm64), FileVault **On**,
 `fdesetup supportsauthrestart` → **true**. Screen Sharing / Remote Management **enabled** and
 serving `RFB 003.889` on `*:5900`. Screens 5 (v5.9.2) installed and inspected read-only.
-**Live evidence:** an actual Screens session from the iPad (`drews-ipad-pro`, `100.64.0.4`) to
+**Live evidence:** an actual Screens session from the iPad (`alexs-ipad-pro`, `100.64.0.4`) to
 this Mac over Tailscale was captured in the unified log during research; its `screensharingd`
 handshake is quoted throughout and is the strongest single source here.
 
@@ -95,7 +95,7 @@ The Screens binary confirms the client stack directly. `Screens 5.app/Contents/F
   Apple PNG/WebArchive pasteboard types — i.e. the Apple RFB dialect, not generic RFB. **[VERIFIED]**
 
 So the mechanism behind "Screens typed my password" is: Screens authenticates to `screensharingd`
-with Drew's Mac account credentials and then sends RFB `KeyEvent`s; **`screensharingd` /
+with the development Mac's account credentials and then sends RFB `KeyEvent`s; **`screensharingd` /
 `ScreensharingAgent`** — not Screens — synthesize the keystrokes, and they are entitled to inject into
 secure fields (see §3).
 

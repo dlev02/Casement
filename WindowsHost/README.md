@@ -57,7 +57,7 @@ so), and opening Casement Host from the Start menu brings the window back.
   Show in folder, and Open receive folder.
 - While files move, the icon turns into a ring that fills as they go, with an arrow pointing down
   (arriving) or up (going to your device); hover over it to read "Receiving Report.pdf, 45%". A
-  file cut off by a dropped connection says "Paused at 45% · resumes when Drew's iPad
+  file cut off by a dropped connection says "Paused at 45% · resumes when Alex's iPad
   reconnects" and carries on from there when that device is back within an hour.
 
 To pair a device, add the PC in Casement (**Add from Tailscale…**, or **Add Manually…** with the

@@ -98,7 +98,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `WDA_EXCLUDEFROMCAPTURE` and click-through, low-level hooks dropping non-injected input. A locked
   PC can't be unlocked from a device, so the curtain waits with nobody connected, and comes down when
   the PC locks (Windows-L, Ctrl+Alt+Del's Lock); `CurtainGuard` locks if the host dies; unattended
-  updates wait while it's up. Checked on Drew-PC with a throwaway client: affinity reads back 0x11,
+  updates wait while it's up. Checked on the test PC with a throwaway client: affinity reads back 0x11,
   WGC still sees the desktop under it, 102 frames in 1.8 s while up, 0 windows and guards after. Limits:
   the pointer still draws over a Mac's curtain; on Windows the curtain is z-band 1 while Start and Search
   are band 6 and a firewall prompt's dim band 4, so those can draw above it

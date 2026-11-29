@@ -29,7 +29,7 @@ public enum HostTransferState
 /// <param name="Id">The transfer id (the same across a resume).</param>
 /// <param name="Name">The file's name as offered.</param>
 /// <param name="Direction">Which way it moves.</param>
-/// <param name="DeviceName">The device on the other end ("Drew's iPad").</param>
+/// <param name="DeviceName">The device on the other end ("Alex's iPad").</param>
 public sealed record HostTransfer(Guid Id, string Name, FileDirection Direction, string DeviceName)
 {
     /// <summary>The file channel it is (or was last) on, for <c>HostListener.CancelTransfer</c>.</summary>
@@ -317,9 +317,9 @@ public readonly record struct HostTransferActivity(int Step, bool Receiving, boo
 public static class HostTransferText
 {
     /// <summary>
-    /// A row's status line: "Waiting · 12.0 MB · To Drew's iPad", "12.4 MB of 48.0 MB · 6.20 MB/s ·
-    /// 5 sec left", "Paused at 45% · resumes when Drew's iPad reconnects", "Received from Drew's
-    /// iPad · in Downloads", "Sent to Drew's iPad", the failure's reason, or "Cancelled".
+    /// A row's status line: "Waiting · 12.0 MB · To Alex's iPad", "12.4 MB of 48.0 MB · 6.20 MB/s ·
+    /// 5 sec left", "Paused at 45% · resumes when Alex's iPad reconnects", "Received from Drew's
+    /// iPad · in Downloads", "Sent to Alex's iPad", the failure's reason, or "Cancelled".
     /// </summary>
     public static string Detail(HostTransfer transfer)
     {

@@ -84,8 +84,8 @@ nonisolated enum TailscaleCLI {
         return name
     }
 
-    /// The connected device's own name on the tailnet ("Drew's iPad Pro", or its machine name
-    /// "drew-ipad-pro" where iOS reports "localhost"), for notifications and paired devices.
+    /// The connected device's own name on the tailnet ("Alex's iPad Pro", or its machine name
+    /// "alex-ipad-pro" where iOS reports "localhost"), for notifications and paired devices.
     /// Nil when the address isn't a tailnet peer (loopback tests) or the CLI isn't there.
     static func deviceName(host: String) -> String? {
         guard let data = try? run(["whois", "--json", host], timeout: 2),

@@ -19,7 +19,7 @@ public interface IPeerDirectory
 /// <summary>What whois said about a peer.</summary>
 /// <param name="LoginName"><c>UserProfile.LoginName</c>: sent as <c>Challenge.peerTailnetName</c>.</param>
 /// <param name="DisplayName"><c>UserProfile.DisplayName</c>: used when there's no login name.</param>
-/// <param name="DeviceName"><c>Node.Hostinfo.Hostname</c> (e.g. "Drew's iPad Pro"): names the device in the host UI, since iOS only reports "iPad".</param>
+/// <param name="DeviceName"><c>Node.Hostinfo.Hostname</c> (e.g. "Alex's iPad Pro"): names the device in the host UI, since iOS only reports "iPad".</param>
 public sealed record PeerIdentity(string? LoginName, string? DisplayName, string? DeviceName)
 {
     /// <summary>The name for <c>Challenge.peerTailnetName</c>: the login name, else the display name.</summary>

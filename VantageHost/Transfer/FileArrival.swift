@@ -277,7 +277,7 @@ nonisolated struct ArrivalSummary: Equatable, Sendable {
         return parts.joined(separator: " ")
     }
 
-    /// On-screen subtitle: "From Drew's iPad · in Downloads".
+    /// On-screen subtitle: "From Alex's iPad · in Downloads".
     var subtitle: String { "From \(sender) · in \(folderPhrase)" }
 
     /// Why "Open the File" showed something in Finder instead.
