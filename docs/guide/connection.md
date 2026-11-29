@@ -232,6 +232,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`ConnectingCard.savedOnTailscale`: a `.ts.net` name, a Tailscale address, a one-word MagicDNS
   name, or loopback unless `-VantageLoopbackIsPrivate`). Test:
   `ScreenSessionModelTests.forgettingTheIdentityLetsTheRetryConnect` (a plain retry still refuses).
+  **Forgetting clears "Identity changed" at once** (2026-11-29): the list's checks
+  (`HostAvailabilityStore.monitor`) kept probing with the copy of each computer they started with,
+  and restarted only when an address changed, so after Forget Identity in Edit Computer the card
+  said "Identity changed" until the next connection. Their key and Info's now include the saved
+  identity (`SavedDevice.identityCheckKey`), and a status checked against another identity is
+  dropped (`checkedKeys`). The card's own Forget already re-checked, since closing the session
+  restarts the list's checks. The widgets show no status. Checked on the iPhone simulator: a host
+  restarted under a new identity, Edit Computer → Forget Identity → Save: the card read Available
+  within 4 s (before: still "Identity changed" 20 s later).
   **An identity failure on any route is the computer's** (2026-11-29): a route whose computer
   proves another key (`hostIdentityChanged`) still lets the later routes be tried (a private
   address may now reach another machine while Tailscale reaches the right one), but if none gets

@@ -146,6 +146,9 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
 
     /// What the device runs, from `os` (recorded from the host itself once it has answered).
     var platform: HostPlatform { HostPlatform(savedOS: os) }
+    /// Changes whenever the saved identity does (learned, forgotten, replaced), so a status checked
+    /// against the old one is checked again (the list, Info).
+    var identityCheckKey: String { hostPublicKey.map { $0.base64EncodedString() } ?? "none" }
     /// "Mac" or "PC" for this device.
     var hostNoun: HostNoun { HostNoun(platform) }
     /// What the list says the computer is: the model it reported, short enough for one line
