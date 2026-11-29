@@ -333,7 +333,14 @@ struct RemoteSessionLayout: View {
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
         .onChange(of: model.isEnded) { _, ended in if ended { dismiss() } }
         .onChange(of: scenePhase) { _, phase in
-            #if !os(macOS)
+            #if os(iOS)
+            if phase == .background {
+                showKeyboard = false
+                // Kept for a moment (Settings → Connection → Stay Connected After Leaving).
+                model.leave(beginBackgroundTime: BackgroundTime.begin)
+                return
+            }
+            #elseif os(visionOS)
             if phase == .background {
                 showKeyboard = false
                 model.suspend()

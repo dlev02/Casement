@@ -17,6 +17,36 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   never shows a computer's screen. The lock screen is the glyph and an Unlock button naming the
   biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen without
   asking, for screenshots.
+- **Leaving for a moment** (2026-11-29; iPhone and iPad only: `ScreenSessionModel.leave`,
+  `ClientSession.holdForBackground`/`resumeFromHold`, `UI/BackgroundTime.swift`): going to the
+  background no longer drops the session at once. With Settings → Connection → Stay Connected After
+  Leaving on (`vantage.backgroundGrace`, seconds, 0 = Off, default 30, shown as "Up to 30 Seconds")
+  the connection stays `connected` under a UIKit background task: held keys and buttons are let go
+  (`hostCommand(releaseAllInput)`), sticky modifiers clear, dictation stops for review and the
+  player stops (`macAudio.connectionLost`), exactly as before; a host with `HostCapabilities.streamPause`
+  is sent `streamPause(true)` and sends no video or sound; an older host or a PC keeps sending and the
+  session drops frames and audio packets (its sound is turned off with `audioRequest(false)`); the
+  250 ms loop sends only a ping a second. Viewport and frame-rate changes made meanwhile (the app
+  switcher's snapshots rotate the scene; Low Power Mode) are held and sent on return. Back in time:
+  `streamPause(false)` (or `requestKeyframe` and sound back on), no handshake, no overlay, the last
+  frame shows until the keyframe lands, and `resumedPictureLimit` (4 s) reconnects if no frame
+  comes (unless the host says its display is asleep or its picture is missing). The hold ends, as
+  `suspend()` always did (socket cancelled at once with `MessageChannel.cancelNow`, since the app
+  may be frozen before an awaited close), at the setting's time, 5 s before the system's
+  `backgroundTimeRemaining` (polled once a second: it reads as practically infinite when the scene
+  first reaches the background, and `Duration.seconds` of that crashed), or on the task's expiry.
+  Measured in the iOS 27.2 simulator: iOS froze the app 26 s after it left, before a 30 s timer or
+  the expiry handler ran, so in practice the hold lasts about 25 s. A drop or the host ending the
+  session while away goes to `suspended`/`failed` with no retries in the background. Unchanged
+  around it: App Lock's curtain covers the picture on return until Face ID clears (the session is
+  connected underneath); the Mac's Curtain stays up through the hold and its 60 s grace starts only
+  when the hold ends; a PC keeps its fitted mode (`DisplayHolds`) through both; files keep their own
+  background task (`TransferBackgroundActivity`). The native Mac app and visionOS still suspend
+  straight away (they aren't suspended in the background); the iPad app on a Mac holds like an
+  iPad. Checked on the iPhone simulator against a Mac synthetic host (paused, resumed with a
+  keyframe, no second handshake; after 40 s away it reconnected) and the Windows synthetic host
+  (frames dropped, keyframe on return). Needs a device check: a real iPhone on cellular, App Lock
+  set to Immediately, Low Power Mode.
 - **The iPad app on a Mac** ("Designed for iPad", e.g. a TestFlight install; `MacHostedIPadApp`,
   `ProcessInfo.isiOSAppOnMac`): not the native Mac app, but people do run it. Its scene goes to
   the background whenever the window leaves the screen (another Space, a full-screen app), so

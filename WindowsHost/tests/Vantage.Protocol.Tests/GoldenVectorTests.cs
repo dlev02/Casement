@@ -78,6 +78,15 @@ public class GoldenVectorTests
                 InputOnlySessions = true, Stylus = true,
             },
         }),
+        ("authResultStreamPause", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                StreamPause = true,
+            },
+        }),
         ("authResultOk", new AuthResult
         {
             Status = AuthStatus.Ok, SessionToken = Token, Displays = [Display],
@@ -106,6 +115,7 @@ public class GoldenVectorTests
         ("requestKeyframe", RequestKeyframe.Instance),
         ("curtainRequest", new CurtainRequest { Enabled = true }),
         ("curtainStatus", new CurtainStatus { IsUp = false, Unavailable = "Casement Host can't do this." }),
+        ("streamPause", new StreamPause { Paused = true }),
         ("clipboard", new ClipboardPayload { Text = "Line one\nLíne two ✓", ImagePNG = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE], Rtf = Encoding.UTF8.GetBytes("{\\rtf1 hi}") }),
         ("hostCommand", new HostCommandMessage { Command = HostCommand.SleepDisplay }),
         ("ping", new Ping { SentAtNanos = 18_446_744_073_709_551_615 }),

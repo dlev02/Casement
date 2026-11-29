@@ -22,6 +22,17 @@ public sealed record CurtainStatus : IMessage
     [JsonPropertyName("unavailable")] public string? Unavailable { get; init; }
 }
 
+/// <summary>
+/// Client → host: hold video and sound while the device is away, or bring them back with a
+/// keyframe. Gated on <c>HostCapabilities.streamPause</c>, which this host doesn't advertise yet,
+/// so it's here for the codec and ignored by the session.
+/// </summary>
+public sealed record StreamPause : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.StreamPause;
+    [JsonPropertyName("paused")] public required bool Paused { get; init; }
+}
+
 public sealed record AudioRequest : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.AudioRequest;

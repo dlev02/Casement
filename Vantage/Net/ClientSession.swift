@@ -180,12 +180,93 @@ final class ClientSession {
     }
 
     /// Release capture and held input while backgrounded; preserve the user's session intent.
+    /// The socket is cancelled at once: the app may be suspended before an awaited close runs.
     func suspendForBackground() {
         switch state {
         case .connecting, .authenticating, .connected, .reconnecting:
+            channel?.cancelNow()
             disconnect()
             state = .suspended
         default: break // Keep a pairing prompt or explicit error intact.
+        }
+    }
+
+    // MARK: Away for a moment
+
+    /// The app went to the background and kept this connection (Settings → Connection → Stay
+    /// Connected After Leaving): the state stays `connected`, so nothing on screen changes, and
+    /// the host is asked to hold the stream. Ended by `resumeFromHold` (back in time) or
+    /// `suspendForBackground` (the time ran out).
+    private(set) var isHeldInBackground = false
+    /// The host holds video and sound on request (`streamPause`). False for older hosts and a PC.
+    var hostOffersStreamPause: Bool { capabilities?.streamPause == true }
+    /// Since the resume, no frame has come yet; checked by `watchForResumedPicture`.
+    private var awaitingResumedFrame = false
+    private var resumedPictureCheck: Task<Void, Never>?
+    /// How long the picture may stay as it was left after a resume before the connection is
+    /// taken for dead and made again (tests shorten it).
+    var resumedPictureLimit: Duration = .seconds(4)
+
+    /// Keeps the connection while the app is away. A host that offers it holds the stream (no
+    /// video or sound); an older one keeps sending, and what arrives is dropped here, with its
+    /// sound turned off meanwhile. Keys and buttons held on the computer are let go. Returns false
+    /// when there's no connected session to keep (the caller suspends as before).
+    func holdForBackground() -> Bool {
+        guard state == .connected, !isHeldInBackground else { return false }
+        isHeldInBackground = true
+        resumedPictureCheck?.cancel()
+        awaitingResumedFrame = false
+        if !isInputOnly {
+            if hostOffersStreamPause {
+                send(.streamPause(StreamPause(paused: true)))
+            } else if wantsMacAudio, hostOffersAudio {
+                send(.audioRequest(AudioRequest(enabled: false)))
+            }
+        }
+        send(.hostCommand(HostCommandMessage(command: .releaseAllInput)))
+        log.info("away: holding the connection (host pauses: \(self.hostOffersStreamPause, privacy: .public))")
+        return true
+    }
+
+    /// Back before the time ran out: the stream picks up where it was, with a keyframe at once and
+    /// no new handshake. The last picture stays until that keyframe lands; if none comes within
+    /// `resumedPictureLimit` (and the host hasn't said its display is asleep), the connection is
+    /// made again. Returns false when there was nothing held (the caller reconnects as before).
+    @discardableResult
+    func resumeFromHold() -> Bool {
+        guard isHeldInBackground else { return false }
+        isHeldInBackground = false
+        guard state == .connected else { return false }
+        log.info("back: resuming the held connection")
+        guard !isInputOnly else { return true }
+        if hostOffersStreamPause {
+            send(.streamPause(StreamPause(paused: false)))
+        } else {
+            send(.requestKeyframe)
+            if wantsMacAudio, hostOffersAudio { send(.audioRequest(AudioRequest(enabled: true))) }
+        }
+        // The view may have changed shape meanwhile (the app switcher's snapshots rotate it), and
+        // Low Power Mode may have come or gone.
+        if wantsFitDisplay, hostOffersDisplayFitting, case .fitViewport(let asked)? = lastRequest?.selection, asked != viewport {
+            sendStreamRequest(useVirtualDisplay: true)
+        }
+        frameRateMayHaveChanged()
+        watchForResumedPicture()
+        return true
+    }
+
+    private func watchForResumedPicture() {
+        awaitingResumedFrame = true
+        resumedPictureCheck?.cancel()
+        let id = connectionID
+        resumedPictureCheck = Task { [weak self, limit = resumedPictureLimit] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            guard let self, self.connectionID == id, self.awaitingResumedFrame, self.state == .connected else { return }
+            self.awaitingResumedFrame = false
+            // A sleeping display or a missing picture is already explained on screen.
+            guard !self.isDisplayAsleep, !self.isScreenUnavailable, let device = self.device else { return }
+            self.log.info("no picture since resuming; connecting again")
+            self.connect(to: device, viewport: self.viewport, pairingCode: self.pairingCode, inputOnly: self.isInputOnly)
         }
     }
 
@@ -197,6 +278,10 @@ final class ClientSession {
         connectionID = UUID()
         connectionTask?.cancel()
         connectionTask = nil
+        isHeldInBackground = false
+        awaitingResumedFrame = false
+        resumedPictureCheck?.cancel()
+        resumedPictureCheck = nil
         fileLink.screenDidEnd() // files keep moving on a Mac that allows it
         let oldChannel = channel
         channel = nil
@@ -237,7 +322,7 @@ final class ClientSession {
     func updateViewport(_ viewport: Viewport) {
         guard viewport != self.viewport else { return }
         self.viewport = viewport
-        guard state == .connected, wantsFitDisplay, hostOffersDisplayFitting else { return }
+        guard state == .connected, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting else { return }
         // Before the first picture the host's answer brings the refit: one request at a time.
         guard !isAwaitingFittedStream else { return }
         sendStreamRequest(useVirtualDisplay: true)
@@ -260,7 +345,7 @@ final class ClientSession {
     /// isn't sent 120 fps, and gets 120 back once it can show them.
     private func frameRateMayHaveChanged() {
         let fps = DisplayFrameRate.current()
-        guard state == .connected, !isAwaitingFittedStream, var request = lastRequest, request.targetFPS != fps else { return }
+        guard state == .connected, !isHeldInBackground, !isAwaitingFittedStream, var request = lastRequest, request.targetFPS != fps else { return }
         log.info("asking for \(fps) fps (was \(request.targetFPS))")
         request.targetFPS = fps
         lastRequest = request
@@ -511,6 +596,7 @@ final class ClientSession {
                     if case .disconnect = message {
                         await channel.close()
                         self.channel = nil
+                        isHeldInBackground = false
                         fileLink.screenDidEnd()
                         state = .failed("The Mac ended the session.")
                         return
@@ -536,6 +622,14 @@ final class ClientSession {
             route = nil
             remoteAddress = nil
             fileLink.screenDidDrop() // an older Mac's file channel goes too; files wait for the next one
+            if isHeldInBackground {
+                // Dropped while the app is away: nothing retries in the background; coming back does.
+                isHeldInBackground = false
+                fileLink.screenDidEnd()
+                state = .suspended
+                log.info("away: the held connection dropped; reconnecting on return")
+                return
+            }
             if let connectedAt, ContinuousClock.now - connectedAt > .seconds(10) { reconnectAttempts = 0 }
             reconnectAttempts += 1
             guard reconnectAttempts <= 40 else {
@@ -616,7 +710,10 @@ final class ClientSession {
 
     private func route(_ message: Message) {
         switch message {
+        case .videoFrame where isHeldInBackground, .audioPacket where isHeldInBackground:
+            break // an older host still sending while the app is away
         case .videoConfig, .videoFrame:
+            if case .videoFrame = message { awaitingResumedFrame = false }
             onVideo?(message)
         case .cursorPosition(let position):
             onCursor?(position)

@@ -69,6 +69,7 @@ public static class MessageCodec
         MessageKind.AudioRequest => FromJson(payload, Json.AudioRequest),
         MessageKind.CurtainRequest => FromJson(payload, Json.CurtainRequest),
         MessageKind.CurtainStatus => FromJson(payload, Json.CurtainStatus),
+        MessageKind.StreamPause => FromJson(payload, Json.StreamPause),
         MessageKind.DictationControl => FromJson(payload, Json.DictationControl),
         MessageKind.CursorShape => FromJson(payload, Json.CursorShape),
         MessageKind.VideoConfig => FromJson(payload, Json.VideoConfig),

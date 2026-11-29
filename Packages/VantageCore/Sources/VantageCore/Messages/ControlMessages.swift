@@ -235,11 +235,15 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host takes `stylusEvent` (Apple Pencil pressure and tilt as tablet events). Nil from
     /// older hosts, which would drop the session on that kind.
     public var stylus: Bool?
+    /// The host takes `streamPause`: while the device is away it holds video and sound, and
+    /// answers the resume with a keyframe. Nil from older hosts, which would drop the session on
+    /// that kind.
+    public var streamPause: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
-                inputOnlySessions: Bool? = nil, stylus: Bool? = nil) {
+                inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -255,6 +259,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.canControlAdminApps = canControlAdminApps
         self.inputOnlySessions = inputOnlySessions
         self.stylus = stylus
+        self.streamPause = streamPause
     }
 }
 

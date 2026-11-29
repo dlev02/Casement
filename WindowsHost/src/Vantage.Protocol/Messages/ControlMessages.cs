@@ -225,6 +225,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("inputOnlySessions")] public bool? InputOnlySessions { get; init; }
     /// <summary>The host takes <see cref="StylusEvent"/> (the Mac host only).</summary>
     [JsonPropertyName("stylus")] public bool? Stylus { get; init; }
+    /// <summary>The host takes <see cref="StreamPause"/> (the Mac host only; never set here yet).</summary>
+    [JsonPropertyName("streamPause")] public bool? StreamPause { get; init; }
 }
 
 public sealed record HostReadiness
