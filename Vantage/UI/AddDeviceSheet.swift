@@ -229,6 +229,11 @@ struct AddDeviceSheet: View {
                     .multilineTextAlignment(.trailing)
                     .labeledRow("Port")
                     #endif
+                    // Digits only, at most five (a port is 1 to 65535; the check below says so past that).
+                    .onChange(of: port) { _, typed in
+                        let kept = String(typed.filter(\.isASCII).filter(\.isNumber).prefix(5))
+                        if kept != typed { port = kept }
+                    }
                 if let validationError {
                     Text(validationError).foregroundStyle(.red)
                 }

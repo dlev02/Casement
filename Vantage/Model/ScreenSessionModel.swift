@@ -1326,7 +1326,8 @@ final class ScreenSessionModel {
         }
         #if DEBUG
         watch({ $0.session.files.isConnected }) { model, connected in
-            if connected, !model.queuedTestFile, let bytes = ClientOptions.sendTestFileBytes {
+            // Once per launch, not per session: a later session sent the file again.
+            if connected, !model.queuedTestFile, let bytes = ClientOptions.takeSendTestFileBytes() {
                 model.queuedTestFile = true
                 model.session.files.queueTestFile(bytes: bytes)
             }

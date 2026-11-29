@@ -142,7 +142,8 @@ enum ClientDiagnostics {
             let history = ConnectionHistory.entry(for: device.id)
             var parts = ["Computer \(index + 1): \(device.platform == .windows ? "PC" : "Mac")",
                          "\(device.connectionCount) connection\(device.connectionCount == 1 ? "" : "s")"]
-            if let last = history?.lastConnected ?? device.lastConnected {
+            // When the last session ended, as Info says (the history keeps when it began).
+            if let last = device.lastConnected ?? history?.lastConnected {
                 // The route as the device names it everywhere (GLOSSARY.md, Route); no address.
                 let route: String = if ConnectionHistory.Route.testHostName(device.host) != nil {
                     " on this Mac"
