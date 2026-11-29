@@ -23,6 +23,8 @@ nonisolated enum Haptic: Equatable, Sendable {
     case secondaryClick
     /// An app on the computer was brought to the front from the Apps rail.
     case bringForward
+    /// An agent on the computer is waiting for your answer (an approval came in).
+    case agentNeedsYou
     /// A setup step finished by itself while you watched: Tailscale came on, the computer answered.
     case stepDone
     /// A key on the on-screen Mac keyboard went down (`TabletopKeyboard`). The one exception to "no

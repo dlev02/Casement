@@ -164,3 +164,9 @@ Two automation gotchas: while the display's scene is connected, XCTest-driven ta
 `agent-device press`) never reach the device's screen, though real touches and AXe's HID taps
 (`axe tap -x … -y … --udid …`) do; and the simulator's Settings has no Touch › AssistiveTouch or
 Trackpad & Mouse page, so iPhone mouse setup can't be walked through there.
+
+**Agents.** A synthetic host with `--agents --agents-port <port> --agent-token cas_…` serves the agent
+endpoint on loopback with agents working on a pretend desktop (`--agents-desktop-log` records what they
+did, `--agents-demo` adds a pretend agent for device screenshots). Point real MCP clients at it with their
+config in a scratch folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), never your own. The recipe and what it
+proved are in [agents.md](agents.md).

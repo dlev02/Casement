@@ -44,6 +44,16 @@ import VantageCore
 ///   to open on a simulator (`simctl openurl`). Only the person who launched the host sees it.
 /// - `--loopback-as-private`: a loopback peer meets the rules of a home-network or VPN peer (key
 ///   share required, paired already or bringing the pairing link), so those rules run in a test.
+/// - `--agents`: Let Agents Use This Mac is on, without writing the setting. A synthetic host's
+///   agents work on a pretend desktop (`SyntheticAgentDesktop`) and keep their list, log and
+///   reports in `Vantage Host/Synthetic/Agents-<port>/`, never the Keychain.
+/// - `--agents-port 47873`: the agent endpoint listens there instead of 47810.
+/// - `--agent-token cas_…` (synthetic only; may repeat): an agent with that fixed token exists, for
+///   tests that configure a real MCP client.
+/// - `--agents-desktop-log /path.jsonl`: a synthetic host's pretend desktop appends what agents did
+///   to it (presses, values, clicks, keys, typing), one JSON object per line.
+/// - `--agents-demo`: a pretend agent works on the pretend desktop, asks one approval and files
+///   one report (device and Mac screenshots without a model).
 /// - `--synthetic-app-cycle 4`: a synthetic host brings another of its pretend apps to the front
 ///   that often while a device watches the Apps rail.
 /// - `--synthetic-text-focus`: a synthetic host reports a text field focused a moment after one
@@ -143,6 +153,16 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let syntheticAppCycleSeconds: Double?
     /// A synthetic host's text focus follows clicks (DEBUG only).
     let syntheticTextFocus: Bool
+    /// Agents are on whatever Settings says (DEBUG only).
+    let agentsForTesting: Bool
+    /// The agent endpoint's port; nil for the default (DEBUG only).
+    let agentsPort: UInt16?
+    /// Fixed agent tokens for tests (DEBUG, synthetic only).
+    let agentTokens: [String]
+    /// Where a synthetic host's pretend desktop logs agents' actions (DEBUG only).
+    let agentsDesktopLog: String?
+    /// A pretend agent runs (DEBUG only).
+    let agentsDemo: Bool
 
     private init() {
         #if DEBUG
@@ -255,6 +275,20 @@ nonisolated final class HostOptions: @unchecked Sendable {
             syntheticAppCycleSeconds = nil
         }
         syntheticTextFocus = args.contains("--synthetic-text-focus")
+        agentsDemo = args.contains("--agents-demo")
+        agentsForTesting = args.contains("--agents") || agentsDemo
+        if let index = args.firstIndex(of: "--agents-port"), index + 1 < args.count, let value = UInt16(args[index + 1]), value > 0 {
+            agentsPort = value
+        } else {
+            agentsPort = nil
+        }
+        agentTokens = syntheticCapture
+            ? args.indices.filter { args[$0] == "--agent-token" && $0 + 1 < args.count }.map { args[$0 + 1] } : []
+        if let index = args.firstIndex(of: "--agents-desktop-log"), index + 1 < args.count {
+            agentsDesktopLog = args[index + 1]
+        } else {
+            agentsDesktopLog = nil
+        }
         #else
         syntheticCapture = false
         localNetwork = false
@@ -292,6 +326,11 @@ nonisolated final class HostOptions: @unchecked Sendable {
         demoNames = false
         syntheticAppCycleSeconds = nil
         syntheticTextFocus = false
+        agentsForTesting = false
+        agentsPort = nil
+        agentTokens = []
+        agentsDesktopLog = nil
+        agentsDemo = false
         #endif
     }
 }

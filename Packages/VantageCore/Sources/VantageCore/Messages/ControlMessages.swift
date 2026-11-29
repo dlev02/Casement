@@ -260,12 +260,15 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host starts Siri on its computer (`HostCommand.openSiri`). Nil from older hosts and the
     /// Windows host, which would drop the session on that command.
     public var siri: Bool?
+    /// Casement Host lets agents on the computer use it and reports them (`agentState`), and
+    /// takes `agentControl`. Nil from older hosts, the Windows host, and a Mac with agents off.
+    public var agents: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
-                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil) {
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -286,6 +289,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.windowFill = windowFill
         self.textFocus = textFocus
         self.siri = siri
+        self.agents = agents
     }
 }
 

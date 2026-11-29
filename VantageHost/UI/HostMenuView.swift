@@ -24,6 +24,7 @@ struct HostMenuView: View {
             devicesSection
             if !isFirstPairing, controller.pairingCode != nil { pairing }
             HostFilesSection(controller: controller)
+            HostAgentsSection(agents: controller.agents) { open(settingsTab: "agents") }
             UpdateMenuSection(updater: HostUpdater.shared)
             footer
         }
@@ -37,6 +38,7 @@ struct HostMenuView: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: showsPairedDevices)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.trustedClients.map(\.id))
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.pairingLockout)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.agents.snapshot.approvals.map(\.id))
         .task {
             controller.refreshTailscale()
             while !Task.isCancelled {

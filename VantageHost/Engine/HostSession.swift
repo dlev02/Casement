@@ -111,6 +111,8 @@ actor HostSession {
     private var usesWindowAssist = false
     /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
     private var iconSender: Task<Void, Never>?
+    /// The device hears about agents (`agentState`).
+    private var agentsSubscribed = false
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -210,7 +212,8 @@ actor HostSession {
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
-                                                       appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil)
+                                                       appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
+                                                       agents: env.agents?.isOn == true)
 
         switch kind {
         case .availabilityCheck:
@@ -263,6 +266,12 @@ actor HostSession {
                 }
                 if adopted { channel.sendDetached(.curtainStatus(CurtainStatus(isUp: true))) }
             }
+            if hello.features?.agents == true, let agents = env.agents, agents.isOn {
+                agentsSubscribed = true
+                let channel = self.channel
+                await agents.subscribe(ObjectIdentifier(self)) { state in channel.sendDetached(.agentState(state)) }
+                if state != .streaming { await agents.unsubscribe(ObjectIdentifier(self)) } // ended meanwhile
+            }
             return true
 
         case .inputOnly:
@@ -311,18 +320,23 @@ actor HostSession {
                 await dispatch(.selectionRequested(select))
             case .pointerEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
                 if event.action == .down, usesWindowAssist { env.windows?.clicked(ObjectIdentifier(self)) }
             case .scrollEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
             case .keyEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
             case .stylusEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
             case .textInput(let input):
+                env.agents?.humanInput()
                 guard admitsInput(isRelease: false), let injector else { break }
                 // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
                 // Chromium and Electron apps drop keys from a fast burst of typed text.
@@ -372,6 +386,9 @@ actor HostSession {
                 await handleApps(command)
             case .windowOptions(let options):
                 await handleWindowOptions(options)
+            case .agentControl(let control):
+                // Pause, Resume and approvals come from the people at their devices, never an agent.
+                if let agents = env.agents, agents.isOn { await agents.control(control, from: clientName) }
             case .disconnect:
                 return
             default:
@@ -1115,6 +1132,7 @@ actor HostSession {
         iconSender = nil
         if appsSubscribed { await env.apps?.unsubscribe(ObjectIdentifier(self)) }
         if usesWindowAssist { await env.windows?.sessionEnded(ObjectIdentifier(self)) }
+        if agentsSubscribed { await env.agents?.unsubscribe(ObjectIdentifier(self)) }
         // The file channel, if any, carries on without the session (see `attachFileChannel`); a
         // files-only session never started anything else.
         if !wasFilesOnly {

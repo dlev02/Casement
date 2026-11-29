@@ -36,6 +36,8 @@ final class HostController {
     /// Notifications, the on-screen notice, Finder, and Dock progress for files as they move.
     private let arrivals = FileArrivals()
     let loginItem = LoginItem()
+    /// Settings › Agents: agents on this Mac using it through the local endpoint.
+    let agents: AgentService
     /// Settings › General › Keep This Mac Awake, for as long as the app runs.
     let keepAwake = KeepAwake()
     private var displayObservers: [any NSObjectProtocol] = []
@@ -93,7 +95,13 @@ final class HostController {
     /// The composition root: a synthetic host (`--synthetic-capture`) gets a pretend display,
     /// test pattern and chime and never touches the real displays, input or permissions; a real
     /// host gets the Mac.
-    private static func makeEnvironment(hostName: String) -> HostEnvironment {
+    private static func makeEnvironment(hostName: String, agents: AgentService) -> HostEnvironment {
+        var environment = makeEnvironment(hostName: hostName, agentDesktopPicture: agents.syntheticDesktop?.picture())
+        environment.agents = agents.hub
+        return environment
+    }
+
+    private static func makeEnvironment(hostName: String, agentDesktopPicture: CGImage?) -> HostEnvironment {
         let options = HostOptions.shared
         let files: @Sendable () -> FileDestination = {
             let store = HostFileStore.current
@@ -103,7 +111,9 @@ final class HostController {
         if options.syntheticCapture {
             return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform,
                                                  display: FakeDisplay(asleep: options.fakeDisplaySleep),
-                                                 picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage),
+                                                 // With agents on, the device watches the pretend desktop they work on.
+                                                 picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage)
+                                                    ?? (options.agentsForTesting ? agentDesktopPicture : nil),
                                                  refreshRate: options.syntheticRefresh, fitsDisplay: options.syntheticFitsDisplay,
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                                                  captureFailsFor: captureFailsFor,
@@ -138,7 +148,10 @@ final class HostController {
 
     init() {
         self.identity = Self.loadIdentity()
-        self.environment = Self.makeEnvironment(hostName: Self.readComputerName())
+        let agents = AgentService()
+        self.agents = agents
+        self.environment = Self.makeEnvironment(hostName: Self.readComputerName(), agents: agents)
+        agents.attach(makeInputSink: environment.makeInputSink)
         trust.onChange = { [weak self] in
             Task { @MainActor in self?.refreshTrusted() }
         }
@@ -193,6 +206,7 @@ final class HostController {
             Task { @MainActor in self?.handleListenerState(state) }
         }
         startListener()
+        agents.start()
     }
 
     private func startListener() {
@@ -231,6 +245,7 @@ final class HostController {
     }
 
     func stop() {
+        agents.stop()
         keepAwake.release()
         listener.stop()
         sessions.removeAll()

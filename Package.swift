@@ -11,7 +11,7 @@ let package = Package(
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
                     "Input/RemoteInteractionView.swift",
                     "Model/DeviceStore.swift", "Net/TailscaleReachability.swift"],
-                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Model/RemoteApps.swift", "Model/TextFocusKeyboard.swift", "Model/FirstRun.swift", "Input/PointerPreferences.swift", "Net/PrivateAddressTest.swift", "Model/PairingLinkInbox.swift", "Dictation/AudioResampler.swift",
+                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Model/RemoteApps.swift", "Model/TextFocusKeyboard.swift", "Model/FirstRun.swift", "Input/PointerPreferences.swift", "Net/PrivateAddressTest.swift", "Model/PairingLinkInbox.swift", "Model/AgentActivity.swift", "Dictation/AudioResampler.swift",
                     "Audio/OpusDecoder.swift", "Audio/AudioJitterBuffer.swift", "Transfer/FileTransferController.swift", "Transfer/SharedFileInbox.swift",
                     "Transfer/FileLink.swift", "Transfer/FileTransferCenter.swift",
                     "Model/LocalDevice.swift", "Model/ClipboardSync.swift", "Audio/MacAudioPlayer.swift",
@@ -65,6 +65,17 @@ let package = Package(
         .target(name: "VantageHostClipboard", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/System", sources: ["ClipboardBridge.swift"]),
         .testTarget(name: "HostClipboardTests", dependencies: ["VantageHostClipboard", .product(name: "VantageCore", package: "VantageCore")],
-                    path: "Tests/HostClipboardTests")
+                    path: "Tests/HostClipboardTests"),
+        // Agents: the local MCP endpoint's security gate and both protocol eras, the policy that
+        // keeps agents out of security UI, the hub (pause, approvals, the lease), the tool runner,
+        // the log and reports, and the pretend desktop a synthetic host gives agents. Nothing here
+        // touches the real screen, input, Keychain or network.
+        .target(name: "VantageHostAgents", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
+                path: "VantageHost/Agents",
+                sources: ["MCPTypes.swift", "HTTPMessage.swift", "MCPEndpoint.swift", "AgentRecord.swift", "AgentDesktop.swift",
+                          "AgentKeys.swift", "AgentPolicy.swift", "AgentTools.swift", "AgentHub.swift", "AgentRunner.swift",
+                          "AgentLog.swift", "AgentReports.swift", "SyntheticAgentDesktop.swift"]),
+        .testTarget(name: "HostAgentsTests", dependencies: ["VantageHostAgents", .product(name: "VantageCore", package: "VantageCore")],
+                    path: "Tests/HostAgentsTests")
     ]
 )

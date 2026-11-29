@@ -145,6 +145,40 @@ public class GoldenVectorTests
         }),
         ("appIcon", new AppIcon { IconID = "3f2a9c01b7e4d5a6", Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF] }),
         ("textFocus", new TextFocus { IsTextField = true }),
+        ("authResultAgents", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos", Agents = true,
+            },
+        }),
+        ("agentControlApprove", new AgentControl
+        {
+            Action = AgentControlActions.Approve, AgentID = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", ApprovalID = "a12", Remember = true,
+        }),
+        ("agentControlPauseAll", new AgentControl { Action = AgentControlActions.Pause }),
+        ("agentStateWorking", new AgentState
+        {
+            Agents =
+            [
+                new AgentSummary
+                {
+                    Id = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", Name = "Claude Code", Kind = "claudeCode", Color = 3, State = AgentRunStates.Working,
+                    Activity = "Pressing “New issue” in Safari", Point = new AgentPoint { DisplayID = 1, X = 1180.5, Y = 240.25 }, UnreadReports = 1,
+                },
+                new AgentSummary { Id = "0F1E2D3C-4B5A-4968-8776-655443322110", Name = "Codex", Kind = "codex", Color = 5, State = AgentRunStates.PausedForYou },
+            ],
+            Approvals =
+            [
+                new AgentApproval
+                {
+                    Id = "a12", AgentID = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", Title = "Open Terminal?",
+                    Detail = "Claude Code wants to open Terminal.", BundleID = "com.apple.Terminal", CanRemember = true, ExpiresIn = 118,
+                },
+            ],
+            IsPaused = false, Revision = 4_294_967_295,
+        }),
         ("clipboard", new ClipboardPayload { Text = "Line one\nLíne two ✓", ImagePNG = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE], Rtf = Encoding.UTF8.GetBytes("{\\rtf1 hi}") }),
         ("hostCommand", new HostCommandMessage { Command = HostCommand.SleepDisplay }),
         ("hostCommandOpenSiri", new HostCommandMessage { Command = HostCommand.OpenSiri }),

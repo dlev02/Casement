@@ -211,6 +211,21 @@ _Avoid_: auth restart, remote reboot
 **Report** (Report a Problem):
 One text file a person makes in Casement (Settings › Help › Report a Problem) or Casement Host (Settings › Help, or More › Save a Report…) and sends themselves: what happened, versions, settings, recent connections without names or addresses, crash reports and the recent log. Code: `ProblemReport`.
 _Avoid_: diagnostics bundle, logs (for the whole file), crash report (MetricKit's are one part of it)
+**Agent**:
+An AI tool on the computer (Claude Code, Codex, Cursor, Antigravity) that Casement Host lets see the screen and use it, with its own token and permissions, while the person watches from a device.
+_Avoid_: bot, AI, assistant
+
+**Approval**:
+An agent asking first (to use an app, to open something), answered by the person on the Mac or a device, never by the agent: Deny, Allow (once) or Always.
+_Avoid_: permission prompt, confirmation
+
+**Borrow the pointer**:
+An agent clicking, dragging, scrolling or hovering at a point with the Mac's one pointer, only while nobody is using it, and putting it back after.
+_Avoid_: take control, steal the cursor
+
+**Agent report**:
+A problem an agent wrote down (`report_problem`), kept on the Mac until the person reads it and sends or deletes it.
+_Avoid_: feedback, bug report, ticket
 
 ## Building and testing
 
