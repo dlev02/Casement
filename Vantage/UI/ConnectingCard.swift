@@ -1,0 +1,302 @@
+import SwiftUI
+import Network
+import VantageCore
+
+/// What a session shows until its picture arrives: which computer, what's being tried, and,
+/// when it doesn't answer, why in plain words and the ways forward (Try Again, Check Connection,
+/// Log In where that applies, Close), within a couple of seconds rather than after thirty.
+/// Attempts carry on underneath with `ClientSession`'s backoff; the first that gets through
+/// takes the card away.
+struct ConnectingCard<LogInOffer: View>: View {
+    let device: SavedDevice
+    let session: ClientSession
+    let host: HostNoun
+    let isConnected: Bool
+    /// "Fitting display…" or "Starting screen capture…" once signed in but before the picture.
+    let preparingText: String
+    let onRetry: () -> Void
+    let onClose: () -> Void
+    let onPairingCode: (String) -> Void
+    @ViewBuilder var logInOffer: () -> LogInOffer
+
+    @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
+    @State private var check = ConnectionCheck()
+    @State private var showsCheck = false
+    /// The first attempt has been going long enough that the person should see the ways forward.
+    @State private var isSlow = false
+    /// A reconnection has been failing long enough to stop calling it one.
+    @State private var hasGivenUpCallingItReconnecting = false
+
+    /// How long before the ways forward appear on a first attempt that hasn't failed yet.
+    static var slowAfter: Duration { .milliseconds(2500) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .platformGlass(in: .circle)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("session.close")
+                Spacer()
+            }
+            .padding([.top, .horizontal], 12)
+
+            ScrollView {
+                content
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+        }
+        .frame(maxWidth: 360)
+        .fixedSize(horizontal: false, vertical: true)
+        .platformGlass(in: .rect(cornerRadius: 24))
+        .environment(\.colorScheme, .dark)
+        .animation(.smooth(duration: 0.3), value: phase)
+        .animation(.smooth(duration: 0.3), value: showsCheck)
+        .animation(.smooth(duration: 0.3), value: check.steps)
+        .haptic(trigger: phase == .notAnswering) { old, new in new && !old ? .warning : nil }
+        .task(id: session.state) {
+            isSlow = false
+            guard session.state == .connecting || session.state == .reconnecting else { return }
+            try? await Task.sleep(for: Self.slowAfter)
+            isSlow = true
+        }
+        .task(id: session.failingSince) {
+            hasGivenUpCallingItReconnecting = false
+            guard let since = session.failingSince else { return }
+            let wait = max(0, 8 - Date().timeIntervalSince(since))
+            try? await Task.sleep(for: .seconds(wait))
+            hasGivenUpCallingItReconnecting = true
+        }
+    }
+
+    // MARK: Phases
+
+    private enum Phase: Equatable {
+        case connecting, reconnecting, notAnswering, preparing, pairing, failed
+    }
+
+    private var phase: Phase {
+        switch session.state {
+        case .pairingRequired: return .pairing
+        case .failed: return .failed
+        case .connected, .authenticating: return isConnected ? .preparing : .connecting
+        case .connecting, .reconnecting, .suspended, .idle:
+            if session.lastFailure != nil, !session.hasConnected || hasGivenUpCallingItReconnecting { return .notAnswering }
+            return session.hasConnected ? .reconnecting : .connecting
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch phase {
+        case .pairing:
+            PairingPrompt(host: host, computerName: device.name, errorMessage: session.pairingError, onSubmit: onPairingCode)
+                .padding(.top, 4)
+        case .preparing:
+            VStack(spacing: 14) {
+                ProgressView().controlSize(.large)
+                Text(preparingText)
+                    .font(.headline)
+                    .contentTransition(.opacity)
+            }
+            .padding(.vertical, 8)
+        default:
+            VStack(spacing: 18) {
+                header
+                if showsWaysForward { waysForward }
+                if showsCheck { checkResults }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            DeviceIconTile(os: device.os, size: 44)
+            VStack(spacing: 4) {
+                HStack(spacing: 7) {
+                    if phase == .notAnswering || phase == .failed {
+                        Circle().fill(.orange).frame(width: 8, height: 8).accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("session.connectingTitle")
+                }
+                Text(reason)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .accessibilityIdentifier("session.connectingReason")
+            }
+            .accessibilityElement(children: .combine)
+            if phase != .failed {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    if phase == .notAnswering {
+                        Text("Still trying…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(phase == .notAnswering ? "Still trying" : "Connecting")
+            }
+        }
+    }
+
+    private var title: String {
+        switch phase {
+        case .reconnecting: "Reconnecting to \(device.name)…"
+        case .notAnswering: session.lastFailure == .refused ? "\(device.name) isn't ready" : "\(device.name) isn't answering"
+        case .failed: "Couldn't connect to \(device.name)"
+        default: "Connecting to \(device.name)…"
+        }
+    }
+
+    /// What's being tried, or why it isn't working, in one or two plain sentences.
+    private var reason: String {
+        if case .failed(let message) = session.state { return message }
+        if tailscaleIsOff, usesTailscale {
+            return "Tailscale isn't connected on \(LocalDevice.this)."
+        }
+        guard phase == .notAnswering, let failure = session.lastFailure else { return routeLine }
+        switch failure {
+        case .noAnswer:
+            return "It may be asleep or turned off, or not on \(usesTailscale ? "Tailscale" : "this network") right now."
+        case .refused:
+            return "It answered, but Casement Host isn't running there."
+        case .dropped:
+            return "Casement Host on \(host.the) closed the connection before it was ready."
+        }
+    }
+
+    /// "Over Tailscale", "On your local network or over Tailscale", …
+    private var routeLine: String {
+        guard let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
+              let port = NWEndpoint.Port(rawValue: address.port) else { return "" }
+        var saved = device
+        saved.host = address.host
+        let kinds = HostRoute.candidates(for: saved, port: port).map(\.kind)
+        let last = usesTailscale ? "over Tailscale" : "at \(address.host)"
+        if kinds.contains(.bonjour) { return "On your local network or \(last)" }
+        if kinds.contains(.privateAddress) { return "At its private address or \(last)" }
+        return last.prefix(1).uppercased() + last.dropFirst()
+    }
+
+    private var usesTailscale: Bool {
+        guard let address = try? ConnectionAddress(host: device.host, port: String(device.port)) else { return true }
+        return VantageNetwork.isTailscaleAddress(NWEndpoint.Host(address.host))
+    }
+
+    private var tailscaleIsOff: Bool { reachability.map { !$0.isActive } ?? false }
+
+    // MARK: Ways forward
+
+    private var showsWaysForward: Bool {
+        switch phase {
+        case .notAnswering, .failed: true
+        case .connecting, .reconnecting: isSlow || tailscaleIsOff
+        default: false
+        }
+    }
+
+    private var waysForward: some View {
+        VStack(spacing: 10) {
+            if tailscaleIsOff, usesTailscale {
+                Button { TailscaleReachability.openTailscaleApp() } label: {
+                    Text("Open Tailscale").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.onCardProminent)
+            }
+            if phase == .notAnswering || phase == .failed {
+                Button(action: retry) { Text("Try Again").frame(maxWidth: .infinity) }
+                    .buttonStyle(.onCardProminent)
+                    .accessibilityIdentifier("session.tryAgain")
+            }
+            logInOffer()
+            Button {
+                showsCheck = true
+                Task { await runCheck() }
+            } label: {
+                Text(check.steps.isEmpty ? "Check Connection" : "Check Again").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.onCard)
+            .disabled(check.isRunning)
+            .accessibilityIdentifier("session.checkConnection")
+            if phase == .failed { ReportProblemButton() }
+        }
+        .controlSize(.large)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private func retry() {
+        Haptics.play(.press)
+        onRetry()
+    }
+
+    private func runCheck() async {
+        reachability?.refresh()
+        await check.run(device, tailscaleActive: reachability?.isActive ?? true)
+    }
+
+    private var checkResults: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let network = check.network, !check.steps.isEmpty {
+                Text("Checked on \(network)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(check.steps) { step in CheckStepRow(step: step) }
+            if let summary = check.summary {
+                Text(summary)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("session.checkSummary")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.fill.tertiary, in: .rect(cornerRadius: 16))
+        .transition(.opacity)
+    }
+}
+
+/// Behind the card: the computer's last screen, blurred and dimmed, so it's plain which computer
+/// this is; black when there's none (or the scene isn't active, like every last screen).
+struct ConnectingBackdrop: View {
+    let device: SavedDevice
+    @Environment(\.scenePhase) private var scenePhase
+    private let previews = LastScreenStore.shared
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 30, opaque: true)
+                    .overlay(.black.opacity(0.4))
+                    .transition(.opacity)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var image: CGImage? {
+        _ = previews.revisions[device.id]
+        guard scenePhase == .active, previews.isEnabled, previews.hasPicture(device.id) else { return nil }
+        return previews.image(for: device.id)
+    }
+}

@@ -234,9 +234,18 @@ extension HostRoute {
     /// computer never sees two sign-ins. Nil when none connected within its `connectTimeout`.
     static func connectFirst(_ routes: [HostRoute], label: String,
                              stagger: Duration = .milliseconds(750)) async -> (index: Int, channel: MessageChannel)? {
+        var refused = false
+        return await connectFirst(routes, label: label, stagger: stagger, refused: &refused)
+    }
+
+    /// As above; `refused` says whether any route was turned away outright (nothing listening
+    /// there) rather than left unanswered, so a failure can say which.
+    static func connectFirst(_ routes: [HostRoute], label: String, stagger: Duration = .milliseconds(750),
+                             refused: inout Bool) async -> (index: Int, channel: MessageChannel)? {
         let channels = routes.map { MessageChannel(connection: NWConnection(to: $0.endpoint, using: VantageNetwork.tcpParameters()), label: label) }
-        enum Event: Sendable { case connected(Int), failed(Int), tick(after: Int) }
-        let winner: Int? = await withTaskGroup(of: Event.self) { group in
+        enum Event: Sendable { case connected(Int), failed(Int, refused: Bool), tick(after: Int) }
+        let (winner, wasRefused): (Int?, Bool) = await withTaskGroup(of: Event.self) { group in
+            var wasRefused = false
             var launched = 0
             var failed = 0
             func launch() {
@@ -253,7 +262,7 @@ extension HostRoute {
                         try await channel.start()
                         return .connected(index)
                     } catch {
-                        return .failed(index)
+                        return .failed(index, refused: "\(error)".localizedCaseInsensitiveContains("refused"))
                     }
                 }
                 if launched < routes.count {
@@ -269,7 +278,8 @@ extension HostRoute {
                 switch event {
                 case .connected(let index):
                     winner = index
-                case .failed:
+                case .failed(_, let refused):
+                    if refused { wasRefused = true }
                     failed += 1
                     if failed == launched, launched < routes.count { launch() }
                 case .tick(let after):
@@ -279,8 +289,9 @@ extension HostRoute {
             }
             group.cancelAll()
             for (index, channel) in channels.enumerated() where index != winner { await channel.close() }
-            return winner
+            return (winner, wasRefused)
         }
+        refused = wasRefused
         return winner.map { ($0, channels[$0]) }
     }
 }
