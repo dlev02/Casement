@@ -29,7 +29,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   First connection needs a 6-digit pairing code shown on the Mac; after
   that the key is trusted. The Mac keeps trusted keys in the Keychain (`TrustStore`, moved once from
   `vantage.trustedClients` in defaults), since any program this user runs can rewrite defaults;
-  synthetic hosts keep theirs in a defaults suite of their own. iOS names every device "iPad"/"iPhone", so a paired device still
+  synthetic hosts keep theirs in a defaults suite of their own, one per port (`HostOptions.testDefaults`, `com.benjaminlevinson.vantage.synthetic.<port>`), so test hosts in other worktrees never overwrite each other's lists. iOS names every device "iPad"/"iPhone", so a paired device still
   called that takes its tailnet machine name (`TrustStore.adoptTailnetName`; iOS peers report
   Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "drew-ipad-pro"),
   and Casement Host → Settings → Devices can rename it (`TrustStore.rename`). A pairing code expires after 10 minutes and is burned after 5 wrong
@@ -173,7 +173,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   transcript). Ten minutes, one pairing, cleared with the code (Done, New Code, expiry, pause/lock);
   a DEBUG fixed code's link never expires. Device: `vantage://pair` from the Camera
   (`ContentView`/`MacRootView.onOpenURL` → `PairingLinkInbox.opened` → Add Computer filled in,
-  "Verified from the pairing code", Pair), or in Add Computer Scan Pairing Code (VisionKit, iPhone
+  "Verified from the pairing link", Pair; on iPhone and iPad `AppPresence.presentPairingLink`
+  presents it from UIKit over whatever is in front, once the app is unlocked: the greeting, welcome
+  and setup, a sheet such as Settings, a session. Until 2026-11-29 it was a sheet on the list, so
+  during first-run setup, with a sheet up or under a session it waited unseen until those closed.
+  Checked on the iPhone simulator in each of those states), or in Add Computer Scan Pairing Code (VisionKit, iPhone
   and iPad with a camera only; the in-app path can't be intercepted by another app claiming
   `vantage://`) or the Pairing Link row's Paste button (all platforms; Universal Clipboard for Mac
   and Vision Pro). Pair saves the computer with the link's key (or updates the one saved under it;

@@ -22,7 +22,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   in the background, `appWillReturn` on the way back before the curtain lifts, `authenticate` once
   active and at launch), `TransferBackgroundActivity`, a curtain window per window scene,
   `ExternalDisplay.isCovered`, the requests that wait for Face ID (`openRequested`: widget, Siri,
-  link, Connect When Casement Opens) and showing a pairing link (Pairing links, below). The session's
+  link, Connect When Casement Opens) and showing a pairing link over whatever is in front (Pairing links in [connection.md](connection.md)). The session's
   own `scenePhase` comes from its window scene (`CoverScenePhase` in `SessionCover.swift`). **How soon
   it locks**: `AppLockDelay` (Settings → Privacy & Security → Lock; iOS and visionOS;
   `vantage.appLockDelay`, default 15 minutes), timed from leaving the app on a `ContinuousClock` so

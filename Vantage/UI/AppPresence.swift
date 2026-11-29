@@ -195,7 +195,8 @@ final class AppPresence {
         }
         controller.presentationController?.delegate = controller
         pairingController = controller
-        log.info("pairing link: showing Add Computer over \(type(of: presenter), privacy: .public)")
+        let over = String(describing: type(of: presenter)).prefix { $0 != "<" }
+        log.info("pairing link: showing Add Computer over \(String(over), privacy: .public)")
         presenter.present(controller, animated: true)
     }
 }

@@ -235,7 +235,7 @@ struct AddDeviceSheet: View {
             Section("Identity") {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Verified from the pairing code")
+                        Text("Verified from the pairing link")
                         Text(DeviceIdentity.fingerprint(of: link.hostPublicKey))
                             .font(.footnote.monospaced())
                             .foregroundStyle(.secondary)
