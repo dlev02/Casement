@@ -279,7 +279,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   button: Log In to ⟨name⟩ with a password and account name saved, else Save Password… (the
   password sheet's `.logIn` mode, both fields, Save & Log In). Never for a PC, and never without
   the tap and Face ID, since Screen Sharing also answers on a logged-in Mac with Casement Host quit,
-  where the keys would land in the front app. Once the host answers the session connects at once
+  where the keys would land in the front app. **Not within 90 s of this session last reaching
+  Casement Host** (`LogInOffer.loggedInEvidence`, 2026-11-29): the host runs only inside a logged-in
+  session, so the Mac was logged in moments ago (the host quit, crashed or is restarting for an
+  update) and nothing is offered; a restart to the login window takes longer, so the offer still comes
+  then, and a session that never reached the host (opened at launch) is offered as before. That is
+  the only signal the device has: a host quitting sends no goodbye, and Screen Sharing's handshake
+  before signing in didn't help (a logged-in Mac offers security types 30, 33, 36, 35; the login
+  window's list hasn't been read). Before this the offer appeared 4 s into any reconnect while
+  Screen Sharing was on (the integration test's "Save Password…" over a quit host). The Face ID
+  reason reads "Type your password at ⟨name⟩'s login window". Checked on the iPhone simulator: the host killed mid-session gave no
+  offer (`login` log: "not offering Log In: Casement Host answered 4 s ago"); with
+  `-VantageLogInFixture 1` and the window shortened for the run, the offer came once it passed. In
+  this run the simulator's own TCP connect to 127.0.0.1:5900 never answered (the Mac's Screen
+  Sharing did answer `nc`), so the real port check needs a device. Once the host answers the session connects at once
   (`retryNow`). Debug: `-VantageLogInFixture 1` makes every computer's Screen Sharing answer and the
   typing a 1 s no-op; launch with `-VantageAutoConnect` at a port with nothing listening, then start
   a synthetic host there to watch it connect. Checked in the iPhone simulator with the fixture (offer,
