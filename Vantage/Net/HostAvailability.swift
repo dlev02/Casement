@@ -39,13 +39,16 @@ enum HostAvailability: Equatable, Sendable {
             let result = await probe(route, device: device, identity: identity, timeout: min(timeout, route.connectTimeout))
             // Only a computer that checked out locally counts; anything odd there (an imposter on the
             // network, a refusal) is settled over the saved address instead.
-            if [.ready, .online, .needsPermission].contains(result.availability) { return result }
+            if [.ready, .online, .needsPermission].contains(result.availability) { return (result.availability, result.platform) }
         }
-        return await probe(routes[routes.count - 1], device: device, identity: identity, timeout: timeout)
+        let result = await probe(routes[routes.count - 1], device: device, identity: identity, timeout: timeout)
+        return (result.availability, result.platform)
     }
 
-    private static func probe(_ route: HostRoute, device: SavedDevice, identity: DeviceIdentity,
-                              timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?) {
+    /// One route on its own (Check Connection): the availability, the platform, and how long the
+    /// TCP connection took to open (one round trip), nil when it never opened.
+    static func probe(_ route: HostRoute, device: SavedDevice, identity: DeviceIdentity,
+                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?) {
         let channel = MessageChannel(connection: NWConnection(to: route.endpoint, using: VantageNetwork.tcpParameters()))
         let timer = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
@@ -53,9 +56,12 @@ enum HostAvailability: Equatable, Sendable {
         }
         defer { timer.cancel() }
         var platform: HostPlatform?
+        var connectTime: Duration?
         let status: HostAvailability = await withTaskCancellationHandler {
             do {
+                let started = ContinuousClock.now
                 try await channel.start()
+                connectTime = ContinuousClock.now - started
                 let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
                                                requiresEncryption: route.isLocal)
                 try await channel.send(.hello(exchange.prepare(Hello(clientName: "Casement availability", deviceModel: "client", appVersion: "1.0",
@@ -92,7 +98,7 @@ enum HostAvailability: Equatable, Sendable {
             } catch { return .unavailable }
         } onCancel: { Task { await channel.close() } }
         await channel.close()
-        return (status, platform)
+        return (status, platform, connectTime)
     }
 }
 

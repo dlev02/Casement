@@ -57,6 +57,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
   switcher). The Mac client shows it in the selected computer's header. Test:
   `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
+- **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac): read-only, with
+  the last screen or glyph, the name and a live availability check, then Address, Route or Last
+  Route, Paired, Encryption, Identity (fingerprint, Copy), Synced, Platform, Last Connected, and
+  Edit opens the usual sheet over it. Route, Paired's date and Encryption come from
+  `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
+  and whether the last went over the local network, written in
+  `ScreenSessionModel.connectionStateChanged`); without it, Paired says what the availability
+  check shows. Loopback test hosts read as Tailscale there (DEBUG only). **Check Connection**
+  (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
+  time the TCP connection took to open (one round trip): the local route when Local Network is on
+  and the computer is advertising under its key, the saved address through the signed
+  availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
+  Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
+  sentence (`ConnectionCheck.summary`), and a row when Tailscale isn't up on this device. No new
+  destinations: only the computer's own addresses.
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once

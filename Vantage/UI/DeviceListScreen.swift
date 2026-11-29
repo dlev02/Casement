@@ -167,6 +167,8 @@ final class DeviceActions {
     #endif
 
     var showAddDevice = false
+    /// The read-only Info sheet (a computer's menu → Info).
+    var infoDevice: SavedDevice?
     var showSettings = false
     var showTailscaleDevices = false
     var editingDevice: SavedDevice?
@@ -269,6 +271,9 @@ private struct DeviceActionPresentations: ViewModifier {
             .sheet(item: $actions.editingDevice) { device in
                 AddDeviceSheet(existing: device).appLockCurtain()
             }
+            .sheet(item: $actions.infoDevice) { device in
+                DeviceInfoSheet(deviceID: device.id).appLockCurtain()
+            }
             .sheet(item: $actions.transfersDevice) { device in
                 NavigationStack {
                     TransfersView(files: transfers.link(for: device).files, macName: device.name, host: device.hostNoun)
@@ -346,6 +351,7 @@ struct DeviceMenu: View {
                 Button { actions.transfersDevice = device } label: { Label("Transfers…", systemImage: "arrow.up.arrow.down") }
             }
         }
+        Button { actions.infoDevice = device } label: { Label(Self.infoTitle, systemImage: "info.circle") }
         Button { actions.editingDevice = device } label: { Label(Self.editTitle, systemImage: "pencil") }
         if ScreenSharingPassword.canLogIn(device) {
             Button { actions.requestLogIn(to: device) } label: { Label("Log In with Screen Sharing", systemImage: "key") }
@@ -355,8 +361,10 @@ struct DeviceMenu: View {
 
     #if os(macOS)
     static let editTitle = "Edit…" // it opens a sheet
+    static let infoTitle = "Get Info"
     #else
     static let editTitle = "Edit"
+    static let infoTitle = "Info"
     #endif
 }
 

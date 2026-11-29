@@ -62,6 +62,10 @@ _Avoid_: login, authentication (one step of it), handshake (the messages, not th
 A small picture of what a computer showed when this device last saw it, on its card and row in the list and in its Info. Kept on that device only; Settings → Privacy & Security → Show Last Screen. Code: `LastScreenStore`.
 _Avoid_: preview, thumbnail, snapshot (in anything a person reads)
 
+**Info**:
+A saved computer's read-only sheet (its menu → Info; Get Info on a Mac): the last screen, live status, facts and Check Connection. Code: `DeviceInfoSheet`, `ConnectionCheck`.
+_Avoid_: details, properties
+
 **Availability check**:
 A short connection Casement makes to see whether a saved computer is reachable and what it is, without opening its screen. Code name: probe.
 _Avoid_: ping, status check
