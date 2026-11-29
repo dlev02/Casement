@@ -432,7 +432,7 @@ struct ConnectionSettings: View {
             Section {
                 Picker("Stay Connected After Leaving", selection: $backgroundGrace) {
                     Text("Off").tag(0)
-                    Text("Up to 30 Seconds").tag(ScreenSessionModel.standardBackgroundGrace)
+                    Text("30 Seconds").tag(ScreenSessionModel.standardBackgroundGrace)
                 }
                 .accessibilityIdentifier("settings.backgroundGrace")
             }
