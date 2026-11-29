@@ -95,8 +95,9 @@ struct PairingPrompt: View {
                 .tint(.clear)
                 .font(.title)
                 #if canImport(UIKit)
-                .keyboardType(.numberPad)
+                .keyboardType(UIKeyboardType.digits)
                 .textContentType(.oneTimeCode)
+                .autocorrectionDisabled() // no word suggestions over iPad's full keyboard
                 #endif
                 .focused($isCodeFocused)
                 .onChange(of: code) { _, value in
@@ -141,3 +142,15 @@ private struct Shake: GeometryEffect {
         ProjectionTransform(CGAffineTransform(translationX: amount * sin(shakes * .pi * 6), y: 0))
     }
 }
+
+#if canImport(UIKit)
+extension UIKeyboardType {
+    /// The keyboard for a field that takes only digits. An iPhone's number pad; on an iPad the full
+    /// keyboard's numbers. iPadOS shows `.numberPad` as a small pad in a popover pointing at the field
+    /// (with a hardware keyboard, or the keyboard floating), which sat over the pairing prompt's
+    /// title and instructions and over Add Computer's Pairing Link row.
+    @MainActor static var digits: UIKeyboardType {
+        UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
+    }
+}
+#endif

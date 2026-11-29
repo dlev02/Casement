@@ -274,7 +274,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   session panel and the dictation panel.
 - **Pairing prompt** (`PairingPrompt`, audit #5): "Pair with ⟨name⟩", the host's instruction, then
   six 44 × 56 boxes the code fills; one clear `TextField` laid over them takes the typing
-  (`.numberPad`, `.oneTimeCode`, so AutoFill and Paste work) and is VoiceOver's single element,
+  (`UIKeyboardType.digits`: the number pad on iPhone, the full keyboard's numbers on iPad, where `.numberPad` became a popover pad over the title and instructions with a hardware keyboard or a floating one, as it did over Add Computer's Pairing Link row from the Port field; `.oneTimeCode`, so AutoFill and Paste work; no suggestions) and is VoiceOver's single element,
   "Pairing code", value "3 of 6 digits". It sends on the sixth digit; Pair stays for VoiceOver and
   a hardware keyboard's Return. A refused code comes back as a fresh prompt with the host's own
   reason (`AuthResult.message`), shakes the boxes (none under Reduce Motion), clears them and plays

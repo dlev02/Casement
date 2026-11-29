@@ -76,7 +76,8 @@ struct AddDeviceSheet: View {
                     privateAddressStatus
                     TextField("Port", text: $port)
                         #if canImport(UIKit)
-                        .keyboardType(.numberPad)
+                        .keyboardType(UIKeyboardType.digits)
+                        .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
                         .labeledRow("Port")
                         #endif
