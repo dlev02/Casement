@@ -27,7 +27,7 @@ struct HostStatusBanner: View {
             if !status.isSecureInputActive, let app = status.blockedAdminApp { return AdminAppText.banner(app: app) }
             return status.message ?? "Typing is blocked by a Windows security prompt"
         }
-        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "Typing is blocked by a secure field")
+        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "A password field is blocking typing")
     }
 
     private var symbol: String {
@@ -73,7 +73,7 @@ struct HostStatusBanner: View {
 /// isn't elevated: Windows shows it but drops every click and key sent to it.
 enum AdminAppText {
     static func banner(app: String) -> String {
-        "\(app) runs as administrator, so clicks and typing don't reach it. Click another window to carry on."
+        "\(app) runs as administrator, so \(LocalDevice.tap == "tap" ? "taps" : "clicks") and typing don't reach it. \(LocalDevice.tap.capitalized) another window to carry on."
     }
 
     static func confirmation(app: String) -> String {
@@ -254,14 +254,13 @@ struct PasswordPromptSheet: View {
             Form {
                 if prompt == .needsAccount {
                     Section {
-                        Label("macOS is blocking ordinary typing", systemImage: "lock.shield")
-                            .font(.headline)
+                        SignInPicture()
                     } footer: {
-                        Text("A password field, an authentication dialog, or the lock screen has focus, so macOS ignores keystrokes from apps. Casement can type the password through the Mac's own Screen Sharing instead. It signs in with your Mac account, so it needs the account name that goes with this password.")
+                        Text("A password field or the lock screen is blocking ordinary typing. Casement can type the password through the Mac's own Screen Sharing, which signs in with your account name.")
                     }
                 }
                 Section {
-                    TextField("Account name", text: $username)
+                    TextField("Account Name", text: $username)
                         .textContentType(.username)
                         #if !os(macOS)
                         .textInputAutocapitalization(.never)
@@ -273,9 +272,9 @@ struct PasswordPromptSheet: View {
                 } footer: {
                     switch prompt {
                     case .missing:
-                        Text("Casement keeps these in the Keychain and types the password when you \(LocalDevice.tap) the key button. The account name is optional; with it, the key button also works in password fields and on the lock screen.")
+                        Text("Kept in the Keychain; Type Password types the password. With the account name, it also works in password fields and at the lock screen.")
                     case .needsAccount:
-                        Text("Your short account name or full name, as shown in System Settings → Users & Groups. Screen Sharing must be on for this account (System Settings → General → Sharing).")
+                        Text("Your account name or full name from System Settings → Users & Groups, with Screen Sharing on for it in System Settings → General → Sharing.")
                     case .logIn:
                         Text("Casement keeps these in the Keychain and types them at the Mac's login window through Screen Sharing.")
                     }

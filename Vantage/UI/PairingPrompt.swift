@@ -12,8 +12,7 @@ struct PairingPrompt: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "key.horizontal.fill").font(.largeTitle).foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            PairingPicture(host: host).frame(maxWidth: 260).accessibilityHidden(true) // the line below says it
             Text("Enter Pairing Code").font(.headline).foregroundStyle(.primary)
             Text("On your \(host.name), \(host.pairingInstruction)")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
