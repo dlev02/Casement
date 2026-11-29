@@ -82,6 +82,8 @@ if [ "$mode" != commits ]; then
     "$(grep_files '^[[:space:]]*(print|debugPrint|NSLog)\(' "${app_swift[@]}" | allowed)"
   report "The client never calls Host.current(): it can block on DNS (docs/guide/mac-client.md)" \
     "$(grep_files 'Host\.current\(\)' 'Vantage/*.swift' 'Shared/*.swift' | code_only)"
+  report "The virtual HID entitlement needs a profile, so it lives only in VantageHost-VirtualHID.entitlements, applied by the scripts that have one (docs/guide/releases.md)" \
+    "$(grep_files 'hid\.virtual\.device|VantageHost-VirtualHID' VantageHost/VantageHost.entitlements Vantage.xcodeproj/project.pbxproj | allowed)"
   report "Log through ILogger, not the console, in the Windows host's libraries and app" \
     "$(grep_files '^[[:space:]]*Console\.(Write|Error)' 'WindowsHost/src/*.cs' ':!WindowsHost/src/Vantage.SyntheticHost' ':!WindowsHost/src/Vantage.Host.Windows.Cli' | allowed)"
 else

@@ -31,3 +31,31 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Device delivery logs go in `docs/testing/<date>.md`. `.github/workflows/issue-fix.yml`
   hands each new bug report (or an issue labelled `fix-this`) to Drew's "Bug report to draft
   PR" routine, which may open a draft PR from `fix/issue-<n>`; nothing there merges.
+- **Casement Host's provisioning profile** (virtual HID, 2026-11-29): the host claims
+  `com.apple.developer.hid.virtual.device` (virtual mouse and keyboard, Virtual HID in
+  [input.md](input.md)) only when it's built with a Developer ID provisioning profile that grants
+  it. That is a restricted entitlement: an app claiming it without a matching, unexpired profile for
+  its certificate is killed by macOS at launch (measured: exit 137), and through the updater such a
+  build would reach every installed host with no later update able to follow. So the key lives only
+  in `VantageHost/VantageHost-VirtualHID.entitlements`, never in `VantageHost.entitlements` or the
+  pbxproj (`scripts/lint.sh` refuses it there), and `scripts/make-mac-release.sh --hid-profile
+  <file>` (or `CASEMENT_HOST_PROFILE`) applies it: before building, `scripts/check-host-profile.sh
+  profile` checks the file is a CMS-signed profile for team 7BVMD7TA97's
+  `me.drewlevinson.casement.host`, a Developer ID one (no device list), granting the entitlement, for
+  the certificate that signs, and not expiring within a year (installed hosts stop launching when it
+  expires); after the usual export the app is signed again (only the top level) with the profile
+  embedded and the entitlement, app identifier and team added, and `check-host-profile.sh app` checks
+  the embedded profile is that file and grants everything the signature claims. Without a profile the
+  release is as before, and `check-host-profile.sh plain` fails it if it claims anything a profile
+  must grant. Either way the signed app is then launched with `--launch-check` (it exits 0 before
+  starting anything; a build macOS won't run is killed first). `--stop-before-notarizing` builds,
+  signs and checks without notarization credentials, for trying the pipeline. **Getting the profile**
+  (Drew, in the developer portal): Certificates, Identifiers & Profiles → Identifiers →
+  `me.drewlevinson.casement.host` → Capabilities / Additional Capabilities → HID Virtual Device on
+  (done 2026-11-29) → Save; then Profiles → + → Distribution → **Developer ID** → App ID
+  `me.drewlevinson.casement.host` → the Developer ID Application certificate the script finds in the
+  Keychain → name it "Casement Host Developer ID" → Generate → Download. Make it again after changing
+  the App ID's capabilities or renewing that certificate. It holds no secret but isn't kept in the
+  repository; the copy made 2026-11-29 expires 2044-11-24 and lives in the release folder outside the
+  repo. A Debug build can't carry the key until the App ID also has "HID Virtual Device
+  (development)" ticked; until then `scripts/sign-host-with-profile.sh` re-signs a copy for local tests.
