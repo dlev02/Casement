@@ -108,7 +108,7 @@ final class DictationController {
     /// True right before the microphone takes the audio session (`.playAndRecord`), false right
     /// after it has released it, so Mac audio can step aside instead of fighting over the category.
     var onMicrophoneActive: ((Bool) -> Void)?
-    /// This device's Parakeet, when its model is downloaded and switched on (Settings → Controls).
+    /// This device's Parakeet, when its model is downloaded and switched on (Settings → Dictation).
     var onDeviceParakeet: () -> (any OnDeviceSpeechEngine)? = { OnDeviceSpeechEngines.parakeet }
 
     private var clipID: UUID?
@@ -402,7 +402,7 @@ final class DictationController {
                 // the mic opens at once; its model loads while you speak, and Apple's live
                 // preview joins when it can.
                 guard let engine = onDeviceParakeet() else {
-                    fail(Failure(title: "Parakeet Isn't Ready", message: "Download Parakeet again in Settings → Controls → Dictation, or turn it off to use Apple's speech recognition."))
+                    fail(Failure(title: "Parakeet Isn't Ready", message: "Download Parakeet again in Settings → Dictation, or turn it off to use Apple's speech recognition."))
                     return
                 }
                 localEngine = engine
@@ -635,7 +635,7 @@ final class DictationController {
                 if self.transcript.finalized.isEmpty {
                     let keep = self.transcript.prefix
                     phase = .failed(Failure(title: "Transcription Failed",
-                                            message: "Parakeet couldn't transcribe the recording on \(LocalDevice.this). Try again, or turn Parakeet off in Settings → Controls → Dictation."))
+                                            message: "Parakeet couldn't transcribe the recording on \(LocalDevice.this). Try again, or turn Parakeet off in Settings → Dictation."))
                     text = keep
                 } else {
                     // Apple's model heard it too: use that.
@@ -669,7 +669,7 @@ final class DictationController {
     private func fail(_ failure: LiveTranscriber.Failure) {
         switch failure {
         case .unsupportedLocale(let name):
-            fail(Failure(title: "Language Not Supported", message: "Dictation on \(LocalDevice.this) doesn't support \(name). Choose On the Mac (MacWhisper) in Settings → Controls to transcribe on your Mac."))
+            fail(Failure(title: "Language Not Supported", message: "Dictation on \(LocalDevice.this) doesn't support \(name). Choose On the Mac in Settings → Dictation to transcribe on your Mac."))
         case .assetsUnavailable, .needsDownload:
             fail(Failure(title: "Speech Model Unavailable", message: "This \(LocalDevice.noun) couldn't get the speech model. Check your internet connection and try again, or transcribe on the Mac."))
         }
@@ -754,7 +754,7 @@ final class DictationController {
         if status == .notDetermined { status = await Self.requestSpeechAuthorization() }
         guard status == .authorized else {
             fail(Failure(title: "Speech Recognition Is Off",
-                         message: "Allow Speech Recognition for Casement in \(LocalDevice.settingsApp), or choose On the Mac (MacWhisper) in Settings → Controls.",
+                         message: "Allow Speech Recognition for Casement in \(LocalDevice.settingsApp), or choose On the Mac in Settings → Dictation.",
                          settings: .speechRecognition))
             return false
         }
@@ -815,7 +815,7 @@ final class DictationController {
         case .onDeviceParakeet:
             // The same speech into this device's own Parakeet (its model has to be downloaded).
             guard let engine = onDeviceParakeet() else {
-                phase = .failed(Failure(title: "Parakeet Isn't Ready", message: "Download it in Settings → Controls → Dictation first."))
+                phase = .failed(Failure(title: "Parakeet Isn't Ready", message: "Download it in Settings → Dictation first."))
                 return
             }
             localEngine = engine

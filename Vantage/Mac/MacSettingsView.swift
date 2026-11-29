@@ -8,7 +8,7 @@ struct MacSettingsView: View {
     @AppStorage("vantage.mac.settingsTab") private var tab = Tab.general
 
     enum Tab: String {
-        case general, controls, connection, security
+        case general, controls, dictation, connection, security
     }
 
     var body: some View {
@@ -33,6 +33,7 @@ struct MacSettingsSheet: View {
             Picker("Settings", selection: $tab) {
                 Text("General").tag(MacSettingsView.Tab.general)
                 Text("Controls").tag(MacSettingsView.Tab.controls)
+                Text("Dictation").tag(MacSettingsView.Tab.dictation)
                 Text("Connection").tag(MacSettingsView.Tab.connection)
                 Text("Privacy & Security").tag(MacSettingsView.Tab.security)
             }
@@ -45,10 +46,11 @@ struct MacSettingsSheet: View {
 
             Group {
                 switch tab {
-                case .general: SettingsPage(content: MacGeneralSettings())
-                case .controls: SettingsPage(content: ControlSettings())
-                case .connection: SettingsPage(content: ConnectionSettings())
-                case .security: SettingsPage(content: SecuritySettings())
+                case .general: MacSettingsPage(content: MacGeneralSettings())
+                case .controls: MacSettingsPage(content: ControlSettings())
+                case .dictation: MacSettingsPage(content: DictationSettings())
+                case .connection: MacSettingsPage(content: ConnectionSettings())
+                case .security: MacSettingsPage(content: SecuritySettings())
                 }
             }
             .id(tab) // each page measures its own height
@@ -80,6 +82,9 @@ private struct MacSettingsTabs: View {
             SwiftUI.Tab("Controls", systemImage: "keyboard", value: MacSettingsView.Tab.controls) {
                 page { ControlSettings() }
             }
+            SwiftUI.Tab("Dictation", systemImage: "mic", value: MacSettingsView.Tab.dictation) {
+                page { DictationSettings() }
+            }
             SwiftUI.Tab("Connection", systemImage: "network", value: MacSettingsView.Tab.connection) {
                 page { ConnectionSettings() }
             }
@@ -91,14 +96,14 @@ private struct MacSettingsTabs: View {
 
     /// Each tab can drill in (Customize Controls, the Tailscale account), so each has a stack.
     private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        SettingsPage(content: content())
+        MacSettingsPage(content: content())
     }
 }
 
 /// One tab, sized to what it shows, like the Settings windows of Apple's own apps: a short tab
 /// makes a short window rather than a tall one that's mostly empty, and a long one stops at
 /// `maxHeight` and scrolls.
-private struct SettingsPage<Content: View>: View {
+private struct MacSettingsPage<Content: View>: View {
     let content: Content
     @State private var contentHeight: CGFloat?
 
@@ -121,22 +126,44 @@ private struct SettingsPage<Content: View>: View {
     }
 }
 
-/// How Vantage looks.
+/// Whether this Mac syncs with iCloud, and how Casement looks.
 private struct MacGeneralSettings: View {
     @AppStorage("vantage.appearance") private var appearance = AppAppearance.automatic
 
     var body: some View {
         Form {
             Section {
+                MacSyncHeader()
+            }
+            Section {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(AppAppearance.allCases) { choice in Text(choice.label).tag(choice) }
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Automatic follows the system setting. This changes Casement's own windows and controls, not the Mac you're viewing.")
+                Text("Changes Casement's own windows, not the computer's.")
             }
         }
         .navigationTitle("General")
+    }
+}
+
+/// The top of General: the app, and whether this Mac's computers sync with iCloud (the switch is
+/// in Privacy & Security).
+private struct MacSyncHeader: View {
+    @Environment(DeviceStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 14) {
+            CasementIconImage(size: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Casement").font(.title3.weight(.semibold))
+                Text(SettingsHeaderRow.syncLine(store.cloud)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

@@ -5,7 +5,7 @@ import Observation
 /// nowhere) can be copied or sent again.
 ///
 /// Kept on this device only: one small file in Application Support, protected while the device is
-/// locked, left out of backups, never synced and never logged. Settings → Controls → Dictation
+/// locked, left out of backups, never synced and never logged. Settings → Dictation
 /// turns it off, which also deletes what was saved.
 @MainActor
 @Observable

@@ -145,8 +145,7 @@ struct MacRootView: View {
                             files: transfers.files(for: device.id), actions: actions)
                 .id(device.id)
         } else {
-            ContentUnavailableView("Select a Mac or PC", systemImage: "macbook",
-                                   description: Text("Choose one in the sidebar to connect to it, send it files, or change its settings."))
+            ContentUnavailableView("Select a Computer", systemImage: "macbook")
         }
     }
 
@@ -254,13 +253,12 @@ private struct MacDeviceDetail: View {
                                                          set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Fit Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                         set: { store.setUseVirtualDisplay($0, for: device.id) }))
+                    curtainToggle(for: device)
                     qualityPicker(for: device)
                     LabeledContent("⌘ Acts as Ctrl", value: device.keyRemap.swapsCommandAndControl ? "On" : "Off")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
                 } header: {
                     Text("Session")
-                } footer: {
-                    Text("Play PC Audio brings \(device.name)'s sound to this Mac while you're connected. Change the rest with Edit.")
                 }
             } else {
                 Section {
@@ -268,18 +266,22 @@ private struct MacDeviceDetail: View {
                                                           set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Virtual Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                             set: { store.setUseVirtualDisplay($0, for: device.id) }))
+                    curtainToggle(for: device)
                     qualityPicker(for: device)
                     LabeledContent("Video", value: (device.preferredCodec ?? .hevc) == .hevc ? "HEVC" : "H.264")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
                     LabeledContent("Mac Sign-In", value: DeviceSecrets.password(for: device) == nil ? "Not Saved" : "Saved")
                 } header: {
                     Text("Session")
-                } footer: {
-                    Text("Play Mac Audio brings \(device.name)'s sound to this Mac while you're connected. Change the rest with Edit.")
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func curtainToggle(for device: SavedDevice) -> some View {
+        Toggle("Curtain", isOn: Binding(get: { device.curtain == true }, set: { store.setCurtain($0, for: device.id) }))
+            .accessibilityIdentifier("macDetail.curtain")
     }
 
     private func qualityPicker(for device: SavedDevice) -> some View {
