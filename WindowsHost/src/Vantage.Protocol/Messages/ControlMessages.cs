@@ -269,6 +269,8 @@ public sealed record AuthResult : IMessage
     [JsonPropertyName("displays")] public IReadOnlyList<DisplayInfo>? Displays { get; init; }
     [JsonPropertyName("capabilities")] public HostCapabilities? Capabilities { get; init; }
     [JsonPropertyName("readiness")] public HostReadiness? Readiness { get; init; }
+    /// <summary>What the computer is ("MacBook Pro (14-inch, Nov 2023)"), with <c>ok</c> only. The PC sends none for now.</summary>
+    [JsonPropertyName("hostModel")] public string? HostModel { get; init; }
 }
 
 public sealed record AttachMedia : IMessage

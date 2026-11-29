@@ -308,14 +308,20 @@ public struct AuthResult: Codable, Sendable {
     public var displays: [DisplayInfo]?
     public var capabilities: HostCapabilities?
     public var readiness: HostReadiness?
+    /// What the computer is, in the words its own system uses ("MacBook Pro (14-inch, Nov 2023)",
+    /// as About This Mac says), so a device's list can say so. Sent only with `ok`, so only a
+    /// paired device learns it; nil from older hosts and from the Windows host for now.
+    public var hostModel: String?
 
-    public init(status: AuthStatus, message: String? = nil, sessionToken: Data? = nil, displays: [DisplayInfo]? = nil, capabilities: HostCapabilities? = nil, readiness: HostReadiness? = nil) {
+    public init(status: AuthStatus, message: String? = nil, sessionToken: Data? = nil, displays: [DisplayInfo]? = nil, capabilities: HostCapabilities? = nil,
+                readiness: HostReadiness? = nil, hostModel: String? = nil) {
         self.status = status
         self.message = message
         self.sessionToken = sessionToken
         self.displays = displays
         self.capabilities = capabilities
         self.readiness = readiness
+        self.hostModel = hostModel
     }
 }
 

@@ -15,6 +15,8 @@ protocol ScreenSessionStore: AnyObject {
     func savedDevice(_ id: UUID) -> SavedDevice?
     func markConnected(_ device: SavedDevice)
     func recordPlatform(_ platform: HostPlatform, for id: UUID)
+    /// What the computer said it is (`AuthResult.hostModel`).
+    func recordModel(_ model: String, for id: UUID)
     func recordHostKey(_ key: Data, for id: UUID)
     /// The computer's own Natural Scrolling setting, kept unless the person chose one.
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID)
@@ -29,6 +31,7 @@ protocol ScreenSessionStore: AnyObject {
 extension ScreenSessionStore {
     func setFillWindows(_ on: Bool, for id: UUID) {}
     func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
+    func recordModel(_ model: String, for id: UUID) {}
 }
 
 /// The session wants the software keyboard shown or hidden; `serial` makes each one new.
@@ -1245,6 +1248,15 @@ final class ScreenSessionModel {
         })
     }
 
+    /// How the open connection reached the computer, as the list's glyph names it.
+    private var connectionRoute: ConnectionHistory.Route {
+        switch session.route?.kind {
+        case .bonjour: .localNetwork
+        case .privateAddress: .privateAddress
+        case .saved, nil: session.isOffTailnet == true ? .privateAddress : .tailscale
+        }
+    }
+
     private func connectionStateChanged(_ state: ClientSession.State) {
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS })
@@ -1252,10 +1264,11 @@ final class ScreenSessionModel {
             sentWindowOptions = nil
             sendWindowOptions()
             store.markConnected(device)
-            ConnectionHistory.recordConnection(for: device.id, local: session.isOffTailnet == true, pairedBy: session.pairedBy)
+            ConnectionHistory.recordConnection(for: device.id, route: connectionRoute, pairedBy: session.pairedBy)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
             if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }
+            if let model = session.hostModel { store.recordModel(model, for: device.id) }
             if let natural = session.capabilities?.naturalScroll { store.adoptHostNaturalScroll(natural, for: device.id) }
             #if os(macOS)
             checkForThisMac()

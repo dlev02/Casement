@@ -90,7 +90,7 @@ A small picture of what a computer showed when this device last saw it, on its c
 _Avoid_: preview, thumbnail, snapshot (in anything a person reads)
 
 **Info**:
-A saved computer's read-only sheet (its menu → Info; Get Info on a Mac): the last screen, live status, facts and Check Connection. Code: `DeviceInfoSheet`, `ConnectionCheck`.
+A saved computer's own page (its menu → Info; Get Info on a Mac): the last screen, what the computer is, live status, round actions (Connect, Trackpad & Keyboard, Send Files, Check Connection), then the facts in groups. Code: `DeviceInfoSheet`, `ConnectionCheck`.
 _Avoid_: details, properties
 
 **Availability check**:

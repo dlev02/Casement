@@ -213,7 +213,7 @@ actor HostSession {
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
-                                                       agents: env.agents?.isOn == true)
+                                                       agents: env.agents?.isOn == true, model: env.model)
 
         switch kind {
         case .availabilityCheck:
@@ -229,7 +229,8 @@ actor HostSession {
             let token = attachTokens.issue(for: self, peer: peerHost)
             fileToken = token
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token,
-                                                          capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .filesOnly
             log.info("files-only session for \(hello.clientName)")
             return true
@@ -251,7 +252,8 @@ actor HostSession {
             let token = clientTakesFiles ? attachTokens.issue(for: self, peer: peerHost) : nil
             fileToken = token
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
-                                                          capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("client authenticated: \(hello.clientName)")
@@ -292,7 +294,8 @@ actor HostSession {
             }
             startClipboard()
             try await channel.send(.authResult(AuthResult(status: .ok,
-                                                          capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("input-only session for \(hello.clientName)")

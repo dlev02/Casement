@@ -320,6 +320,7 @@ struct SetupGuide: View {
             availability = result.availability
             pairsThroughAccount = result.pairsThroughAccount
             if let platform = result.platform { store.recordPlatforms([computer.id: platform]) }
+            if let model = result.model { store.recordModel(model, for: computer.id) }
             let settled = [.ready, .online, .pairingRequired].contains(result.availability)
             do { try await Task.sleep(for: .seconds(settled ? 10 : 3)) } catch { return }
         }

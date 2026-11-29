@@ -937,49 +937,16 @@ struct RemoteSessionLayout: View {
     }
 
     private var connectionOverlay: some View {
-        VStack(spacing: 16) {
-            switch session.state {
-            case .connecting, .authenticating, .connected:
-                overlayProgress
-                Text(!model.isConnected ? "Connecting to \(device.name)…"
-                     : session.isAwaitingFittedStream ? "Fitting display…" : "Starting screen capture…")
-                    .contentTransition(.opacity)
-            case .reconnecting, .suspended:
-                overlayProgress
-                Text("Reconnecting…")
-            case .pairingRequired:
-                PairingPrompt(host: host, errorMessage: session.pairingError) { code in
-                    model.submitPairingCode(code)
-                }
-            case .failed(let message):
-                VStack(spacing: 12) {
-                    Image(systemName: "wifi.exclamationmark").font(.largeTitle)
-                        .accessibilityHidden(true)
-                    Text(message).multilineTextAlignment(.center)
-                    Button("Retry") { model.retry() }.buttonStyle(.onCardProminent)
-                    Button("Close") { model.disconnect() }.buttonStyle(.onCard)
-                    ReportProblemButton()
-                }
-            default:
-                EmptyView()
+        ZStack {
+            if !model.isConnected { ConnectingBackdrop(device: device).transition(.opacity) }
+            ConnectingCard(device: device, session: session, host: host, isConnected: model.isConnected,
+                           preparingText: session.isAwaitingFittedStream ? "Fitting display…" : "Starting screen capture…",
+                           onRetry: { model.retry() }, onClose: { model.disconnect() },
+                           onPairingCode: { model.submitPairingCode($0) }) {
+                logInOffer
             }
-            logInOffer
-            if case .failed = session.state {} else {
-                Button("Close") { model.disconnect() }.buttonStyle(.onCard)
-            }
+            .padding(20)
         }
-        .padding(32)
-        .frame(maxWidth: 420)
-        #if os(macOS)
-        // Dark glass over the black picture area, like `MacScreenNote`. Set for this card only:
-        // `preferredColorScheme` from in here would also darken the window's toolbar.
-        .platformGlass(in: .rect(cornerRadius: 24))
-        .environment(\.colorScheme, .dark)
-        #else
-        .foregroundStyle(.white)
-        .background(.black.opacity(0.8), in: .rect(cornerRadius: 24))
-        .preferredColorScheme(.dark)
-        #endif
     }
 
     /// A Mac that doesn't answer but whose Screen Sharing does is probably at its login window:
@@ -994,23 +961,19 @@ struct RemoteSessionLayout: View {
            progress.map({ !$0.phase.isBusy && $0.phase != .ready }) ?? true {
             switch offer {
             case .logIn:
-                Button("Log In to \(device.name)") { model.logInFromConnectingScreen() }
-                    .buttonStyle(.onCardProminent)
-                    .accessibilityIdentifier("session.logIn")
+                Button { model.logInFromConnectingScreen() } label: {
+                    Text("Log In with Screen Sharing").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.onCard) // Try Again is the card's one prominent action
+                .accessibilityIdentifier("session.logIn")
             case .savePassword:
-                Button("Save Password…") { model.savePasswordForLogIn() }
-                    .buttonStyle(.onCardProminent)
-                    .accessibilityIdentifier("session.logIn.savePassword")
+                Button { model.savePasswordForLogIn() } label: {
+                    Text("Save Password to Log In…").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.onCard) // Try Again is the card's one prominent action
+                .accessibilityIdentifier("session.logIn.savePassword")
             }
         }
-    }
-
-    private var overlayProgress: some View {
-        ProgressView()
-            .controlSize(.large)
-            #if !os(macOS)
-            .tint(.white)
-            #endif
     }
 
     // MARK: Dictation

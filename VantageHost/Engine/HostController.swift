@@ -111,7 +111,7 @@ final class HostController {
         }
         let captureFailsFor = options.captureFailsForSeconds.map { Duration.seconds($0) }
         if options.syntheticCapture {
-            return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform,
+            return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform, model: options.syntheticModel,
                                                  display: FakeDisplay(asleep: options.fakeDisplaySleep),
                                                  // With agents on, the device watches the pretend desktop they work on.
                                                  picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage)

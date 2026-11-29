@@ -80,6 +80,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Mac). The client keeps it as `ClientSession.hostPlatform` (from the challenge, then the
   capabilities) and `HostAvailabilityStore.platforms`. DEBUG host `--platform windows|macos`
   overrides what it sends, to try the client against a pretend PC.
+  **What the computer is** (2026-11-29): every `ok` `AuthResult` (sessions, files-only, input-only
+  and the availability check) carries `hostModel`, the name About This Mac shows ("MacBook Pro
+  (14-inch, Nov 2023)"), read once per launch from the device tree's `product-name`
+  (`IODeviceTree:/product`, Apple silicon; `MacModel` in `VantageHost/System`), else the family from
+  `hw.model` on an Intel Mac ("MacBook Pro"); never a network lookup. Only after authentication, so
+  only paired devices learn it. The client stores it as `SavedDevice.model` (synced with the list,
+  written once per change by `DeviceStore.recordModel` from a session, the list's checks, Info and
+  setup) and cards show it. The Windows host sends none yet (the C# record has the field and the
+  golden vector `authResultProbeModel`; `Win32_ComputerSystem` Manufacturer/Model would fill it).
+  DEBUG `--host-model "…"` makes a synthetic host send one.
 - **Local network** ([ADR-0001](../adr/0001-tailscale-only.md); `SessionCrypto`, `PeerReach`,
   `TailscaleListener`, `LocalDiscovery`/`HostRoute`): with Casement Host → Settings → General →
   Local and VPN Connections on (`HostController.localNetworkEnabled`, defaults

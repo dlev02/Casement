@@ -142,6 +142,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let platform: HostPlatform
     /// A still picture a synthetic host streams instead of its test pattern (DEBUG only).
     let syntheticImage: String?
+    /// The model a synthetic host reports (`--host-model "Mac mini (2024)"`; none without it).
+    let syntheticModel: String?
     /// The pretend display's refresh rate (`--synthetic-refresh`, DEBUG only; 60 otherwise).
     let syntheticRefresh: Double
     /// `--synthetic-fits-display` (DEBUG only).
@@ -266,6 +268,11 @@ nonisolated final class HostOptions: @unchecked Sendable {
             syntheticImage = args[index + 1]
         } else {
             syntheticImage = nil
+        }
+        if let index = args.firstIndex(of: "--host-model"), index + 1 < args.count, !args[index + 1].isEmpty {
+            syntheticModel = args[index + 1]
+        } else {
+            syntheticModel = nil
         }
         if let index = args.firstIndex(of: "--synthetic-refresh"), index + 1 < args.count, let hz = Double(args[index + 1]), hz >= 1 {
             syntheticRefresh = hz

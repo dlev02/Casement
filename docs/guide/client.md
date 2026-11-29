@@ -163,19 +163,49 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
   (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
   no second decoder. Once any computer has a picture every card and row makes room for one (the
-  glyph stands in for the rest), and the grid goes two across on a phone (`minimum: 160`). The
-  frame is 16:10; a picture more than 20 % off that (a display fitted to an upright phone) shows
-  whole over a blur of itself instead of cropped. Over a picture the platform and time are white
-  on a top dim. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
+  glyph on a quiet `.fill.tertiary` frame stands in for the rest), and the grid goes two across on a
+  phone (`minimum: 160`). The frame is 16:10; a picture more than 20 % off that (a display fitted
+  to an upright phone) shows whole over a blur of itself instead of cropped. Nothing is drawn over
+  a picture but the status dot. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
   app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
   switcher). The Mac client shows it in the selected computer's header. Test:
   `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
-- **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac): read-only, with
-  the last screen or glyph, the name and a live availability check, then Address, Route or Last
-  Route, Paired, Encryption, Identity (fingerprint, Copy), Synced, Platform, Last Connected, and
-  Edit opens the usual sheet over it. Route, Paired's date and Encryption come from
+- **Computer cards and rows** (`DeviceRow`, `DeviceCard`, the pieces in `DeviceCardParts.swift`;
+  design audit #3, #4, #12, #14, #15, #17, 2026-11-29): the picture or glyph tile with the status as
+  a 10 pt dot on its bottom-trailing corner (a 2 pt ring of the card's colour; green ready or online,
+  orange needs pairing / permission / an update, red identity changed, grey no answer with the tile
+  at 50 %, none before a first check), the name with how it was last reached as a small secondary
+  glyph (`ConnectionHistory.Route`: Tailscale `point.3.connected.trianglepath.dotted`, local network
+  `wifi`, private address or any other saved address outside Tailscale `network`; loopback test hosts
+  read as private), then what the computer is (`SavedDevice.kindName`: the model its host reported,
+  shortened to "MacBook Pro (14-inch)" by `shortModel`, else "Mac" or "PC") with words in the status
+  colour only when something needs doing (`HostAvailability.actionWords`: Needs pairing, Needs
+  permission, Update Casement Host, Identity changed). No address, last-connected time or chevron:
+  they're in Info. A narrow card's second line drops the size, then the model, so the words always
+  fit (`DeviceKindLine`, `ViewThatFits`). While a new round of checks runs, the last status stays,
+  its dot at 50 % (`HostAvailabilityStore.stale`), instead of a spinner per row. At accessibility
+  sizes a row stacks (picture full width on top, then name and model wrapping at word boundaries).
+  VoiceOver reads one element per computer: "My Mac, MacBook Pro (14-inch), Available, over
+  Tailscale" (`DeviceAccessibility.label`); never the address or "Host status". Grid cards sit on
+  `secondarySystemGroupedBackground` (glass only on visionOS), with a dashed Add Computer tile last
+  (the same menu as +, hidden while searching). An iPad starts on the grid
+  (`DeviceStore.gridByDefault`, until the person picks a layout), whose columns grow from 280 to
+  380 pt; the list keeps rows to about 760 pt wide (`contentMargins`). With no computers the bar has
+  only Settings and +: no layout, sort or search (`SearchableWhen`). The menu reads Connect,
+  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Log In |
+  Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
+- **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac), the computer's page:
+  the last screen or glyph, the name, what it is (the whole model), a live availability check, then
+  a row of 56 pt round actions (`RoundActionButton`: Connect, Trackpad & Keyboard on a Mac on iOS,
+  Send Files, Check Connection; Connect is hidden on the Mac client, whose sidebar connects; at
+  accessibility sizes they become full-width bordered buttons). An action closes the sheet and then
+  acts (`DeviceActions.closeInfo(then:)`, run from the sheet's `onDismiss`). Check Connection's
+  results appear right under the actions. The facts follow in groups: Connection (Route or Last
+  Route, Address, Private Address, Encryption), Pairing (Paired, Identity), This Computer (Model
+  when known, Platform), On This iPhone (Synced, Last Connected), then Remove at the foot. Edit
+  opens the usual sheet over it. Route, Paired's date and Encryption come from
   `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
-  and whether the last went outside Tailscale (Route reads Local or VPN), written in
+  and the last route, `lastRoute`, with `lastRouteWasLocal` kept for older builds, written in
   `ScreenSessionModel.connectionStateChanged`; also how and when this device paired,
   `ClientSession.pairedBy`: "Through your Apple Account" / "With a code" / "With a pairing link",
   then the date; a pairing from before that was kept shows only the date); without it, Paired says
@@ -192,6 +222,34 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   sentence (`ConnectionCheck.summary`), a header naming the network it ran on ("Checked on Wi-Fi"),
   and a row when Tailscale isn't up on this device. No new
   destinations: only the computer's own addresses.
+- **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1): until the picture
+  arrives the session shows one dark glass card (360 pt) over the computer's last screen blurred
+  30 pt under 40 % black (black without one), with a 44 pt glass close button at its top-leading
+  corner. "Connecting to ⟨name⟩…" with what's being tried ("Over Tailscale", "On your local network
+  or over Tailscale", "At its private address or …"); "Reconnecting to ⟨name⟩…" only once this
+  session had connected (`ClientSession.hasConnected`). After 2.5 s still trying, Check Connection
+  appears; as soon as an attempt fails (`ClientSession.lastFailure`: no answer, refused, dropped;
+  `HostRoute.connectFirst(…, refused:)` tells a refusal from silence), or 8 s into failing
+  reconnects (`failingSince`), it becomes "⟨name⟩ isn't answering" ("isn't ready" when it refused)
+  with an orange dot, the reason in plain words (asleep or off; Casement Host not running; Tailscale
+  off on this device, with Open Tailscale), a small "Still trying…", and Try Again (the one
+  prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
+  offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
+  entering that state. Attempts carry on with the usual backoff and the first that gets through
+  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card.
+- **Pairing prompt** (`PairingPrompt`, audit #5): "Pair with ⟨name⟩", the host's instruction, then
+  six 44 × 56 boxes the code fills; one clear `TextField` laid over them takes the typing
+  (`.numberPad`, `.oneTimeCode`, so AutoFill and Paste work) and is VoiceOver's single element,
+  "Pairing code", value "3 of 6 digits". It sends on the sixth digit; Pair stays for VoiceOver and
+  a hardware keyboard's Return. A refused code comes back as a fresh prompt with the host's own
+  reason (`AuthResult.message`), shakes the boxes (none under Reduce Motion), clears them and plays
+  `.error`. Boxes stop growing at accessibility1.
+- **Add from Tailscale** (`TailscaleDevicesSheet`, audit #6): each computer's status is one short
+  phrase in its dot's colour that never wraps (Checking…, Ready to add, No Casement Host, Seen
+  yesterday, Needs permission, Needs an update), with the long form as the row's VoiceOver label;
+  the scan's state shows once under the search animation ("Checking 3 computers…"); computers ready
+  to add sort first; the footer is just Get Casement Host and Send Link; devices that can't be
+  controlled sit in one collapsed row ("2 devices can't be controlled").
 - **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
   `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a
   second and, if no widget, Siri, link or opened file filled `PendingConnection` and no

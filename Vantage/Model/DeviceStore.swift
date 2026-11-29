@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import Observation
 import SwiftUI
 import VantageCore
@@ -25,13 +28,23 @@ final class DeviceStore {
         didSet { defaults.set(isGridLayout, forKey: "vantage.grid") }
     }
     var searchText: String = ""
+
+    private static var gridByDefault: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad && !ProcessInfo.processInfo.isiOSAppOnMac
+        #else
+        false
+        #endif
+    }
     /// Macs removed here, so a copy syncing back from iCloud doesn't resurrect them.
     private var tombstones: [UUID: Date] = [:]
     private let tombstonesKey = "vantage.deletedDevices"
     let cloud = CloudSync.shared
 
     init() {
-        isGridLayout = defaults.bool(forKey: "vantage.grid")
+        // An iPad starts on the grid, which uses its width; a phone on the list. Either way the
+        // person's own choice, once made, wins.
+        isGridLayout = defaults.object(forKey: "vantage.grid") as? Bool ?? Self.gridByDefault
         if let raw = defaults.string(forKey: "vantage.sort"), let sort = DeviceSort(rawValue: raw) {
             self.sort = sort
         }
@@ -111,8 +124,10 @@ final class DeviceStore {
         }
         if ClientOptions.seedSampleDevices, devices.count < 3 {
             devices.append(contentsOf: [
-                SavedDevice(name: "My Mac", host: "studio-mac.example.ts.net", lastConnected: Date().addingTimeInterval(-300), connectionCount: 42),
-                SavedDevice(name: "Office Mac", host: "office-mac.example.ts.net", os: "macOS", lastConnected: Date().addingTimeInterval(-86_400 * 3), connectionCount: 7),
+                SavedDevice(name: "My Mac", host: "studio-mac.example.ts.net", lastConnected: Date().addingTimeInterval(-300), connectionCount: 42,
+                            model: "Mac Studio (2023)"),
+                SavedDevice(name: "Office Mac", host: "office-mac.example.ts.net", os: "macOS", lastConnected: Date().addingTimeInterval(-86_400 * 3), connectionCount: 7,
+                            model: "iMac (24-inch, 2024)"),
                 SavedDevice(name: "MacBook Air", host: "macbook-air.example.ts.net", lastConnected: nil, connectionCount: 0),
                 SavedDevice(name: "Drew's PC", host: "drew-pc.example.ts.net", os: "Windows", lastConnected: Date().addingTimeInterval(-3_600), connectionCount: 3),
             ])
@@ -122,6 +137,7 @@ final class DeviceStore {
     var sortedDevices: [SavedDevice] {
         let filtered = searchText.isEmpty ? devices : devices.filter {
             $0.name.localizedCaseInsensitiveContains(searchText) || $0.host.localizedCaseInsensitiveContains(searchText)
+                || $0.kindName.localizedCaseInsensitiveContains(searchText)
         }
         switch sort {
         case .name: return filtered.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
@@ -250,6 +266,20 @@ final class DeviceStore {
         devices[index].os = os
         devices[index].updatedAt = Date()
         save()
+    }
+
+    /// Remembers what the computer said it is. Stamped like an edit so it syncs, which happens
+    /// once per computer: nothing is written while it matches.
+    func recordModel(_ model: String, for id: UUID) {
+        let model = String(model.prefix(80))
+        guard !model.isEmpty, let index = devices.firstIndex(where: { $0.id == id }), devices[index].model != model else { return }
+        devices[index].model = model
+        devices[index].updatedAt = Date()
+        save()
+    }
+
+    func recordModels(_ models: [UUID: String]) {
+        for (id, model) in models { recordModel(model, for: id) }
     }
 
     /// Remembers the host's verified key from a device's first connection. A different key is

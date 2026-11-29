@@ -559,7 +559,7 @@ nonisolated final class SessionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageSeedHost", Self.host, "-vantage.requireBiometrics", "NO"]
         app.launch()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Host status: Available")).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ", Available")).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         app.buttons["Settings"].tap()
         app.buttons["Appearance"].tap()
         XCTAssertTrue(app.buttons["Dark"].waitForExistence(timeout: 3), app.debugDescription)

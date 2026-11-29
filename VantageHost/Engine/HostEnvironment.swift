@@ -12,6 +12,8 @@ nonisolated struct HostEnvironment: Sendable {
     var hostName: String
     /// `Challenge.hostPlatform` and `HostCapabilities.platform`.
     var platform: HostPlatform
+    /// `AuthResult.hostModel`: what this computer is ("MacBook Pro (14-inch, Nov 2023)"); nil sends none.
+    var model: String? = nil
     /// Displays, display fitting, and frames.
     var screen: any HostScreen
     /// One per capture: the encoder its frames go through (VideoToolbox on a real or synthetic

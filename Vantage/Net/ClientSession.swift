@@ -29,6 +29,24 @@ final class ClientSession {
 
     private(set) var state: State = .idle
     private(set) var pairingError: String?
+    /// Why the last attempt didn't get through, in the terms a person can act on; nil once a
+    /// session is up, and before the first attempt has ended.
+    private(set) var lastFailure: ConnectFailure?
+    /// When attempts started failing since the last open session (or since Connect).
+    private(set) var failingSince: Date?
+    /// A session was open on this computer since it was chosen, so a later attempt is a
+    /// reconnection rather than a first connection.
+    private(set) var hasConnected = false
+
+    /// Why an attempt failed, coarse enough to say in one sentence.
+    enum ConnectFailure: Equatable, Sendable {
+        /// No route opened a connection in time: asleep, off, or not on the network.
+        case noAnswer
+        /// The computer turned the connection away: nothing listening on Casement Host's port.
+        case refused
+        /// A connection opened but ended before it was ready (Casement Host quit or closed it).
+        case dropped
+    }
     private(set) var displays: [DisplayInfo] = []
     private(set) var capabilities: HostCapabilities?
     private(set) var activeConfig: StreamConfig?
@@ -40,6 +58,8 @@ final class ClientSession {
     /// What the host runs: from the challenge as soon as it arrives, then from its capabilities.
     /// Nil from older hosts, which are all Macs.
     private(set) var hostPlatform: HostPlatform?
+    /// What the computer is, as its host said once this device signed in (`AuthResult.hostModel`).
+    private(set) var hostModel: String?
     /// The host's verified Ed25519 public key, once its challenge checked out. The session
     /// screen remembers it on the saved device (`DeviceStore.recordHostKey`), and every later
     /// connection must present the same one.
@@ -169,9 +189,12 @@ final class ClientSession {
     var fingerprint: String { identity.fingerprint }
 
     func connect(to device: SavedDevice, viewport: Viewport, pairingCode: String? = nil, inputOnly: Bool? = nil) {
+        if self.device?.id != device.id { hasConnected = false }
         disconnect()
         if let inputOnly { isInputOnly = inputOnly }
         pairingError = nil
+        lastFailure = nil
+        failingSince = nil
         self.device = device
         fileLink.update(device)
         log.notice("connecting to \(device.name, privacy: .private(mask: .hash)) (\(String(describing: device.platform), privacy: .public), \(ReportRedactor.addressKind(device.host), privacy: .public)\(self.isInputOnly ? ", trackpad and keyboard only" : "", privacy: .public))")
@@ -549,8 +572,9 @@ final class ClientSession {
                 // off on the computer, a device that can't prove the key) falls through to the next.
                 var opened: (authenticated: Bool, fileToken: Data?, keys: SessionKeys?)?
                 while opened == nil, !remaining.isEmpty {
-                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session") else {
-                        throw ChannelError.connectionFailed("No route to \(device.name) answered.")
+                    var refused = false
+                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session", refused: &refused) else {
+                        throw ChannelError.connectionFailed(refused ? "\(device.name) refused the connection." : "No route to \(device.name) answered.")
                     }
                     let candidate = remaining[index]
                     channel = connected
@@ -610,6 +634,9 @@ final class ClientSession {
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 state = .connected
+                hasConnected = true
+                lastFailure = nil
+                failingSince = nil
                 log.notice("connected: \(self.isInputOnly ? "trackpad and keyboard" : "screen", privacy: .public) session, host \(self.hostPlatform.map { String(describing: $0) } ?? "unknown", privacy: .public), codecs \(self.capabilities?.codecs.map(\.rawValue).joined(separator: ",") ?? "?", privacy: .public), max \(self.capabilities?.maxFPS ?? 0) fps")
                 connectedAt = .now
                 if !isInputOnly {
@@ -646,6 +673,10 @@ final class ClientSession {
                 state = .failed(error.message)
                 return
             } catch {
+                if connectionID == id, !Task.isCancelled {
+                    lastFailure = Self.failure(of: error, opened: channel != nil)
+                    if failingSince == nil { failingSince = Date() }
+                }
                 log.error("connection error: \(error)\(connectedAt.map { " after \(($0.duration(to: .now)).components.seconds) s connected" } ?? "", privacy: .public)")
             }
             timeout?.cancel()
@@ -678,6 +709,14 @@ final class ClientSession {
             do { try await Task.sleep(for: delay) }
             catch { return }
         }
+    }
+
+    /// What a failed attempt means for the person: no answer at all, a refusal, or a connection
+    /// that ended early. `opened` is whether any route connected.
+    nonisolated static func failure(of error: any Error, opened: Bool) -> ConnectFailure {
+        let text = "\(error)".lowercased()
+        if text.contains("refused") || text.contains("econnrefused") { return .refused }
+        return opened ? .dropped : .noAnswer
     }
 
     /// Returns whether the session is authenticated, the host's file channel token if it gave one,
@@ -784,6 +823,7 @@ final class ClientSession {
             displays = result.displays ?? []
             capabilities = result.capabilities
             if let platform = result.capabilities?.platform { hostPlatform = platform }
+            hostModel = result.hostModel
             onCursorShape?(nil) // until the host sends the pointer it leaves out of the video
             return (true, result.sessionToken, keys)
         case .pairingRequired, .badPairingCode:

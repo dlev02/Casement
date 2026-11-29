@@ -11,12 +11,12 @@ import os
 /// than the Keychain, and nothing that touches the real Mac's displays, keyboard or permissions.
 /// Tests build one with a fake clock and a temp folder.
 nonisolated enum SyntheticHostEnvironment {
-    static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, display: FakeDisplay = FakeDisplay(),
+    static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, model: String? = nil, display: FakeDisplay = FakeDisplay(),
                      picture: CGImage? = nil, refreshRate: Double = 60, fitsDisplay: Bool = false, fileDestination: @escaping @Sendable () -> FileDestination,
                      resumeFolder: @escaping @Sendable (UUID) -> URL? = { _ in nil },
                      captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock(),
                      apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist()) -> HostEnvironment {
-        HostEnvironment(hostName: hostName, platform: platform,
+        HostEnvironment(hostName: hostName, platform: platform, model: model,
                         screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate, canManageVirtualDisplay: fitsDisplay),
                         screenRecordingGranted: { true }, accessibilityGranted: { true },
                         makePower: { SyntheticPower(display: display) },

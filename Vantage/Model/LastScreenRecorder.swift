@@ -87,6 +87,15 @@ extension LastScreenStore {
 /// pairing and routes are its own.
 @MainActor
 enum ConnectionHistory {
+    /// How the last connection reached the computer, for the small glyph after its name.
+    enum Route: String, Codable, Sendable {
+        case tailscale
+        /// Found on the local network by its key (Bonjour).
+        case localNetwork
+        /// Its private address, or a saved address outside Tailscale.
+        case privateAddress
+    }
+
     struct Entry: Codable, Equatable {
         var firstConnected: Date?
         var lastConnected: Date?
@@ -95,13 +104,23 @@ enum ConnectionHistory {
         /// How this device last paired with the computer, and when; nil for pairings before this was kept.
         var pairedBy: PairingMethod?
         var pairedAt: Date?
+        /// Which way the last connection went; nil from builds before routes were told apart.
+        var lastRoute: Route?
+
+        var route: Route? {
+            lastRoute ?? lastRouteWasLocal.map { $0 ? .localNetwork : .tailscale }
+        }
     }
 
     static let defaultsKey = "vantage.connectionHistory"
 
     static func entry(for id: UUID, defaults: UserDefaults = .standard) -> Entry? { load(defaults)[id.uuidString] }
 
-    static func recordConnection(for id: UUID, local: Bool, pairedBy: PairingMethod? = nil, defaults: UserDefaults = .standard) {
+    /// The route the last connection took; read by every row and card, so the decoded history is
+    /// kept until the stored bytes change.
+    static func lastRoute(for id: UUID) -> Route? { entry(for: id)?.route }
+
+    static func recordConnection(for id: UUID, route: Route, pairedBy: PairingMethod? = nil, defaults: UserDefaults = .standard) {
         var all = load(defaults)
         var entry = all[id.uuidString] ?? Entry()
         let now = Date()
@@ -111,7 +130,8 @@ enum ConnectionHistory {
             entry.pairedAt = now
         }
         entry.lastConnected = now
-        entry.lastRouteWasLocal = local
+        entry.lastRouteWasLocal = route != .tailscale
+        entry.lastRoute = route
         all[id.uuidString] = entry
         defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
     }
@@ -122,8 +142,13 @@ enum ConnectionHistory {
         defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
     }
 
+    private static var cache: (data: Data, entries: [String: Entry])?
+
     private static func load(_ defaults: UserDefaults) -> [String: Entry] {
         guard let data = defaults.data(forKey: defaultsKey) else { return [:] }
-        return (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
+        if defaults == .standard, let cache, cache.data == data { return cache.entries }
+        let entries = (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
+        if defaults == .standard { cache = (data, entries) }
+        return entries
     }
 }
