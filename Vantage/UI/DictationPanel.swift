@@ -65,6 +65,7 @@ struct DictationPanel: View {
         HStack(spacing: 6) {
             statusIndicator
             Text(statusTitle)
+                .lineLimit(2)
                 .contentTransition(.opacity)
             if let startedAt = dictation.startedAt, dictation.phase == .listening {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
@@ -99,6 +100,9 @@ struct DictationPanel: View {
         .font(.footnote.weight(.medium))
         .foregroundStyle(.secondary)
         .frame(minHeight: 30)
+        // A status line, not reading matter: past this size "Listening" broke inside the word
+        // beside the clock and History.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
     private func elapsedTime(_ seconds: TimeInterval) -> some View {
@@ -356,6 +360,10 @@ struct DictationPanel: View {
             Text(badge)
                 .font(.subheadline.weight(.semibold))
                 .monospaced()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                // The badge sits in the round buttons' fixed circle, like their symbols.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: RoundButton.side, height: RoundButton.side)
         }
         .buttonStyle(.onCard)
@@ -487,8 +495,19 @@ private struct DictationLanguagePicker: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
         }
-        .frame(minWidth: 300, idealWidth: 320, minHeight: 360, idealHeight: 440)
+        // As tall as its rows, so it's never mostly empty glass with the dictated words showing
+        // through; All Languages opened grows it to a scrolling list.
+        .frame(minWidth: 300, idealWidth: 320, minHeight: fittedHeight, idealHeight: fittedHeight)
+        .animation(.snappy(duration: 0.25), value: showsAll)
         .task { choices = await Self.choices(for: route) }
+    }
+
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 52
+
+    private var fittedHeight: CGFloat {
+        if showsAll { return 440 }
+        let rows = unsupported == nil ? CGFloat(1 + suggested.count) + 1 : 1
+        return min(440, 56 + rows * rowHeight + 110)
     }
 
     private var engineNote: String {

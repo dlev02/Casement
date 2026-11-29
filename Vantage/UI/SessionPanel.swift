@@ -27,12 +27,41 @@ struct SessionPanel: View {
     private var host: HostNoun { model.host }
 
     var body: some View {
-        // As tall as it needs, scrolling only when the room runs out.
-        ViewThatFits(in: .vertical) {
-            content
-            ScrollView { content }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
+        Group {
+            if floats {
+                // As tall as it needs, scrolling only when the room runs out.
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView { content }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollIndicators(.hidden)
+                }
+            } else if dynamicTypeSize.isAccessibilitySize {
+                // At accessibility sizes the header alone would take most of the sheet, so it
+                // scrolls with the rest.
+                ScrollView { content.padding(.horizontal, 2).padding(.top, 10) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                    .defaultScrollAnchor(.top)
+                    .scrollEdgeEffectStyle(.soft, for: .all)
+            } else {
+                // In the sheet the header stays put and the rest scrolls under it, from the top
+                // every time it opens. Fitting without a scroll view was measured against a
+                // taller detent than the sheet stopped at, so the panel stood centred and
+                // overflowing: the header cut off, the toggles' names drawn above the sheet over
+                // the picture, where the sheet's glass edge also bent whatever scrolled up to it.
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                        .padding(.horizontal, 20)
+                        .padding(.top, 28)
+                        .padding(.bottom, 12)
+                    ScrollView { belowHeader.padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 20) }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollIndicators(.hidden)
+                        .defaultScrollAnchor(.top)
+                        .scrollEdgeEffectStyle(.soft, for: .all)
+                }
+            }
         }
         .modifier(PanelGlass(floats: floats))
         .haptic(trigger: switched) { _, tap in tap.latched ? .switchedOn : .switchedOff }
@@ -47,12 +76,17 @@ struct SessionPanel: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             header
+            belowHeader
+        }
+        .padding(18)
+    }
+
+    private var belowHeader: some View {
+        VStack(alignment: .leading, spacing: 18) {
             toggles
             if !model.isInputOnly { display }
             more
         }
-        .padding(floats ? 18 : 20)
-        .padding(.top, floats ? 0 : 8)
     }
 
     // MARK: Header
@@ -150,13 +184,19 @@ struct SessionPanel: View {
     // MARK: Toggles
 
     private var toggles: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 2 : 3)
+        // At accessibility sizes one column of rows (the circle, then its name), as Control
+        // Center's own lists do: two across broke "Disconnect" inside the word.
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 1 : 3)
         return LazyVGrid(columns: columns, alignment: .center, spacing: 14) {
-            let audio = model.macAudioToggle
-            PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
-                        symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
-                        isOn: audio.isOn, unavailableReason: audio.unavailableReason,
-                        identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
+            // Trackpad & Keyboard has no picture or sound: Audio, Touch and Curtain are left out
+            // rather than shown dimmed.
+            if !model.isInputOnly {
+                let audio = model.macAudioToggle
+                PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
+                            symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
+                            isOn: audio.isOn, unavailableReason: audio.unavailableReason,
+                            identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
+            }
 
             PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
                         isOn: model.dictation.isListening, unavailableReason: nil,
@@ -179,10 +219,12 @@ struct SessionPanel: View {
                 .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
             }
 
-            let curtain = model.curtainToggle
-            PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
-                        isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
-                        identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
+            if !model.isInputOnly {
+                let curtain = model.curtainToggle
+                PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
+                            isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
+                            identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
+            }
 
             PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
                         identifier: "session.panel.keyboard") {
@@ -249,9 +291,11 @@ struct SessionPanel: View {
 
     private var displaySize: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
+            let titleLayout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            titleLayout {
                 Text("Display Size")
-                Spacer(minLength: 8)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 if let size = model.fittedDisplaySize {
                     Text("\(Int(size.width)) × \(Int(size.height))")
                         .monospacedDigit()
@@ -261,9 +305,13 @@ struct SessionPanel: View {
                 }
             }
             .animation(motion, value: model.fittedDisplaySize)
-            HStack(spacing: 10) {
+            // Three across, or at accessibility sizes one under another with the name beside its
+            // picture: three across broke the names inside words ("Larg-er Te…", "De-fault").
+            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 ForEach(DisplaySize.allCases) { size in
-                    DisplaySizeOption(size: size, isSelected: model.displaySize == size) {
+                    DisplaySizeOption(size: size, isSelected: model.displaySize == size,
+                                      isRow: dynamicTypeSize.isAccessibilitySize) {
                         withAnimation(.snappy(duration: 0.2)) { model.setDisplaySize(size) }
                     }
                 }
@@ -279,6 +327,13 @@ struct SessionPanel: View {
 
     private var more: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // With dictation, not filed under Files & Clipboard: what the Microphone above took down.
+            if savesDictationHistory {
+                topRow("Dictation History", symbol: "clock", identifier: "session.menu.dictationHistory") {
+                    closeThen { model.showDictationHistory() }
+                }
+                Divider()
+            }
             disclosure(.files, title: "Files & Clipboard", symbol: "doc.on.clipboard") {
                 row("Send Files to \(host.name)…", symbol: StripItem.sendFile.symbol, identifier: "session.menu.sendFile",
                     disabledReason: model.sendFileAction.unavailableReason) {
@@ -288,13 +343,9 @@ struct SessionPanel: View {
                     closeThen { model.isShowingTransfers = true }
                 }
                 row("Send Clipboard to \(host.name)", symbol: "doc.on.clipboard", identifier: "session.menu.sendClipboard") {
-                    close()
-                    model.sendClipboard()
-                }
-                if savesDictationHistory {
-                    row("Dictation History…", symbol: "clock", identifier: "session.menu.dictationHistory") {
-                        closeThen { model.showDictationHistory() }
-                    }
+                    // Once the sheet has gone: a read while it was still closing never showed iOS's
+                    // "Allow Paste" prompt and came back empty, which read as declined.
+                    closeThen { model.sendClipboard() }
                 }
             }
             Divider()
@@ -369,7 +420,7 @@ struct SessionPanel: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: symbol)
-                        .frame(width: 26)
+                        .frame(minWidth: 26)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(title)
@@ -393,6 +444,28 @@ struct SessionPanel: View {
                     .transition(.opacity)
             }
         }
+    }
+
+    /// A row at the groups' level that opens a page: the groups' symbol column and a chevron.
+    private func topRow(_ title: String, symbol: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .frame(minWidth: 26)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 12)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 
     private func row(_ title: String, symbol: String, identifier: String? = nil, disabledReason: String? = nil,
@@ -451,11 +524,15 @@ private struct PanelToggle: View {
     let identifier: String
     let action: () -> Void
 
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 58
+    @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 58
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var isRow: Bool { dynamicTypeSize.isAccessibilitySize }
+    private var side: CGFloat { isRow ? min(scaledSide, 64) : scaledSide }
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            let layout = isRow ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 6))
+            layout {
                 Image(systemName: symbol)
                     .font(.title3.weight(.medium))
                     .contentTransition(.symbolEffect(.replace))
@@ -465,13 +542,14 @@ private struct PanelToggle: View {
                         Circle().fill(showsState && isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09)))
                     }
                 Text(title)
-                    .font(.caption)
+                    .font(isRow ? .body : .caption)
                     .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    .multilineTextAlignment(isRow ? .leading : .center)
+                    .lineLimit(isRow ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
+                if isRow { Spacer(minLength: 0) }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: isRow ? .leading : .center)
             .contentShape(.rect)
         }
         .buttonStyle(PanelPressStyle())
@@ -500,11 +578,14 @@ private struct PanelPressStyle: ButtonStyle {
 private struct DisplaySizeOption: View {
     let size: DisplaySize
     let isSelected: Bool
+    /// The picture small on the leading side and the name beside it (accessibility sizes).
+    var isRow = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            let layout = isRow ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
+            layout {
                 DesktopPicture(scale: 1 / size.factor)
                     .aspectRatio(1.6, contentMode: .fit)
                     .padding(3)
@@ -512,12 +593,14 @@ private struct DisplaySizeOption: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSelected ? 2.5 : 1)
                     }
+                    .frame(width: isRow ? 72 : nil)
                 Text(size.label)
                     .font(.caption)
                     .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+                    .lineLimit(isRow ? nil : 2)
+                    .multilineTextAlignment(isRow ? .leading : .center)
                     .fixedSize(horizontal: false, vertical: true)
+                if isRow { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity)
             .contentShape(.rect)

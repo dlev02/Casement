@@ -19,7 +19,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `vantage.dictationLanguage`, a locale identifier for this device, empty = the device's
   language): the button shows the code ("EN") and opens a popover (`DictationLanguagePicker`,
   `.presentationCompactAdaptation(.popover)`, no system menu): this device's language, its other
-  preferred languages the engine takes, then All Languages. Apple's list is
+  preferred languages the engine takes, then All Languages. The popover is as tall as its rows
+  (440 pt once All Languages opens), not a fixed 360–440 pt that left mostly empty glass with the
+  dictated words showing through; the badge stays inside its circle at any text size, and the card's
+  status line stops growing at accessibility2 ("Listening" broke inside the word beside the clock). Apple's list is
   `SpeechTranscriber.supportedLocales` (`DictationTranscriber`'s where SpeechTranscriber isn't
   offered, as `LiveTranscriber` does); MacWhisper takes Whisper's codes and Parakeet its 25
   (`DictationLanguage.codes(for:)`); an unknown Mac engine says it picks the language itself.
