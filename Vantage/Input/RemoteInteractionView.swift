@@ -358,6 +358,32 @@ final class RemoteInteractionView: UIView {
         longPress.allowedTouchTypes = Self.directTouchTypes
         addGestureRecognizer(longPress)
         pencilRecognizers.append(longPress)
+
+        // Fingers and the Pencil that land away from the picture do nothing in Direct Touch
+        // (`gestureRecognizer(_:shouldReceive:)`).
+        for recognizer in [singleTap, twoFingerTap, threeFingerTap, pan, twoFingerPan, longPress] as [UIGestureRecognizer] {
+            recognizer.delegate = self
+            pictureTouchRecognizers.append(recognizer)
+        }
+    }
+
+    /// The finger and Pencil recognizers that only take touches beginning on the picture while
+    /// fingers point where they land.
+    private var pictureTouchRecognizers: [UIGestureRecognizer] = []
+
+    /// Direct Touch (or a Pencil, or fingers beside a connected mouse): a touch that begins in the
+    /// empty area around the picture, past a fingertip's margin, does nothing. On an iPhone held
+    /// upright that area is a big band under the picture, and taps there clicked the computer's
+    /// bottom edge. Trackpad mode keeps the whole view, and a drag that began on the picture
+    /// still follows the finger to the edge.
+    fileprivate func touchStartsAwayFromPicture(_ touch: UITouch) -> Bool {
+        guard !isTrackpadSurface, touch.type == .direct || touch.type == .pencil else { return false }
+        #if os(iOS)
+        let pointsWhereItLands = input.mode == .direct || touch.type == .pencil || fingersTouchBesidePointer
+        #else
+        let pointsWhereItLands = true // visionOS: look and pinch lands where you looked
+        #endif
+        return pointsWhereItLands && !input.pointerMapping.takesTouch(at: touch.location(in: self))
     }
 
     private static let fingerTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -816,7 +842,12 @@ final class RemoteInteractionView: UIView {
     }
 }
 
-extension RemoteInteractionView: UIGestureRecognizerDelegate {}
+extension RemoteInteractionView: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard pictureTouchRecognizers.contains(where: { $0 === recognizer }) else { return true }
+        return !touchStartsAwayFromPicture(touch)
+    }
+}
 
 extension RemoteInteractionView: UIPointerInteractionDelegate {
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {

@@ -104,6 +104,33 @@ struct PointerMappingTests {
             .displayPoint(forViewPoint: CGPoint(x: 10, y: 10)) == nil)
     }
 
+    /// Direct Touch on an iPhone held upright: a short picture under the camera with a tall empty
+    /// area below it. A touch that begins in that area must do nothing, or a stray touch clicks the
+    /// computer's bottom edge, where the Dock is; within a fingertip of the picture still counts,
+    /// so its very edge stays easy to hit.
+    @Test(arguments: [
+        (CGPoint(x: 200, y: 300), true),     // on the picture
+        (CGPoint(x: 200, y: 483 + 20), true), // just under its bottom edge
+        (CGPoint(x: 200, y: 600), false),     // the empty area below
+        (CGPoint(x: 200, y: 62 - 30), false), // above it, under the camera
+        (CGPoint(x: 200, y: 760), false),     // by the strip
+    ])
+    func uprightPhoneIgnoresTouchesAwayFromThePicture(point: CGPoint, takes: Bool) {
+        let mapping = PointerMapping(displaySize: CGSize(width: 640, height: 670), viewSize: CGSize(width: 402, height: 874),
+                                     area: CGRect(x: 0, y: 62, width: 402, height: 703), alignsTop: true)
+        #expect(mapping.takesTouch(at: point) == takes)
+    }
+
+    /// Letterbox bars beside a picture: a finger at the screen's edge, within a fingertip of the
+    /// picture, still reaches the computer's edge; one deep in a wide bar doesn't.
+    @Test func letterboxBarsKeepAFingertipOfEdge() throws {
+        let mapping = PointerMapping(displaySize: CGSize(width: 1440, height: 900), viewSize: CGSize(width: 1376, height: 1032))
+        let picture = mapping.videoRect
+        #expect(mapping.takesTouch(at: CGPoint(x: 600, y: picture.maxY + 10)))
+        #expect(try #require(mapping.displayPoint(forViewPoint: CGPoint(x: 600, y: picture.maxY + 10))).y == 899)
+        #expect(!mapping.takesTouch(at: CGPoint(x: 600, y: picture.maxY + 60)))
+    }
+
     /// The display size arrives after the view's first layout. The picture's rect used to be
     /// stored at layout time, so the mapping kept the default display's shape until the iPad rotated.
     @Test @MainActor func displaySizeArrivingAfterLayoutIsUsed() throws {
