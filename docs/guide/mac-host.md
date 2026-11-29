@@ -119,6 +119,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Login/Screen Sharing say On or offer Turn On…). Removing a paired device asks first.
   General → Local network connections (off by default) restarts the listener with or without the
   Bonjour advertisement; sessions already open carry on (Local network in [connection.md](connection.md)).
+- **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
+  `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
+  display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
+  named "Casement Host: Keep This Mac Awake", taken when it turns on (or at launch with it on),
+  released when it turns off and on quit (`HostController.stop`). The display still sleeps; closing
+  the lid still sleeps the Mac unless it's on power with an external display (macOS's rule, the
+  section's footer). A synthetic host keeps the setting in its own defaults suite and never takes the
+  assertion unless DEBUG `--keep-awake` (on without writing the setting). Checked with `pmset -g
+  assertions` on a synthetic host with `--keep-awake`: the assertion is listed while it runs and gone
+  after it quits.
 - **Virtual HID probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a CoreHID virtual
   touchscreen and gamepad at launch and logs `created` or `refused`; nothing feeds them yet. It is
   the check that `com.apple.developer.hid.virtual.device` reached the profile. Plan and the

@@ -36,6 +36,8 @@ final class HostController {
     /// Notifications, the on-screen notice, Finder, and Dock progress for files as they move.
     private let arrivals = FileArrivals()
     let loginItem = LoginItem()
+    /// Settings › General › Keep This Mac Awake, for as long as the app runs.
+    let keepAwake = KeepAwake()
     private var displayObservers: [any NSObjectProtocol] = []
 
     private(set) var status: Status = .idle
@@ -213,6 +215,7 @@ final class HostController {
     }
 
     func stop() {
+        keepAwake.release()
         listener.stop()
         sessions.removeAll()
         fileSessions.removeAll()

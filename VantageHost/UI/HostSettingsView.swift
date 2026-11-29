@@ -148,6 +148,12 @@ private struct GeneralSettingsTab: View {
                         Button("Open Login Items…") { controller.loginItem.openLoginItemsSettings() }
                     }
                 }
+                Toggle(isOn: Binding(get: { controller.keepAwake.isOn }, set: { controller.keepAwake.isOn = $0 })) {
+                    Text("Keep This Mac Awake")
+                    Text("So your devices can reach it any time")
+                }
+            } footer: {
+                Footer("With Keep This Mac Awake on, the display can still sleep, and closing the lid still puts the Mac to sleep unless it's on power with an external display.")
             }
             UpdatesSection(updater: HostUpdater.shared)
             Section("This Mac") {
