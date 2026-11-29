@@ -321,6 +321,7 @@ final class ScreenSessionModel {
         var unavailable = StripItem.unavailable(on: hostPlatform)
         if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
         if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
     }
 
@@ -330,8 +331,16 @@ final class ScreenSessionModel {
         var unavailable = StripItem.unavailable(on: hostPlatform)
         if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
         if !isSiriAvailable { unavailable.insert(.siri) }
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         let known = Set(shortcutLibrary.shortcuts.map(\.id))
         return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+    }
+
+    /// Trackpad & Keyboard on a Mac knows no front app, so App Keys could hold only your shortcuts
+    /// for every app; with none it was a row with only +, so the item stays off the strip until
+    /// there's one. A PC's App Keys works without a front app (+ makes an Every App shortcut).
+    var appKeysHaveNothing: Bool {
+        isInputOnly && hostPlatform != .windows && appKeys.isEmpty
     }
 
     /// Your own shortcuts (shared by every session; edits in Settings show up here at once).
@@ -472,7 +481,18 @@ final class ScreenSessionModel {
     func submitPairingCode(_ code: String) { connect(pairingCode: code) }
 
     private func connect(pairingCode: String?) {
-        session.connect(to: device, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+        session.connect(to: deviceToConnect, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+    }
+
+    /// The computer as opened, with the identity on record now. Forget Identity (the identity-changed
+    /// card, Edit Computer) is the person's decision that the next connection is a first one, so a
+    /// retry may not carry the key the session opened with; a key learned or replaced during this
+    /// session is recorded the moment it connects, so it holds here too. Reconnections inside one
+    /// connection keep `ClientSession`'s own copy and still refuse any other key.
+    var deviceToConnect: SavedDevice {
+        var target = device
+        if let saved = store.savedDevice(device.id) { target.hostPublicKey = saved.hostPublicKey }
+        return target
     }
 
     /// The app left the screen (background, the Mac going to sleep): let go of the connection
@@ -1315,7 +1335,8 @@ final class ScreenSessionModel {
         }
         #if DEBUG
         watch({ $0.session.files.isConnected }) { model, connected in
-            if connected, !model.queuedTestFile, let bytes = ClientOptions.sendTestFileBytes {
+            // Once per launch, not per session: a later session sent the file again.
+            if connected, !model.queuedTestFile, let bytes = ClientOptions.takeSendTestFileBytes() {
                 model.queuedTestFile = true
                 model.session.files.queueTestFile(bytes: bytes)
             }

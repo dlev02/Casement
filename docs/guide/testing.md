@@ -166,6 +166,16 @@ are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a she
 `<data container>/Library/Logs/Casement/casement.log` (both redacted; see
 [diagnostics.md](diagnostics.md), which also has `--write-report` and `-VantageWriteReport`).
 
+**A reinstalled host, and seeded computers** (2026-11-29): start the synthetic host with
+`CFFIXED_USER_HOME` set to a new folder (a new identity file) whose `Library/Application Support/Vantage
+Host/Models` is a symlink to the real one (else it downloads Parakeet); its per-port suite still trusts
+devices that paired before, so delete that suite for a host that has never seen the device. To seed
+saved computers for a picture, write `vantage.savedDevices` (JSON as data) into the app container's
+`Library/Preferences/me.drewlevinson.casement.plist` while the app is quit, then touch the domain with
+any `simctl spawn … defaults write`; a `defaults write` of the list alone after the app had run didn't
+reach it. Debug: `-VantageFirstLaunch 1` and `-VantageOpenScreen greeting|welcome|setup` act once per
+launch, so a session closing doesn't bring the welcome back.
+
 ## Input paths without a device (`--input-script`)
 
 A DEBUG host plays a file of steps through a real `InputInjector` and quits

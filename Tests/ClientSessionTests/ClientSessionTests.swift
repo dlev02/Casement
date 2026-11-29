@@ -393,6 +393,35 @@ struct SessionLifecycleTests {
         try await server.value
     }
 
+    /// Security and honesty: a computer that proves another identity at its private address, while
+    /// its saved (Tailscale) address doesn't answer, is refused as identity changed. Before
+    /// 2026-11-29 that route's failure only meant "try the next route", so the session said "isn't
+    /// answering" and tried 40 times, and the identity-changed card never offered its way out.
+    @Test @MainActor func anIdentityChangeAtThePrivateAddressIsRefusedAsSuch() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let reinstalled = DeviceIdentity()
+        let server = Task {
+            for await channel in channels {
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                try await channel.send(.challenge(MockHost.challenge(for: hello, identity: reinstalled, hostName: "Test Mac", isPaired: true).0))
+                _ = try? await channel.receive() // never signs: the key isn't the one on record
+                await channel.close()
+            }
+        }
+        defer { server.cancel() }
+        var device = SavedDevice(name: "Test Mac", host: "127.0.0.1", port: 1) // nothing listens there
+        device.privateAddress = "127.0.0.1:\(listener.port!.rawValue)"
+        device.hostPublicKey = DeviceIdentity().publicKeyData // the identity before the reinstall
+        let session = ClientSession(identity: DeviceIdentity())
+        session.reconnectDelay = { _ in .milliseconds(50) }
+        defer { session.disconnect() }
+        session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.refusal == .identityChanged }
+        guard case .failed = session.state else { Issue.record("still trying: \(session.state)"); return }
+    }
+
     /// The live pairing link a host shows, judged as `TrustStore` does.
     private final class ShownLink: PairingAuthority, @unchecked Sendable {
         let id: Data, secret: Data

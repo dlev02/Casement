@@ -53,7 +53,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `editingInteractionConfiguration = .none`, or iPadOS's own three-finger undo, redo and copy
   gestures take the fingers. The recognizer needs real fingers: the simulator has no three-finger
   input, so the gesture itself is unverified until tried on a device.
-  **Outside the picture** (2026-11-29): in Direct Touch (and for the Pencil, and fingers beside a
+  **Outside the picture** (2026-11-29; a new install starts in Trackpad, where the whole view is the trackpad and a tap anywhere clicks at the pointer, which is why the final check saw the first session's first tap outside the picture click: in Direct Touch it doesn't, on that build or this one): in Direct Touch (and for the Pencil, and fingers beside a
   connected mouse) a finger that *lands* more than `PointerMapping.touchMargin` (22 pt, about a
   fingertip) outside the drawn picture does nothing: the finger and Pencil recognizers' delegate
   (`gestureRecognizer(_:shouldReceive:)`, `takesTouch(at:)`) refuses the touch, two-finger taps and

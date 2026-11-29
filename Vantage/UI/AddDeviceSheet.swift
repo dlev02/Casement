@@ -229,6 +229,11 @@ struct AddDeviceSheet: View {
                     .multilineTextAlignment(.trailing)
                     .labeledRow("Port")
                     #endif
+                    // Digits only, at most five (a port is 1 to 65535; the check below says so past that).
+                    .onChange(of: port) { _, typed in
+                        let kept = String(typed.filter(\.isASCII).filter(\.isNumber).prefix(5))
+                        if kept != typed { port = kept }
+                    }
                 if let validationError {
                     Text(validationError).foregroundStyle(.red)
                 }
@@ -407,6 +412,11 @@ struct AddDeviceSheet: View {
         withAnimation(animated && !reduceMotion ? .smooth : nil) { link = found }
         name = found.name
         port = String(found.port)
+        if existing == nil {
+            // A PC fits its display by default; the switch starts as the computer will behave.
+            useVirtualDisplay = found.platform == .windows
+            initialUseVirtualDisplay = useVirtualDisplay
+        }
         if let tailnet = found.tailnetName {
             host = tailnet
             privateAddress = found.privateAddresses.first ?? ""
@@ -455,11 +465,31 @@ struct AddDeviceSheet: View {
         }
     }
 
-    /// What the device runs, as far as Vantage knows (a new device counts as a Mac until its host
-    /// answers).
-    private var platform: HostPlatform { existing?.platform ?? .macOS }
+    /// What the device runs, as far as Vantage knows: a pairing link names it; a computer added by
+    /// hand counts as a Mac until its host answers.
+    private var platform: HostPlatform { existing?.platform ?? link?.platform ?? .macOS }
     private var isPC: Bool { platform == .windows }
     private var hostNoun: HostNoun { HostNoun(platform) }
+
+    /// The choices in the form (picture, sound, Curtain, controls), for a computer saved or added
+    /// from a pairing link alike.
+    private func applyChoices(to device: inout SavedDevice) {
+        device.preferredCodec = codec
+        device.quality = quality == .auto ? nil : quality
+        if naturalScroll != initialNaturalScroll { device.naturalScrollChosen = true }
+        device.naturalScroll = naturalScroll
+        if useVirtualDisplay != initialUseVirtualDisplay {
+            device.useVirtualDisplay = useVirtualDisplay
+            device.fitDisplayChosen = true
+        }
+        device.playMacAudio = playAudio ? true : nil
+        device.curtain = curtain ? true : nil
+        #if os(iOS)
+        if !isPC { device.fillWindows = fillWindows ? true : nil }
+        #endif
+        device.controlStrip = controlStrip
+        if isPC { device.commandSendsControl = commandSendsControl }
+    }
 
     /// The saved account and password, which only a Mac uses (through its Screen Sharing).
     @ViewBuilder private var macSignInSection: some View {
@@ -566,24 +596,10 @@ struct AddDeviceSheet: View {
         device.name = name
         device.host = address.host
         device.port = address.port
-        device.preferredCodec = codec
-        device.quality = quality == .auto ? nil : quality
-        if naturalScroll != initialNaturalScroll { device.naturalScrollChosen = true }
-        device.naturalScroll = naturalScroll
-        if useVirtualDisplay != initialUseVirtualDisplay {
-            device.useVirtualDisplay = useVirtualDisplay
-            device.fitDisplayChosen = true
-        }
-        device.playMacAudio = playAudio ? true : nil
-        device.curtain = curtain ? true : nil
-        #if os(iOS)
-        if !isPC { device.fillWindows = fillWindows ? true : nil }
-        #endif
+        applyChoices(to: &device)
         let home = homeAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         device.homeAddress = home.isEmpty ? nil : home
         device.privateAddress = privateText.isEmpty ? nil : privateText
-        device.controlStrip = controlStrip
-        if isPC { device.commandSendsControl = commandSendsControl }
         if forgetsIdentity { device.hostPublicKey = nil }
         if existing != nil {
             store.update(device)
@@ -629,7 +645,17 @@ extension AddDeviceSheet {
         } else {
             device = SavedDevice(name: name, host: address.host, port: address.port, os: link.platform.savedOS,
                                  hostPublicKey: link.hostPublicKey, privateAddress: privateText.isEmpty ? nil : privateText)
+            // What the form shows was chosen too (until 2026-11-29 a link's computer was saved without it).
+            applyChoices(to: &device)
+            let home = homeAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            device.homeAddress = home.isEmpty ? nil : home
             device = store.add(device)
+            if connectsAtLaunch { ConnectAtLaunch.set(true, for: device.id) }
+            if !isPC, !password.isEmpty {
+                // Pairing goes ahead whatever the Keychain says; Edit Computer can save them again.
+                try? DeviceSecrets.setPassword(password, for: device)
+                try? DeviceSecrets.setUsername(username, for: device)
+            }
             // Saved before at this address but never connected: it had no key, so it takes the
             // link's (one with another key is `PairingLinkMatch.identityChanged`, never here).
             if device.hostPublicKey == nil {

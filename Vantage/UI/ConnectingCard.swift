@@ -24,6 +24,9 @@ struct ConnectingCard<LogInOffer: View>: View {
     @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
     @Environment(DeviceStore.self) private var store: DeviceStore?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var check = ConnectionCheck()
     @State private var showsCheck = false
     /// The first attempt has been going long enough that the person should see the ways forward.
@@ -53,19 +56,19 @@ struct ConnectingCard<LogInOffer: View>: View {
             }
             .padding([.top, .horizontal], 12)
 
-            ScrollView {
-                content
-                    .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: .infinity)
+            // As tall as what it says while that fits; scrolling inside the height only when it
+            // doesn't (accessibility sizes on a phone), rather than standing the screen's height.
+            ViewThatFits(in: .vertical) {
+                paddedContent
+                ScrollView { paddedContent }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
         }
         // At accessibility sizes the card takes the width it's given and scrolls inside the height,
         // and stops growing at accessibility3: past it "Check Connection" broke inside the word on a
         // phone, and the title cut off.
-        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 360)
+        .frame(maxWidth: maxCardWidth)
         .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .platformGlass(in: .rect(cornerRadius: 24))
@@ -87,6 +90,24 @@ struct ConnectingCard<LogInOffer: View>: View {
             try? await Task.sleep(for: .seconds(wait))
             hasGivenUpCallingItReconnecting = true
         }
+    }
+
+    /// 360 pt; at accessibility sizes the width it's given on a phone, and at most 560 pt on a
+    /// wide screen (an iPad sideways stretched it across the whole display).
+    private var maxCardWidth: CGFloat {
+        guard dynamicTypeSize.isAccessibilitySize else { return 360 }
+        #if os(iOS)
+        return horizontalSizeClass == .regular ? 560 : .infinity
+        #else
+        return 560
+        #endif
+    }
+
+    private var paddedContent: some View {
+        content
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
     }
 
     // MARK: Phases
@@ -132,16 +153,20 @@ struct ConnectingCard<LogInOffer: View>: View {
         VStack(spacing: 10) {
             DeviceIconTile(os: device.os, size: 44)
             VStack(spacing: 4) {
-                HStack(spacing: 7) {
+                // The dot is part of the title's text, so when the title wraps it stays beside the
+                // first word instead of standing alone to the left of the lines.
+                Group {
                     if phase == .notAnswering || phase == .failed {
-                        Circle().fill(.orange).frame(width: 8, height: 8).accessibilityHidden(true)
+                        Text("\(Text(Image(systemName: "circle.fill")).font(.caption2).baselineOffset(1).foregroundStyle(.orange)) \(title)")
+                    } else {
+                        Text(title)
                     }
-                    Text(title)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("session.connectingTitle")
                 }
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("session.connectingTitle")
                 Text(reason)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -312,9 +337,33 @@ struct ConnectingCard<LogInOffer: View>: View {
                         onRetry()
                     }
                 } message: {
-                    Text("Do this only if Casement Host was reinstalled or reset on \(device.name). The next connection over Tailscale trusts the identity it finds there.")
+                    Text(forgetIdentityMessage)
                 }
         }
+    }
+
+    /// What forgetting leads to, said truthfully: only a connection over Tailscale trusts an identity
+    /// it has never seen (Local network and Private address in connection.md); anywhere else the
+    /// computer's pairing QR code is the way back.
+    private var forgetIdentityMessage: String {
+        let first = "Do this only if Casement Host was reinstalled or reset on \(device.name)."
+        guard Self.savedOnTailscale(device.host) else {
+            return first + " Casement trusts a new identity only over Tailscale or from \(host.the)'s pairing QR code, so pair it one of those ways afterwards."
+        }
+        if device.privateAddress != nil {
+            return first + " The next connection over Tailscale trusts the identity it finds there; its private address waits until then."
+        }
+        return first + " The next connection over Tailscale trusts the identity it finds there."
+    }
+
+    /// The saved address is on Tailscale: a `.ts.net` name or a Tailscale address, a short MagicDNS
+    /// name, or (in tests) loopback standing in for one.
+    static func savedOnTailscale(_ address: String) -> Bool {
+        let host = NWEndpoint.Host(address)
+        if VantageNetwork.isTailscaleAddress(host) { return true }
+        if VantageNetwork.isLoopback(host) { return !ClientOptions.loopbackIsPrivate }
+        let isLiteral = IPv4Address(address) != nil || IPv6Address(address) != nil
+        return !isLiteral && !address.contains(".")
     }
 
     private func retry() {
@@ -357,18 +406,22 @@ struct ConnectingBackdrop: View {
     private let previews = LastScreenStore.shared
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 30, opaque: true)
-                    .overlay(.black.opacity(0.4))
-                    .transition(.opacity)
+        // The picture fills the space it's given and never sets its size: drawn as an overlay and
+        // clipped, since a `scaledToFill` image in a ZStack made the stack as wide as the picture,
+        // and the card beside it (full width at accessibility sizes) ran off both sides.
+        Color.black
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 30, opaque: true)
+                        .overlay(.black.opacity(0.4))
+                        .transition(.opacity)
+                }
             }
-        }
-        .ignoresSafeArea()
+            .clipped()
+            .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

@@ -147,7 +147,7 @@ asks for Face ID first with App Lock on; announces itself; haptic `agentNeedsYou
 for your answer reads "Waiting for you" in orange with a raised hand, plainly apart from an agent's own
 "Waiting" (`AgentStateLine`); on an upright iPhone the picture moves below the banner and cards while
 they're up (Picture on a phone held upright in client.md); `AgentPointers` rings in the agent's colour over the picture for agents working on
-the display being shown. The banner sits in the session's top banner stack, slides in, stays 10 s
+the display being shown. The banner sits in the session's top banner stack (on the deck, a connected display's or Trackpad & Keyboard's, under the deck's strip instead, so the trackpad and keys make room and the strip stays reachable; it covered the strip before 2026-11-29), slides in, stays 10 s
 after every agent is idle, fades with Reduce Motion, and shows in View Only.
 
 ## Debug flags and testing

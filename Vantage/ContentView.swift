@@ -180,6 +180,13 @@ struct ContentView: View {
         }
         #endif
         guard selectedDevice?.id != id else { return }
+        // A link's Pair, a widget or Siri chose a computer during the welcome or setup: that's the
+        // setup done, as its own Connect would be. The session shows once the flow has gone.
+        let firstRun = FirstRun.shared
+        if firstRun.phase != nil || firstRun.isShowingSetup {
+            firstRun.finish()
+            if SetupMemory.load().computerID == id { SetupMemory.forget() }
+        }
         selectedDevice = device
         #if os(iOS)
         // Another computer's session (or Trackpad & Keyboard) is up: SwiftUI doesn't update this list

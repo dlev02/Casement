@@ -49,9 +49,12 @@ struct LastScreenThumbnail<Badges: View>: View {
             // Sized by the frame, not by the filling copy, so the whole picture fits inside it.
             Color.clear
                 .overlay {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                        .blur(radius: 18, opaque: true)
-                        .overlay(.black.opacity(0.28))
+                    // An even wash of the picture's colours: blurred at its own size, a window near
+                    // one edge (a white document) left a light band down that side only.
+                    Image(decorative: image, scale: 1).resizable().interpolation(.low).scaledToFill()
+                        .scaleEffect(2.5)
+                        .blur(radius: 36, opaque: true)
+                        .overlay(.black.opacity(0.5))
                 }
                 .overlay { Image(decorative: image, scale: 1).resizable().scaledToFit() }
         }

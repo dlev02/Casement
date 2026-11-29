@@ -60,7 +60,11 @@ struct TransfersView: View {
                         } header: {
                             Text("Finished")
                         } footer: {
-                            Text("Files from \(macName) are \(ReceivedFiles.location).")
+                            // Only when something came from the computer: after sending alone it
+                            // pointed at a folder with nothing new in it.
+                            if finished.contains(where: { $0.direction == .receiving }) {
+                                Text("Files from \(macName) are \(ReceivedFiles.location).")
+                            }
                         }
                     }
                 }

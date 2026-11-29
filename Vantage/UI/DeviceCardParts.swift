@@ -132,6 +132,10 @@ struct DeviceNameLine: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
                     .help(route.spoken(for: device))
+                    // The route is in the card's spoken label. Where the glyph still surfaces (the
+                    // grid card's tree listed it), it says the route, not the symbol's name
+                    // ("Network Nodes Connected By Lines").
+                    .accessibilityLabel(route.spoken(for: device))
                     .accessibilityHidden(true)
             }
         }

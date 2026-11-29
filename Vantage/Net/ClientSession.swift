@@ -601,9 +601,15 @@ final class ClientSession {
                 // that goes wrong on any but the last (gone a moment ago, Local and VPN Connections
                 // off on the computer, a device that can't prove the key) falls through to the next.
                 var opened: (authenticated: Bool, fileToken: Data?, keys: SessionKeys?)?
+                // A computer that proved another identity on any route: a fact about the computer,
+                // not the route. The other routes are still tried (a private address may now lead
+                // to another machine while Tailscale reaches the right one), but if none gets
+                // through, this is what the person hears: the identity-changed card, no retries.
+                var identityChanged: ProtocolErrorMessage?
                 while opened == nil, !remaining.isEmpty {
                     var refused = false
                     guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session", refused: &refused) else {
+                        if let identityChanged { throw identityChanged }
                         // Logged, so no name: "refused" is what `failure(of:)` looks for.
                         throw ChannelError.connectionFailed(refused ? "the computer refused the connection" : "no route to the computer answered")
                     }
@@ -621,7 +627,13 @@ final class ClientSession {
                         opened = try await handshake(channel: connected, viewport: viewport, id: id, route: candidate)
                         route = candidate
                         log.info("handshake done over the \(candidate.description, privacy: .public) route: \(opened?.authenticated == true ? "signed in" : "waiting for a pairing code", privacy: .public), \(opened?.keys != nil ? "encrypted by Casement" : "Tailscale's encryption", privacy: .public)")
-                    } catch where index + 1 < remaining.count && connectionID == id && !Task.isCancelled {
+                    } catch {
+                        if let refusal = error as? ProtocolErrorMessage, refusal.code == Self.identityChangedCode { identityChanged = refusal }
+                        guard index + 1 < remaining.count, connectionID == id, !Task.isCancelled else {
+                            // The last route went wrong without a refusal of its own.
+                            if let identityChanged, !(error is ProtocolErrorMessage) { throw identityChanged }
+                            throw error
+                        }
                         timeout?.cancel()
                         await connected.close()
                         let routeName = candidate.description

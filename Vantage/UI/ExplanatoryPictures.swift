@@ -93,9 +93,17 @@ struct PictureInk {
                            width: window.width * screen.width, height: window.height * screen.height)
         context.fill(Path(roundedRect: frame, cornerRadius: 2.5), with: .color(.white.opacity(0.92)))
         guard frame.width > 14, frame.height > 10 else { return }
-        for (index, color) in [Color.red, .yellow, .green].enumerated() {
-            let dot = CGRect(x: frame.minX + 3 + CGFloat(index) * 4, y: frame.minY + 2.5, width: 2.4, height: 2.4)
-            context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.85)))
+        if pc {
+            // A Windows window: minimise, maximise and close on the right, in grey.
+            for index in 0..<3 {
+                let mark = CGRect(x: frame.maxX - 5 - CGFloat(index) * 4.5, y: frame.minY + 2.5, width: 2.6, height: 2.4)
+                context.fill(Path(mark), with: .color(.black.opacity(0.28)))
+            }
+        } else {
+            for (index, color) in [Color.red, .yellow, .green].enumerated() {
+                let dot = CGRect(x: frame.minX + 3 + CGFloat(index) * 4, y: frame.minY + 2.5, width: 2.4, height: 2.4)
+                context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.85)))
+            }
         }
         for line in 0..<3 where frame.minY + 9 + CGFloat(line) * 5 < frame.maxY - 2 {
             let width = frame.width * [0.7, 0.55, 0.62][line]

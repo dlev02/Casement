@@ -137,11 +137,21 @@ struct RemoteSessionLayout: View {
         session.activeConfig.map { CGFloat($0.display.pointWidth) / CGFloat(max($0.display.pointHeight, 1)) } ?? 16 / 10
     }
     #endif
+    /// The deck fills the screen (Trackpad & Keyboard, or the picture on a connected display), so an
+    /// agent's banner and approval card sit in it under the strip rather than over it.
+    private var showsAgentBannerOnDeck: Bool {
+        #if os(iOS)
+        model.isInputOnly || externalScreen != nil
+        #else
+        false
+        #endif
+    }
     /// What VoiceOver calls the picture of the host's screen.
     var screenLabel: String { "Screen of \(device.name)" }
 
     var body: some View {
         ZStack {
+            screenGeometry
             #if os(iOS)
             Color.black.ignoresSafeArea()
                 .onGeometryChange(for: TabletopLayout?.self) { proxy in
@@ -228,7 +238,7 @@ struct RemoteSessionLayout: View {
                         .padding(.top, 12)
                         .transition(bannerTransition)
                 }
-                if model.agents.isBannerShown && model.isConnected {
+                if model.agents.isBannerShown && model.isConnected && !showsAgentBannerOnDeck {
                     AgentBanner(agents: model.agents, host: host)
                         .padding(.top, 8)
                         .padding(.horizontal, 16)
@@ -378,27 +388,6 @@ struct RemoteSessionLayout: View {
         #if os(iOS)
         .modifier(SessionOnExternalDisplay(model: model, isExternal: externalScreen != nil))
         #endif
-        // The picture fills the whole screen, under the safe area, so the viewport the host
-        // fits to is that size too (an iPhone Duo's side bar and camera make the insets uneven).
-        .onGeometryChange(for: EdgeInsets.self) { proxy in
-            #if os(iOS)
-            proxy.safeAreaInsets
-            #else
-            EdgeInsets()
-            #endif
-        } action: { screenInsets = $0 }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            #if os(iOS)
-            let insets = proxy.safeAreaInsets
-            return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
-                          height: proxy.size.height + insets.top + insets.bottom)
-            #else
-            return proxy.size
-            #endif
-        } action: { size in
-            guard size.width > 0, size.height > 0 else { return }
-            screenSize = size
-        }
         // A fold, rotation, display scale change, or resize: the model asks the host once it has settled.
         .onChange(of: measuredViewport) { _, viewport in
             if let viewport { model.viewportChanged(viewport) }
@@ -524,7 +513,7 @@ struct RemoteSessionLayout: View {
         // An iPhone held upright: the session panel comes up as a short sheet that leaves the
         // picture above it live and usable; pulled up, it shows everything.
         .sheet(isPresented: Binding(get: { model.isShowingSessionPanel && sessionPanelUsesSheet && model.isConnected },
-                                    set: { if !$0 && sessionPanelUsesSheet { model.isShowingSessionPanel = false } })) {
+                                    set: { if !$0 && Self.windowUsesPanelSheet { model.isShowingSessionPanel = false } })) {
             sessionPanel(floats: false)
                 .presentationDetents([.fraction(Self.sessionSheetFraction), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(Self.sessionSheetFraction)))
@@ -542,6 +531,38 @@ struct RemoteSessionLayout: View {
             if let viewport = measuredViewport { model.start(viewport: viewport) }
         }
         .onDisappear { model.stop() }
+    }
+
+    /// The screen's size and safe area, read from a view that always takes exactly the space it's
+    /// offered. The stack around it grows with anything wider than the screen inside it: the
+    /// connecting card's backdrop once did, and the session then asked the computer for that width
+    /// (a second request once it went) and laid the picture and its touches out for it, so the
+    /// first touch of a new install's first session clicked well outside the picture. The picture
+    /// fills the whole screen, under the safe area, so the viewport the host fits to is that size
+    /// too (an iPhone Duo's side bar and camera make the insets uneven).
+    private var screenGeometry: some View {
+        Color.clear
+            .onGeometryChange(for: EdgeInsets.self) { proxy in
+                #if os(iOS)
+                proxy.safeAreaInsets
+                #else
+                EdgeInsets()
+                #endif
+            } action: { screenInsets = $0 }
+            .onGeometryChange(for: CGSize.self) { proxy in
+                #if os(iOS)
+                let insets = proxy.safeAreaInsets
+                return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
+                              height: proxy.size.height + insets.top + insets.bottom)
+                #else
+                return proxy.size
+                #endif
+            } action: { size in
+                guard size.width > 0, size.height > 0 else { return }
+                screenSize = size
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     // MARK: Control strip
@@ -857,6 +878,16 @@ struct RemoteSessionLayout: View {
 
     private static let sessionSheetFraction: CGFloat = 0.56
 
+    /// Whether the window is upright on an iPhone right now, from UIKit's live traits. The sheet's
+    /// dismissal during a turn to sideways arrives before SwiftUI's size classes change, so the
+    /// copy in the view still said "sheet" and closed the panel it should have kept as a column.
+    private static var windowUsesPanelSheet: Bool {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return true }
+        let traits = window.traitCollection
+        return traits.horizontalSizeClass == .compact && traits.verticalSizeClass == .regular
+    }
+
     /// The panel's sheet on an upright iPhone covers the strip, whose icons showed through its
     /// glass as coloured blobs, so the strip steps out while the sheet is up.
     private var showsSessionSheet: Bool {
@@ -1034,8 +1065,15 @@ struct RemoteSessionLayout: View {
                 AppKeysRow(model: model)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
+            // Under the strip, so the trackpad and keys make room for it: from the top of the
+            // screen it covered the strip, and Session Panel couldn't be reached past an approval.
+            if showsAgentBannerOnDeck && model.agents.isBannerShown && model.isConnected {
+                AgentBanner(agents: model.agents, host: host)
+                    .transition(bannerTransition)
+            }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: model.isShowingAppKeys)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: model.agents.isBannerShown)
     }
 
     /// Trackpad & Keyboard, or the picture on a connected display: the deck a folded iPhone Duo

@@ -194,6 +194,8 @@ struct SettingsHeaderRow: View {
             .padding(.vertical, 4)
         }
         .accessibilityElement(children: .combine)
+        // Said in words: the glyph in the line read as its name ("Casement, Iphone On this iPhone only").
+        .accessibilityLabel("Casement, \(syncLine)")
         .accessibilityHint("Opens Privacy & Security.")
         .accessibilityIdentifier("settings.header")
     }
@@ -403,6 +405,7 @@ extension SettingsSearchItem {
             .init("Connect When Casement Opens", elsewhere: "In Edit Computer", keywords: "launch open start automatic auto connect"),
             .init("Disconnect", elsewhere: "In \(session)", keywords: "end close leave quit session"),
             .init("Sleep Display", elsewhere: "In \(session)", keywords: "wake sleep display screen off"),
+            .init("Dictation Language", elsewhere: "In the dictation panel", keywords: "language speak spoken speech dictate english accent"),
         ]
     }
 }
@@ -465,9 +468,12 @@ struct SettingsSearchResults: View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
-                Text(item.path)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                // A page found by its own name ("Report a Problem") doesn't say it twice.
+                if item.path != item.title {
+                    Text(item.path)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         } icon: {
             SettingsIconTile(symbol: item.page.symbol, color: item.page.color)

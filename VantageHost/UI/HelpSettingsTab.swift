@@ -24,15 +24,23 @@ struct HelpSettingsTab: View {
 
             Section {
                 if let report {
-                    ForEach(report.sections) { section in
-                        HStack(spacing: 10) {
-                            Image(systemName: Self.symbol(for: section.title))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 22)
-                                .accessibilityHidden(true)
-                            Text(section.summary)
+                    // Two columns in one row: nine rows of their own pushed Report a Problem… to
+                    // the bottom edge of the window, past where it could be seen.
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .topLeading),
+                                        GridItem(.flexible(), spacing: 12, alignment: .topLeading)],
+                              alignment: .leading, spacing: 10) {
+                        ForEach(report.sections) { section in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: Self.symbol(for: section.title))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 18)
+                                    .accessibilityHidden(true)
+                                Text(section.summary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
+                    .padding(.vertical, 4)
                 } else {
                     ProgressView().controlSize(.small)
                 }
