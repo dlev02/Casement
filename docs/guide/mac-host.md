@@ -24,7 +24,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
   `PairedDeviceRow`s, connected first then newest, at most 5, then
   "Show All N in Settings…"; Remove appears under the pointer and asks again in place with a red
-  Remove), Files (`HostFilesSection`: Send File to ⟨iPad⟩…, Received Files, transfers), and a
+  Remove), Files (`HostFilesSection`: Send File to ⟨iPad⟩…, Received Files, transfers), Agents
+  (`HostAgentsSection`, only while Let Agents Use This Mac is on: approvals with Deny/Allow, then one
+  row with what agents are doing, Pause/Resume and unread reports; [agents.md](agents.md)), and a
   footer with the version and two round glass buttons: Settings (⌘,) and More (Restart Safely…,
   Quit; ⌘Q also works through a hidden button). More is a glass `Button` that pops an `NSMenu`:
   a SwiftUI `Menu` draws its own label on macOS and drops the glass. Controls are glass; the
@@ -102,7 +104,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host `--allow-self-curtain` (real capture and input, throwaway identity, no Keychain) lets a
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
-- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation;
+- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation, Agents
+  (`AgentsSettingsTab`, see [agents.md](agents.md));
   `--open-settings` takes their names, and `reboot` still opens Restart through
   `HostSettingsNavigation.tag(for:)`). **General** opens with a header (the app icon, Casement Host, the
   version and the menu's status line), then Start at Login and Keep This Mac Awake, Updates (Install

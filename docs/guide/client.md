@@ -303,7 +303,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only): call sites name what happened, never how it feels — `.latch`/`.unlatch` (a sticky
   modifier you tapped; one a key press clears stays quiet), `.start`/`.stop` (dictation's mic),
   `.snap` (the strip lands in a corner), `.press` (a long press grabs or clicks), `.secondaryClick`
-  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
+  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.agentNeedsYou` (an
+  agent's approval arrived on the banner, [agents.md](agents.md)), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
   dropped session via `ConnectionHaptics`, password typed through Screen Sharing, rejected
   pairing code, dictation failed). In a view use `.haptic(_:trigger:)` or `.haptic(trigger:) { old,
   new in Haptic? }` (SwiftUI `sensoryFeedback`); from a callback `Haptics.play(_:)` (e.g. a file
