@@ -144,6 +144,32 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   back to typing, logged once. The synthetic host's input log shows `pasteWrite`, the chord's two
   `key` entries (`key 1D down`, `key 2F down`, …) and `pasteRestore`. Tests: `ClipboardPasteTests`,
   `ClipboardFormatsTests`, `HostListenerTests.LongTextIsPastedAndTheClipboardComesBackUnheard`.
+- **Clipboard size** (2026-11-29; the Mac's rule, Clipboard in [mac-client.md](mac-client.md)):
+  every clipboard the session sends goes through `ClipboardFit.FittingTheWire`
+  (`Protocol/Messages/ClipboardFit.cs`, the port of `ClipboardFit.swift`: the same 32 MiB − 64 KiB
+  `MaxEncodedBytes`, the same order, image, then rich text, then text, so nothing is sent; the same
+  worst-case estimate before an exact encode) in `HostSessionCore.SendClipboard`, which logs
+  `clipboard too large for one message; left out N (1 image, 2 rich text, 4 text)`. Before, any
+  clipboard whose JSON passed `Frame.MaxPayloadLength` went out as one frame: huge text or RTF
+  (Word's RTF carries its pictures as hex, so a document with photos copies as tens of MB), or a
+  PNG within ~48 KB of `Win32Clipboard.MaxImageBytes` (24 MiB, which is 32 MiB of base64; larger
+  images were already left out on read). The device closed the connection, and the next session
+  sent it again at stream start, so one big copy on the PC dropped every reconnect. The initial
+  clipboard now goes once per session (`_sentInitialClipboard`), not on every capture restart (a
+  display change, a refit, recovery). `Win32Clipboard` logs kinds and sizes only, under
+  `Vantage.Clipboard`: `copied here: text 7 B, rich text 9 B` (or `nothing to send`) and
+  `from the device: …` (`ClipboardFit.Summary`). A frame over the limit from an older client still
+  closes the connection, as on the Mac. Tests: `ClipboardFitTests`,
+  `HostListenerTests.AnOversizedClipboardLosesItsImageAndTheSessionCarriesOn` (fails with "closed
+  before a VideoFrame" without the fix). **Needs a real PC** (log:
+  `%LOCALAPPDATA%\Vantage Host\logs\host.log`), with an iPad connected: (1) in Word, a document
+  with five or more full-size phone photos, Ctrl+A, Ctrl+C: the session stays up, the iPad gets
+  the text, the log shows `copied here: text … B, rich text … B` (perhaps an image too) and
+  `left out 2` (3 with an image);
+  (2) `[IO.File]::WriteAllText("$env:TEMP\big.txt", 'a' * 40MB)` in PowerShell, open it in
+  Notepad, Ctrl+A, Ctrl+C: the session stays up, nothing arrives, the log shows `left out 4`;
+  (3) with that still copied, disconnect and reconnect twice: each connects at once, with one
+  `left out 4` per session; (4) a normal screenshot (Win+Shift+S) still arrives as a picture.
 - **Transfers on the PC** (the Mac's menu Files section and ring): `HostTransferList`
   (`Platform/Files/HostTransfers.cs`, UI thread only) keeps a `HostTransfer` per id from the
   listener's `FileSendQueued` (a send waiting its turn), `FileTransfer` and `FileTransferPaused`;

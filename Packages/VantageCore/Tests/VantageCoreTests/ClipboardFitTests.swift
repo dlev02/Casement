@@ -21,6 +21,15 @@ import Testing
         #expect(trimmed.isEmpty && fitted == payload)
     }
 
+    @Test func base64SlashesCountTowardTheLimit() throws {
+        // JSONEncoder escapes base64's "/" as "\/": 20 MB of 0xFF bytes is 27 MB of base64 but
+        // 53 MB of JSON. Counting base64 at its plain length let this through.
+        let payload = ClipboardPayload(text: "caption", imagePNG: Data(repeating: 0xFF, count: 20 * 1024 * 1024))
+        let (fitted, trimmed) = payload.fittingTheWire()
+        #expect(trimmed == [.image] && fitted.text == "caption")
+        #expect(try Message.clipboard(fitted).encodedPayload().count <= ClipboardPayload.maxEncodedBytes)
+    }
+
     @Test func rightAtTheLimitTheEncodedSizeDecides() throws {
         // Escapes make JSON text bigger than its UTF-8; the estimate alone mustn't let it through.
         let text = String(repeating: "\u{1}", count: 2000)

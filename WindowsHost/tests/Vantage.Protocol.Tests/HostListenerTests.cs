@@ -438,6 +438,52 @@ public class HostListenerTests
         connection.Close();
     }
 
+    /// <summary>
+    /// A PC clipboard too big for one frame (a 24 MiB PNG is 32 MiB of base64) used to close the
+    /// connection at the device, and the session start sent it again after every reconnect. It now
+    /// goes without the image, the session carries on, and a capture restart doesn't resend it.
+    /// </summary>
+    [Fact]
+    public async Task AnOversizedClipboardLosesItsImageAndTheSessionCarriesOn()
+    {
+        await using var host = new TestHost();
+        host.Clipboard.Copy(new ClipboardPayload { Text = "caption", ImagePNG = new byte[24 * 1024 * 1024] });
+        var client = new TestClient();
+        var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
+        var heard = new List<ClipboardPayload>();
+        async Task<T> Next<T>() where T : class, IMessage
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (await connection.ReceiveAsync(limit.Token) is { } message)
+            {
+                if (message is ClipboardPayload payload) heard.Add(payload);
+                if (message is T wanted) return wanted;
+            }
+            throw new IOException($"closed before a {typeof(T).Name}");
+        }
+        var select = new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto };
+        await connection.SendAsync(select);
+        await Next<VideoFrame>();
+        var initial = Assert.Single(heard);
+        Assert.Equal("caption", initial.Text);
+        Assert.Null(initial.ImagePNG);
+
+        // A copy made during the session is fitted the same way.
+        host.Clipboard.Copy(new ClipboardPayload { Text = "second", ImagePNG = new byte[24 * 1024 * 1024] });
+        Assert.Equal("second", (await Next<ClipboardPayload>()).Text);
+
+        // Choosing the display again restarts capture; the clipboard isn't sent again.
+        await connection.SendAsync(select);
+        await Next<StreamConfig>();
+        await connection.SendAsync(new Ping { SentAtNanos = 11 });
+        while ((await Next<Pong>()).EchoNanos != 11)
+        {
+        }
+        Assert.Equal(["caption", "second"], heard.Select(p => p.Text));
+        Assert.All(heard, p => Assert.Null(p.ImagePNG));
+        connection.Close();
+    }
+
     [Fact]
     public async Task SleepingDisplayIsReportedAndWakeBringsThePictureBack()
     {
