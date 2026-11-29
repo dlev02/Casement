@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VantageCore
 
 /// The first-run setup window: where the app lives (the menu bar), the two permissions it needs,
 /// Start at Login and notifications, then how to pair. One window, every step visible at once,
@@ -151,6 +152,7 @@ struct SetupView: View {
                     }
                     if let code = controller.pairingCode {
                         PairingCodePanel(code: code, address: controller.tailscaleSelfName, expiresAt: controller.pairingCodeExpiresAt,
+                                         link: controller.pairingLink?.url,
                                          onNewCode: { controller.generatePairingCode() },
                                          onDone: { controller.cancelPairingCode() })
                             .padding(10)

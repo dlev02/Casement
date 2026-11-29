@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import IOKit.ps
 import SwiftUI
 import VantageCore
@@ -117,6 +118,7 @@ struct HostMenuView: View {
     private var pairing: some View {
         if let code = controller.pairingCode {
             PairingCodePanel(code: code, address: controller.tailscaleSelfName, expiresAt: controller.pairingCodeExpiresAt,
+                             link: controller.pairingLink?.url,
                              onNewCode: { controller.generatePairingCode() },
                              onDone: { controller.cancelPairingCode() })
                 .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
@@ -429,23 +431,53 @@ private struct CopyButton: View {
     }
 }
 
-/// The code on show, in place of the Pair a Device button: this Mac's tailnet name to add it by
-/// (for an iPad without a Tailscale key, which can't list the tailnet), six big digits in two
-/// groups of three, how long they last, a new code, and Done (which withdraws it, rather than
-/// leaving a live code nobody can see).
+/// The code on show, in place of the Pair a Device button: the pairing link as a QR code to scan
+/// with an iPhone or iPad (and Copy Link for a Mac or Vision Pro), which pairs anywhere, even
+/// without Tailscale; then, for pairing over Tailscale, this Mac's tailnet name to add it by and six
+/// big digits in two groups of three; how long they last, a new code, and Done (which withdraws
+/// both, rather than leaving a live code nobody can see).
 struct PairingCodePanel: View {
     let code: String
     /// This Mac's tailnet name; empty while Tailscale isn't running.
     let address: String
     let expiresAt: Date?
+    /// The pairing link for the QR code and Copy Link; nil leaves just the code.
+    var link: URL? = nil
     let onNewCode: () -> Void
     let onDone: () -> Void
+    @State private var copiedLink = false
 
     var body: some View {
         VStack(spacing: 12) {
+            if let link {
+                VStack(spacing: 8) {
+                    PairingQRCode(url: link)
+                        .frame(width: 168, height: 168)
+                    Text("Scan with the Camera on your iPhone or iPad.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                        copiedLink = true
+                    } label: {
+                        Label(copiedLink ? "Copied" : "Copy Link", systemImage: copiedLink ? "checkmark" : "link")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.glass)
+                    .help("Copy the pairing link to paste in Casement on a Mac or Apple Vision Pro. Treat it like a key: it works once, for ten minutes.")
+                    .task(id: copiedLink) {
+                        guard copiedLink else { return }
+                        try? await Task.sleep(for: .seconds(2))
+                        copiedLink = false
+                    }
+                }
+                Divider()
+            }
             if !address.isEmpty {
                 VStack(spacing: 6) {
-                    Text("In Casement on your device, add this Mac")
+                    Text(link == nil ? "In Casement on your device, add this Mac" : "Or, over Tailscale, add this Mac")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     AddressChip(name: address)
@@ -511,5 +543,35 @@ struct PairingCodePanel: View {
         .foregroundStyle(.secondary)
         .monospacedDigit()
         .help("The code works once, for ten minutes")
+    }
+}
+
+/// The pairing link drawn as a QR code: crisp modules on white with a quiet zone, which every
+/// camera reads whatever the menu's appearance.
+struct PairingQRCode: View {
+    let url: URL
+
+    var body: some View {
+        Group {
+            if let image = Self.image(for: url) {
+                Image(decorative: image, scale: 1)
+                    .interpolation(.none)
+                    .resizable()
+                    .padding(10)
+                    .background(.white, in: .rect(cornerRadius: 12, style: .continuous))
+            } else {
+                Color.clear
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Pairing QR code")
+    }
+
+    static func image(for url: URL) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        return CIContext().createCGImage(output, from: output.extent)
     }
 }

@@ -56,6 +56,9 @@ final class HostController {
     private(set) var pairingCode: String?
     /// When `pairingCode` stops working; nil for a fixed DEBUG code, which never expires.
     private(set) var pairingCodeExpiresAt: Date?
+    /// The pairing link shown beside the code as a QR code (and behind Copy Link): this Mac's key
+    /// and a one-time secret, so a device can pair without Tailscale.
+    private(set) var pairingLink: PairingLink?
     private var pairingExpiryTask: Task<Void, Never>?
     /// A device that paired a moment ago, for a short "Paired with ⟨name⟩" in the menu.
     private(set) var recentlyPaired: String?
@@ -280,6 +283,7 @@ final class HostController {
             return
         }
         pairingCode = code
+        updatePairingLink()
         pairingExpiryTask?.cancel()
         guard HostOptions.shared.fixedPairingCode == nil else {
             pairingCodeExpiresAt = nil
@@ -304,8 +308,36 @@ final class HostController {
         guard trust.currentPairingCode == nil else { return }
         pairingCode = nil
         pairingCodeExpiresAt = nil
+        pairingLink = nil
         pairingExpiryTask?.cancel()
         pairingExpiryTask = nil
+    }
+
+    /// Builds the link for the code on show: this Mac's key, name, port and tailnet name, and, while
+    /// Local and VPN Connections is on, its own private addresses (filled in a moment later).
+    private func updatePairingLink() {
+        guard let current = trust.currentPairingLink else {
+            pairingLink = nil
+            return
+        }
+        var link = PairingLink(hostPublicKey: identity.publicKeyData, id: current.id, secret: current.secret, name: computerName,
+                               platform: environment.platform, port: HostOptions.shared.port,
+                               tailnetName: tailscaleSelfName.isEmpty ? nil : tailscaleSelfName)
+        pairingLink = link
+        guard acceptsLocalNetwork else { return printForTest(link) }
+        Task {
+            link.privateAddresses = await LocalAddresses.current().prefix(3).map(\.address)
+            if pairingLink?.id == link.id { pairingLink = link }
+            printForTest(link)
+        }
+    }
+
+    /// DEBUG `--print-pairing-link`: the link on standard output, for a simulator test to open.
+    private func printForTest(_ link: PairingLink) {
+        #if DEBUG
+        guard HostOptions.shared.printPairingLink else { return }
+        FileHandle.standardOutput.write(Data((link.url.absoluteString + "\n").utf8))
+        #endif
     }
 
     /// Allow Pairing Again (menu, Settings › Devices): someone at this Mac ends a pause or lock.
@@ -842,8 +874,12 @@ final class HostController {
             let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
             await MainActor.run {
                 self.tailscaleRunning = running
-                self.tailscaleSelfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
+                let selfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
                     : name.hasSuffix(".") ? String(name.dropLast()) : name
+                guard selfName != self.tailscaleSelfName else { return }
+                self.tailscaleSelfName = selfName
+                // A link made before Tailscale answered gets the name too.
+                if self.pairingLink != nil { self.updatePairingLink() }
             }
         }
     }

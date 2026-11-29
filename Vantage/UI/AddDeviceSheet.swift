@@ -11,8 +11,17 @@ import VantageCore
 struct AddDeviceSheet: View {
     @Environment(DeviceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var existing: SavedDevice?
+    /// A pairing link opened from outside (the Camera, a pasted `vantage://` link): the sheet opens
+    /// filled in from it.
+    var pairingLink: PairingLink?
+    /// The link this new computer pairs with: it carries the computer's key, pinned before Casement
+    /// connects, and the one-time secret the connection proves it saw.
+    @State private var link: PairingLink?
+    @State private var scanning = false
+    @State private var linkProblem: String?
     @State private var name = ""
     @State private var host = ""
     @State private var port = String(VantageProtocol.defaultPort)
@@ -48,9 +57,16 @@ struct AddDeviceSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if existing == nil {
+                    pairingLinkSection
+                }
                 // What the computer is and how to reach it.
                 Section("Computer") {
-                    TextField("Name", text: $name)
+                    TextField("Name", text: $name, prompt: Text("Required"))
+                        #if canImport(UIKit)
+                        .multilineTextAlignment(.trailing)
+                        .labeledRow("Name")
+                        #endif
                     // Two addresses now, so each row says which it is, as Wi-Fi's manual IP rows do.
                     addressField("Tailscale Address", text: $host, prompt: "MagicDNS name or IP")
                     addressField("Private Address", text: $privateAddress, prompt: "Optional")
@@ -60,6 +76,8 @@ struct AddDeviceSheet: View {
                     TextField("Port", text: $port)
                         #if canImport(UIKit)
                         .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .labeledRow("Port")
                         #endif
                     if let validationError {
                         Text(validationError).foregroundStyle(.red)
@@ -149,16 +167,24 @@ struct AddDeviceSheet: View {
                 }
             }
             .navigationTitle(existing == nil ? "Add Computer" : "Edit Computer")
+            #if os(iOS)
+            .sheet(isPresented: $scanning) {
+                PairingCodeScanner { use($0) }
+            }
+            #endif
             #if os(macOS)
             .formStyle(.grouped)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
+                    Button(link == nil ? "Save" : "Pair") { save() }.disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
                 }
             }
-            .onAppear(perform: populate)
+            .onAppear {
+                populate()
+                if let pairingLink, link == nil { use(pairingLink, animated: false) }
+            }
             .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -182,6 +208,74 @@ struct AddDeviceSheet: View {
             #endif
     }
 
+    /// A new computer: scan or paste the pairing link Casement Host shows, which fills in the rest
+    /// and pairs anywhere, Tailscale or not. Once there is one, the computer's verified identity.
+    @ViewBuilder private var pairingLinkSection: some View {
+        if let link {
+            Section("Identity") {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Verified from the pairing code")
+                        Text(DeviceIdentity.fingerprint(of: link.hostPublicKey))
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("addComputer.linkIdentity")
+            }
+        } else {
+            Section {
+                #if os(iOS)
+                if PairingCodeScanner.isAvailable {
+                    Button { scanning = true } label: {
+                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                    }
+                    .accessibilityIdentifier("addComputer.scan")
+                }
+                #endif
+                // The system's Paste button reads the clipboard without asking; its label is fixed,
+                // so the row says what it takes.
+                LabeledContent("Pairing Link") {
+                    PasteButton(payloadType: String.self) { strings in
+                        Task { @MainActor in
+                            if let found = strings.lazy.compactMap(PairingLink.init(text:)).first {
+                                use(found)
+                            } else {
+                                linkProblem = "That isn't a pairing link. In Casement Host, choose Pair a Device, then Copy Link."
+                            }
+                        }
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("addComputer.paste")
+                }
+                if let linkProblem {
+                    Text(linkProblem).foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    /// Fills the sheet from a pairing link: the name, its Tailscale name if it has one, its private
+    /// address, and its port; the key goes on the computer when it's saved.
+    private func use(_ found: PairingLink, animated: Bool = true) {
+        linkProblem = nil
+        withAnimation(animated && !reduceMotion ? .smooth : nil) { link = found }
+        name = found.name
+        port = String(found.port)
+        if let tailnet = found.tailnetName {
+            host = tailnet
+            privateAddress = found.privateAddresses.first ?? ""
+        } else {
+            // No Tailscale on the computer: its first private address is the only way to it.
+            host = found.privateAddresses.first ?? ""
+            privateAddress = ""
+        }
+    }
+
     enum AddressTest: Equatable {
         case idle, testing
         case reached(Duration)
@@ -194,7 +288,7 @@ struct AddDeviceSheet: View {
         let typed = !privateAddress.trimmingCharacters(in: .whitespaces).isEmpty
         switch addressTest {
         case .idle:
-            if typed, existing?.hostPublicKey == nil {
+            if typed, existing?.hostPublicKey == nil, link == nil {
                 Text("Pair first").foregroundStyle(.secondary)
                     .accessibilityIdentifier("editComputer.addressStatus")
             }
@@ -289,6 +383,10 @@ struct AddDeviceSheet: View {
         validationError = nil
         // A new private address is tried before it's kept: reached, it saves; not, it says why and
         // offers Save Anyway (the VPN may simply be off). Nothing to try it against before pairing.
+        if let link, existing == nil {
+            pair(with: link, address: address, privateText: privateText)
+            return
+        }
         if testingPrivateAddress, !privateText.isEmpty, privateText != (existing?.privateAddress ?? ""), var probed = existing,
            probed.hostPublicKey != nil, !forgetsIdentity {
             guard addressTest != .testing else { return }
@@ -362,6 +460,28 @@ private extension View {
     }
 }
 #endif
+
+extension AddDeviceSheet {
+    /// Saves the computer with the key from its pairing link (or updates the one already saved
+    /// under that key), keeps the link for the connection, and opens it: the session pairs this
+    /// device by proving it saw the link. A computer saved at the same address under another key
+    /// keeps that key, and the connection says its identity changed: a key is never replaced quietly.
+    fileprivate func pair(with link: PairingLink, address: ConnectionAddress, privateText: String) {
+        var device: SavedDevice
+        if var known = store.devices.first(where: { $0.hostPublicKey == link.hostPublicKey }) {
+            if known.privateAddress == nil, !privateText.isEmpty { known.privateAddress = privateText }
+            store.update(known)
+            device = known
+        } else {
+            device = SavedDevice(name: name, host: address.host, port: address.port, os: link.platform.savedOS,
+                                 hostPublicKey: link.hostPublicKey, privateAddress: privateText.isEmpty ? nil : privateText)
+            device = store.add(device)
+        }
+        PairingLinkInbox.shared.remember(link, for: device.id)
+        PendingConnection.shared.requestedMacID = device.id
+        dismiss()
+    }
+}
 
 /// A Mac password field with an eye button that shows what was typed.
 struct PasswordField: View {

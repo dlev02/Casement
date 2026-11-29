@@ -112,7 +112,8 @@ enum HostAvailability: Equatable, Sendable {
                 if case .authResult(let result) = response {
                     if result.status == .versionMismatch { return .incompatible }
                     failure = result.message.map(Failure.refusedWithMessage) ?? .closedEarly
-                    return .unavailable
+                    // Off Tailscale a computer turns away a device it hasn't paired before any challenge.
+                    return result.status == .denied ? .pairingRequired : .unavailable
                 }
                 guard case .challenge(let challenge) = response else { return .unavailable }
                 platform = challenge.hostPlatform

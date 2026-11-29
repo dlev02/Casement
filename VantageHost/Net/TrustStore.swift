@@ -35,6 +35,9 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     private var loadedClients: [TrustedClient]?
     /// The code on show, with its ten-minute and five-miss rules (`PairingCodes`, VantageCore).
     private var codes = PairingCodes(fixedCode: HostOptions.shared.fixedPairingCode)
+    /// The pairing link shown beside it as a QR code: issued and withdrawn with the code, one
+    /// pairing, ten minutes (none for a DEBUG fixed code), burned by one wrong proof.
+    private var links = PairingLinks(neverExpires: HostOptions.shared.fixedPairingCode != nil)
     /// The pause and lock across codes (`PairingLockout`), beside the paired devices for the same
     /// reason they are in the Keychain: a program that could reset it in defaults could guess on.
     /// Nil until first read.
@@ -128,7 +131,60 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     func newPairingCode() -> String? {
         lock.lock(); defer { lock.unlock() }
         guard loadLockoutLocked().state(at: Date()) == .open else { return nil }
+        _ = links.issue(now: .now)
         return codes.issue(now: .now)
+    }
+
+    /// The pairing link's id and secret, while a code is on show.
+    var currentPairingLink: (id: Data, secret: Data)? {
+        lock.lock(); defer { lock.unlock() }
+        return links.current
+    }
+
+    func pairingLinkStatus(id: Data) -> PairingCheck {
+        lock.lock(); defer { lock.unlock() }
+        switch loadLockoutLocked().state(at: Date()) {
+        case .paused(let until): return .paused(until: until)
+        case .locked: return .locked
+        case .open: return links.status(of: id, now: .now)
+        }
+    }
+
+    /// A device's proof that it saw the link: right pairs it and withdraws the code too; wrong burns
+    /// the link and counts as a wrong code (`PairingLockout`).
+    func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck {
+        lock.lock(); defer { lock.unlock() }
+        var lockout = loadLockoutLocked()
+        let wallClock = Date()
+        switch lockout.state(at: wallClock) {
+        case .paused(let until): return .paused(until: until)
+        case .locked: return .locked
+        case .open: break
+        }
+        let result = links.consume(proof: proof, id: linkID, clientBytes: clientBytes, now: .now)
+        switch result {
+        case .accepted:
+            codes.cancel()
+            if lockout.recordPairing() {
+                saveLockoutLocked(lockout)
+                onPairingLockoutChanged?(.open, false)
+            }
+            onPairingCodeCleared?()
+            log.info("paired a device with the pairing link")
+            return .accepted
+        case .incorrect:
+            let missed = lockout.recordMiss(wallClock: wallClock)
+            saveLockoutLocked(lockout)
+            if missed != .incorrect {
+                codes.cancel()
+                onPairingLockoutChanged?(lockout.state(at: wallClock), true)
+            }
+            onPairingCodeCleared?()
+            log.error("a wrong pairing-link proof burned the link (\(lockout.missesSincePairing, privacy: .public) wrong since the last pairing)")
+            return missed
+        default:
+            return result
+        }
     }
 
     func consumePairingCode(_ code: String) -> PairingCheck {
@@ -137,6 +193,8 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         let wallClock = Date()
         let verdict = lockout.check(code, codes: &codes, now: .now, wallClock: wallClock)
         if verdict.changed { saveLockoutLocked(lockout) }
+        // One pairing per Pair a Device, and nothing stays on show once pairing pauses or locks.
+        if verdict.result == .accepted || verdict.startedPauseOrLock { links.cancel() }
         if verdict.codeCleared { onPairingCodeCleared?() }
         switch verdict.result {
         case .paused, .locked:
@@ -169,6 +227,7 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     /// Withdraws the code shown on the Mac (Done, or its ten minutes ran out).
     func cancelPairingCode() {
         lock.lock(); defer { lock.unlock() }
+        links.cancel()
         if codes.cancel() { onPairingCodeCleared?() }
     }
 

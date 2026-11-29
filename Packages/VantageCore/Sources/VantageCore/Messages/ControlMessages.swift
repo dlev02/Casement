@@ -91,8 +91,12 @@ public struct Hello: Codable, Sendable {
     /// isn't inside Tailscale. A host that answers it (`Challenge.hostKeyShare`) seals everything
     /// after its challenge; one that predates local connections ignores it.
     public var clientKeyShare: Data?
+    /// The id of the pairing link this device scanned or pasted (`PairingLink.id`, 8 bytes), sent
+    /// while it pairs that way, so a host can let an unpaired device off Tailscale get as far as a
+    /// challenge. Absent from older clients; ignored by older hosts.
+    public var pairingLink: Data?
 
-    public init(protocolVersion: UInt16 = VantageProtocol.version, clientName: String, deviceModel: String, appVersion: String, clientPublicKey: Data, supportedCodecs: [VideoCodec], maxDecodeWidth: Int, maxDecodeHeight: Int, viewport: Viewport?, isReadinessProbe: Bool? = nil, features: ClientFeatures? = nil, clientNonce: Data? = nil, clientKeyShare: Data? = nil) {
+    public init(protocolVersion: UInt16 = VantageProtocol.version, clientName: String, deviceModel: String, appVersion: String, clientPublicKey: Data, supportedCodecs: [VideoCodec], maxDecodeWidth: Int, maxDecodeHeight: Int, viewport: Viewport?, isReadinessProbe: Bool? = nil, features: ClientFeatures? = nil, clientNonce: Data? = nil, clientKeyShare: Data? = nil, pairingLink: Data? = nil) {
         self.protocolVersion = protocolVersion
         self.clientName = clientName
         self.deviceModel = deviceModel
@@ -106,6 +110,7 @@ public struct Hello: Codable, Sendable {
         self.features = features
         self.clientNonce = clientNonce
         self.clientKeyShare = clientKeyShare
+        self.pairingLink = pairingLink
     }
 }
 
@@ -173,12 +178,16 @@ public struct Authenticate: Codable, Sendable {
     /// Ed25519 signature over `AuthTranscript.clientBytes(...)` (or, from a client whose hello had
     /// no `clientNonce`, the older `AuthTranscript.bytes(...)`).
     public var signature: Data
-    /// One-time pairing code shown on the host, required when not yet paired.
+    /// One-time pairing code shown on the host, required when not yet paired (over Tailscale).
     public var pairingCode: String?
+    /// Instead of a code: the device's proof that it saw the pairing link named in its hello
+    /// (`PairingLink.proof` over the transcript it signs, 32 bytes). Absent from older clients.
+    public var pairingProof: Data?
 
-    public init(signature: Data, pairingCode: String? = nil) {
+    public init(signature: Data, pairingCode: String? = nil, pairingProof: Data? = nil) {
         self.signature = signature
         self.pairingCode = pairingCode
+        self.pairingProof = pairingProof
     }
 }
 

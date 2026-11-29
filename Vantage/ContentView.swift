@@ -127,6 +127,9 @@ struct ContentView: View {
         .onOpenURL { url in
             if url.isFileURL {
                 sharedFiles.accept(url)
+            } else if let link = PairingLink(url: url) {
+                // The Camera app read Casement Host's pairing code: Add Computer, filled in from it.
+                PairingLinkInbox.shared.opened = link
             } else if let id = DeviceCatalog.macID(from: url) {
                 pending.requestedMacID = id
             }
@@ -148,6 +151,10 @@ struct ContentView: View {
             .environment(store)
             .environment(reachability)
             .environment(tailscaleAccount)
+            .sheet(item: Binding(get: { lock.isLocked ? nil : PairingLinkInbox.shared.opened },
+                                 set: { PairingLinkInbox.shared.opened = $0 })) { link in
+                AddDeviceSheet(pairingLink: link).environment(store).appLockCurtain()
+            }
     }
 
     /// Siri, Shortcuts, Spotlight, controls, and widgets all land here. If the app is locked the

@@ -163,6 +163,7 @@ actor HostSession {
     private func handshake(_ hello: Hello) async throws -> Bool {
         let begin = try SessionAdmission.begin(hello: hello, identity: identity, hostName: env.hostName, platform: env.platform,
                                                isPaired: trust.isTrusted(hello.clientPublicKey), peer: reach,
+                                               linkStatus: hello.pairingLink.map { trust.pairingLinkStatus(id: $0) } ?? .unavailable,
                                                peerTailnetName: { reach == .tailnet ? env.peers?.userName(ofPeer: peerDescription) : nil })
         guard case .challenged(let challenge, let pending) = begin else {
             if case .refused(let result) = begin {

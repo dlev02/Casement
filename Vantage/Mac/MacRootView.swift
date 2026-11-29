@@ -69,6 +69,11 @@ struct MacRootView: View {
         }
         .onChange(of: availability.platforms) { _, platforms in store.recordPlatforms(platforms) }
         .onChange(of: requireBiometrics) { _, _ in store.refreshSpotlight() }
+        // A pairing link opened in Casement (`vantage://pair…`): Add Computer, filled in from it.
+        .sheet(item: Binding(get: { AppLock.shared.isLocked ? nil : PairingLinkInbox.shared.opened },
+                             set: { PairingLinkInbox.shared.opened = $0 })) { link in
+            AddDeviceSheet(pairingLink: link).appLockCurtain()
+        }
         #if DEBUG
         .sheet(item: $debugScreen) { screen in
             NavigationStack { DebugScreenView(screen: screen) }
@@ -476,6 +481,8 @@ private struct MacWindowRoot: ViewModifier {
                 if url.isFileURL {
                     SharedFileInbox.shared.accept(url)
                     MacWindowRouter.shared.sendSharedFiles()
+                } else if let link = PairingLink(url: url) {
+                    PairingLinkInbox.shared.opened = link
                 } else if let id = DeviceCatalog.macID(from: url) {
                     pending.requestedMacID = id
                 }

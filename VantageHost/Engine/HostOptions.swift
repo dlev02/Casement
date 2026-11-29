@@ -32,6 +32,8 @@ import VantageCore
 ///   whether the build's entitlement allows it.
 /// - `--local-network`: take local and VPN connections and advertise over Bonjour, as Settings →
 ///   General → Local and VPN Connections does, without writing that setting.
+/// - `--print-pairing-link`: write each pairing link to standard output as it's made, for a test
+///   to open on a simulator (`simctl openurl`). Only the person who launched the host sees it.
 /// - `--loopback-as-private`: a loopback peer meets the rules of a home-network or VPN peer (key
 ///   share required, paired already or bringing the pairing link), so those rules run in a test.
 /// - `--platform windows|macos`: the platform the host tells clients it runs (`HostPlatform`), so
@@ -64,6 +66,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     /// Treat a loopback peer as a private-network one (key share required, paired or a pairing
     /// link), so a test over loopback meets the rules a VPN or home-network peer does (DEBUG only).
     let loopbackAsPrivate: Bool
+    /// Print each pairing link to standard output (DEBUG only).
+    let printPairingLink: Bool
     /// Probe virtual HID device creation at launch (DEBUG only).
     let virtualHID: Bool
     let fixedPairingCode: String?
@@ -128,6 +132,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         syntheticCapture = args.contains("--synthetic-capture")
         localNetwork = args.contains("--local-network")
         loopbackAsPrivate = args.contains("--loopback-as-private")
+        printPairingLink = args.contains("--print-pairing-link")
         virtualHID = args.contains("--virtual-hid")
         if let index = args.firstIndex(of: "--port"), index + 1 < args.count,
            let value = UInt16(args[index + 1]), value > 0 { port = value }
@@ -215,6 +220,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         syntheticCapture = false
         localNetwork = false
         loopbackAsPrivate = false
+        printPairingLink = false
         virtualHID = false
         fixedPairingCode = nil
         port = 47820

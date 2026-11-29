@@ -23,6 +23,7 @@ enum PrivateAddressTest {
         }
         let result = await HostAvailabilityProbe.probe(route, device: device, identity: identity, timeout: timeout)
         let shown = address.port == device.port ? address.host : text
+        if let failure = result.failure { return .failed(message(failure, address: shown, device: device)) }
         switch result.availability {
         case .ready, .online, .needsPermission, .pairingRequired:
             // It's the computer: permissions and pairing are said elsewhere.

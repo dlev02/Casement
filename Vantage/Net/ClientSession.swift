@@ -547,7 +547,8 @@ final class ClientSession {
                     } catch where index + 1 < remaining.count && connectionID == id && !Task.isCancelled {
                         timeout?.cancel()
                         await connected.close()
-                        log.info("\(candidate, privacy: .public) route didn't work (\(error.localizedDescription, privacy: .public)); trying the next")
+                        let routeName = candidate.description
+                        log.info("\(routeName, privacy: .public) route didn't work (\(error.localizedDescription, privacy: .public)); trying the next")
                         remaining.removeFirst(index + 1)
                     }
                 }
@@ -584,7 +585,8 @@ final class ClientSession {
                     }
                 }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
-                log.info("signed in over the \(self.route.map(String.init(describing:)) ?? "?", privacy: .public) route (\(self.path.map(String.init(describing:)) ?? "?", privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
+                let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
+                log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 state = .connected
                 connectedAt = .now
                 if !isInputOnly {
@@ -661,7 +663,8 @@ final class ClientSession {
             rules = try route.rules(on: path)
             if device?.hostPublicKey == nil, !rules.mayLearnKey { throw HostRoute.Refusal.needsPairing }
         } catch let refusal as HostRoute.Refusal {
-            log.error("not signing in over \(path, privacy: .public) (\(route, privacy: .public)): \(String(describing: refusal), privacy: .public)")
+            let pathName = path.description, routeName = route.description
+            log.error("not signing in over \(pathName, privacy: .public) (\(routeName, privacy: .public)): \(String(describing: refusal), privacy: .public)")
             throw ProtocolErrorMessage(code: "route", message: refusal.message(deviceName: device?.name ?? "the computer",
                                                                                  host: device?.hostNoun ?? HostNoun(.macOS)))
         }
@@ -675,9 +678,21 @@ final class ClientSession {
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
                           maxDecodeWidth: isInputOnly ? 0 : 4096, maxDecodeHeight: isInputOnly ? 0 : 2304, viewport: isInputOnly ? nil : viewport,
                           features: features)
-        try await channel.send(.hello(exchange.prepare(hello)))
+        // A pairing link scanned or pasted for this computer: the hello names it, so a computer
+        // off Tailscale lets this unpaired device get as far as a challenge.
+        let link = device.flatMap { PairingLinkInbox.shared.link(for: $0.id) }
+        var prepared = exchange.prepare(hello)
+        prepared.pairingLink = link?.id
+        try await channel.send(.hello(prepared))
 
-        guard case let .challenge(challenge)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
+        let first = try await channel.receive()
+        if case .authResult(let refused)? = first {
+            // Turned away before a challenge (off Tailscale and not paired, or a link it no longer shows).
+            if link != nil, let device { PairingLinkInbox.shared.done(for: device.id) }
+            throw ProtocolErrorMessage(code: refused.status.rawValue, message: Self.earlyRefusal(refused, sentLink: link != nil,
+                                                                                                device: device))
+        }
+        guard case let .challenge(challenge)? = first else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
         hostName = challenge.hostName
         peerTailnetName = challenge.peerTailnetName
@@ -694,12 +709,19 @@ final class ClientSession {
         }
         // Off Tailscale the code would only go to a computer this device can't tell from one in
         // the middle, so it stays here; that computer pairs this device over Tailscale.
-        if !challenge.isPaired, !rules.mayLearnKey {
+        // A pairing link proves itself anywhere: its key was pinned before connecting.
+        if !challenge.isPaired, !rules.mayLearnKey, link == nil {
             throw ProtocolErrorMessage(code: "route", message: HostRoute.Refusal.needsPairing.message(
                 deviceName: device?.name ?? challenge.hostName, host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
-        let signature = try identity.sign(exchange.transcript(for: challenge, purpose: .screen))
-        let auth = Authenticate(signature: signature, pairingCode: challenge.isPaired ? nil : pairingCode)
+        let transcript = exchange.transcript(for: challenge, purpose: .screen)
+        let signature = try identity.sign(transcript)
+        // Unpaired: a code the person typed (over Tailscale) goes as before; otherwise the link's
+        // proof over exactly what was signed. The secret itself never leaves this device.
+        let typedCode = challenge.isPaired || !rules.mayLearnKey ? nil : pairingCode
+        let proof = challenge.isPaired || typedCode != nil ? nil
+            : link.map { PairingLink.proof(secret: $0.secret, id: $0.id, clientBytes: transcript) }
+        let auth = Authenticate(signature: signature, pairingCode: typedCode, pairingProof: proof)
         // Sealed from here when the host answered the key share; the pairing code with it.
         let keys = try exchange.sessionKeys(for: challenge)
         if let keys { await channel.encrypt(with: keys) }
@@ -707,6 +729,8 @@ final class ClientSession {
 
         guard case let .authResult(result)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
+        // A link that paired, or one the computer refused, is spent either way.
+        if proof != nil, result.status == .ok || result.status == .denied, let device { PairingLinkInbox.shared.done(for: device.id) }
         switch result.status {
         case .ok:
             displays = result.displays ?? []
@@ -724,6 +748,16 @@ final class ClientSession {
         default:
             throw ProtocolErrorMessage(code: result.status.rawValue, message: result.message ?? "Authentication failed")
         }
+    }
+
+    /// What to say when the computer turns the hello away. A Casement Host from before pairing
+    /// links refuses an unpaired device off Tailscale with its own words about Tailscale.
+    private static func earlyRefusal(_ result: AuthResult, sentLink: Bool, device: SavedDevice?) -> String {
+        let message = result.message ?? "\(device?.name ?? "The computer") refused the connection."
+        if sentLink, message.hasPrefix("Pair this device over Tailscale first") {
+            return "Update Casement Host on \(device?.hostNoun.the ?? "the computer") to pair this way."
+        }
+        return message
     }
 
     /// The host took the stream request: it said how it's doing or started sending.

@@ -243,6 +243,177 @@ struct SessionAdmissionTests {
         guard case .admitted(.screen, false) = pairedPending.finish(try answer(pairedChallenge, hello: paired), pairing: trust) else { Issue.record("a paired device was refused"); return }
     }
 
+    // MARK: Pairing links
+
+    /// The code and the link on show, with the real rules and lockout, as `TrustStore` keeps them.
+    private final class LinkTrust: PairingAuthority, @unchecked Sendable {
+        private let lock = NSLock()
+        private var trusted: Set<String> = []
+        var codes = PairingCodes()
+        var links = PairingLinks()
+        var lockout = PairingLockout()
+
+        /// Shows a code and a link, as Pair a Device does.
+        func show() -> (code: String, id: Data, secret: Data) {
+            lock.withLock {
+                let code = codes.issue(now: .now)
+                let link = links.issue(now: .now)
+                return (code, link.id, link.secret)
+            }
+        }
+        var currentCode: String? { lock.withLock { codes.current } }
+        var currentLink: Data? { lock.withLock { links.current?.id } }
+        func isTrusted(_ publicKey: Data) -> Bool { lock.withLock { trusted.contains(DeviceIdentity.fingerprint(of: publicKey)) } }
+        func consumePairingCode(_ code: String) -> PairingCheck {
+            lock.withLock {
+                let verdict = lockout.check(code, codes: &codes, now: .now, wallClock: Date())
+                if verdict.result == .accepted { links.cancel() }
+                return verdict.result
+            }
+        }
+        func trust(_ publicKey: Data, name: String, model: String?) { lock.withLock { _ = trusted.insert(DeviceIdentity.fingerprint(of: publicKey)) } }
+        func pairingLinkStatus(id: Data) -> PairingCheck {
+            lock.withLock {
+                switch lockout.state(at: Date()) {
+                case .paused(let until): return .paused(until: until)
+                case .locked: return .locked
+                case .open: return links.status(of: id, now: .now)
+                }
+            }
+        }
+        func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck {
+            lock.withLock {
+                let result = links.consume(proof: proof, id: linkID, clientBytes: clientBytes, now: .now)
+                switch result {
+                case .accepted:
+                    codes.cancel()
+                    _ = lockout.recordPairing()
+                    return .accepted
+                case .incorrect:
+                    let missed = lockout.recordMiss(wallClock: Date())
+                    if missed != .incorrect { codes.cancel() }
+                    return missed
+                default:
+                    return result
+                }
+            }
+        }
+    }
+
+    /// A device's side of a link pairing: its hello names the link, it pins the key the link
+    /// carried, and it proves the secret over what it signs.
+    private struct LinkDevice {
+        let identity = DeviceIdentity()
+        let exchange: ClientHandshake
+        let hello: Hello
+
+        init(linkID: Data?, encrypted: Bool) {
+            exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: encrypted, requiresEncryption: encrypted)
+            var hello = Hello(clientName: "iPhone", deviceModel: "iPhone18,1", appVersion: "1.0", clientPublicKey: identity.publicKeyData,
+                              supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 4096, viewport: nil)
+            hello.pairingLink = linkID
+            self.hello = exchange.prepare(hello)
+        }
+
+        func answer(_ challenge: Challenge, hostKey: Data, secret: Data?, id: Data, code: String? = nil) throws -> Authenticate {
+            _ = try exchange.verify(challenge, expected: hostKey)
+            let bytes = exchange.transcript(for: challenge, purpose: .screen)
+            return Authenticate(signature: try identity.sign(bytes), pairingCode: code,
+                                pairingProof: secret.map { PairingLink.proof(secret: $0, id: id, clientBytes: bytes) })
+        }
+    }
+
+    private func begin(_ device: LinkDevice, trust: LinkTrust, peer: PeerReach) throws -> SessionAdmission.Begin {
+        try SessionAdmission.begin(hello: device.hello, identity: host, hostName: "Studio", platform: .macOS,
+                                   isPaired: trust.isTrusted(device.identity.publicKeyData), peer: peer,
+                                   linkStatus: device.hello.pairingLink.map(trust.pairingLinkStatus) ?? .unavailable)
+    }
+
+    @Test func aPairingLinkPairsOffTailscaleOnceAndTakesTheCodeWithIt() throws {
+        let trust = LinkTrust()
+        let shown = trust.show()
+        let device = LinkDevice(linkID: shown.id, encrypted: true)
+        let (challenge, pending) = try #require(try begin(device, trust: trust, peer: .privateNetwork).challenged)
+        #expect(challenge.hostKeyShare != nil && !challenge.isPaired)
+        guard case .admitted(.screen, true) = pending.finish(try device.answer(challenge, hostKey: host.publicKeyData, secret: shown.secret, id: shown.id),
+                                                             pairing: trust) else { Issue.record("a right proof didn't pair"); return }
+        #expect(trust.isTrusted(device.identity.publicKeyData) && trust.currentLink == nil && trust.currentCode == nil)
+        // Used up: another device with the same link doesn't get a challenge.
+        let second = LinkDevice(linkID: shown.id, encrypted: true)
+        guard case .refused(let refused) = try begin(second, trust: trust, peer: .privateNetwork) else { Issue.record("a used link let a device in"); return }
+        #expect(refused.status == .denied)
+    }
+
+    @Test func aWrongProofBurnsTheLinkAndCountsAsAWrongCode() throws {
+        let trust = LinkTrust()
+        let shown = trust.show()
+        let device = LinkDevice(linkID: shown.id, encrypted: true)
+        let (challenge, pending) = try #require(try begin(device, trust: trust, peer: .privateNetwork).challenged)
+        let wrong = PairingLink.randomBytes(32)
+        guard case .refused(let result, let delay) = pending.finish(try device.answer(challenge, hostKey: host.publicKeyData, secret: wrong, id: shown.id),
+                                                                    pairing: trust) else { Issue.record("a wrong proof paired"); return }
+        #expect(result.status == .denied && delay == .seconds(1) && trust.currentLink == nil)
+        #expect(trust.lockout.missesSincePairing == 1 && !trust.isTrusted(device.identity.publicKeyData))
+        // The right secret is no good now either.
+        guard case .refused = pending.finish(try device.answer(challenge, hostKey: host.publicKeyData, secret: shown.secret, id: shown.id),
+                                             pairing: trust) else { Issue.record("a burned link paired"); return }
+    }
+
+    @Test func offTailscaleTheCodeIsRefusedUncheckedAndAnUnknownLinkGetsNoChallenge() throws {
+        let trust = LinkTrust()
+        let shown = trust.show()
+        // Naming the live link gets a challenge; answering it with the six-digit code doesn't pair,
+        // doesn't use the code up and doesn't count.
+        let device = LinkDevice(linkID: shown.id, encrypted: true)
+        let (challenge, pending) = try #require(try begin(device, trust: trust, peer: .privateNetwork).challenged)
+        guard case .refused(let result, _) = pending.finish(try device.answer(challenge, hostKey: host.publicKeyData, secret: nil, id: shown.id, code: shown.code),
+                                                            pairing: trust) else { Issue.record("the code paired off Tailscale"); return }
+        #expect(result.status == .denied && trust.currentCode == shown.code && trust.lockout.missesSincePairing == 0)
+        // No link, or one that isn't on show: refused before any challenge.
+        for id in [nil, PairingLink.randomBytes(PairingLink.idLength)] {
+            guard case .refused(let early) = try begin(LinkDevice(linkID: id, encrypted: true), trust: trust, peer: .privateNetwork) else {
+                Issue.record("an unpaired device off Tailscale got a challenge"); return
+            }
+            #expect(early.status == .denied)
+        }
+    }
+
+    @Test func aProofIsBoundToItsConnectionAndALinkAlsoPairsOverTailscale() throws {
+        let trust = LinkTrust()
+        let shown = trust.show()
+        // A proof recorded on one connection, replayed on another, is wrong (and burns the link).
+        let device = LinkDevice(linkID: shown.id, encrypted: true)
+        let (first, _) = try #require(try begin(device, trust: trust, peer: .privateNetwork).challenged)
+        let recorded = try device.answer(first, hostKey: host.publicKeyData, secret: shown.secret, id: shown.id)
+        let (secondChallenge, second) = try #require(try begin(device, trust: trust, peer: .privateNetwork).challenged)
+        var replayed = try device.answer(secondChallenge, hostKey: host.publicKeyData, secret: nil, id: shown.id)
+        replayed.pairingProof = recorded.pairingProof
+        guard case .refused = second.finish(replayed, pairing: trust) else { Issue.record("a replayed proof paired"); return }
+        #expect(trust.currentLink == nil)
+        // Over Tailscale (no shares, the v2 transcript) a fresh link pairs too.
+        let again = trust.show()
+        let tailnet = LinkDevice(linkID: again.id, encrypted: false)
+        let (challenge, pending) = try #require(try begin(tailnet, trust: trust, peer: .tailnet).challenged)
+        #expect(challenge.hostKeyShare == nil)
+        guard case .admitted(.screen, true) = pending.finish(try tailnet.answer(challenge, hostKey: host.publicKeyData, secret: again.secret, id: again.id),
+                                                             pairing: trust) else { Issue.record("a link didn't pair over Tailscale"); return }
+    }
+
+    /// The proof's bytes, which the C# side reproduces (`GoldenVectorTests.PairingProofMatchesSwift`).
+    @Test func thePairingProofMatchesItsVector() {
+        let secret = Data((0..<32).map { UInt8($0) }), id = Data((0..<8).map { UInt8(0xA0 + $0) })
+        let clientBytes = Data("vantage-auth-v2".utf8) + Data(repeating: 1, count: 129)
+        #expect(PairingLink.proof(secret: secret, id: id, clientBytes: clientBytes).map { String(format: "%02x", $0) }.joined()
+                == Self.pairingProofVector)
+        let link = PairingLink(hostPublicKey: Data(repeating: 7, count: 32), id: id, secret: secret, name: "Alex's MacBook Pro", platform: .macOS,
+                               port: 47820, tailnetName: "studio.tail1234.ts.net", privateAddresses: ["10.8.0.2", "192.168.1.20"])
+        #expect(PairingLink(url: link.url) == link)
+        #expect(PairingLink(text: "  \(link.url.absoluteString)\n") == link)
+        #expect(PairingLink(url: URL(string: "vantage://pair?v=2&k=AA")!) == nil)
+    }
+
+    static let pairingProofVector = "b095c07a0d76c67c9c248a9b26eeec79bfea7bbece2995d458d048f5b7f6c531"
+
     /// 100.64.0.0/10 is also carrier-grade NAT's shared space and other VPNs' default range, so a
     /// peer there counts as Tailscale only when the connection reached this computer's own
     /// Tailscale address; anywhere else it's a private-network peer (encrypted, no six-digit code).
