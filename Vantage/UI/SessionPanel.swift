@@ -140,7 +140,7 @@ struct SessionPanel: View {
                 : AnyLayout(HStackLayout(spacing: 6))
             layout {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: isLocal ? "wifi" : "network")
+                    Image(systemName: route.symbol)
                         .accessibilityHidden(true)
                     Text(statusText)
                         .monospacedDigit()
@@ -173,12 +173,15 @@ struct SessionPanel: View {
 
     private var isLocal: Bool { model.session.isOffTailnet == true }
 
+    /// How this session reaches the computer, with the same name and symbol as its card.
+    private var route: ConnectionHistory.Route {
+        model.session.route?.kind == .privateAddress ? .privateAddress : isLocal ? .localNetwork : .tailscale
+    }
+
     private var statusText: String {
-        let route = ConnectionHistory.Route.testHostName(model.device.host)
-            ?? (model.session.route?.kind == .privateAddress ? ConnectionHistory.Route.privateAddress.name
-                : isLocal ? ConnectionHistory.Route.localNetwork.name : ConnectionHistory.Route.tailscale.name)
-        guard let millis = model.connectionDetails?.roundTripMillis else { return route }
-        return "\(route) · \(Int(millis.rounded()))\u{00A0}ms"
+        let name = ConnectionHistory.Route.testHostName(model.device.host) ?? route.name
+        guard let millis = model.connectionDetails?.roundTripMillis else { return name }
+        return "\(name) · \(Int(millis.rounded()))\u{00A0}ms"
     }
 
     // MARK: Toggles

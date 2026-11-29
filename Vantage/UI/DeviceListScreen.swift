@@ -724,7 +724,12 @@ struct DeviceCard: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 2) {
             DeviceNameLine(device: device)
-            DeviceKindLine(device: device, status: availability)
+            // A computer named for its kind has no second line; its space stays, so every card
+            // in a row is the same height.
+            ZStack(alignment: .topLeading) {
+                Text(verbatim: " ").font(.subheadline).hidden()
+                DeviceKindLine(device: device, status: availability)
+            }
         }
     }
 }
