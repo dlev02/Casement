@@ -137,6 +137,15 @@ struct RemoteSessionLayout: View {
         session.activeConfig.map { CGFloat($0.display.pointWidth) / CGFloat(max($0.display.pointHeight, 1)) } ?? 16 / 10
     }
     #endif
+    /// The deck fills the screen (Trackpad & Keyboard, or the picture on a connected display), so an
+    /// agent's banner and approval card sit in it under the strip rather than over it.
+    private var showsAgentBannerOnDeck: Bool {
+        #if os(iOS)
+        model.isInputOnly || externalScreen != nil
+        #else
+        false
+        #endif
+    }
     /// What VoiceOver calls the picture of the host's screen.
     var screenLabel: String { "Screen of \(device.name)" }
 
@@ -229,7 +238,7 @@ struct RemoteSessionLayout: View {
                         .padding(.top, 12)
                         .transition(bannerTransition)
                 }
-                if model.agents.isBannerShown && model.isConnected {
+                if model.agents.isBannerShown && model.isConnected && !showsAgentBannerOnDeck {
                     AgentBanner(agents: model.agents, host: host)
                         .padding(.top, 8)
                         .padding(.horizontal, 16)
@@ -1046,8 +1055,15 @@ struct RemoteSessionLayout: View {
                 AppKeysRow(model: model)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
+            // Under the strip, so the trackpad and keys make room for it: from the top of the
+            // screen it covered the strip, and Session Panel couldn't be reached past an approval.
+            if showsAgentBannerOnDeck && model.agents.isBannerShown && model.isConnected {
+                AgentBanner(agents: model.agents, host: host)
+                    .transition(bannerTransition)
+            }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: model.isShowingAppKeys)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: model.agents.isBannerShown)
     }
 
     /// Trackpad & Keyboard, or the picture on a connected display: the deck a folded iPhone Duo
