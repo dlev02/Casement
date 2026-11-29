@@ -222,7 +222,7 @@ final class HostController {
 
     private func startListener() {
         listener.localAdvertisement = acceptsLocalNetwork
-            ? TailscaleListener.LocalAdvertisement(fingerprint: identity.fingerprint, platform: environment.platform ?? .macOS)
+            ? TailscaleListener.LocalAdvertisement(fingerprint: identity.fingerprint, platform: environment.platform)
             : nil
         do {
             try listener.start()

@@ -37,6 +37,10 @@ Implementation details live in the project guide; this file holds the judgement 
 - **Native first.** SwiftUI and system components, following the HIG. UIKit and AppKit only where
   SwiftUI can't (the input views, the display layer), bridged the way the existing code bridges them.
   For design questions reach for Axiom (`axiom-design` for the HIG, Liquid Glass and SF Symbols).
+- **Nothing that must happen during a session hangs off a view.** While the session's UIKit cover
+  is up (`SessionCover`), the SwiftUI views beneath it are out of the window and stop updating:
+  their `onChange`, `task` and state changes don't run. Leaving, returning, locking, links and
+  anything else that must react mid-session belongs to `AppPresence` or a model object.
 - **Liquid Glass.** Controls float on glass; content doesn't.
   - One glass surface per control: buttons on a glass card use `.onCard` / `.onCardProminent`.
   - One prominent action per screen.
