@@ -181,6 +181,65 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   ("paired a device with the pairing link", sealed). **Needs hands**: scanning the QR with a real
   iPhone's Camera app and with Scan Pairing Code (the simulator has no camera), Copy Link → Paste on a
   Mac and a Vision Pro.
+- **Apple Account pairing** (`AccountPairing`, `AccountPairingSecret`, `AccountPairingGate`,
+  `AccountPairingKeeper`, `AccountPairingKeychain` in VantageCore; `AccountPairingHost`, `TrustStore`
+  on the Mac; `AccountPairingItems`, `ClientSession.handshake` on the device; 2026-11-29, ADR-0001):
+  the pairing link's proof with its secret delivered by iCloud Keychain. Casement Host → Settings →
+  Devices → Pair My Devices Automatically (defaults `vantage.accountPairing`, on by default where
+  available) keeps one item per host key: a synchronizable generic password in the data protection
+  Keychain, service `me.drewlevinson.casement.account-pairing`, account the key's fingerprint, access
+  group `7BVMD7TA97.me.drewlevinson.casement.shared` (both client entitlements files list it after
+  the app's own group, so nothing else the client writes moves; the host claims it only through
+  `VantageHost-VirtualHID.entitlements`, releases.md), value `{v,k,n,i,s}`: the host key, name, an
+  8-byte id and a 32-byte secret. Available only when the signature carries the group
+  (`SecTaskCopyValueForEntitlement`, checked before any Keychain call; `errSecMissingEntitlement`
+  later also makes it unavailable); otherwise no row and nothing changes. Launch reuses the stored
+  item (renaming it if the Mac's name changed), turning it on makes a new id and secret, off deletes
+  the item (everywhere, through iCloud). The device reads only, never logs it: after a challenge whose
+  key it verified, with no code typed and no link, it looks up the item for exactly that key
+  (`secret(forHostKey:)` refuses an item whose stored key differs) and sends `Authenticate.pairingProof
+  = id ‖ HMAC-SHA256(HKDF-SHA256(ikm: s, salt: id, info: "casement-account-pair-v1"),
+  "casement-account-proof-v1" ‖ clientBytes)` (40 bytes; a link's proof is 32). No new wire fields.
+  On Tailscale with no key on record, the item is what authenticates a never-seen computer's key. Off
+  Tailscale the key must be on record (no trust on first use there, `HostRoute.rules`), and a device
+  that has never signed in to the computer (`ConnectionHistory`) names the id in `Hello.pairingLink`
+  so `SessionAdmission.begin` gives it a challenge (`TrustStore.pairingLinkStatus` answers for the
+  live id too); a refusal of that hello reads as the usual pair-over-Tailscale message.
+  `AccountPairingGate.check` (host, under `TrustStore`'s lock): paused or locked → refused; an id
+  that isn't the live secret (off, or replaced and iCloud not caught up) → `.unavailable`, counts for
+  nothing; a wrong MAC for the live id → a miss for `PairingLockout` (1 s); right but the device was
+  removed → `.unavailable`; right → paired (`PairingMethod.appleAccount`), the count cleared, a
+  notification on the Mac ("<device> Paired", synthetic hosts only log it). Not used up by a pairing.
+  `.unavailable`/wrong answer the device with what an unpaired device meets anyway: `pairingRequired`
+  over Tailscale (the code prompt), `denied` "Scan the pairing code…" off it. **Removal sticks**:
+  `TrustStore.revoke` adds the fingerprint to a removed list (Keychain account `removed-clients`,
+  synthetic hosts `vantage.removedClients`, at most 256), cleared when that device pairs again with a
+  code or link; a list that won't decode blocks Apple Account pairing until the next removal or hand
+  pairing rewrites it. How each device paired is kept on both ends (`TrustedClient.pairedBy`, shown in
+  Settings › Devices as "Paired Nov 29 through your Apple Account"; `ConnectionHistory.pairedBy`, the
+  device's Info "Through your Apple Account, Nov 29, 2026" / "With a code" / "With a pairing link").
+  The availability probe reports `pairsThroughAccount` for an unpaired computer whose item this device
+  holds, and Set Up a Computer's last step then says "<computer> pairs through your Apple Account."
+  Tests: `AccountPairingTests` (VantageCore: pairs on Tailscale with no key on record and stays usable,
+  removal sticks until a code, off/on and a stale secret cost nothing, a wrong proof counts and
+  nothing pairs while paused, another computer's key gets no proof, off Tailscale the hello names it
+  and the session is sealed, replay and link/account separation, the item round trip and the proof
+  vector, which Python's hmac/hashlib reproduce). **DEBUG**: host `--account-pairing` (memory store,
+  on, the switch changes only the run), `--print-account-pairing` (prints `account pairing item:
+  <token>`), `--remove-device <fingerprint>` (Settings' Remove at launch), `--account-pairing-keychain-check`
+  (the real Keychain layer with a throwaway key: save, read, delete, read; for a profile-signed copy);
+  device `-VantageAccountPairingItem <token>`. Checked 2026-11-29 on the simulator against a synthetic
+  host over loopback: a fresh identity paired with no code (both logs), Info and Settings › Devices
+  say how; after `--remove-device` and a relaunch the right secret got the code prompt and the code
+  cleared the mark; with `--loopback-as-private` / `-VantageLoopbackIsPrivate 1` a device with the key
+  on record and no history named the id and paired sealed; a host without the feature asked for the
+  code and counted nothing. A copy signed through `scripts/sign-host-with-profile.sh` ran
+  `--account-pairing-keychain-check`: carries the group, save ok, read back the same item, nothing for
+  another key, deleted, nothing after; the unprofiled Debug build reports unavailable and writes
+  nothing. **Needs a real iPhone and Mac**: iCloud Keychain carrying the item between a profile-signed
+  host and a real device (sync delay, iCloud Keychain off, a second Apple Account), the deletion
+  reaching the device when the switch goes off, the notification, the Mac client and Vision Pro reading
+  the group in signed builds, and a release build of the host through `make-mac-release.sh --hid-profile`.
 - **Virtual display**: `VirtualDisplayManager` provisions a BetterDisplay virtual display sized to
   the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays get
   the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen; behind a protocol so

@@ -21,3 +21,11 @@ Still out of scope, and needing Drew's decision first: pairing without Tailscale
 - **A smaller door before sign-in.** At most 16 connections may wait to say hello (2 per address, 5 seconds), and frames before sign-in are capped at 64 KB, because more of the world can now reach the port.
 
 Still out of scope: connections from public addresses (an open port exposes the pre-authentication parser and handshake pool; a VPN gives the same reach without one), any relay or account server, pairing with a typed code outside Tailscale, and the Windows host outside Tailscale (it learns the new fields and the stricter Tailscale rule only).
+
+**Pairing through the Apple Account (2026-11-29, Drew's decision for the December update)**: a device signed in to the same Apple Account as the Mac pairs without a code, over Tailscale or a private route.
+
+- **The pairing link's proof, delivered by iCloud Keychain.** While Casement Host for Mac's Pair My Devices Automatically is on, it keeps one 256-bit secret per host key as a synchronizable item in a Keychain access group only Casement and Casement Host carry, beside the host's key and name. A device finds the item by the key's fingerprint and proves the secret with an HMAC over the handshake (domain-separated from the link's). The item also names the key to expect, so a never-seen computer's key is authenticated by the person's own Keychain rather than trusted on first use. Off Tailscale the key must already be on record, as before; the hello then names the secret so the host gives the unpaired device a challenge.
+- **Not used up, but removable.** A wrong proof counts toward the pairing lockout; a proof for a replaced secret counts for nothing. A removed device keeps the secret, so the host remembers removed keys and refuses to pair them this way until they pair again with a code or link. Off deletes the item everywhere; on makes a new secret. Each such pairing posts a notification on the Mac.
+- **Only with the profile.** Casement Host can claim the access group only when signed with its provisioning profile; a host without it has no Apple Account pairing. The Windows host has no iCloud Keychain and keeps asking for the code.
+
+Decided against: trusting a device because it's on the same Tailscale account. That needs no presence at the Mac, and other people's devices can share a tailnet.

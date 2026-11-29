@@ -63,8 +63,11 @@ The person's own Tailscale network. Casement connects only to computers on it ([
 _Avoid_: VPN, network, LAN
 
 **Pairing**:
-The one-time step where a device proves itself to a computer with the pairing code the computer shows (typed over Tailscale, or scanned or pasted as the pairing link anywhere); afterwards the computer trusts that device's key.
+The one-time step where a device proves itself to a computer with the pairing code the computer shows (typed over Tailscale, or scanned or pasted as the pairing link anywhere), or through the Apple Account it shares with a Mac; afterwards the computer trusts that device's key.
 _Avoid_: sign-in, login, linking
+
+**Apple Account pairing**:
+Pairing without a code between a Mac and a device signed in to the same Apple Account: Casement Host for Mac keeps a secret in iCloud Keychain (Settings › Devices › Pair My Devices Automatically) and the device proves it, as with a pairing link. The interface says "Through your Apple Account". Code: `AccountPairing`, `AccountPairingGate`, `AccountPairingKeychain`, `PairingMethod.appleAccount`.
 
 **Pairing code**:
 The six-digit code Casement Host shows while pairing, accepted over Tailscale only. It runs out after ten minutes and is used up by one pairing. In the interface the QR code beside it is also "the pairing code".

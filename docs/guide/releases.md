@@ -59,3 +59,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   repository; the copy made 2026-11-29 expires 2044-11-24 and lives in the release folder outside the
   repo. A Debug build can't carry the key until the App ID also has "HID Virtual Device
   (development)" ticked; until then `scripts/sign-host-with-profile.sh` re-signs a copy for local tests.
+  **The shared Keychain group** (Apple Account pairing, 2026-11-29, [connection.md](connection.md)):
+  `keychain-access-groups` = `7BVMD7TA97.me.drewlevinson.casement.shared` is restricted on a Mac the
+  same way, so it lives in the same profile-only file and the same scripts add it
+  (`make-mac-release.sh` writes the array; `check-host-profile.sh profile` requires the profile to
+  grant a group covering it, `app` that the signature claims it, `plain` still refuses it without a
+  profile; `lint.sh` refuses it in `VantageHost.entitlements`). Developer ID profiles grant
+  `7BVMD7TA97.*` by default (the 2026-11-29 one does), so no portal change was needed. The client
+  lists the group in `Vantage.entitlements` and `VantageMac.entitlements` (its own group first, so
+  existing items stay where they are); team-prefixed groups need no capability on the App ID, and
+  automatic signing's profiles grant them. Before a release, check in Aside that the client's App
+  Store profile still lists `keychain-access-groups` and that a TestFlight build reads an item a
+  profile-signed host wrote (the device check in connection.md).

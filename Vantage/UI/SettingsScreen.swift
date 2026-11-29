@@ -660,6 +660,8 @@ struct HelpScreen: View {
                      "Yes. Casement connects over Tailscale, so it works from any network — including cellular — as long as both the computer and this device are on your tailnet. It also works over your own VPN with a Private Address."),
             FAQEntry("Can Casement connect without going through Tailscale?",
                      "Yes. At home, turn on Local and VPN Connections in Casement Host on the Mac and Local Network in Settings → Connection here, and Casement finds the Mac by itself. Over your own VPN (WireGuard, ZeroTier, a work VPN), add the Mac's address on that VPN as its Private Address in Edit Computer. Either way Casement encrypts the connection itself, with fresh keys each time. Windows PCs connect over Tailscale only for now."),
+            FAQEntry("Why didn't it ask for a code?",
+                     "When \(LocalDevice.this) is signed in to the same Apple Account as the Mac, with iCloud Keychain on, it pairs through your Apple Account: Casement Host keeps a secret in iCloud Keychain that only Casement can read, and \(LocalDevice.this) proves it has it. The Mac shows a notification each time, and its Settings › Devices says how each device paired. Turn it off there with Pair My Devices Automatically. A device you remove on the Mac needs a code or the QR code to pair again. A Windows PC always asks for the code."),
             FAQEntry("How do I pair without Tailscale?",
                      "Choose Pair a Device in Casement Host on the Mac and scan the QR code with the Camera, or use Add Computer → Scan Pairing Code. On a Mac or Apple Vision Pro, choose Copy Link in Casement Host and paste it in Add Computer → Pairing Link. The link works once, for ten minutes; treat it like a key. The six-digit code works over Tailscale only."),
             FAQEntry("Can I use my public IP address or forward a port?",
@@ -720,7 +722,7 @@ struct HelpScreen: View {
         ]),
         FAQSection("Privacy", [
             FAQEntry("Do pairings expire, and how do I remove an old device?",
-                     "Pairings do not expire automatically. Remove a lost, sold or unused device in Casement Host → Settings → Devices on the computer. Removing it disconnects it and requires a new pairing code next time. Deleting the saved computer from the client app does not revoke the client's pairing on the host."),
+                     "Pairings do not expire automatically. Remove a lost, sold or unused device in Casement Host → Settings → Devices on the computer. Removing it disconnects it and requires a new pairing code next time, even if it's on your Apple Account. Deleting the saved computer from the client app does not revoke the client's pairing on the host."),
             FAQEntry("Does my screen go through a server?",
                      "No. There is no Casement account or Casement relay. Video and input travel between your own devices inside Tailscale's encrypted tunnel; Tailscale may relay encrypted traffic when a direct connection is unavailable. Casement has no ads, analytics, or tracking; the privacy policy is linked in About."),
             FAQEntry("Does Casement Host connect to anything else?",
@@ -732,7 +734,7 @@ struct HelpScreen: View {
             FAQEntry("Does Casement keep logs?",
                      "A short one, on \(LocalDevice.this) only: what Casement did, such as connecting, the route it took, and errors with their codes, without names, addresses, file names, clipboard or dictation text, codes or keys. It's at most 512 KB, never synced or backed up, and only leaves \(LocalDevice.this) in a report you send yourself (Settings → Help → Report a Problem, where Show Report shows every line first). Clear Logs in Settings → Privacy & Security deletes it."),
             FAQEntry("What does iCloud sync share?",
-                     "Your saved Macs, their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once. Turn it on in Settings → Privacy & Security."),
+                     "Your saved Macs, their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once (without a code when the Mac's Pair My Devices Automatically is on: its secret is in your iCloud Keychain too, whether or not this setting is on). Turn it on in Settings → Privacy & Security."),
         ]),
         FAQSection("About Casement", [
             FAQEntry("Is Casement free?",

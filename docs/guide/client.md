@@ -160,8 +160,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Edit opens the usual sheet over it. Route, Paired's date and Encryption come from
   `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
   and whether the last went outside Tailscale (Route reads Local or VPN), written in
-  `ScreenSessionModel.connectionStateChanged`); without it, Paired says what the availability
-  check shows. Loopback test hosts read as Local or VPN there (DEBUG only). A saved private address
+  `ScreenSessionModel.connectionStateChanged`; also how and when this device paired,
+  `ClientSession.pairedBy`: "Through your Apple Account" / "With a code" / "With a pairing link",
+  then the date; a pairing from before that was kept shows only the date); without it, Paired says
+  what the availability check shows. Set Up a Computer's last step says "<computer> pairs through
+  your Apple Account." instead of asking for the code when the probe's `pairsThroughAccount` is set
+  (Apple Account pairing in [connection.md](connection.md)). Loopback test hosts read as Local or VPN there (DEBUG only). A saved private address
   is listed under Address. **Check Connection**
   (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
   time the TCP connection took to open (one round trip): the local route when Local Network is on
