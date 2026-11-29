@@ -61,10 +61,20 @@ final class RemoteInteractionView: UIView {
         // Look and pinch lands where you looked, so a relative trackpad mapping would only fight
         // you. The touch mode setting is an iPad concept.
         true
+        #elseif os(iOS)
+        !isTrackpadSurface && (input.mode == .direct || isPencilTouch || fingersTouchBesidePointer)
         #else
         !isTrackpadSurface && (input.mode == .direct || isPencilTouch)
         #endif
     }
+
+    #if os(iOS)
+    /// Direct Touch with a Mouse or Trackpad (Settings → Controls, on by default): with a pointer
+    /// device connected it does the pointing, so fingers touch the computer where they land.
+    private var fingersTouchBesidePointer: Bool {
+        input.preferences.directTouchWithPointer && ConnectedInputDevices.shared.hasPointer
+    }
+    #endif
 
     init(input: InputController, displayLayer: AVSampleBufferDisplayLayer?) {
         self.input = input
@@ -354,31 +364,63 @@ final class RemoteInteractionView: UIView {
             input.click(button: .right, modifiers: heldModifiers)
         }
         #else
+        // Settings → Controls → Touch and Hold. Secondary Click clicks once and ignores the rest
+        // of the hold; Drag holds the button down until the finger lifts, so a hold that never
+        // moves is still a click.
+        if input.preferences.touchAndHold == .secondaryClick {
+            guard recognizer.state == .began else { return }
+            if pointsAbsolutely { input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers) }
+            input.click(button: .right, modifiers: heldModifiers)
+            haptics.play(.secondaryClick, at: location)
+            return
+        }
         switch recognizer.state {
         case .began:
+            lastHoldPoint = location
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
             } else {
-                input.click(button: .left, clickCount: 1, modifiers: heldModifiers) // long-press acts as press-and-hold
+                input.press(button: .left, modifiers: heldModifiers) // picked up where the pointer is
             }
-            haptics.play(.press, at: location) // the hold was recognized: grabbed, or clicked
-        case .changed where pointsAbsolutely:
-            input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
+            haptics.play(.press, at: location) // the hold was recognized: grabbed
+        case .changed:
+            if pointsAbsolutely {
+                input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
+            } else {
+                input.moveRelative(translation: CGSize(width: location.x - lastHoldPoint.x, height: location.y - lastHoldPoint.y),
+                                   modifiers: heldModifiers)
+                lastHoldPoint = location
+            }
         case .ended:
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
+            } else {
+                input.release(modifiers: heldModifiers)
             }
         case .cancelled:
-            if pointsAbsolutely { input.release(modifiers: heldModifiers) }
+            input.release(modifiers: heldModifiers)
         default:
             break
         }
         #endif
     }
 
+    /// Where the finger was at the last step of a Touch and Hold drag (trackpad fingers).
+    private var lastHoldPoint: CGPoint = .zero
+
     // MARK: Pointer (Magic Keyboard trackpad / Bluetooth mouse)
 
     private var discreteScrollRecognizer: UIPanGestureRecognizer?
+    private var indirectScrollRecognizers: [UIPanGestureRecognizer] = []
+
+    /// A mouse read through GameController owns the wheel (`GameControllerMouse`), so the view's
+    /// own wheel scrolling stands aside and nothing scrolls twice.
+    var mouseReadElsewhere = false {
+        didSet { indirectScrollRecognizers.forEach { $0.isEnabled = !mouseReadElsewhere } }
+    }
+    /// Told when the view joins or leaves a window (the deck's mouse reader follows the scene's
+    /// pointer lock).
+    var onWindowChange: ((UIWindow?) -> Void)?
     private var lastButtonMask: UIEvent.ButtonMask = []
 
     /// Buttons UIKit actually delivers to third-party apps. Side buttons (4 and 5) never arrive

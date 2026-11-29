@@ -101,8 +101,12 @@ The menu at the end of the control strip with everything else a session can do.
 _Avoid_: more menu, overflow menu
 
 **Touch mode**:
-How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are.
+How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are. While a mouse or trackpad is connected, fingers touch directly whatever the mode (Direct Touch with a Mouse or Trackpad, on by default).
 _Avoid_: input mode, pointer mode
+
+**Touch and Hold**:
+What a finger held still does: picks up what's under the pointer to drag it (the default), or a secondary click. Code: `TouchAndHold`.
+_Avoid_: long press (in UI text), press and hold
 
 **View Only**:
 A session that shows the screen and sends no input.

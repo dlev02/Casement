@@ -1,0 +1,108 @@
+import CoreGraphics
+import Testing
+import VantageCore
+@testable import VantageClientLogic
+
+/// A mouse read through GameController (the picture on another display, or Trackpad & Keyboard)
+/// and Scrolling Speed. Neither can be felt in the simulator, so the arithmetic is checked here.
+@MainActor
+@Suite struct MouseInputTests {
+    private final class Sent {
+        var messages: [Message] = []
+        var pointers: [PointerEvent] { messages.compactMap { if case .pointerEvent(let e) = $0 { e } else { nil } } }
+        var scrolls: [ScrollEvent] { messages.compactMap { if case .scrollEvent(let e) = $0 { e } else { nil } } }
+        var keys: [KeyEvent] { messages.compactMap { if case .keyEvent(let e) = $0 { e } else { nil } } }
+    }
+
+    private func controller(relativeOnly: Bool) -> (InputController, Sent) {
+        let input = InputController()
+        let sent = Sent()
+        input.send = { sent.messages.append($0) }
+        input.relativeOnly = relativeOnly
+        input.trackpadSensitivity = 1
+        input.displayPointSize = CGSize(width: 1000, height: 800)
+        return (input, sent)
+    }
+
+    /// GameController counts up as positive; the wire counts down.
+    @Test func gameControllerYIsTurnedToTheScreens() {
+        #expect(InputController.screenDelta(gameControllerX: 3, y: 2) == CGSize(width: 3, height: -2))
+    }
+
+    /// Without a picture the host moves its own pointer by the accelerated delta: slow moves at
+    /// the sensitivity, a fast one up to four times it.
+    @Test func withoutAPictureMovesGoOutAsDeltas() throws {
+        let (input, sent) = controller(relativeOnly: true)
+        input.mouseMoved(by: CGSize(width: 1, height: 0))
+        input.mouseMoved(by: CGSize(width: 0, height: -40))
+        let slow = try #require(sent.pointers.first), fast = try #require(sent.pointers.last)
+        #expect(slow.action == .moveBy && slow.x == 1 && slow.y == 0)
+        #expect(fast.action == .moveBy && fast.y == -160)
+    }
+
+    /// With a picture this device keeps the pointer and sends where it is, held to the display.
+    @Test func withAPictureThePointerIsTrackedAndHeldToTheDisplay() throws {
+        let (input, sent) = controller(relativeOnly: false)
+        let start = input.cursorPoint
+        input.mouseMoved(by: CGSize(width: 1, height: 0))
+        let first = try #require(sent.pointers.last)
+        #expect(first.action == .move && Double(first.x) == start.x + 1 && Double(first.y) == start.y)
+        input.mouseMoved(by: CGSize(width: 5000, height: -5000))
+        let edge = try #require(sent.pointers.last)
+        #expect(edge.x == 999 && edge.y == 0)
+        input.mouseButton(.left, isDown: true)
+        input.mouseButton(.left, isDown: false)
+        #expect(sent.pointers.suffix(2).map(\.action) == [.down, .up])
+        #expect(sent.pointers.suffix(2).allSatisfy { $0.x == 999 && $0.y == 0 })
+    }
+
+    /// A middle button Settings gave a shortcut taps the shortcut once and sends no click.
+    @Test func remappedButtonsSendTheirShortcut() {
+        let (input, sent) = controller(relativeOnly: true)
+        input.mouseButtonActions = [.middle: .missionControl]
+        input.mouseButton(.middle, isDown: true)
+        input.mouseButton(.middle, isDown: false)
+        #expect(sent.pointers.isEmpty)
+        #expect(sent.keys.map(\.isDown) == [true, false])
+        input.mouseButton(.right, isDown: true)
+        #expect(sent.pointers.last?.button == .right)
+    }
+
+    /// Wheel notches are lines, turned around when Natural Scrolling is off.
+    @Test func wheelNotchesAreLines() throws {
+        let (input, sent) = controller(relativeOnly: true)
+        input.naturalScroll = false
+        input.mouseScrolled(by: CGSize(width: 0, height: 1))
+        let line = try #require(sent.scrolls.last)
+        #expect(!line.isContinuous && line.deltaY == -1)
+    }
+
+    /// Scrolling Speed multiplies distance and the flick's speed; whole lines and pixels carry
+    /// their fraction to the next event, so half speed scrolls every other notch instead of none.
+    @Test func scrollingSpeedScalesAndCarries() {
+        let (input, sent) = controller(relativeOnly: false)
+        input.preferences.scrollSpeed = 0.5
+        for _ in 0..<4 { input.scroll(deltaX: 0, deltaY: 1, phase: .none, continuous: false) }
+        #expect(sent.scrolls.map(\.deltaY) == [1, 1])
+        sent.messages.removeAll()
+        input.preferences.scrollSpeed = 2
+        input.scroll(deltaX: 0, deltaY: 0, phase: .began, continuous: true)
+        input.scroll(deltaX: 3, deltaY: -5, phase: .changed, continuous: true)
+        input.scroll(deltaX: 0, deltaY: 0, phase: .ended, momentum: .began, continuous: true, velocity: CGSize(width: 10, height: 20))
+        #expect(sent.scrolls.map(\.deltaX) == [0, 6, 0])
+        #expect(sent.scrolls.map(\.deltaY) == [0, -10, 0])
+        #expect(sent.scrolls.last?.velocityY == 40)
+        // The standard speed passes fractions through untouched, as before the setting.
+        sent.messages.removeAll()
+        input.preferences.scrollSpeed = 1
+        input.scroll(deltaX: 0, deltaY: 0.3, phase: .none, continuous: false)
+        #expect(sent.scrolls.map(\.deltaY) == [0.3])
+    }
+
+    @Test func scrollingSpeedSliderCentresOnTheStandardSpeed() {
+        #expect(ScrollSpeed.sliderValue(for: 1) == 0)
+        #expect(ScrollSpeed.speed(forSliderValue: 0.03) == 1)
+        #expect(ScrollSpeed.speed(forSliderValue: 1) == 2)
+        #expect(ScrollSpeed.speed(forSliderValue: -5) == 0.5)
+    }
+}

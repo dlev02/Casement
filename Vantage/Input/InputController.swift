@@ -59,6 +59,10 @@ final class InputController {
     var mouseButtonActions: [PointerButton: MouseButtonAction] = [:]
     /// Buttons whose press went out as a shortcut, so their release sends nothing.
     private var buttonsSentAsShortcuts: Set<PointerButton> = []
+    /// Touch and Hold, Direct Touch with a Mouse or Trackpad, and Scrolling Speed (Settings → Controls).
+    var preferences = PointerPreferences()
+    /// What `ScrollSpeed.scaled` carries to the next scroll, per axis.
+    private var scrollRemainder = (x: 0.0, y: 0.0)
 
     /// Point size of the streamed display (set from StreamConfig).
     var displayPointSize: CGSize = CGSize(width: 1210, height: 834)
@@ -171,13 +175,66 @@ final class InputController {
 
     // MARK: Scroll
 
+    /// Every client's scrolls end here, so Scrolling Speed applies to all of them: deltas and the
+    /// flick's velocity are multiplied by it (`ScrollSpeed`).
     func scroll(deltaX: Double, deltaY: Double, phase: ScrollPhase, momentum: MomentumPhase = .none, continuous: Bool,
                 velocity: CGSize = .zero, modifiers: KeyModifiers = []) {
+        let speed = preferences.scrollSpeed
+        if phase == .began { scrollRemainder = (0, 0) }
+        let dx = ScrollSpeed.scaled(deltaX, speed: speed, remainder: &scrollRemainder.x)
+        let dy = ScrollSpeed.scaled(deltaY, speed: speed, remainder: &scrollRemainder.y)
+        // A gesture's begin, end and momentum events carry no distance and always go out.
+        if dx == 0, dy == 0, phase == .none || phase == .changed, momentum == .none, deltaX != 0 || deltaY != 0 { return }
         send?(.scrollEvent(ScrollEvent(
             phase: phase, momentum: momentum, isContinuous: continuous,
-            deltaX: Float(deltaX), deltaY: Float(deltaY),
+            deltaX: Float(dx), deltaY: Float(dy),
             x: Float(cursorPoint.x), y: Float(cursorPoint.y),
-            velocityX: Float(velocity.width), velocityY: Float(velocity.height), modifiers: modifiers)))
+            velocityX: Float(velocity.width * speed), velocityY: Float(velocity.height * speed), modifiers: modifiers)))
+    }
+
+    // MARK: A mouse read through GameController
+
+    // With the picture on another display (or no picture at all), this device's screen is only a
+    // trackpad and keyboard, so a mouse connected to it should move the computer's pointer, not
+    // this device's. Pointer lock hands its raw motion and buttons to the app through `GCMouse`
+    // (`GameControllerMouse` in `RemoteInteractionView.swift` reads it); these turn them into
+    // messages and are pure enough to check without a mouse (`MouseInputTests`).
+
+    /// GameController reports up as positive y; the screen (and the wire) counts down.
+    nonisolated static func screenDelta(gameControllerX x: Float, y: Float) -> CGSize {
+        CGSize(width: Double(x), height: -Double(y))
+    }
+
+    /// The mouse moved by `delta` points (screen orientation). Accelerated like a flick on the
+    /// trackpad, so a desk's worth of mouse crosses a big display. Without a picture the host moves
+    /// its own pointer by the delta (`moveBy`); with one, the pointer this device tracks moves
+    /// across the streamed display and clicks land where the picture shows it.
+    func mouseMoved(by delta: CGSize, modifiers: KeyModifiers = []) {
+        guard delta != .zero else { return }
+        let gain = Self.acceleratedGain(sensitivity: trackpadSensitivity, step: hypot(delta.width, delta.height))
+        if relativeOnly {
+            send?(.pointerEvent(PointerEvent(action: .moveBy, x: Float(delta.width * gain), y: Float(delta.height * gain),
+                                             modifiers: modifiers)))
+            return
+        }
+        cursorPoint.x = (cursorPoint.x + delta.width * gain).clamped(0, displayPointSize.width - 1)
+        cursorPoint.y = (cursorPoint.y + delta.height * gain).clamped(0, displayPointSize.height - 1)
+        emitPointer(action: .move, button: .left, clickCount: 1, modifiers: modifiers)
+    }
+
+    /// A mouse button went down or up: Settings' shortcut for it, or the button itself where the
+    /// pointer is (`MouseButtonMapping`, the same table the picture's mouse uses).
+    func mouseButton(_ button: PointerButton, isDown: Bool, clickCount: Int = 1, modifiers: KeyModifiers = []) {
+        if sendsShortcut(for: button, isDown: isDown) { return }
+        emitPointer(action: isDown ? .down : .up, button: button, clickCount: clickCount, modifiers: modifiers)
+    }
+
+    /// The wheel turned (GameController's scroll, in notches): line scrolls, turned around for
+    /// Natural Scrolling the way the picture's wheel is.
+    func mouseScrolled(by delta: CGSize, modifiers: KeyModifiers = []) {
+        let sign: Double = naturalScroll ? 1 : -1
+        guard delta != .zero else { return }
+        scroll(deltaX: delta.width * sign, deltaY: delta.height * sign, phase: .none, continuous: false, modifiers: modifiers)
     }
 
     // MARK: Keyboard

@@ -94,9 +94,6 @@ private struct DeviceListLayoutSection: View {
 #endif
 
 struct ControlSettings: View {
-    @AppStorage("vantage.touchMode") private var touchMode = InputController.TouchMode.trackpad
-    @AppStorage("vantage.trackpadSensitivity") private var sensitivity = 1.5
-    @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
     @AppStorage("vantage.softwareKeyboardMode") private var keyboardMode = SoftwareKeyboardMode.unicode
     @AppStorage("vantage.toolbarDock") private var dock = ToolbarDock.bottomLeft
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
@@ -120,6 +117,11 @@ struct ControlSettings: View {
             #if os(macOS)
             macKeyboardSection
             mouseSection
+            Section {
+                ScrollSpeedRow()
+            } header: {
+                Text("Trackpad and Wheel")
+            }
             dictationSection
             Section {
                 customizeLink
@@ -140,38 +142,14 @@ struct ControlSettings: View {
                 LabeledContent("Click", value: "Look and pinch")
                 LabeledContent("Drag", value: "Pinch and move")
                 LabeledContent("Right-Click", value: "Pinch and hold")
+                ScrollSpeedRow()
             } header: {
                 Text("Pointer")
             } footer: {
                 Text("The Mac's pointer goes where you were looking when you pinch.")
             }
             #else
-            Section {
-                Picker("Touch", selection: $touchMode) {
-                    ForEach(InputController.TouchMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Trackpad Sensitivity")
-                        Spacer()
-                        Text(sensitivity.formatted(.number.precision(.fractionLength(1))) + "×")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .accessibilityHidden(true)
-                    }
-                    Slider(value: $sensitivity, in: 0.5...3, step: 0.1)
-                        .accessibilityLabel("Trackpad sensitivity")
-                        .accessibilityValue("\(sensitivity.formatted(.number.precision(.fractionLength(1)))) times")
-                }
-                Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
-                    .accessibilityIdentifier("settings.threeFingerSwipes")
-            } header: {
-                Text("Pointer")
-            } footer: {
-                Text("Trackpad moves the Mac's pointer like a laptop trackpad and taps to click. Direct Touch clicks exactly where you tap. In Trackpad, three-finger swipes work as on a Mac's trackpad: left and right switch Spaces, up opens Mission Control, and down shows the app's windows.")
-            }
+            TouchSettingsSections()
             #endif
 
             Section {
