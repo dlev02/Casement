@@ -405,15 +405,8 @@ struct DeviceListEmptyState: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                VStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.14))
-                        .frame(width: 76, height: 76)
-                        .overlay {
-                            Image(systemName: "desktopcomputer.and.macbook")
-                                .font(.system(size: 34, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                VStack(spacing: 18) {
+                    ComputerSearchAnimation(computerSymbol: "desktopcomputer.and.macbook")
                         .accessibilityHidden(true)
                     Text("Add a Mac or PC")
                         .font(.title2.weight(.bold))
@@ -424,11 +417,12 @@ struct DeviceListEmptyState: View {
                     step(1) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Install Casement Host on the computer")
-                            Link(destination: AppInfo.hostDownloadURL) {
-                                Label("Get Casement Host", systemImage: "arrow.up.right")
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.subheadline)
-                            }
+                            GetHostLink()
+                            #if os(iOS)
+                            Text("Your Mac's Dock offers the link too.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            #endif
                         }
                     }
                     step(2) { Text("Add the computer here") }
@@ -450,6 +444,7 @@ struct DeviceListEmptyState: View {
             .containerRelativeFrame(.vertical, alignment: .center) { length, _ in length }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .offersHostDownloadThroughHandoff()
         .accessibilityIdentifier("deviceList.empty")
     }
 

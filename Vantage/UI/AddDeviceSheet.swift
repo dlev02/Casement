@@ -144,6 +144,7 @@ struct AddDeviceSheet: View {
                 }
             }
             .onAppear(perform: populate)
+            .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {

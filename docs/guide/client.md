@@ -35,7 +35,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   steps (install Casement Host, add the computer, pair) with a link to the download, then Add
   from Tailscale… and Add Manually… as two equal bordered buttons, side by side where they fit.
   It is the setup guide for a two-part product, so the steps stay spelled out; buttons in a
-  window's content are bordered, not glass (`CODING_STANDARDS.md`).
+  window's content are bordered, not glass (`CODING_STANDARDS.md`). Its picture is
+  `ComputerSearchAnimation` (this device, travelling dots, a computer, rings spreading from the
+  device; `TimelineView` at 30 fps only while on screen, still under Reduce Motion, one VoiceOver
+  element), which Add from Tailscale also shows while it loads the tailnet and while any computer
+  is still being checked for Casement Host. "Get Casement Host" has a Send Link `ShareLink` beside
+  it (`GetHostLink`, also in Add from Tailscale's footer), and while the empty list, Add from
+  Tailscale or Add Computer is up the app publishes an `NSUserActivityTypeBrowsingWeb` activity for
+  the download page (`offersHostDownloadThroughHandoff` in `AddComputerViews.swift`, iOS only), so a Mac on the same iCloud
+  account offers it in its Dock; the empty list says so in one line. Handoff itself needs two real
+  devices and hasn't been seen working yet.
 - **Last screen** (`LastScreenStore`, `LastScreenRecorder`, `LastScreenThumbnail`, 2026-11-28):
   each card and row shows a small picture of what the computer showed when this device last saw
   it. Settings → Privacy & Security → Show Last Screen (`vantage.lastScreenPreviews`, on by
