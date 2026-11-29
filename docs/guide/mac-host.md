@@ -95,7 +95,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host `--allow-self-curtain` (real capture and input, throwaway identity, no Keychain) lets a
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
-- **Host Settings** (`HostSettingsView` and its tabs): one convention, System Settings'. Each tab is
+- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation;
+  `--open-settings` takes their names, and `reboot` still opens Restart through
+  `HostSettingsNavigation.tag(for:)`). **General** opens with a header (the app icon, Casement Host, the
+  version and the menu's status line), then Start at Login and Keep This Mac Awake, Updates (Install
+  Updates Automatically, then the state row from `UpdateRow` with its button), This Mac, Local network
+  connections and Permissions: what a Mac user looks for first comes first, after Drew looked for Start
+  at Login and automatic updates and didn't find them (Start at Login used to sit under Reboot).
+  **Devices**: each paired device with its symbol, "Paired Nov 3 · Tailscale, 2 hr. ago"
+  (`TrustedClient.lastConnectedAt`/`lastRoute`, written once per screen session by
+  `TrustStore.recordConnection`; older pairings show only the paired date until they connect), an info
+  button whose popover has the dates, the route, the key's fingerprint (selectable) and Rename…, and
+  Remove…, which asks first; while pairing is paused or locked a section on top says so with Allow
+  Pairing Again. **Restart** holds only restart matters: the restart guard, Restart Safely, and Before
+  login (FileVault, Remote Login, Screen Sharing). One convention throughout, System Settings'. Each tab is
   its own view, and bodies never ask another process anything: `SMAppService.status` read while
   drawing was over half of every tab switch, so `LoginItem` keeps a copy and refreshes it off the
   main thread; `ParakeetModel` checks the disk when its state changes. A row
@@ -144,18 +157,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 
 ## Reboot, lock screen, and login window (what is and isn't possible)
 
-- **Reboot**: enable "Start Casement Host at login" (Settings → Reboot). After login the host relaunches
+- **Reboot**: enable Start at Login (Settings → General). After login the host relaunches
   and the client reconnects on its own (it retries for ~10 minutes and again when foregrounded).
 - **Restart guard**: `RestartGuard` (host) inspects the quit Apple event's `kAEQuitReason`; while a
   device is connected, a restart/shutdown/logout (including Software Update's) gets a confirmation
   alert and `.terminateCancel` aborts it. `sudo reboot` and panics can't be caught. Toggle in host
-  Settings → Reboot. The Windows host can only hold a restart on Windows' own
+  Settings → Restart. The Windows host can only hold a restart on Windows' own
   restart screen (see Restart guard in [windows-host.md](windows-host.md)); a forced one goes ahead.
 - **FileVault** is on for this Mac and auto-login is off, so a cold boot waits at the pre-boot unlock
   screen. Tailscale (the standalone System Extension variant here) only starts after login; nothing
   user-space can pass pre-boot. macOS 26+ can unlock over SSH (`man apple_ssh_and_filevault`), which
   from afar needs a Tailscale subnet router on the home LAN. `fdesetup authrestart` works here for
-  planned restarts: **Restart Safely** (`SafeRestart`, host menu / Settings → Reboot / a button in
+  planned restarts: **Restart Safely** (`SafeRestart`, host menu / Settings → Restart / a button in
   the restart guard) prompts for the password, runs `fdesetup authrestart -delayminutes -1
   -inputplist` via `do shell script … with administrator privileges` (plist fed through a FIFO in
   a 0700 temp dir, never argv or disk), then asks loginwindow for a normal restart with a

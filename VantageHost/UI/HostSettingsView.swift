@@ -6,7 +6,15 @@ import VantageCore
 @Observable
 final class HostSettingsNavigation {
     static let shared = HostSettingsNavigation()
-    var tab = HostOptions.shared.openSettingsTab ?? "general"
+    var tab = HostSettingsNavigation.tag(for: HostOptions.shared.openSettingsTab ?? "general")
+
+    /// A tab's tag from a name, including names tabs used to have (`--open-settings reboot`).
+    static func tag(for name: String) -> String {
+        switch name {
+        case "reboot": "restart"
+        default: name
+        }
+    }
 }
 
 struct HostSettingsView: View {
@@ -24,9 +32,9 @@ struct HostSettingsView: View {
             FilesSettingsTab()
                 .tabItem { Label("Files", systemImage: "arrow.down.doc") }
                 .tag("files")
-            RebootSettingsTab(controller: controller)
-                .tabItem { Label("Reboot", systemImage: "power.circle") }
-                .tag("reboot")
+            RestartSettingsTab(controller: controller)
+                .tabItem { Label("Restart", systemImage: "restart.circle") }
+                .tag("restart")
             DictationSettingsTab(parakeet: ParakeetModel.shared)
                 .tabItem { Label("Dictation", systemImage: "waveform") }
                 .tag("dictation")
@@ -40,7 +48,9 @@ struct HostSettingsView: View {
 // on the trailing edge, and a button names what it will do in the current state.
 //
 
-private struct RebootSettingsTab: View {
+/// What happens around a restart: the guard while a device is connected, Restart Safely, and
+/// what this Mac can do before anyone logs in. Start at Login lives in General.
+private struct RestartSettingsTab: View {
     @Bindable var controller: HostController
     @AppStorage(RestartGuard.defaultsKey) private var confirmRestart = true
 
@@ -62,20 +72,6 @@ private struct RebootSettingsTab: View {
                 Footer(controller.canRestartSafely
                        ? "Casement Host asks first and can cancel the restart. Restart Safely unlocks FileVault by itself for one restart, so the Mac comes back at the login window; it's also offered when you restart while connected."
                        : "Casement Host asks first and can cancel the restart.")
-            }
-            Section {
-                Toggle("Start Casement Host at login", isOn: Binding(
-                    get: { controller.loginItem.isEnabled },
-                    set: { controller.loginItem.setEnabled($0) }))
-                if controller.loginItem.requiresApproval {
-                    LabeledContent("Waiting for your approval") {
-                        Button("Open Login Items…") { controller.loginItem.openLoginItemsSettings() }
-                    }
-                }
-            } header: {
-                Text("After a restart")
-            } footer: {
-                Footer("Once you log in, Casement Host opens and your devices reconnect by themselves.")
             }
             Section {
                 if let report = controller.readiness {
@@ -139,6 +135,21 @@ private struct GeneralSettingsTab: View {
 
     var body: some View {
         Form {
+            Section {
+                SettingsHeader(controller: controller)
+            }
+            Section {
+                Toggle(isOn: Binding(get: { controller.loginItem.isEnabled }, set: { controller.loginItem.setEnabled($0) })) {
+                    Text("Start at Login")
+                    Text("Your devices reconnect after the Mac restarts")
+                }
+                if controller.loginItem.requiresApproval {
+                    LabeledContent("Waiting for your approval") {
+                        Button("Open Login Items…") { controller.loginItem.openLoginItemsSettings() }
+                    }
+                }
+            }
+            UpdatesSection(updater: HostUpdater.shared)
             Section("This Mac") {
                 LabeledContent("Name on your tailnet") {
                     Text(controller.tailscaleSelfName.isEmpty ? "—" : controller.tailscaleSelfName)
@@ -182,7 +193,6 @@ private struct GeneralSettingsTab: View {
                     Footer(HostPermission.staleEntryHelp)
                 }
             }
-            UpdatesSection(updater: HostUpdater.shared)
         }
         .formStyle(.grouped)
         .task {
@@ -278,6 +288,38 @@ private struct DevicesSettingsTab: View {
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// The top of Settings › General: the app, its version, and where it stands, in the words the
+/// menu's hero uses.
+private struct SettingsHeader: View {
+    let controller: HostController
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Casement Host")
+                        .font(.title3.weight(.semibold))
+                    Text(HostUpdater.currentVersion)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                HostStatusSummary(controller: controller).line
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

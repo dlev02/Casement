@@ -650,7 +650,7 @@ struct HelpScreen: View {
             FAQEntry("What happens if my Mac restarts while I'm away?",
                      "Casement Host starts again once someone logs in, and this device reconnects on its own. With FileVault on, a restart stops at the FileVault unlock screen before macOS or Tailscale start, so nothing remote can reach the Mac until it's unlocked. To recover from afar, turn on Remote Login and keep a Tailscale subnet router on your home network (macOS 26 and later can unlock FileVault over SSH), or turn on automatic login on a Mac that never leaves home."),
             FAQEntry("Can Casement stop an accidental restart?",
-                     "Yes. While a device is connected, Casement Host asks before the Mac restarts, shuts down, or logs out, including restarts started by Software Update, and you can cancel. Turn this off in Casement Host's Settings → Reboot. It can't catch a crash, a power cut, or a restart forced from Terminal."),
+                     "Yes. While a device is connected, Casement Host asks before the Mac restarts, shuts down, or logs out, including restarts started by Software Update, and you can cancel. Turn this off in Casement Host's Settings → Restart. It can't catch a crash, a power cut, or a restart forced from Terminal."),
             FAQEntry("Can I unlock a locked Mac?",
                      "If the Mac is asleep at its lock screen, \(typePasswordGesture): Casement types your saved password through Screen Sharing. That needs the account name and password saved for this Mac and Screen Sharing turned on."),
             FAQEntry("How do I log in after a restart?",
