@@ -56,19 +56,19 @@ pushed to App Store Connect as drafts (nothing submitted).
 | Support / Marketing / Privacy URL | `github.com/dlev02/Casement/issues`, `github.com/dlev02/Casement`, `…/blob/main/PRIVACY.md` (404 until the repo is public) |
 | Review contact | Set on each version (the team's contact; kept out of this repo). Demo account: not required. |
 
-## Counts (2026-10-11)
+## Counts (2026-11-29, 1.3)
 
 ```
 $ python3 -I docs/app-store/check-lengths.py
 OK  name                    24 / 30 chars
-OK  subtitle                27 / 30 chars
-OK  promotionalText        169 / 170 chars
-OK  description           3245 / 4000 chars
+OK  subtitle                28 / 30 chars
+OK  promotionalText        158 / 170 chars
+OK  description           3590 / 4000 chars
 OK  keywords                99 / 100 bytes
-OK  alt subtitle 1          24 / 30 chars
-OK  alt subtitle 2          26 / 30 chars
-OK  whatsNew (1.0.1+)      140 / 4000 chars
-OK  review notes          3266 / 4000 bytes
+OK  whatsNew (1.3)         974 / 4000 chars
+OK  alt subtitle 1          25 / 30 chars
+OK  review notes          3956 / 4000 bytes
+OK  review-notes.txt      3956 / 4000 bytes
 keyword issues: none (13 terms)
 
 $ asc metadata validate --dir docs/app-store/metadata --output table
