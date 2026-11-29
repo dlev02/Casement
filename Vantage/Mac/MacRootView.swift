@@ -166,7 +166,7 @@ struct MacRootView: View {
     /// Checks run while the device list is open and they're on (Settings › Connection).
     private var availabilityKey: String {
         guard availabilityChecks else { return "paused" }
-        return store.devices.map { "\($0.id):\($0.host):\($0.port)" }.joined(separator: "|")
+        return store.devices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 
     /// Nothing at all while checks are off, rather than a "Checking…" that never ends.

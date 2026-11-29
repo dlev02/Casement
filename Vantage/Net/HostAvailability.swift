@@ -171,6 +171,9 @@ enum HostAvailability: Hashable, Sendable {
     /// What each computer said it is (`AuthResult.hostModel`), once a check signed in.
     private(set) var models: [UUID: String] = [:]
     private var generation = UUID()
+    /// The identity each status was checked against: a status from another identity (forgotten in
+    /// Edit Computer, say, or replaced) is dropped rather than shown while the new check runs.
+    private var checkedKeys: [UUID: Data?] = [:]
     private let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
 
     /// Computers whose status is from an earlier round of checks (the list was away, or a check
@@ -181,7 +184,9 @@ enum HostAvailability: Hashable, Sendable {
         let id = UUID()
         generation = id
         let ids = Set(devices.map(\.id))
-        var kept = statuses.filter { ids.contains($0.key) && $0.value != .checking }
+        let keys = Dictionary(devices.map { ($0.id, $0.hostPublicKey) }, uniquingKeysWith: { first, _ in first })
+        var kept = statuses.filter { ids.contains($0.key) && $0.value != .checking && checkedKeys[$0.key] == keys[$0.key] }
+        checkedKeys = keys
         stale = Set(kept.keys)
         for device in devices where kept[device.id] == nil { kept[device.id] = .checking }
         statuses = kept

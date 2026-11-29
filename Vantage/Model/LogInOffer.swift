@@ -20,6 +20,12 @@ import VantageCore
 /// "quitting" (quit by hand, or relaunching for an update) the Mac stays logged in, so nothing is
 /// offered for that outage at all. "Restarting" or "logging out", or nothing said (a crash or a
 /// power cut looks the same), keep the rule above.
+///
+/// Both carry over to the next session and the next launch (`ConnectionHistory`'s
+/// `hostLastReached` and `hostGoingAway`, on this device only): closing the card and opening the
+/// computer again, or relaunching Casement, applies the same rule. A quit heard earlier is believed
+/// for `quitBelievedFor`, since the Mac may restart to its login window meanwhile; any connection
+/// clears it.
 @MainActor @Observable
 final class LogInOffer {
     enum Offer: Equatable { case logIn, savePassword }
@@ -42,10 +48,24 @@ final class LogInOffer {
         return hostSeenAgo >= loggedInEvidence
     }
 
+    /// How long a quit heard by an earlier session (or before a relaunch) keeps Log In away. Within
+    /// one session a quit holds for the whole outage; across sessions the Mac may have restarted to
+    /// its login window since, so after an hour the offer comes back.
+    nonisolated static let quitBelievedFor: Duration = .seconds(60 * 60)
+
+    /// What an earlier session left for this one: how long ago it last had Casement Host on the
+    /// line, and whether a quit it heard still holds.
+    nonisolated static func carriedOver(lastReached: Date?, goingAway: HostGoingAway?, now: Date) -> (seenAgo: Duration?, quit: Bool) {
+        guard let lastReached else { return (nil, false) }
+        let ago = Duration.seconds(max(0, now.timeIntervalSince(lastReached)))
+        return (ago, goingAway == .quitting && ago < quitBelievedFor)
+    }
+
     /// The connection's state changed. `device` and `platform` are read when the check runs.
     func connectionChanged(_ state: ClientSession.State, device: @escaping @MainActor () -> SavedDevice,
                            platform: @escaping @MainActor () -> HostPlatform,
-                           goingAway: @escaping @MainActor () -> HostGoingAway? = { nil }) {
+                           goingAway: @escaping @MainActor () -> HostGoingAway? = { nil },
+                           earlier: @escaping @MainActor () -> (seenAgo: Duration?, quit: Bool) = { (nil, false) }) {
         if state == .connected || wasConnected { hostLastSeen = .now }
         wasConnected = state == .connected
         switch state {
@@ -57,8 +77,10 @@ final class LogInOffer {
                 while !Task.isCancelled {
                     guard platform() != .windows else { return }
                     let computer = device()
-                    let seenAgo = self?.hostLastSeen.map { ContinuousClock.now - $0 }
-                    if goingAway() == .quitting {
+                    let carried = earlier()
+                    let seenHere = self?.hostLastSeen.map { ContinuousClock.now - $0 }
+                    let seenAgo = [seenHere, carried.seenAgo].compactMap { $0 }.min()
+                    if goingAway() == .quitting || carried.quit {
                         // Casement Host said it was quitting: the Mac is logged in, whatever Screen Sharing says.
                         if !saidWhy { self?.log.info("not offering Log In: Casement Host said it was quitting") }
                         saidWhy = true

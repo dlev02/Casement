@@ -1255,6 +1255,9 @@ final class ScreenSessionModel {
         session.onAgents = { [agents] state in agents.apply(state) }
         agents.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
+        dictation.computerTranscribes = { [weak self] in
+            self?.session.dictationEngines?.contains { $0 == .macWhisper || $0 == .parakeet } == true
+        }
         dictation.deliver = { [weak self, input] text, pressReturn in
             input.typeText(text)
             if pressReturn { input.tapChord(keyCode: 0x24, modifiers: []) }
@@ -1369,6 +1372,18 @@ final class ScreenSessionModel {
         })
     }
 
+    /// What an earlier session or launch heard from this computer's Casement Host (`LogInOffer`).
+    private static func earlierDeparture(of id: UUID) -> (seenAgo: Duration?, quit: Bool) {
+        let entry = ConnectionHistory.entry(for: id)
+        return LogInOffer.carriedOver(lastReached: entry?.hostLastReached, goingAway: entry?.hostGoingAway, now: Date())
+    }
+
+    /// What the computer's Casement Host said about going away: this session's word, else a quit an
+    /// earlier session heard while it still holds. The connecting card's sentence follows it.
+    var hostGoingAway: HostGoingAway? {
+        session.goingAway ?? (Self.earlierDeparture(of: device.id).quit ? .quitting : nil)
+    }
+
     /// How the open connection reached the computer, as the list's glyph names it.
     private var connectionRoute: ConnectionHistory.Route {
         switch session.route?.kind {
@@ -1380,11 +1395,16 @@ final class ScreenSessionModel {
 
     private func connectionStateChanged(_ state: ClientSession.State) {
         // Last Connected is when the session ended, not when it began.
-        if hadConnection, state != .connected { store.markLeft(device.id) }
+        if hadConnection, state != .connected {
+            store.markLeft(device.id)
+            // For the next session and the next launch: when Casement Host last answered, and why it went.
+            ConnectionHistory.recordHostLeft(for: device.id, goingAway: session.goingAway)
+        }
         hadConnection = state == .connected
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS },
-                                     goingAway: { [weak self] in self?.session.goingAway })
+                                     goingAway: { [weak self] in self?.session.goingAway },
+                                     earlier: { [device] in Self.earlierDeparture(of: device.id) })
         if state == .connected {
             sentWindowOptions = nil
             sendWindowOptions()

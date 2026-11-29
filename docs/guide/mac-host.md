@@ -300,6 +300,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   quit on the Mac. Open it there to connect."; anything else, or nothing (a crash or power cut),
   keeps the 90 s rule, and whenever Log In shows the card's sentence says why ("If Studio restarted,
   log in to start Casement Host"; "Studio is restarting."). A SIGTERM or force quit says nothing.
+  **Across sessions and launches** (2026-11-29): both signals used to live only in the session
+  that heard them, so closing the card and opening the computer again, or relaunching Casement,
+  offered Log In at once for a Mac whose host had just quit. Now a session that had the host on the
+  line records when it lost it and what the host said (`ConnectionHistory.recordHostLeft`:
+  `hostLastReached`, `hostGoingAway`, this device's defaults only, keyed by the computer's id), and
+  a new session applies the same rule (`LogInOffer.carriedOver`): within 90 s of the last answer
+  nothing is offered, and a quit holds for `quitBelievedFor`, one hour (the Mac may have restarted
+  to its login window since; within one session it still holds for the whole outage). The card's
+  sentence follows (`ScreenSessionModel.hostGoingAway`). Any connection clears the quit
+  (`recordConnection`). Test: `LogInAcrossSessionsTests`. Checked on the iPhone simulator with the
+  fixture: `--exit-after` → close the card → open again, and relaunch → open: "Casement Host was
+  quit…", no Log In; `kill -9` → reopen at once: none ("answered 9 s ago"), offered ~100 s after the
+  kill; a computer never connected: offered as before.
   The Windows host doesn't send it (the C# record carries the field). Checked on the iPhone
   simulator with `-VantageLogInFixture 1`: `--exit-after 20` (a real `NSApp.terminate`) → device log
   "going away: quitting", nothing offered at 115 s; `kill -9` → offered at ~95 s with the "If … restarted"

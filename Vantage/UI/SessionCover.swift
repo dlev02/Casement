@@ -109,6 +109,13 @@ final class SessionHostingController<Content: View>: UIHostingController<Content
         followScene()
     }
 
+    /// A sheet, alert or a pairing link's Add Computer over the session (SwiftUI's and
+    /// `AppPresence`'s presentations both come through here): the session lets go of the keyboard.
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+        NotificationCenter.default.post(name: SessionKeyboardGate.somethingCameInFront, object: self)
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
     /// Follows the window scene this session is presented in, from the moment it's presented: a
     /// session presented while the app is still launching (inactive) hears it become active.
     private func followScene() {

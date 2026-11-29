@@ -137,6 +137,20 @@ final class RemoteInteractionView: UIView {
         #endif
     }
 
+    /// Never while a sheet, cover or alert is in front of the session (`SessionKeyboardGate`).
+    override func becomeFirstResponder() -> Bool {
+        guard SessionKeyboardGate.isInFront(self) else { return false }
+        return super.becomeFirstResponder()
+    }
+
+    /// Whatever is held on the computer goes up with the keyboard: a key or modifier held as a
+    /// sheet arrives would otherwise stay down there.
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { releaseHeldKeys() }
+        return resigned
+    }
+
     #if os(iOS)
     /// Takes the keyboard when one connects, and lets go when the last one goes.
     private var keyboardObservers: [any NSObjectProtocol] = []
@@ -156,6 +170,9 @@ final class RemoteInteractionView: UIView {
             },
             center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if let self, GCKeyboard.coalesced == nil, self.isFirstResponder { self.resignFirstResponder() } }
+            },
+            center.addObserver(forName: SessionKeyboardGate.somethingCameInFront, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseHeldKeys() }
             },
         ]
     }
@@ -798,12 +815,22 @@ final class RemoteInteractionView: UIView {
 
     // MARK: Hardware keyboard
 
+    /// Keys sent down to the computer and not yet up, by HID usage.
+    private var heldKeyUsages: Set<UInt16> = []
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // Something in front of the session that didn't take the keyboard: keys are for it.
+        guard SessionKeyboardGate.isInFront(self) else {
+            _ = resignFirstResponder()
+            return
+        }
         var handled = false
         for press in presses {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
-            input.key(hidUsage: UInt16(key.keyCode.rawValue), isDown: true, modifiers: heldModifiers)
+            let usage = UInt16(key.keyCode.rawValue)
+            heldKeyUsages.insert(usage)
+            input.key(hidUsage: usage, isDown: true, modifiers: heldModifiers)
             handled = true
         }
         if !handled { super.pressesBegan(presses, with: event) }
@@ -814,10 +841,26 @@ final class RemoteInteractionView: UIView {
         for press in presses {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
-            input.key(hidUsage: UInt16(key.keyCode.rawValue), isDown: false, modifiers: heldModifiers)
+            let usage = UInt16(key.keyCode.rawValue)
+            // A key that went down while something else was in front never reached the computer.
+            guard heldKeyUsages.remove(usage) != nil || SessionKeyboardGate.isInFront(self) else { continue }
+            input.key(hidUsage: usage, isDown: false, modifiers: heldModifiers)
             handled = true
         }
         if !handled { super.pressesEnded(presses, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        releaseHeldKeys()
+        super.pressesCancelled(presses, with: event)
+    }
+
+    /// Lets go on the computer of every key this view sent down, modifiers included.
+    private func releaseHeldKeys() {
+        guard !heldKeyUsages.isEmpty else { return }
+        for usage in heldKeyUsages.sorted() { input.key(hidUsage: usage, isDown: false, modifiers: []) }
+        heldKeyUsages.removeAll()
+        hardwareModifiers = []
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

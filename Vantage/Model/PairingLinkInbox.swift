@@ -56,26 +56,35 @@ final class PairingLinkInbox {
 ///   Tailscale name, or one of its private addresses, at the same port) under another key: Casement
 ///   Host was reinstalled or reset there, or someone sent a link that only claims to be it. Only the
 ///   person may replace the key, and only a connection that proves the link's key and secret does.
-/// - `new`: neither.
+/// - `unpaired`: none of those, but one saved at the link's address with no identity yet (added by
+///   hand or from the Tailscale list, never connected): the link pairs that computer, keeping its
+///   name and choices, instead of adding a second card for it (2026-11-29).
+/// - `new`: none of these.
 ///
 /// The name is never used to match: anyone can name a computer "Studio".
 enum PairingLinkMatch: Equatable {
     case new
     case known(SavedDevice)
     case identityChanged(SavedDevice)
+    case unpaired(SavedDevice)
 
     static func match(_ link: PairingLink, in devices: [SavedDevice]) -> PairingLinkMatch {
         if let known = devices.first(where: { $0.hostPublicKey == link.hostPublicKey }) { return .known(known) }
         let linkAddresses = Set(([link.tailnetName].compactMap { $0 } + link.privateAddresses).map {
             Endpoint(text: $0, defaultPort: link.port)
         })
-        let changed = devices.first { device in
-            guard device.hostPublicKey != nil else { return false }
+        func isAtTheLinksAddress(_ device: SavedDevice) -> Bool {
             let saved = [Endpoint(text: device.host, defaultPort: device.port)]
                 + (device.privateAddress.map { [Endpoint(text: $0, defaultPort: device.port)] } ?? [])
             return saved.contains { linkAddresses.contains($0) }
         }
-        return changed.map(PairingLinkMatch.identityChanged) ?? .new
+        if let changed = devices.first(where: { $0.hostPublicKey != nil && isAtTheLinksAddress($0) }) {
+            return .identityChanged(changed)
+        }
+        if let unpaired = devices.first(where: { $0.hostPublicKey == nil && isAtTheLinksAddress($0) }) {
+            return .unpaired(unpaired)
+        }
+        return .new
     }
 
     /// The link's private address that `device` doesn't have, to offer adding (never added quietly).

@@ -49,7 +49,7 @@ struct DeviceInfoSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(item: $editing) { device in AddDeviceSheet(existing: device).appLockCurtain() }
-            .task(id: store.devices.first { $0.id == deviceID }.map { "\($0.host):\($0.port) \($0.privateAddress ?? "")" }) { await refreshStatus() }
+            .task(id: store.devices.first { $0.id == deviceID }.map { "\($0.host):\($0.port) \($0.privateAddress ?? "") \($0.identityCheckKey)" }) { await refreshStatus() }
             .task {
                 if startsCheck, let device = store.devices.first(where: { $0.id == deviceID }) { await runCheck(device) }
             }

@@ -36,6 +36,14 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
     var wantsKeyboard = false
     override var canBecomeFirstResponder: Bool { true }
 
+    /// Never over a sheet, cover or alert in front of the session (`SessionKeyboardGate`): this is
+    /// asked again on every update of the session's view, and took the keyboard back from a field
+    /// in a pairing link's Add Computer, so typing went to the computer.
+    override func becomeFirstResponder() -> Bool {
+        guard SessionKeyboardGate.isInFront(self) else { return false }
+        return super.becomeFirstResponder()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil, wantsKeyboard { becomeFirstResponder() }
@@ -82,11 +90,24 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
     }
 
     func insertText(_ text: String) {
+        guard keepsTyping() else { return }
         if text == "\n" || text == "\r" { onKey?(0x24) }
         else { onText?(text) }
     }
 
-    func deleteBackward() { onKey?(0x33) }
+    func deleteBackward() {
+        guard keepsTyping() else { return }
+        onKey?(0x33)
+    }
+
+    /// Something came in front without taking the keyboard: what was typed is for it, not the computer.
+    private func keepsTyping() -> Bool {
+        guard SessionKeyboardGate.isInFront(self) else {
+            resignFirstResponder()
+            return false
+        }
+        return true
+    }
     @objc private func dismissKeyboard() { resignFirstResponder(); onDismiss?() }
 }
 

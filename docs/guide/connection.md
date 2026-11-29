@@ -188,7 +188,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   offers only to add a private address the link has and it lacks, and Connect keeps the link for the
   connection, so a computer that removed this device pairs it again; Done when its session is the one
   on screen); none with the key but one saved at the link's address (its Tailscale name or a private
-  address, same port; never by name) under another key is `identityChanged`; else new. Before this
+  address, same port; never by name) under another key is `identityChanged`; one saved there with
+  no key yet (added by hand or from the Tailscale list, never connected) is `unpaired` (2026-11-29:
+  the sheet is titled with its saved name, says "Verified from the pairing link", offers to add a
+  private address it lacks, never quietly, and Pair gives that computer the link's key and platform
+  and keeps its name, addresses and choices; before, the link added a second card for the same
+  computer, which later took the identity-changed path and left the hand-added one dead); else new.
+  A different port is another computer, so a new card. Test: `PairingLinkMatchTests`. Checked on
+  the iPhone simulator: a never-connected computer saved at 127.0.0.1 and its host's link paired it
+  in place ("paired a device with the pairing link"), four cards before and after. Before this
   `DeviceStore.add` merged a "new" link into the entry at the same address, renaming it and keeping
   the old key, so the connection still failed "identity has changed". **Replacing a changed
   identity**: the sheet names the computer, says the link carries a new identity and to use it only
@@ -224,6 +232,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`ConnectingCard.savedOnTailscale`: a `.ts.net` name, a Tailscale address, a one-word MagicDNS
   name, or loopback unless `-VantageLoopbackIsPrivate`). Test:
   `ScreenSessionModelTests.forgettingTheIdentityLetsTheRetryConnect` (a plain retry still refuses).
+  **Forgetting clears "Identity changed" at once** (2026-11-29): the list's checks
+  (`HostAvailabilityStore.monitor`) kept probing with the copy of each computer they started with,
+  and restarted only when an address changed, so after Forget Identity in Edit Computer the card
+  said "Identity changed" until the next connection. Their key and Info's now include the saved
+  identity (`SavedDevice.identityCheckKey`), and a status checked against another identity is
+  dropped (`checkedKeys`). The card's own Forget already re-checked, since closing the session
+  restarts the list's checks. The widgets show no status. Checked on the iPhone simulator: a host
+  restarted under a new identity, Edit Computer → Forget Identity → Save: the card read Available
+  within 4 s (before: still "Identity changed" 20 s later).
   **An identity failure on any route is the computer's** (2026-11-29): a route whose computer
   proves another key (`hostIdentityChanged`) still lets the later routes be tried (a private
   address may now reach another machine while Tailscale reaches the right one), but if none gets
