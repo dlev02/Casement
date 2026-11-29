@@ -1,26 +1,23 @@
-Casement 1.3 (11) — iPhone, iPad, Mac, and Apple Vision Pro
+Casement 1.3 (11): iPhone, iPad, Mac, and Apple Vision Pro
 
-Most new Mac features need Casement Host 1.9 (official download for Apple Account pairing and virtual mouse/keyboard input): https://github.com/dlev02/Casement/releases
+Much of what's new needs Casement Host 1.9 on the computer: https://github.com/dlev02/Casement/releases
 
-WHAT'S NEW IN BRIEF
-• Rebuilt iPhone session: screen at the top, shorter control strip, key row above the keyboard, new session panel with Display Size, Mac Apps rail, Fill Windows, and automatic keyboard for native Mac text fields.
-• Custom shortcuts (Settings > Controls > Shortcuts) and App Keys following the Mac app in front.
-• External Display (cable or AirPlay) turning iPhone/iPad into trackpad + keyboard, iPad mouse pointer lock, iPhone Bluetooth mouse guide, and moving Touch / Touch and Hold pictures with Scrolling Speed.
-• Redesigned Dictation (mute, language switch, Undo) and Siri on Macs.
-• Computer list with Last Screen pictures, Mac models, Info + Check Connection, Connect When Casement Opens, and first-run Welcome + Set Up a Computer.
-• Six-box pairing, pairing QR codes and links, Apple Account pairing (Mac), pairing pause/lockout, Private Address on your own VPN, and stricter Tailscale verification.
-• Clipboard Send/Paste offer on return, Stay Connected After Leaving (~25 s), Log In with Screen Sharing auto-connect, Agents banner and approvals (Mac), plum accent, Settings search, Report a Problem, and major fixes.
+NEW IN THIS BUILD
+A session made for iPhone (the picture at the top, a shorter strip, a key row above the keyboard, a session panel), up to 120 frames a second, the Apps rail and Fill Windows, your own shortcuts and App Keys, a monitor or TV with your device as its trackpad, dictation you can mute and undo, last screens and Info in the list, pairing by QR code or Apple Account, Private Address, the clipboard offer, staying connected for a moment after leaving, and Agents. The update log has the rest.
 
 WHAT TO TEST (most important first)
-1. Tailscale on real devices (check first): connect to a real Mac and PC over Tailscale, and pair a fresh device with a six-digit code. Confirm the stricter Tailscale address rule recognizes your Tailscale network cleanly.
-2. App Lock & Stay Connected After Leaving: turn on App Lock (Immediately) in Settings > Privacy & Security, open a session from the list and also via Connect When Casement Opens, leave for ~15 s (should resume immediately after Face ID, hidden in the iPhone app switcher) and for ~40 s (should reconnect cleanly after Face ID). Try on cellular and Low Power Mode too.
-3. Apple Account pairing & pairing QR code: install the official Casement Host 1.9 download on a Mac with iCloud Keychain on both devices. Confirm a new device pairs with no code and posts a Mac notification; remove it in Host Settings > Devices and confirm it asks for a code again. Also scan the pairing QR code with the real Camera (including while first-run setup is open).
-4. Private Address & Local Network: save a Private Address on your own VPN in Edit Computer (check Test on save), run Check Connection on cellular vs. Wi-Fi, and connect over a real LAN or USB-C cable.
-5. iPhone session, Apps rail, Fill Windows & fixes: check the upright layout and Display Size (BetterDisplay on Mac, mode/scale on PC), switch/hide/quit real Mac apps in the Apps rail, try Fill Windows (including with Stage Manager or two displays), tap native Mac text fields, swipe up from the bottom edge for Home in Direct Touch (should not click), and open menus/pickers (should not pop up a stray keyboard).
-6. External Display & Mouse: plug an iPhone or iPad into a monitor or try AirPlay; check the deck, unplugging, and App Lock covering the monitor. Try a Bluetooth mouse on iPad (pointer lock, scroll direction, extra buttons) and on iPhone using Settings > Controls > Mouse > Set Up a Mouse on iPhone.
-7. Casement Host 1.9 virtual input (Mac): with the official 1.9 download, try clicking a real security alert (such as Little Snitch), typing in password fields, using Curtain, and multi-clicking over a slower link.
-8. Agents (Mac): turn on Settings > Agents in Casement Host 1.9, connect Claude Code or Codex, approve/deny from your iPhone, touch the screen to verify instant pause, and confirm password fields and privacy settings stay blocked.
-9. Dictation, Siri & Clipboard: test real-mic mute/unmute, switching language mid-dictation, Undo after Send, Siri on a Mac, copying from Safari or Photos to trigger the Send/Paste pill, and copying a huge Word selection or 40 MB text on Windows (session should stay up).
-10. Log In with Screen Sharing, Handoff & Report a Problem: test Log In from the connecting card on a restarted Mac at its real login window; check Handoff of the Casement Host link to your Mac's Dock; share a report from Settings > Report a Problem.
+1. Tailscale. Connect to a Mac and a PC over Tailscale, and pair a new device with the six-digit code. A new rule decides whether a connection counts as Tailscale: it should connect and pair as before. If it says the computer isn't reachable over Tailscale, or won't take the code, tell me.
+2. App Lock with a session open. In Settings > Privacy & Security, turn on Require Face ID and set Lock to Immediately. Open a session, leave for 15 seconds and come back. Casement should ask for Face ID and then show the session as you left it. Leave for a minute instead: after Face ID it should reconnect.
+3. Apple Account pairing. With Casement Host 1.9 on a Mac and iCloud Keychain on both, add the Mac on a device that has never paired with it. It should pair with no code, and the Mac should show a notification.
+4. Pairing QR code. Choose Pair a Device on the Mac and scan the QR code with the Camera app. Add Computer should open with the Mac filled in, and Pair should connect.
+5. 120 frames a second. On an iPhone Pro, iPad Pro or MacBook Pro, choose Fluid and scroll a long page or drag a window. The session panel's figures should show about 120 fps (about 90 on Vision Pro). Try a 4K Mac display too.
+6. Private Address and Local Network. Give a Mac its address on your own VPN in Edit Computer and tap Save: it should say "Reached in … ms". Turn Tailscale off and connect. Then try Local Network at home and over a cable.
+7. The upright iPhone. Tap a text field on the Mac: the keyboard should open, with the key row above it. Swipe up from the bottom for the Home Screen in Direct Touch: the Mac shouldn't get a click. Open a menu in the session: no keyboard should appear.
+8. A monitor or TV. Plug an iPhone or iPad into a display, or use AirPlay, during a session. The computer should fill the display and your device become the trackpad; unplugging should bring the picture back. On iPad, a mouse should move the computer's pointer. On iPhone, follow Settings > Controls > Mouse > Set Up a Mouse on iPhone.
+9. Clicks the Mac treats as real. With the Casement Host 1.9 download, click a button in a Little Snitch alert, or type in a password field, from your device. It should work.
+10. Agents. Turn on Settings > Agents in Casement Host, connect Claude Code or Codex, and give it a small job in a real app. Approve and deny from your device, and touch the screen while it works: it should pause at once.
+11. Dictation. Dictate, mute and unmute, switch language, then Send and Undo within five seconds. The text should come back into the panel.
+12. The clipboard. Copy something in Safari, come back to a session, and tap Paste on the offer. If Send Clipboard says Casement wasn't allowed to paste without iOS ever asking, tell me.
+13. Log In. Restart a Mac and connect at its login window. Log In should type your password through Screen Sharing and connect.
 
-Report anything broken from Settings > Report a Problem (names and addresses are stripped automatically).
+Report anything broken from Settings > Report a Problem. Names and addresses are left out of the report.

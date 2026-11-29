@@ -21,7 +21,8 @@ English (U.S.) only. The text uses U.S. spelling ("color"), unlike the README.
 
 `whatsNew` is left out of 1.0 on purpose: App Store Connect does not take What’s New for an app’s first
 version. The 1.3 canonical file (`metadata/version/1.3/en-US.json`) carries the current description,
-promotional text (updated for Tailscale, Local Network, and Private Address), and release notes.
+promotional text, and a short What's New (the ten things people will notice, not the whole
+[update log](../releases/1.3.md)).
 When pushing 1.3 to a platform before its first public release, use a scoped copy with `whatsNew`
 omitted; all three TestFlight builds get the full [What to Test](testflight-1.3-build-11.txt) notes.
 
@@ -71,9 +72,9 @@ Alternative, counted by `check-lengths.py`: `Your computers, privately` (25).
 
 ## Promotional text (170)
 
-> Control your Mac or Windows PC from iPhone, iPad, Mac, or Apple Vision Pro — over Tailscale, your local network, or your own VPN. Free, open source, no account.
+> Control your Mac or Windows PC from iPhone, iPad, Mac, or Apple Vision Pro, over Tailscale, your home network, or your own VPN. Free, open source, no account.
 
-160 characters. You can change it at any time without a new review.
+158 characters. You can change it at any time without a new review.
 
 ## Keywords (100 bytes)
 
@@ -97,18 +98,17 @@ Alternative, counted by `check-lengths.py`: `Your computers, privately` (25).
 
 ## Description
 
-The full text is in `metadata/version/1.0/en-US.json` (3,245 of 4,000). Plain text, "•" bullets,
-no emoji or hype. It names Casement Host and where to get it (`github.com/dlev02/Casement/releases`),
+The current text is in `metadata/version/1.3/en-US.json` (3,590 of 4,000; 1.0's is in
+`metadata/version/1.0/`). Plain text, "•" bullets, no emoji, hype or em dashes. It names Casement Host and where to get it (`github.com/dlev02/Casement/releases`),
 says it's free and open source, and contains no donation link. Notes:
 
 - It names the Casement Host download and Tailscale up front, because the app does nothing without
   them (2.3.1 and 4.2.3).
-- The same text goes to all three platforms, so the iOS-only features are qualified: "On iPhone
-  and iPad, Home Screen widgets and a Control Center control." Those work only once the App Group
-  entitlement is added for the new bundle id (see app-review.md, risk 6). If that isn't done, delete
-  that sentence.
-- It doesn't claim device-list sync over iCloud, which needs the iCloud Key-Value Storage
-  capability. It claims iCloud Keychain sync for passwords, which works today.
+- The same text goes to all three platforms, so the iPhone and iPad features are qualified
+  ("iPhone and iPad: a session panel…"). 1.0's text also named widgets, which work only once the
+  App Group entitlement is added for the new bundle id (see app-review.md, risk 6); 1.3's doesn't.
+- 1.0's text didn't claim sync over iCloud, which needs the iCloud Key-Value Storage capability.
+  Both client entitlements files carry it now, so 1.3's says shortcuts sync through iCloud.
 - It ends with the trademark line from `TERMS.md`.
 
 ## What's New (1.0.1 onward; not used for 1.0)
