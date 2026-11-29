@@ -455,7 +455,7 @@ struct DeviceListEmptyState: View {
                         Text("Add a Mac or PC")
                             .font(.title2.weight(.bold))
                             .accessibilityAddTraits(.isHeader)
-                        Text("Casement Host on the computer, Tailscale on both, and a code to pair once.")
+                        Text("Install Casement Host on the computer, then pair once.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
