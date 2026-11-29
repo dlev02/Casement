@@ -988,9 +988,11 @@ nonisolated enum DeviceSymbol {
     static func `for`(model: String?, name: String) -> String {
         if let model, !model.isEmpty {
             if model.hasPrefix("iPhone") { return "iphone" }
+            if model.hasPrefix("iPad") { return "ipad.landscape" }
             if model.hasPrefix("Mac") { return "laptopcomputer" }
             if model.hasPrefix("RealityDevice") { return "vision.pro" }
-            return "ipad.landscape"
+            // Anything else ("arm64", which a simulator from before 2026-11-29 reported) says
+            // nothing: the name decides.
         }
         // A name says "Drew's iPad Pro" or "Files Mac iPad": the most specific word wins.
         for (word, symbol) in [("iPad", "ipad.landscape"), ("iPhone", "iphone"), ("Vision", "vision.pro"),

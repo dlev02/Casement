@@ -32,8 +32,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   a SwiftUI `Menu` draws its own label on macOS and drops the glass. Controls are glass; the
   grouped sections are not. Don't mix in other languages (Control Center tiles, glass cards on the
   glass window, iOS avatars): that was tried and read as no style at all. Paired devices keep their
-  hardware model (`TrustedClient.model`, nil for older pairings) for `DeviceSymbol`; older ones
-  are guessed from the name. **Pairing**: the button turns into a panel with the digits, a live countdown
+  hardware model (`TrustedClient.model`, nil for older pairings) for `DeviceSymbol`; older ones,
+  and any model that isn't iPhone…, iPad…, Mac… or RealityDevice…, are guessed from the name. A
+  simulator reports its `SIMULATOR_MODEL_IDENTIFIER` (its `uname` says "arm64", which until
+  2026-11-29 gave every simulator, iPhones included, the iPad glyph). **Pairing**: the button turns into a panel with the digits, a live countdown
   (`pairingCodeExpiresAt`), New Code and Done; Done withdraws the code
   (`TrustStore.cancelPairingCode`) and the controller clears it when its 10 minutes end, so the
   menu never shows a dead code. While wrong codes have paused or locked pairing the button is dimmed

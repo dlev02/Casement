@@ -919,6 +919,8 @@ final class ClientSession {
 
     #if canImport(UIKit)
     static func hardwareModel() -> String {
+        // A simulator's `uname` says "arm64", which gave every simulator an iPad's glyph on the Mac.
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
         var systemInfo = utsname()
         uname(&systemInfo)
         let mirror = Mirror(reflecting: systemInfo.machine)
