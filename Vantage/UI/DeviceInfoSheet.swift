@@ -7,12 +7,18 @@ import UIKit
 import AppKit
 #endif
 
-/// A computer's menu → Info: what Casement knows about it, read-only, with its last screen, its
-/// live status, a table of facts and Check Connection. Edit opens the usual Edit sheet over it.
+/// A computer's menu → Info, the computer's own page: its last screen, name, what it is and live
+/// status, round actions under them (Connect, Trackpad & Keyboard, Send Files, Check Connection,
+/// each only where it applies), Check Connection's results in place, then the facts in groups.
+/// Edit opens the usual Edit sheet over it.
 /// Every fact is true of how Casement works (`docs/guide/connection.md`): nothing here is a
 /// guess dressed up as a fact.
 struct DeviceInfoSheet: View {
     let deviceID: UUID
+    /// Where Connect, Trackpad & Keyboard, Send Files and Remove go; nil shows no actions.
+    var actions: DeviceActions?
+    /// Opened from the menu's Check Connection: the check starts at once.
+    var startsCheck = false
     @Environment(DeviceStore.self) private var store
     @Environment(TailscaleReachability.self) private var reachability
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +26,7 @@ struct DeviceInfoSheet: View {
     @State private var check = ConnectionCheck()
     @State private var editing: SavedDevice?
     @State private var copiedIdentity = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
@@ -43,6 +50,9 @@ struct DeviceInfoSheet: View {
             }
             .sheet(item: $editing) { device in AddDeviceSheet(existing: device).appLockCurtain() }
             .task(id: store.devices.first { $0.id == deviceID }.map { "\($0.host):\($0.port) \($0.privateAddress ?? "")" }) { await refreshStatus() }
+            .task {
+                if startsCheck, let device = store.devices.first(where: { $0.id == deviceID }) { await runCheck(device) }
+            }
         }
         #if os(macOS)
         .frame(minWidth: 460, idealWidth: 500, minHeight: 560, idealHeight: 680)
@@ -60,24 +70,35 @@ struct DeviceInfoSheet: View {
                         Text(device.name)
                             .font(.title2.weight(.bold))
                             .multilineTextAlignment(.center)
+                        Text(device.kindName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                         AvailabilityLabel(status: status)
+                    }
+                    .accessibilityElement(children: .combine)
+                    if actions != nil {
+                        actionRow(device)
+                            .padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .accessibilityElement(children: .combine)
             }
 
-            Section {
+            if actions == nil || !check.steps.isEmpty || check.tailscaleIsOff {
+                checkSection(device)
+            }
+
+            Section("Connection") {
+                LabeledContent(routeLabel, value: routeText(device))
                 LabeledContent("Address", value: address(of: device))
                     .textSelection(.enabled)
                 if let privateAddress = device.privateAddress, !privateAddress.isEmpty {
                     LabeledContent("Private Address", value: privateAddress)
                         .textSelection(.enabled)
                 }
-                LabeledContent(routeLabel, value: routeText(device))
-                LabeledContent("Paired", value: pairedText(device))
                 LabeledContent("Encryption") {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("End to End")
@@ -85,56 +106,144 @@ struct DeviceInfoSheet: View {
                             .font(.footnote)
                     }
                 }
+            }
+            Section("Pairing") {
+                LabeledContent("Paired", value: pairedText(device))
                 identityRow(device)
-                LabeledContent("Synced", value: syncText)
+            }
+            Section("This Computer") {
+                if let model = device.model {
+                    LabeledContent("Model", value: model)
+                }
                 LabeledContent("Platform", value: device.platform == .windows ? "Windows" : "macOS")
+            }
+            Section("On \(LocalDevice.thisCapitalized)") {
+                LabeledContent("Synced", value: syncText)
                 LabeledContent("Last Connected", value: device.lastConnected.map(lastConnectedText) ?? "Never")
             }
-
-            Section {
-                if check.tailscaleIsOff {
-                    HStack {
-                        Label("Tailscale isn't connected on \(LocalDevice.this)", systemImage: "network.slash")
-                        Spacer()
-                        Button("Open") { TailscaleReachability.openTailscaleApp() }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Open Tailscale")
+            if let actions {
+                Section {
+                    Button("Remove \(device.hostNoun.name)…", role: .destructive) {
+                        actions.closeInfo { actions.deviceToDelete = device }
                     }
-                }
-                ForEach(check.steps) { step in CheckStepRow(step: step) }
-                Button {
-                    Task {
-                        reachability.refresh()
-                        await check.run(device, tailscaleActive: reachability.isActive)
-                        await refreshStatus()
-                    }
-                } label: {
-                    HStack {
-                        Text(check.steps.isEmpty ? "Check Connection" : "Check Again")
-                        if check.isRunning {
-                            Spacer()
-                            ProgressView().controlSize(.small)
-                        }
-                    }
-                }
-                .disabled(check.isRunning)
-                .accessibilityIdentifier("info.checkConnection")
-            } header: {
-                if let network = check.network, !check.steps.isEmpty {
-                    Text("Checked on \(network)")
-                }
-            } footer: {
-                if let summary = check.summary {
-                    Text(summary)
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                        .accessibilityIdentifier("info.checkSummary")
+                    .accessibilityIdentifier("info.remove")
                 }
             }
-            .animation(.smooth(duration: 0.3), value: check.steps)
-            .animation(.smooth(duration: 0.3), value: check.summary)
         }
         .macGroupedForm()
+    }
+
+    // MARK: Actions
+
+    /// Round buttons under the name, as on a device's page in Find My or Home: only the ones
+    /// that apply to this computer on this device.
+    @ViewBuilder private func actionRow(_ device: SavedDevice) -> some View {
+        let items = actionItems(device)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 10) {
+                ForEach(items) { item in
+                    Button(action: item.action) {
+                        Label(item.title, systemImage: item.symbol).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
+                    .accessibilityIdentifier(item.identifier)
+                }
+            }
+            .padding(.horizontal, 20)
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(items) { item in
+                    RoundActionButton(title: item.title, symbol: item.symbol, isProminent: item.isProminent,
+                                      isBusy: item.isBusy, action: item.action)
+                        .accessibilityIdentifier(item.identifier)
+                }
+            }
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private struct ActionItem: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        var isProminent = false
+        var isBusy = false
+        let action: () -> Void
+        var identifier: String { "info.action.\(id)" }
+    }
+
+    private func actionItems(_ device: SavedDevice) -> [ActionItem] {
+        guard let actions else { return [] }
+        var items: [ActionItem] = []
+        #if !os(macOS) // the Mac connects from its sidebar and detail pane
+        items.append(ActionItem(id: "connect", title: "Connect", symbol: "play.fill", isProminent: true) {
+            actions.closeInfo { actions.connectDevice = device }
+        })
+        #endif
+        #if os(iOS)
+        if device.platform == .macOS {
+            items.append(ActionItem(id: "trackpad", title: "Trackpad & Keyboard", symbol: "rectangle.and.hand.point.up.left") {
+                actions.closeInfo { actions.inputOnlyDevice = device }
+            })
+        }
+        #endif
+        items.append(ActionItem(id: "sendFiles", title: "Send Files", symbol: StripItem.sendFile.symbol) {
+            actions.closeInfo { actions.sendFiles(to: device) }
+        })
+        items.append(ActionItem(id: "check", title: "Check Connection", symbol: "stethoscope", isBusy: check.isRunning) {
+            Task { await runCheck(device) }
+        })
+        return items
+    }
+
+    private func runCheck(_ device: SavedDevice) async {
+        reachability.refresh()
+        await check.run(device, tailscaleActive: reachability.isActive)
+        await refreshStatus()
+    }
+
+    // MARK: Check Connection
+
+    private func checkSection(_ device: SavedDevice) -> some View {
+        Section {
+            if check.tailscaleIsOff {
+                HStack {
+                    Label("Tailscale isn't connected on \(LocalDevice.this)", systemImage: "network.slash")
+                    Spacer()
+                    Button("Open") { TailscaleReachability.openTailscaleApp() }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Open Tailscale")
+                }
+            }
+            ForEach(check.steps) { step in CheckStepRow(step: step) }
+            Button {
+                Task { await runCheck(device) }
+            } label: {
+                HStack {
+                    Text(check.steps.isEmpty ? "Check Connection" : "Check Again")
+                    if check.isRunning {
+                        Spacer()
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .disabled(check.isRunning)
+            .accessibilityIdentifier("info.checkConnection")
+        } header: {
+            if let network = check.network, !check.steps.isEmpty {
+                Text("Checked on \(network)")
+            }
+        } footer: {
+            if let summary = check.summary {
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("info.checkSummary")
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: check.steps)
+        .animation(.smooth(duration: 0.3), value: check.summary)
     }
 
     // MARK: Facts
@@ -226,7 +335,7 @@ struct DeviceInfoSheet: View {
 }
 
 /// One way of reaching the computer and how it went.
-private struct CheckStepRow: View {
+struct CheckStepRow: View {
     let step: ConnectionCheck.Step
 
     var body: some View {
