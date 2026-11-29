@@ -236,6 +236,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Customize Control Strip", .controls, section: "Control Strip", keywords: "toolbar buttons controls edit layout"),
+            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command"),
             .init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"),
         ]
         #if os(iOS)

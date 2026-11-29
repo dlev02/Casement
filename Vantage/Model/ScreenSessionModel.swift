@@ -127,6 +127,7 @@ final class ScreenSessionModel {
         didSet {
             guard isShowingSessionPanel != oldValue else { return }
             if !isShowingSessionPanel { isShowingConnection = false }
+            if isShowingSessionPanel { isShowingAppKeys = false } // both sit by the strip
             measuringChanged()
         }
     }
@@ -150,6 +151,13 @@ final class ScreenSessionModel {
     var isShowingTransfers = false
     var isShowingDictationHistory = false
     var isEditingControls = false
+    /// The app keys row by the control strip (the strip's App Keys); on an iPhone the keyboard's
+    /// row carries the same keys while the keyboard is up.
+    var isShowingAppKeys = false
+    /// A shortcut of your own being made or changed from the session (touch and hold an app key).
+    var shortcutEditor: ShortcutEditorRequest?
+    /// The software keyboard is up (`keyboardShownChanged`).
+    private(set) var isKeyboardUp = false
     /// "Files are still transferring. Disconnect anyway?" (an older host would stop them).
     var isConfirmingDisconnect = false
     /// A shortcut that opens an administrator app on a PC that can't control one, waiting for
@@ -307,6 +315,19 @@ final class ScreenSessionModel {
         if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
         return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
     }
+
+    /// `stripItems` with your own shortcuts in their places: those this device knows
+    /// (`ShortcutLibrary`); one it doesn't is skipped, never removed.
+    var stripEntries: [StripEntry] {
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
+        if !isSiriAvailable { unavailable.insert(.siri) }
+        let known = Set(shortcutLibrary.shortcuts.map(\.id))
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+    }
+
+    /// Your own shortcuts (shared by every session; edits in Settings show up here at once).
+    let shortcutLibrary = ShortcutLibrary.shared
 
     // MARK: Connection
 
@@ -939,9 +960,66 @@ final class ScreenSessionModel {
 
     // MARK: Apps, windows and text fields
 
-    /// Something on screen shows the computer's apps: the strip's Apps item or the open rail.
+    /// Something on screen shows the computer's apps: the strip's Apps or App Keys item, the open
+    /// rail, or the app keys (by the strip, or above the keyboard), which follow the front app.
     var showsAppsList: Bool {
-        apps.isRailOpen || (stripItems.contains(.apps) && !areControlsHidden)
+        apps.isRailOpen || isShowingAppKeys || isKeyboardUp
+            || ((stripItems.contains(.apps) || stripItems.contains(.appKeys)) && !areControlsHidden)
+    }
+
+    // MARK: App keys and your own shortcuts
+
+    /// The app in front on the computer, where the host lists its apps (a Mac).
+    var frontApp: RunningApp? {
+        guard isAppsAvailable else { return nil }
+        return apps.apps.first { $0.isFront }
+    }
+
+    /// The keys for the front app: its built-in set, then your shortcuts for it, then yours for
+    /// every app (`AppKeys`).
+    var appKeys: [AppKey] {
+        AppKeys.keys(frontBundleID: frontApp?.bundleID, platform: hostPlatform, shortcuts: shortcutLibrary.shortcuts)
+    }
+
+    /// Sends an app key or one of your shortcuts as written: held strip modifiers don't add to it,
+    /// and they clear, the same as the strip's own shortcuts.
+    func send(_ key: AppKey) {
+        input.tapChord(keyCode: key.keyCode, modifiers: key.modifiers)
+        stickyModifiers = []
+    }
+
+    func send(_ shortcut: CustomShortcut) {
+        send(AppKey(shortcut, platform: hostPlatform))
+    }
+
+    /// The strip's App Keys item and your shortcuts on the strip.
+    var appKeysAction: AppKeysAction {
+        AppKeysAction(apps: isAppsAvailable ? apps : nil, frontApp: frontApp, isOpen: isShowingAppKeys,
+                      onToggle: { [weak self] in self?.toggleAppKeys() },
+                      onSend: { [weak self] in self?.send($0) })
+    }
+
+    /// Opens or closes the row by the strip; it shares that place with the Apps rail and the
+    /// session panel, so opening it closes them.
+    func toggleAppKeys() {
+        isShowingAppKeys.toggle()
+        if isShowingAppKeys {
+            apps.isRailOpen = false
+            isShowingSessionPanel = false
+        }
+    }
+
+    /// Touch and hold on an app key: change it (one of yours), or make one for the app in front.
+    func editShortcut(_ id: UUID) {
+        guard shortcutLibrary.shortcut(id) != nil else { return }
+        shortcutEditor = ShortcutEditorRequest(kind: .edit(id), platform: hostPlatform)
+    }
+
+    func addShortcutForFrontApp(startingFrom key: AppKey? = nil) {
+        let scope: ShortcutScope = frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
+        let draft = CustomShortcut(name: key?.name ?? "", symbol: key?.symbol, keyCode: key?.keyCode ?? 0x03,
+                                   modifiers: key?.modifiers ?? [.shift], scope: scope)
+        shortcutEditor = ShortcutEditorRequest(kind: .new(draft), platform: hostPlatform)
     }
 
     /// The Apps rail's way in from the session menu (for people who took Apps off the strip).
@@ -951,6 +1029,7 @@ final class ScreenSessionModel {
     func toggleAppsRail() {
         guard isAppsAvailable || apps.isRailOpen else { return }
         apps.isRailOpen.toggle()
+        if apps.isRailOpen { isShowingAppKeys = false }
     }
 
     /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
@@ -1017,6 +1096,7 @@ final class ScreenSessionModel {
     /// The layout says whether the software keyboard is up.
     func keyboardShownChanged(_ shown: Bool) {
         isKeyboardShown = shown
+        if isKeyboardUp != shown { isKeyboardUp = shown }
         if !shown { textFocusKeyboard.keyboardClosed() }
     }
 

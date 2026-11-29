@@ -1,5 +1,8 @@
 import Foundation
 import VantageCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// One control the session strip can show. Everything the editor, storage, and sync need to know
 /// about a control lives here, so a new case only needs its rows below and a button in
@@ -16,6 +19,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     case startMenu, spotlight, missionControl, applicationWindows, showDesktop, taskManager, typePassword, sendClipboard
     case sendFile, macAudio, curtain, dictate, keyboard, disconnect
     case apps
+    /// The front app's own keys and your shortcuts for it (`AppKeys`), in a row by the strip.
+    case appKeys
     /// Starts Siri on a Mac (`HostCommand.openSiri`); in the editor's list, not the standard strip.
     case siri
 
@@ -71,6 +76,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "Keyboard"
         case .disconnect: "Disconnect"
         case .apps: "Apps"
+        case .appKeys: "App Keys"
         case .siri: "Siri"
         }
     }
@@ -85,10 +91,12 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .shift: "shift"
         case .escape: "escape"
         case .tab: "arrow.right.to.line"
-        case .leftArrow: "chevron.left"
-        case .upArrow: "chevron.up"
-        case .downArrow: "chevron.down"
-        case .rightArrow: "chevron.right"
+        // Arrows, not chevrons: a chevron up is the Control key's glyph, and a chevron to the
+        // side is the strip's collapse button.
+        case .leftArrow: "arrow.left"
+        case .upArrow: "arrow.up"
+        case .downArrow: "arrow.down"
+        case .rightArrow: "arrow.right"
         case .startMenu: HostShortcut.start.symbol
         case .taskManager: HostShortcut.taskManager.symbol
         case .spotlight: "magnifyingglass"
@@ -104,13 +112,16 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "keyboard"
         case .disconnect: "xmark.circle"
         case .apps: "square.stack.3d.up" // the strip draws the front apps' icons instead
+        case .appKeys: "command.square" // the strip draws the front app's icon with ⌘ on it
         case .siri: "siri"
         }
     }
 
     /// A PC's modifier keys as keycap words ("ctrl", "alt", "win"), since SF Symbols has no
-    /// glyph for them; nil where the symbol says it.
+    /// glyph for them, and Escape as "esc" everywhere (its symbol reads as a refresh arrow); nil
+    /// where the symbol says it.
     func keycapText(for platform: HostPlatform?) -> String? {
+        if self == .escape { return "esc" }
         guard platform == .windows else { return nil }
         switch self {
         case .control: return "ctrl"
@@ -140,6 +151,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case (.showDesktop, nil): return "F11. Win D on a PC"
         case (.typePassword, nil): return "Types the Mac's saved password. Macs only"
         case (.apps, nil): return "The apps open on the Mac, to bring one forward. Macs only"
+        case (.appKeys, nil): return "Shortcuts for the app in front, and your own"
+        case (.appKeys, .windows?): return "Your own shortcuts"
         case (.siri, nil): return "Starts Siri on the Mac. Macs only"
         case (.siri, _): return "Starts Siri on \(host)"
         case (.macAudio, nil): return "Hear the computer's sound on \(LocalDevice.this)"
@@ -179,6 +192,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "Shows the on-screen keyboard"
         case .disconnect: "Ends the session right away"
         case .apps: "The apps open on the Mac, to bring one forward"
+        case .appKeys: "Shortcuts for the app in front, and your own"
         case .siri: "Starts Siri on the Mac"
         }
     }
@@ -187,7 +201,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         switch self {
         case .control, .option, .command, .shift: .modifiers
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
-        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard: .shortcuts
+        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard, .appKeys: .shortcuts
         case .apps, .siri, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
         }
     }
@@ -197,9 +211,9 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock.
     static var unavailableHere: Set<StripItem> {
         #if os(macOS)
-        [.keyboard, .apps]
+        [.keyboard, .apps, .appKeys]
         #elseif os(visionOS)
-        [.apps]
+        [.apps, .appKeys]
         #else
         []
         #endif
@@ -218,6 +232,47 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
+/// One place on the strip: a control, or one of your own shortcuts (`CustomShortcut`, by id).
+/// Stored as the control's raw value, or `shortcut:` and the shortcut's id; an older build doesn't
+/// know the second kind and drops it, as it drops any control it doesn't know.
+nonisolated enum StripEntry: Hashable, Sendable, Identifiable {
+    case item(StripItem)
+    case shortcut(UUID)
+
+    static let shortcutPrefix = "shortcut:"
+
+    init?(rawValue: String) {
+        if rawValue.hasPrefix(Self.shortcutPrefix) {
+            guard let id = UUID(uuidString: String(rawValue.dropFirst(Self.shortcutPrefix.count))) else { return nil }
+            self = .shortcut(id)
+        } else if let item = StripItem(rawValue: rawValue) {
+            self = .item(item)
+        } else {
+            return nil
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .item(let item): item.rawValue
+        case .shortcut(let id): Self.shortcutPrefix + id.uuidString
+        }
+    }
+
+    var id: String { rawValue }
+
+    var item: StripItem? {
+        if case .item(let item) = self { item } else { nil }
+    }
+
+    var shortcutID: UUID? {
+        if case .shortcut(let id) = self { id } else { nil }
+    }
+
+    /// Your shortcuts group with the strip's shortcuts.
+    var category: StripItem.Category { item?.category ?? .shortcuts }
+}
+
 /// Which controls the session strip shows, in order. Stored as the global default
 /// (`vantage.controlStrip`) and optionally per Mac (`SavedDevice.controlStrip`), which syncs with
 /// the device list.
@@ -225,28 +280,46 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
 /// Encodes as a plain array of raw values. Decoding drops values this build doesn't know and
 /// repeats, so a layout saved by a newer build (with controls added since) still loads here.
 nonisolated struct ControlStripLayout: Hashable, Sendable {
-    private(set) var items: [StripItem]
+    private(set) var entries: [StripEntry]
+
+    /// The controls, without your shortcuts.
+    var items: [StripItem] { entries.compactMap(\.item) }
+
+    init(entries: [StripEntry]) {
+        var seen = Set<StripEntry>()
+        self.entries = entries.filter { seen.insert($0).inserted }
+    }
 
     init(items: [StripItem]) {
-        var seen = Set<StripItem>()
-        self.items = items.filter { seen.insert($0).inserted }
+        self.init(entries: items.map(StripEntry.item))
     }
 
     /// Unknown raw values (from a newer build) and repeats are dropped.
     init(rawItems: [String]) {
-        self.init(items: rawItems.compactMap(StripItem.init(rawValue:)))
+        self.init(entries: rawItems.compactMap(StripEntry.init(rawValue:)))
     }
 
     /// Where `@AppStorage` keeps the default layout (Settings → Controls).
     static let defaultsKey = "vantage.controlStrip"
 
-    /// What the strip shows until someone customizes it.
+    /// What the strip shows on an iPad until someone customizes it.
     /// Start and Task Manager only show for a PC, Type Password only for a Mac.
     static let standard = ControlStripLayout(items: [
         .control, .option, .command, .shift,
         .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
-        .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
+        .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
         .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+    ])
+
+    /// What the strip shows on an iPhone until someone customizes it: two rows held upright,
+    /// one sideways. The session panel has the rest (sound, Curtain, files, Type Password,
+    /// Disconnect), the Apps rail the apps, and App Keys the front app's shortcuts and your own;
+    /// the arrows are on the keyboard's row. Disconnect stays off the strip, out of the thumb's way.
+    static let phoneStandard = ControlStripLayout(items: [
+        .control, .option, .command, .shift,
+        .escape, .tab,
+        .spotlight, .appKeys,
+        .apps, .dictate, .keyboard,
     ])
 
     /// What the strip shows on a Mac until someone customizes it. The Mac has a keyboard (and
@@ -266,16 +339,30 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
     ]
 
     /// The standard layout for the device this runs on.
-    static var platformStandard: ControlStripLayout {
+    @MainActor static var platformStandard: ControlStripLayout {
         #if os(macOS)
         macStandard
+        #elseif os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone ? phoneStandard : standard
+        #else
+        standard
+        #endif
+    }
+
+    /// What a saved layout that was an untouched iPad or iPhone standard becomes here: the
+    /// iPhone's own standard on an iPhone, the iPad's elsewhere (the Mac's own history moves to
+    /// `macStandard` separately).
+    @MainActor static var upgradeTarget: ControlStripLayout {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone ? phoneStandard : standard
         #else
         standard
         #endif
     }
 
     /// Every standard layout that has shipped, oldest first; the last is `standard`. Append the
-    /// new standard here whenever a control joins it.
+    /// new standard here whenever a control joins it. A saved layout that matches any of them
+    /// moves to this device's own standard (`phoneStandard` on an iPhone).
     static let standardHistory: [ControlStripLayout] = [
         ControlStripLayout(items: [
             .control, .option, .command, .shift,
@@ -301,34 +388,44 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
             .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
             .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ]),
-        standard, // + Apps (Macs)
+        ControlStripLayout(items: [ // + Apps (Macs)
+            .control, .option, .command, .shift,
+            .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
+            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
+            .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+        ]),
+        standard, // + App Keys; iPhones move to `phoneStandard`
     ]
 
     /// Where `upgradeSavedLayouts` records the standard it last brought layouts up to.
     static let standardVersionKey = "vantage.controlStripStandardVersion"
 
     /// A saved layout that is exactly an earlier standard was never really customized: the editor
-    /// saves the whole list even on Reset to Default. It moves to the current standard, so new
-    /// controls (Mac Audio, Send File) show up for people who opened the editor. The Mac client's
-    /// own standard moves the same way. Anything else is kept.
-    func upgraded(fromStandardVersion version: Int) -> ControlStripLayout {
+    /// saves the whole list even on Reset to Default. It moves to `current` (this device's
+    /// standard), so new controls (Mac Audio, Send File, App Keys) show up for people who opened
+    /// the editor. The Mac client's own standard moves the same way. Anything else is kept.
+    func upgraded(fromStandardVersion version: Int, to current: ControlStripLayout = standard) -> ControlStripLayout {
         let earlier = Self.standardHistory.prefix(Self.standardHistory.count - 1).dropFirst(max(0, version))
-        if earlier.contains(self) { return Self.standard }
+        if earlier.contains(self) { return current }
+        if current != Self.standard, self == Self.standard { return current }
         if Self.macStandardHistory.dropLast().contains(self) { return Self.macStandard }
         return self
     }
 
-    /// Runs once per new standard: brings the default layout in `defaults` forward, and returns
-    /// the per-Mac layouts brought forward (nil for "use the default").
-    @MainActor static func upgradeSavedLayouts(defaults: UserDefaults, perMac: [ControlStripLayout?]) -> [ControlStripLayout?] {
-        let current = standardHistory.count - 1
+    /// Runs once per new standard: brings the default layout in `defaults` forward to `current`
+    /// (this device's standard), and returns the per-computer layouts brought forward (nil for
+    /// "use the default"). A computer's own layout syncs between devices, so one that was an
+    /// untouched standard becomes nil, and each device then shows its own standard.
+    @MainActor static func upgradeSavedLayouts(defaults: UserDefaults, perMac: [ControlStripLayout?],
+                                               current: ControlStripLayout = upgradeTarget) -> [ControlStripLayout?] {
+        let latest = standardHistory.count - 1
         let version = defaults.object(forKey: standardVersionKey) as? Int ?? 0
-        guard version < current else { return perMac }
+        guard version < latest else { return perMac }
         if let raw = defaults.string(forKey: defaultsKey), let saved = ControlStripLayout(rawValue: raw) {
-            let upgraded = saved.upgraded(fromStandardVersion: version)
+            let upgraded = saved.upgraded(fromStandardVersion: version, to: current)
             if upgraded != saved { defaults.set(upgraded.rawValue, forKey: defaultsKey) }
         }
-        defaults.set(current, forKey: standardVersionKey)
+        defaults.set(latest, forKey: standardVersionKey)
         return perMac.map { layout in
             guard let layout else { return nil }
             let upgraded = layout.upgraded(fromStandardVersion: version)
@@ -339,12 +436,25 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
     /// Controls not on the strip, in their natural order.
     var hidden: [StripItem] { StripItem.allCases.filter { !items.contains($0) } }
 
-    func contains(_ item: StripItem) -> Bool { items.contains(item) }
+    func contains(_ item: StripItem) -> Bool { entries.contains(.item(item)) }
+
+    func contains(shortcut id: UUID) -> Bool { entries.contains(.shortcut(id)) }
 
     /// The controls this device shows, in order. A Mac's layout can come from an iPad through
     /// iCloud, so it may hold controls a Mac can't use; they're skipped here, never removed.
     func visibleItems(excluding unavailable: Set<StripItem> = StripItem.unavailableHere) -> [StripItem] {
         items.filter { !unavailable.contains($0) }
+    }
+
+    /// The places this device shows, in order: controls it can use, and your shortcuts that are
+    /// in `known` (one deleted on another device, or not synced here yet, is skipped, never removed).
+    func visibleEntries(excluding unavailable: Set<StripItem> = StripItem.unavailableHere, known: Set<UUID>) -> [StripEntry] {
+        entries.filter { entry in
+            switch entry {
+            case .item(let item): !unavailable.contains(item)
+            case .shortcut(let id): known.contains(id)
+            }
+        }
     }
 
     /// `hidden`, less the controls this device can't use.
@@ -354,52 +464,67 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
 
     /// Takes `edited` as the new order of the controls this device shows, and keeps each one it
     /// can't show right after the control it followed before (or at the start), so editing a
-    /// synced layout on the Mac leaves the iPad's Keyboard button where it was.
+    /// synced layout on the Mac leaves the iPad's Keyboard button where it was. Your shortcuts
+    /// stay where they were.
     func replacingVisible(with edited: [StripItem], unavailable: Set<StripItem> = StripItem.unavailableHere) -> ControlStripLayout {
-        var result = edited.filter { !unavailable.contains($0) }
-        var anchor: StripItem?
-        for item in items {
-            if unavailable.contains(item) {
+        replacingVisible(with: edited.map(StripEntry.item)) { entry in
+            entry.item.map(unavailable.contains) ?? true
+        }
+    }
+
+    /// The same for places: `isHidden` says which of the layout's places the edit couldn't see
+    /// (controls this device can't use, shortcuts it doesn't know).
+    func replacingVisible(with edited: [StripEntry], isHidden: (StripEntry) -> Bool) -> ControlStripLayout {
+        var result = edited.filter { !isHidden($0) }
+        var anchor: StripEntry?
+        for entry in entries {
+            if isHidden(entry) {
                 let index = anchor.flatMap { result.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
-                result.insert(item, at: index)
-                anchor = item
-            } else if result.contains(item) {
-                anchor = item
+                result.insert(entry, at: index)
+                anchor = entry
+            } else if result.contains(entry) {
+                anchor = entry
             }
         }
-        return ControlStripLayout(items: result)
+        return ControlStripLayout(entries: result)
     }
 
     /// Appends to the end; an item already shown stays where it is.
-    mutating func add(_ item: StripItem) {
-        guard !items.contains(item) else { return }
-        items.append(item)
+    mutating func add(_ item: StripItem) { add(.item(item)) }
+
+    mutating func add(_ entry: StripEntry) {
+        guard !entries.contains(entry) else { return }
+        entries.append(entry)
     }
 
-    mutating func remove(_ item: StripItem) {
-        items.removeAll { $0 == item }
+    mutating func remove(_ item: StripItem) { remove(.item(item)) }
+
+    mutating func remove(_ entry: StripEntry) {
+        entries.removeAll { $0 == entry }
     }
 
     /// `List.onMove` semantics: `destination` is an index in the list before the move.
     mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        let moving = source.sorted().filter(items.indices.contains).map { items[$0] }
+        let moving = source.sorted().filter(entries.indices.contains).map { entries[$0] }
         guard !moving.isEmpty else { return }
         let before = source.filter { $0 < destination }.count
-        var rest = items
+        var rest = entries
         for index in source.sorted(by: >) where rest.indices.contains(index) { rest.remove(at: index) }
         let insertAt = min(max(destination - before, 0), rest.count)
         rest.insert(contentsOf: moving, at: insertAt)
-        items = rest
+        entries = rest
     }
 
     /// Moves one item a step earlier (negative) or later (positive), for VoiceOver's Move Up and
     /// Move Down. Stops at the ends.
-    mutating func move(_ item: StripItem, by offset: Int) {
-        guard let index = items.firstIndex(of: item) else { return }
-        let target = min(max(index + offset, 0), items.count - 1)
+    mutating func move(_ item: StripItem, by offset: Int) { move(.item(item), by: offset) }
+
+    mutating func move(_ entry: StripEntry, by offset: Int) {
+        guard let index = entries.firstIndex(of: entry) else { return }
+        let target = min(max(index + offset, 0), entries.count - 1)
         guard target != index else { return }
-        items.remove(at: index)
-        items.insert(item, at: target)
+        entries.remove(at: index)
+        entries.insert(entry, at: target)
     }
 
     /// Splits a strip into `count` rows for narrow windows: only where the category changes
@@ -482,7 +607,7 @@ extension ControlStripLayout: Codable {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
-        try container.encode(items.map(\.rawValue))
+        try container.encode(entries.map(\.rawValue))
     }
 }
 
@@ -495,7 +620,7 @@ extension ControlStripLayout: RawRepresentable {
     }
 
     var rawValue: String {
-        guard let data = try? JSONEncoder().encode(items.map(\.rawValue)) else { return "[]" }
+        guard let data = try? JSONEncoder().encode(entries.map(\.rawValue)) else { return "[]" }
         return String(decoding: data, as: UTF8.self)
     }
 }

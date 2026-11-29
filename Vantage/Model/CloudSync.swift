@@ -22,6 +22,9 @@ final class CloudSync {
     private static let enabledKey = "vantage.iCloudSync"
     private static let devicesKey = "devices"
     private static let tombstonesKey = "deletedDevices"
+    /// Your own shortcuts (`ShortcutLibrary`), with when they last changed.
+    private static let shortcutsKey = "shortcuts"
+    private static let shortcutsModifiedKey = "shortcutsModified"
 
     private(set) var isEnabled: Bool
     /// Set by `DeviceStore` so a merge from another device has somewhere to land.
@@ -48,6 +51,7 @@ final class CloudSync {
 
     private init() {
         isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        ShortcutLibrary.shared.onChange = { [weak self] data, modified in self?.push(shortcuts: data, modified: modified) }
         if isEnabled { startObserving() }
     }
 
@@ -100,6 +104,8 @@ final class CloudSync {
         if enabled {
             startObserving()
             pullNow()
+            let shortcuts = ShortcutLibrary.shared
+            if !shortcuts.shortcuts.isEmpty { push(shortcuts: shortcuts.encoded, modified: shortcuts.lastModified) }
         } else {
             stopObserving()
         }
@@ -196,6 +202,16 @@ final class CloudSync {
         store.synchronize()
     }
 
+    /// Sends your own shortcuts, unless iCloud already holds a later list.
+    func push(shortcuts data: Data, modified: Date) {
+        guard isEnabled, deviceListAvailability == .available else { return }
+        let remote = store.double(forKey: Self.shortcutsModifiedKey)
+        guard modified.timeIntervalSince1970 >= remote else { return }
+        store.set(data, forKey: Self.shortcutsKey)
+        store.set(modified.timeIntervalSince1970, forKey: Self.shortcutsModifiedKey)
+        store.synchronize()
+    }
+
     func pullNow() {
         guard isEnabled, deviceListAvailability == .available else { return }
         store.synchronize()
@@ -219,6 +235,10 @@ final class CloudSync {
     }
 
     private func deliverRemote() {
+        if let shortcuts = store.data(forKey: Self.shortcutsKey) {
+            let modified = Date(timeIntervalSince1970: store.double(forKey: Self.shortcutsModifiedKey))
+            ShortcutLibrary.shared.applyRemote(shortcuts, modified: modified)
+        }
         guard let data = store.data(forKey: Self.devicesKey),
               let devices = try? JSONDecoder().decode([SavedDevice].self, from: data) else { return }
         let raw = store.dictionary(forKey: Self.tombstonesKey) as? [String: Double] ?? [:]

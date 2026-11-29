@@ -64,6 +64,7 @@ final class RemoteApps {
         switch message {
         case .appList(let list):
             apps = list.apps
+            ShortcutLibrary.shared.noteSeen(list.apps) // offered when a shortcut is for one app
             requestMissingIcons()
         case .appIcon(let icon):
             if Self.icons.insert(icon.png, for: icon.iconID) { iconRevision &+= 1 }

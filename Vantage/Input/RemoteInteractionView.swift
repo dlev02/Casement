@@ -96,7 +96,10 @@ final class RemoteInteractionView: UIView {
         cursorLayer.isHidden = true
         cursorLayer.contentsGravity = .resize
         layer.addSublayer(cursorLayer)
+        setUpPanIndicator()
         input.onLocalCursorChange = { [weak self] in self?.updateLocalCursor() }
+        input.onPointerMoved = { [weak self] in self?.updatePan(animated: true) }
+        input.onDisplaySizeChange = { [weak self] in self?.setNeedsLayout() }
         setupPointer()
         #if !os(visionOS)
         addInteraction(UIPencilInteraction(delegate: self))
@@ -122,7 +125,41 @@ final class RemoteInteractionView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var canBecomeFirstResponder: Bool { true }
+    /// Only while a hardware keyboard is connected, the one thing it takes first responder for.
+    /// Holding it with no keyboard attached made every system menu in the session (a context
+    /// menu, a menu-style picker in a sheet over it) leave iOS's type-to-select key input on this
+    /// view, which raised the software keyboard and kept it up (iOS 27; design audit #2).
+    override var canBecomeFirstResponder: Bool {
+        #if os(iOS)
+        GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        #else
+        true
+        #endif
+    }
+
+    #if os(iOS)
+    /// Takes the keyboard when one connects, and lets go when the last one goes.
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    /// Watches while the view is in a window; stops when it leaves.
+    private func watchHardwareKeyboard() {
+        let center = NotificationCenter.default
+        guard window != nil else {
+            keyboardObservers.forEach(center.removeObserver)
+            keyboardObservers = []
+            return
+        }
+        guard keyboardObservers.isEmpty else { return }
+        keyboardObservers = [
+            center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.window != nil { self.becomeFirstResponder() } }
+            },
+            center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, GCKeyboard.coalesced == nil, self.isFirstResponder { self.resignFirstResponder() } }
+            },
+        ]
+    }
+    #endif
 
     #if !os(visionOS)
     /// Suppress the iPadOS hardware-keyboard shortcut bar; Vantage provides its own control strip.
@@ -140,10 +177,97 @@ final class RemoteInteractionView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let displayLayer else { return }
-        displayLayer.frame = bounds
+        guard displayLayer != nil else { return }
         input.viewSize = bounds.size
+        input.pictureArea = pictureLayout.area
+        input.pictureAlignsTop = pictureLayout.alignsTop
+        updatePan(animated: false)
+        placePicture()
+    }
+
+    // MARK: Where the picture goes
+
+    /// Set by the layout: where the picture is fitted, and what the keyboard leaves in sight.
+    var pictureLayout = PictureLayout() {
+        didSet {
+            guard pictureLayout != oldValue, displayLayer != nil else { return }
+            input.pictureArea = pictureLayout.area
+            input.pictureAlignsTop = pictureLayout.alignsTop
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.3)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            updatePan(animated: false)
+            placePicture()
+            CATransaction.commit()
+        }
+    }
+
+    /// Puts the picture where the mapping says (so a touch lands where it's drawn) and redraws
+    /// the pointer and the pan indicator to match.
+    private func placePicture() {
+        guard let displayLayer else { return }
+        let rect = input.pointerMapping.videoRect
+        if displayLayer.frame != rect { displayLayer.frame = rect }
         updateLocalCursor()
+        updatePanIndicator(picture: rect)
+    }
+
+    /// Slides the picture to keep the pointer in sight above the keyboard (`PicturePan`).
+    private func updatePan(animated: Bool) {
+        guard displayLayer != nil else { return }
+        var unpanned = input.pointerMapping
+        unpanned.panY = 0
+        let picture = unpanned.videoRect
+        let pointerY = unpanned.viewPoint(forDisplayPoint: input.cursorPoint).y
+        let pan = PicturePan.offset(picture: picture, pointerY: pointerY, visible: pictureLayout.visible, current: input.picturePanY)
+        guard abs(pan - input.picturePanY) > 0.5 else { return }
+        input.picturePanY = pan
+        guard animated else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(UIAccessibility.isReduceMotionEnabled ? 0 : 0.22)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        placePicture()
+        CATransaction.commit()
+    }
+
+    /// While the picture is moved up, a small outline of the whole screen in the corner of what's
+    /// visible, with the part in sight filled, so it's clear the rest is below.
+    private let panIndicator = CALayer()
+    private let panIndicatorShown = CALayer()
+
+    private func setUpPanIndicator() {
+        panIndicator.opacity = 0
+        panIndicator.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
+        panIndicator.borderWidth = 1
+        panIndicator.cornerRadius = 3
+        panIndicator.backgroundColor = UIColor.black.withAlphaComponent(0.35).cgColor
+        panIndicator.shadowOpacity = 0.4
+        panIndicator.shadowRadius = 3
+        panIndicator.shadowOffset = .zero
+        panIndicatorShown.backgroundColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        panIndicatorShown.cornerRadius = 2
+        panIndicator.addSublayer(panIndicatorShown)
+        layer.addSublayer(panIndicator)
+    }
+
+    private func updatePanIndicator(picture: CGRect) {
+        guard let visible = pictureLayout.visible, picture.height > 0,
+              picture.maxY > visible.maxY + 0.5 || picture.minY < visible.minY - 0.5 else {
+            panIndicator.opacity = 0
+            return
+        }
+        let width: CGFloat = 44
+        let height = width * picture.height / max(picture.width, 1)
+        let frame = CGRect(x: min(visible.maxX, picture.maxX) - width - 10, y: max(visible.minY, picture.minY) + 10,
+                           width: width, height: min(height, 80))
+        let shownTop = (max(visible.minY, picture.minY) - picture.minY) / picture.height
+        let shownBottom = (min(visible.maxY, picture.maxY) - picture.minY) / picture.height
+        panIndicator.frame = frame
+        let inner = panIndicator.bounds.insetBy(dx: 2, dy: 2)
+        let top = max(0, shownTop), bottom = min(1, max(shownTop, shownBottom))
+        panIndicatorShown.frame = CGRect(x: inner.minX, y: inner.minY + inner.height * top,
+                                         width: inner.width, height: max(2, inner.height * (bottom - top)))
+        panIndicator.opacity = 1
     }
 
     /// Puts the host's pointer where this device last sent it, at the picture's scale.
@@ -594,6 +718,7 @@ final class RemoteInteractionView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?(window)
+        watchHardwareKeyboard()
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil

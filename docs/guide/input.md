@@ -102,6 +102,31 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   away from 1× whole lines and pixels carry their fraction to the next event, because the host
   rounds each scroll (`MouseInputTests`). All three are read with the other pointer settings
   (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
+- **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
+  first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with
+  `-VantageIgnoreHardwareKeyboard 1`), taking it when one connects and letting go when the last one
+  goes. Holding it with no keyboard made every system menu in the session leave iOS 27's
+  type-to-select key input on it, which raised the software keyboard (client.md, No system menus).
+  It needs first responder for nothing else: touches, the pointer, the Pencil and `GCMouse` don't.
+- **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
+  `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
+  in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
+  ⌃⌥⇧⌘ (Fn and Caps Lock are never stored; hosts add Fn), and a scope: every app or one bundle id
+  (chosen from the built-in apps and `ShortcutLibrary.seenApps`, the last 40 apps an `appList`
+  named, kept on the device only). Sent as written through `ScreenSessionModel.send(_:)`
+  (`tapChord`), never through ⌘-as-Ctrl, and held strip modifiers clear. **Storage**:
+  `vantage.shortcuts` (JSON; modifiers by name; unknown fields, modifiers and whole entries a newer
+  build wrote are dropped one by one, `LossyShortcutList`) and `vantage.shortcutsModified`; with
+  iCloud sync on, the same JSON goes to the key-value store (`CloudSync`, keys `shortcuts` and
+  `shortcutsModified`), the later list winning. **Editor**: Record from a Keyboard (only while one is
+  attached; `KeyRecorderView` reads `UIKey` presses through `HIDKeyMap`, or `NSEvent` on the Mac;
+  modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
+  (letters, numbers, punctuation, arrows, navigation, F1–F20). Notation: ⌃⌥⇧⌘ then the key for a
+  Mac ("⇧⌘T"), Ctrl+Alt+Shift+Win+Key for a PC; Settings writes a PC's when every saved computer is
+  one. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
+  ⌘L; Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack, Preview), matched by bundle id
+  ignoring case. Tests: `CustomShortcutTests` (encoding, a newer build's list, notation, which keys
+  show for which app, the browsers' real chords, the library, strip entries).
 - **Keyboard for text fields** (Settings → Controls → Show Keyboard for Text Fields,
   `vantage.keyboardForTextFields`, on by default; iPhone and iPad): the session asks a host with
   `textFocus` for focus reports (`WindowOptions.reportTextFocus`), and `TextFocusKeyboard` (pure,

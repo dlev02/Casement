@@ -34,18 +34,18 @@ actor SyntheticApps: HostApps {
     init(cycleEvery: Duration? = nil) {
         self.cycleEvery = cycleEvery
         apps = [
-            App(pid: 501, bundleID: "com.example.finder", name: "Finder", colors: (0x5AC8FA, 0x0A84FF), glyph: "☺"),
-            App(pid: 502, bundleID: "com.example.browser", name: "Safari", colors: (0x64D2FF, 0x0040DD), glyph: "◎"),
-            App(pid: 503, bundleID: "com.example.mail", name: "Mail", colors: (0x70D7FF, 0x007AFF), glyph: "✉"),
-            App(pid: 504, bundleID: "com.example.messages", name: "Messages", colors: (0x86F08A, 0x28C840), glyph: "☁"),
-            App(pid: 505, bundleID: "com.example.notes", name: "Notes", colors: (0xFFE27A, 0xFFB800), glyph: "✎"),
-            App(pid: 506, bundleID: "com.example.calendar", name: "Calendar", colors: (0xFFFFFF, 0xE9E9EE), glyph: "28"),
-            App(pid: 507, bundleID: "com.example.music", name: "Music", colors: (0xFF6B81, 0xFA2D48), glyph: "♫"),
-            App(pid: 508, bundleID: "com.example.xcode", name: "Xcode", colors: (0x5E9CFF, 0x1C3F94), glyph: "⚒"),
-            App(pid: 509, bundleID: "com.example.terminal", name: "Terminal", colors: (0x3A3A3C, 0x111111), glyph: ">_"),
-            App(pid: 510, bundleID: "com.example.preview", name: "Preview", colors: (0xA1E3FF, 0x3A9BDC), glyph: "◐"),
-            App(pid: 511, bundleID: "com.example.pages", name: "Pages", colors: (0xFFB15C, 0xFF8A00), glyph: "¶"),
-            App(pid: 512, bundleID: "com.example.settings", name: "System Settings", colors: (0xAEAEB2, 0x636366), glyph: "⚙"),
+            App(pid: 501, bundleID: "com.apple.finder", name: "Finder", colors: (0x5AC8FA, 0x0A84FF), glyph: "☺"),
+            App(pid: 502, bundleID: "com.apple.Safari", name: "Safari", colors: (0x64D2FF, 0x0040DD), glyph: "◎"),
+            App(pid: 503, bundleID: "com.apple.mail", name: "Mail", colors: (0x70D7FF, 0x007AFF), glyph: "✉"),
+            App(pid: 504, bundleID: "com.apple.MobileSMS", name: "Messages", colors: (0x86F08A, 0x28C840), glyph: "☁"),
+            App(pid: 505, bundleID: "com.apple.Notes", name: "Notes", colors: (0xFFE27A, 0xFFB800), glyph: "✎"),
+            App(pid: 506, bundleID: "com.apple.iCal", name: "Calendar", colors: (0xFFFFFF, 0xE9E9EE), glyph: "28"),
+            App(pid: 507, bundleID: "com.apple.Music", name: "Music", colors: (0xFF6B81, 0xFA2D48), glyph: "♫"),
+            App(pid: 508, bundleID: "com.apple.dt.Xcode", name: "Xcode", colors: (0x5E9CFF, 0x1C3F94), glyph: "⚒"),
+            App(pid: 509, bundleID: "com.apple.Terminal", name: "Terminal", colors: (0x3A3A3C, 0x111111), glyph: ">_"),
+            App(pid: 510, bundleID: "com.apple.Preview", name: "Preview", colors: (0xA1E3FF, 0x3A9BDC), glyph: "◐"),
+            App(pid: 511, bundleID: "com.apple.iWork.Pages", name: "Pages", colors: (0xFFB15C, 0xFF8A00), glyph: "¶"),
+            App(pid: 512, bundleID: "com.apple.systempreferences", name: "System Settings", colors: (0xAEAEB2, 0x636366), glyph: "⚙"),
         ]
         order = [502, 509, 508, 505, 503, 501, 504, 506, 507, 510, 511, 512]
     }

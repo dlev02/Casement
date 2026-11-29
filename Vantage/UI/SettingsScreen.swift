@@ -350,11 +350,17 @@ struct ControlSettings: View {
     }
     #endif
 
-    private var customizeLink: some View {
+    /// The strip's editor, and your own shortcuts (which the strip and App Keys show).
+    @ViewBuilder private var customizeLink: some View {
         NavigationLink { ControlStripEditor() } label: {
             Text("Customize Control Strip")
         }
         .settingsAnchor("Customize Control Strip")
+        NavigationLink { ShortcutsSettings() } label: {
+            LabeledContent("Shortcuts", value: ShortcutLibrary.shared.shortcuts.isEmpty ? "" : "\(ShortcutLibrary.shared.shortcuts.count)")
+        }
+        .accessibilityIdentifier("settings.shortcuts")
+        .settingsAnchor("Shortcuts")
     }
 }
 
@@ -823,11 +829,11 @@ struct HelpScreen: View {
             FAQEntry("Can someone else connect to my Mac or PC?",
                      "Only a device you've paired, using a key the computer has already trusted. Casement Host refuses connections from the internet; with Local and VPN Connections on (Mac only), it also takes your home network and your own VPN, always encrypted by Casement."),
             FAQEntry("What does Casement store on this device?",
-                     "Your saved computers (with any private address you added, and the model each one reported, such as MacBook Pro) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account names and passwords, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Dictation) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
+                     "Your saved computers (with any private address you added, and the model each one reported, such as MacBook Pro), the shortcuts you made (synced with your computers when iCloud sync is on) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account names and passwords, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Dictation) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
             FAQEntry("Does Casement keep logs?",
                      "A short one, on \(LocalDevice.this) only: what Casement did, such as connecting, the route it took, and errors with their codes, without names, addresses, file names, clipboard or dictation text, codes or keys. It's at most 512 KB, never synced or backed up, and only leaves \(LocalDevice.this) in a report you send yourself (Settings → Help → Report a Problem, where Show Report shows every line first). Clear Logs in Settings → Privacy & Security deletes it."),
             FAQEntry("What does iCloud sync share?",
-                     "Your saved computers (their names, addresses, models and settings), their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once (without a code when the Mac's Pair My Devices Automatically is on: its secret is in your iCloud Keychain too, whether or not this setting is on). Turn it on in Settings → Privacy & Security."),
+                     "Your saved computers (their names, addresses, models and settings), their passwords, your Tailscale key, and the shortcuts you made — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once (without a code when the Mac's Pair My Devices Automatically is on: its secret is in your iCloud Keychain too, whether or not this setting is on). Turn it on in Settings → Privacy & Security."),
         ]),
         FAQSection("About Casement", [
             FAQEntry("Is Casement free?",
@@ -924,7 +930,11 @@ extension HelpScreen {
                 FAQEntry("How does Type Password type into password fields?",
                          "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password and Return, then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
-                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. The red button ends the session; reconnecting is one tap."),
+                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
+                FAQEntry("Can I make my own keyboard shortcuts?",
+                         "Yes. In Settings → Controls → Shortcuts, tap Add Shortcut, then press the keys on an attached keyboard or pick the modifiers and a key. Give it a name and a symbol, and choose whether it's for every app or one app on the Mac. Add any of them to the control strip in Customize Control Strip. A shortcut goes to the computer exactly as written; on a PC, ⌘ is the Windows key. With iCloud sync on, your shortcuts are on every device."),
+                FAQEntry("What are App Keys?",
+                         "A row of shortcuts for the app in front on the Mac, which changes as you switch apps: back, forward, reload and the address bar in Safari, Chrome, Arc and Firefox, and a handful each for Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack and Preview, then your own shortcuts for that app and for every app. Open it with App Keys in the control strip (the front app's icon), or bring up the keyboard on iPhone. Touch and hold a key to change it, or + to add one for that app. A PC doesn't say which app is in front, so it shows only your shortcuts."),
                 FAQEntry("What's in the session panel?",
                          "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, the microphone, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
                 FAQEntry("Can I dictate to the Mac?",

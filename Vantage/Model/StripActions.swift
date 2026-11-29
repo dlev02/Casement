@@ -58,6 +58,18 @@ struct AppsAction {
     var onToggleFill: () -> Void = {}
 }
 
+/// The strip's App Keys item, and your own shortcuts placed on the strip.
+struct AppKeysAction {
+    /// The running apps, for the front app's icon on the button; nil (a PC, an older host) shows
+    /// the plain glyph.
+    var apps: RemoteApps?
+    var frontApp: RunningApp?
+    var isOpen = false
+    var onToggle: () -> Void = {}
+    /// Sends one of your shortcuts from the strip.
+    var onSend: (CustomShortcut) -> Void = { _ in }
+}
+
 /// The session menu's Quality choice.
 struct QualityChoice {
     var selection: QualityPreset = .auto

@@ -320,6 +320,60 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
   editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
   `HostCommand.openSiri`; the session panel's Mac group has it too.
+- **Phone strip, shortcuts and App Keys** (2026-11-29): **Standards**: `ControlStripLayout.phoneStandard`
+  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, App Keys | Apps, Dictate, Keyboard; two rows upright, one sideways) is
+  `platformStandard` on an iPhone; `standard` (iPad) gained App Keys and is `standardHistory`'s sixth
+  entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
+  earlier iPad standard (or, on an iPhone, the current iPad one) to this device's standard, once; a
+  computer's own untouched strip becomes nil so each device shows its own; anything customised stays
+  (`CustomShortcutTests.savedStripsMoveToThePhoneStandardOnce`). Disconnect is off the phone's strip
+  (the panel has it) and keeps 12 pt of space when added. Escape is an "esc" keycap everywhere
+  (`keycapText`), arrows are `arrow.*` (chevrons read as ⌃ and as Collapse). **Your shortcuts on the
+  strip**: a layout holds `StripEntry`s, `.item(StripItem)` or `.shortcut(UUID)` stored as
+  `shortcut:<uuid>` (older builds drop it as an unknown value); `visibleEntries(excluding:known:)`
+  skips a shortcut this device doesn't know without removing it, and `replacingVisible(with:isHidden:)`
+  keeps hidden places where they were. The editor lists them under Your Shortcuts (teal tiles, the
+  chord as the tile's text when there's no symbol). **App Keys** (`StripItem.appKeys`, iPhone and iPad;
+  `AppKeysRow` in `UI/AppKeysRow.swift`; model `AppKeys` in `Model/CustomShortcut.swift`): the strip
+  item draws the front app's icon with a ⌘ badge (`AppKeysGlyph`) and toggles
+  `ScreenSessionModel.isShowingAppKeys`, a glass row stacked on the strip's inner side (with the
+  dictation panel and clipboard offer). It shares that place with the Apps rail and the session
+  panel: opening one closes the others. Keys: the front app's built-in set, your shortcuts for that
+  app, yours for every app, then + (`addShortcutForFrontApp`); they cross-fade as the front app
+  changes. Touch and hold opens the editor straight away (one of yours to edit, a built-in one as a
+  copy for this app); VoiceOver has the same as an action. `showsAppsList` (the `appList`
+  subscription) also counts App Keys on the strip, the open row and the keyboard being up. **Key row**
+  (iPhone, keyboard up): `RemoteKeyboardField(accessory:)` hosts `AppKeysRow(style: .keyboard)` as the
+  keyboard's accessory (`KeyRowAccessory`, 52 pt, clear): esc, ⌃⌥⇧⌘ (sticky, `model.stickyModifiers`),
+  the app keys, Hide Keyboard. While it's up the strip steps aside (`stripStepsAsideForKeyboard`, any
+  orientation) and the App Keys row by the strip hides. iPad keeps its own keyboard and the strip. **No
+  system menus in an iPhone/iPad session**: any `Menu`/`contextMenu` presented while
+  `RemoteInteractionView` was first responder left iOS 27's type-to-select key input
+  (`_UITypeSelectKeyInput`) on it, and the software keyboard came up and stayed (design audit #2;
+  also a menu-style `Picker` in a sheet over the session). Fixed at the root: the picture is first
+  responder only while a hardware keyboard is connected (input.md); the strip's Move Controls and
+  Send File context menus are now Mac-only, and app keys use touch and hold, not a menu. Checked on
+  the iPhone 18 Pro simulator (upright and sideways, light and dark) and an iPad Pro 13" simulator
+  against a synthetic host with `--synthetic-app-cycle`: the row following the front app
+  (`~/Developer/release-shots/casement/2026-11-28-app-keys-follow-front-app.mp4`), keys, shortcuts
+  from the row and the strip and esc/⌘C from the key row reaching the host (its `synthetic key` log),
+  the migration from a saved previous standard. Needs a device check: the feel of touch and hold, a
+  real hardware keyboard connecting mid-session (`GCKeyboardDidConnect` makes the picture first
+  responder), VoiceOver order in the key row, Dynamic Type at accessibility sizes.
+- **Picture on a phone held upright** (`PictureLayout`, `PicturePan` in `Input/PointerMapping.swift`):
+  `RemoteSessionLayout.uprightPictureArea` (iPhone, compact width and regular height, not tabletop,
+  an external display or input-only) puts the picture under the camera (`alignsTop`) in the screen
+  less the top inset and a band for two strip rows and the home indicator; the strip sits in that
+  band, not over the picture. `measuredViewport` sends that area's size, so Fit Display and Display
+  Size fit the area, and it never depends on the keyboard (no refit as it comes and goes).
+  `RemoteInteractionView` draws the display layer in `pointerMapping.videoRect` (area, alignment and
+  pan), so touches land where it's drawn, and re-lays out when the display changes shape
+  (`InputController.onDisplaySizeChange`). With the keyboard up, `PictureLayout.visible` is what the
+  keyboard (and, upright on iPad, a bottom strip) leave: a picture that fits stays put; one that
+  doesn't slides up just enough to keep the pointer in sight (on each pointer move,
+  `InputController.onPointerMoved`; 0.22 s ease-out, none with Reduce Motion) and a small outline of
+  the whole screen in the corner of what's visible shows which part is in view. Tests:
+  `CustomShortcutTests.thePictureFollowsThePointerAboveTheKeyboard`.
 - **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
   `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
   `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host

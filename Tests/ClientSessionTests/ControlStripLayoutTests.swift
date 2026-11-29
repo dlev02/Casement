@@ -8,10 +8,18 @@ import VantageCore
         #expect(ControlStripLayout.standard.items == [
             .control, .option, .command, .shift,
             .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
-            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
+            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
             .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ])
         #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain, .siri])
+    }
+
+    /// The phone's strip fits two rows upright; the panel, the Apps rail and App Keys carry the rest.
+    @Test func phoneStandardIsShortAndLeavesDisconnectOff() {
+        #expect(ControlStripLayout.phoneStandard.items.count + 2 <= 14) // + session button and collapse
+        #expect(!ControlStripLayout.phoneStandard.contains(.disconnect))
+        #expect(ControlStripLayout.phoneStandard.contains(.appKeys) && ControlStripLayout.phoneStandard.contains(.keyboard))
+        #expect(StripItem.escape.keycapText(for: .macOS) == "esc" && StripItem.escape.keycapText(for: .windows) == "esc")
     }
 
     @Test func macStartsWithWhatAKeyboardCantDo() {
@@ -157,7 +165,7 @@ import VantageCore
     /// File the same way, once.
     @Test func layoutsSavedAsTheMacAudioStandardPickUpSendFileOnce() throws {
         let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
-        #expect(ControlStripLayout.standardHistory.count == 5)
+        #expect(ControlStripLayout.standardHistory.count == 6)
         let macAudioStandard = ControlStripLayout.standardHistory[1]
         #expect(macAudioStandard.contains(.macAudio) && !macAudioStandard.contains(.sendFile))
         defaults.set(1, forKey: ControlStripLayout.standardVersionKey)
@@ -166,7 +174,7 @@ import VantageCore
         // Version 1 had already moved the oldest standard; a layout still equal to it was chosen.
         #expect(perMac == [nil, ControlStripLayout.standardHistory[0]])
         #expect(ControlStripLayout(rawValue: defaults.string(forKey: ControlStripLayout.defaultsKey)!) == .standard)
-        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 4)
+        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 5)
     }
 
     /// Someone on the Start and Task Manager standard picks up Apps the same way, once, and a
@@ -191,7 +199,7 @@ import VantageCore
         let items = ControlStripLayout.standard.items
         let rows = ControlStripLayout.rows(items, count: 3) { $0.category }
         #expect(rows.flatMap { $0 } == items)
-        #expect(widths(rows) == [10, 5, 6]) // modifiers + keys | shortcuts | actions
+        #expect(widths(rows) == [10, 6, 6]) // modifiers + keys | shortcuts | actions
         for row in rows.dropFirst() {
             let before = items[items.firstIndex(of: row[0])! - 1]
             #expect(before.category != row[0].category)
@@ -200,7 +208,7 @@ import VantageCore
 
     @Test func twoRowsAreAsEvenAsTheGroupsAllow() {
         let rows = ControlStripLayout.rows(ControlStripLayout.standard.items, count: 2) { $0.category }
-        #expect(widths(rows) == [10, 11])
+        #expect(widths(rows) == [10, 12])
     }
 
     @Test func oneRowAndTooFewControlsStayTogether() {

@@ -65,12 +65,26 @@ final class InputController {
     private var scrollRemainder = (x: 0.0, y: 0.0)
 
     /// Point size of the streamed display (set from StreamConfig).
-    var displayPointSize: CGSize = CGSize(width: 1210, height: 834)
+    var displayPointSize: CGSize = CGSize(width: 1210, height: 834) {
+        didSet { if displayPointSize != oldValue { onDisplaySizeChange?() } }
+    }
+    /// The streamed display changed shape: the view fits the picture to it again (it's drawn in
+    /// the frame the mapping gives, not the whole view).
+    var onDisplaySizeChange: (() -> Void)?
     /// Size of the session view the video is aspect-fit into (set on every layout).
     var viewSize: CGSize = .zero
     /// Worked out from both sizes on every use: the display size usually arrives after the
     /// view's first layout, and a rect stored at layout time kept the default display's shape.
-    var pointerMapping: PointerMapping { PointerMapping(displaySize: displayPointSize, viewSize: viewSize) }
+    var pointerMapping: PointerMapping {
+        PointerMapping(displaySize: displayPointSize, viewSize: viewSize, area: pictureArea, alignsTop: pictureAlignsTop, panY: picturePanY)
+    }
+    /// Where the layout puts the picture (`PictureLayout`), and how far it's moved up to keep the
+    /// pointer above the keyboard; the view sets these as it lays the picture out.
+    var pictureArea: CGRect?
+    var pictureAlignsTop = false
+    var picturePanY: CGFloat = 0
+    /// After every pointer position this controller sends, so the view can keep it in sight.
+    var onPointerMoved: (() -> Void)?
 
     /// Current cursor position in display points (trackpad mode maintains this).
     private(set) var cursorPoint: CGPoint = CGPoint(x: 605, y: 417)
@@ -156,6 +170,7 @@ final class InputController {
     private func emitPointer(action: PointerAction, button: PointerButton, clickCount: Int, modifiers: KeyModifiers) {
         send?(.pointerEvent(PointerEvent(action: action, button: button, x: Float(cursorPoint.x), y: Float(cursorPoint.y), clickCount: UInt8(max(1, clickCount)), modifiers: modifiers)))
         if localCursor != nil { onLocalCursorChange?() }
+        onPointerMoved?()
     }
 
     // MARK: Apple Pencil

@@ -8,10 +8,14 @@ struct RemoteKeyboardField: UIViewRepresentable {
     @Binding var isPresented: Bool
     let onText: (String) -> Void
     let onKey: (UInt16) -> Void
+    /// The row above an iPhone's keyboard (esc, the modifiers, the app keys); nil keeps a plain
+    /// Done bar.
+    var accessory: AnyView?
 
     func makeUIView(context: Context) -> RemoteKeyboardView { RemoteKeyboardView() }
 
     func updateUIView(_ view: RemoteKeyboardView, context: Context) {
+        view.setAccessoryContent(accessory)
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
@@ -48,9 +52,11 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
     #if !os(visionOS) // no keyboard accessory views on visionOS
     /// iPadOS puts a hide-keyboard key on its own keyboard, and the control strip toggles
     /// the keyboard too, so an accessory bar there only covers more of the Mac and can't line
-    /// up with the floating controls. iPhone's keyboard has no dismiss key, so it keeps one.
+    /// up with the floating controls. iPhone's keyboard has no dismiss key, so it keeps one: the
+    /// session's key row when it gives one, else a Done bar.
     private lazy var accessory: UIView? = {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
+        if let row = keyRow { return row }
         let toolbar = UIToolbar()
         toolbar.items = [UIBarButtonItem(systemItem: .flexibleSpace),
                          UIBarButtonItem(title: "Done", style: .prominent, target: self, action: #selector(dismissKeyboard))]
@@ -58,8 +64,22 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
         return toolbar
     }()
 
+    private var keyRow: KeyRowAccessory?
+
     override var inputAccessoryView: UIView? { accessory }
     #endif
+
+    /// The SwiftUI row above the keyboard; set before the keyboard first shows, then updated in place.
+    func setAccessoryContent(_ content: AnyView?) {
+        #if !os(visionOS)
+        guard let content, UIDevice.current.userInterfaceIdiom == .phone else { return }
+        if let keyRow {
+            keyRow.host.rootView = content
+        } else {
+            keyRow = KeyRowAccessory(content: content)
+        }
+        #endif
+    }
 
     func insertText(_ text: String) {
         if text == "\n" || text == "\r" { onKey?(0x24) }
@@ -69,4 +89,29 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
     func deleteBackward() { onKey?(0x33) }
     @objc private func dismissKeyboard() { resignFirstResponder(); onDismiss?() }
 }
+
+#if !os(visionOS)
+/// Holds the session's SwiftUI key row as the keyboard's accessory view: clear, so the row's own
+/// glass shows over the picture, and as tall as one row of keys.
+final class KeyRowAccessory: UIView {
+    let host: UIHostingController<AnyView>
+    static let height: CGFloat = 52
+
+    init(content: AnyView) {
+        host = UIHostingController(rootView: content)
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: Self.height))
+        autoresizingMask = [.flexibleWidth]
+        backgroundColor = .clear
+        host.view.backgroundColor = .clear
+        host.sizingOptions = []
+        host.view.frame = bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(host.view)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
+}
+#endif
 #endif

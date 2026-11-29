@@ -15,6 +15,7 @@ struct ControlStripEditor: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     @State private var showDefaultEditor = false
+    private let library = ShortcutLibrary.shared
 
     /// Edits the default layout (Settings → Controls).
     init() { mac = nil }
@@ -90,7 +91,19 @@ struct ControlStripEditor: View {
     /// What this device shows of the layout. A Mac skips controls it can't use (the on-screen
     /// keyboard), and every edit goes through `replacingVisible`, so a layout synced from an
     /// iPad keeps them.
-    private var visible: ControlStripLayout { ControlStripLayout(items: layout.visibleItems(excluding: unavailable)) }
+    private var visible: ControlStripLayout {
+        ControlStripLayout(entries: layout.visibleEntries(excluding: unavailable, known: Set(library.shortcuts.map(\.id))))
+    }
+
+    /// Your shortcuts not on the strip yet, in the library's order.
+    private var shortcutsToAdd: [CustomShortcut] { library.shortcuts.filter { !visible.contains(shortcut: $0.id) } }
+
+    private func info(_ entry: StripEntry) -> StripRowInfo? {
+        switch entry {
+        case .item(let item): item.rowInfo(host: platform)
+        case .shortcut(let id): library.shortcut(id)?.rowInfo(host: platform)
+        }
+    }
 
     /// Pinned above the list so it stays in view while editing further down, except where there
     /// isn't the height for it (iPhone in landscape) and on visionOS, where it scrolls with the list.
@@ -119,7 +132,13 @@ struct ControlStripEditor: View {
     private func update(_ change: (inout ControlStripLayout) -> Void) {
         var edited = visible
         change(&edited)
-        let next = layout.replacingVisible(with: edited.items, unavailable: unavailable)
+        let known = Set(library.shortcuts.map(\.id))
+        let next = layout.replacingVisible(with: edited.entries) { entry in
+            switch entry {
+            case .item(let item): unavailable.contains(item)
+            case .shortcut(let id): !known.contains(id)
+            }
+        }
         guard next != layout else { return }
         withAnimation(motion) {
             if let mac { mac.layout.wrappedValue = next } else { defaultLayout = next }
@@ -129,7 +148,7 @@ struct ControlStripEditor: View {
     // MARK: Sections
 
     private var preview: some View {
-        ControlStripPreview(items: visible.items, dock: dock, host: platform)
+        ControlStripPreview(entries: visible.entries, shortcuts: library.shortcuts, dock: dock, host: platform)
             .id(reduceMotion ? visible.rawValue : "")
             .transition(.opacity)
     }
@@ -165,17 +184,19 @@ struct ControlStripEditor: View {
 
     private var shownSection: some View {
         Section {
-            ForEach(visible.items) { item in
-                StripItemRow(item: item, host: platform, control: isEditable ? .remove : .none, reorderable: isEditable) {
-                    update { $0.remove(item) }
-                }
-                .accessibilityActions {
-                    if isEditable {
-                        if item != visible.items.first {
-                            Button("Move Up") { update { $0.move(item, by: -1) } }
-                        }
-                        if item != visible.items.last {
-                            Button("Move Down") { update { $0.move(item, by: 1) } }
+            ForEach(visible.entries) { entry in
+                if let info = info(entry) {
+                    StripItemRow(info: info, control: isEditable ? .remove : .none, reorderable: isEditable) {
+                        update { $0.remove(entry) }
+                    }
+                    .accessibilityActions {
+                        if isEditable {
+                            if entry != visible.entries.first {
+                                Button("Move Up") { update { $0.move(entry, by: -1) } }
+                            }
+                            if entry != visible.entries.last {
+                                Button("Move Down") { update { $0.move(entry, by: 1) } }
+                            }
                         }
                     }
                 }
@@ -183,7 +204,7 @@ struct ControlStripEditor: View {
             .onMove(perform: isEditable ? { source, destination in
                 update { $0.move(fromOffsets: source, toOffset: destination) }
             } : nil)
-            if visible.items.isEmpty {
+            if visible.entries.isEmpty {
                 Text("No controls. Add some from More Controls.")
                     .foregroundStyle(.secondary)
             }
@@ -199,15 +220,30 @@ struct ControlStripEditor: View {
     }
 
     private var moreSection: some View {
-        Section("More Controls") {
-            ForEach(visible.hiddenItems(excluding: unavailable)) { item in
-                StripItemRow(item: item, host: platform, control: isEditable ? .add : .none, reorderable: false) {
-                    update { $0.add(item) }
+        Group {
+            Section("More Controls") {
+                ForEach(visible.hiddenItems(excluding: unavailable)) { item in
+                    StripItemRow(info: item.rowInfo(host: platform), control: isEditable ? .add : .none, reorderable: false) {
+                        update { $0.add(item) }
+                    }
+                }
+                if visible.hiddenItems(excluding: unavailable).isEmpty {
+                    Text("Every control is shown.")
+                        .foregroundStyle(.secondary)
                 }
             }
-            if visible.hiddenItems(excluding: unavailable).isEmpty {
-                Text("Every control is shown.")
-                    .foregroundStyle(.secondary)
+            Section {
+                ForEach(shortcutsToAdd) { shortcut in
+                    StripItemRow(info: shortcut.rowInfo(host: platform), control: isEditable ? .add : .none, reorderable: false) {
+                        update { $0.add(.shortcut(shortcut.id)) }
+                    }
+                }
+                NavigationLink { ShortcutsSettings() } label: {
+                    Text(library.shortcuts.isEmpty ? "Make a Shortcut" : "Edit Shortcuts")
+                }
+                .accessibilityIdentifier("controlStrip.editShortcuts")
+            } header: {
+                Text("Your Shortcuts")
             }
         }
         .disabled(!isEditable)
@@ -268,13 +304,38 @@ struct MacControlStripEditor: View {
 
 // MARK: - Rows
 
+/// What an editor row shows: a control, or one of your shortcuts.
+struct StripRowInfo {
+    let label: String
+    let detail: String
+    let tint: Color
+    /// Text on the tile instead of the symbol ("esc", "ctrl", "⇧F").
+    let keycap: String?
+    let symbol: String
+}
+
+extension StripItem {
+    /// Names the control for this host; nil describes it for any host.
+    func rowInfo(host: HostPlatform?) -> StripRowInfo {
+        StripRowInfo(label: label(for: host), detail: detail(for: host), tint: tileTint,
+                     keycap: keycapText(for: host), symbol: symbol(for: host))
+    }
+}
+
+extension CustomShortcut {
+    func rowInfo(host: HostPlatform?) -> StripRowInfo {
+        let chord = notation(for: host)
+        let detail = scope.bundleID == nil ? chord : "\(chord) in \(scope.label)"
+        return StripRowInfo(label: displayName(for: host), detail: detail, tint: .teal,
+                            keycap: symbol == nil ? chord : nil, symbol: symbol ?? "command")
+    }
+}
+
 /// Symbol tile, name, and what it sends, with the add or remove button in front.
 private struct StripItemRow: View {
     enum Control { case add, remove, none }
 
-    let item: StripItem
-    /// Names the control for this host; nil describes it for any host.
-    var host: HostPlatform?
+    let info: StripRowInfo
     let control: Control
     /// Shows a grip on the Mac, where rows reorder by dragging with no edit mode to show handles.
     var reorderable = false
@@ -285,16 +346,16 @@ private struct StripItemRow: View {
     var body: some View {
         HStack(spacing: 4) {
             switch control {
-            case .remove: circleButton("minus.circle.fill", tint: .red, label: "Remove \(item.label(for: host))")
-            case .add: circleButton("plus.circle.fill", tint: .green, label: "Add \(item.label(for: host))")
+            case .remove: circleButton("minus.circle.fill", tint: .red, label: "Remove \(info.label)")
+            case .add: circleButton("plus.circle.fill", tint: .green, label: "Add \(info.label)")
             case .none: EmptyView()
             }
             HStack(spacing: 12) {
                 // Decorative; at accessibility sizes the name needs the room more.
-                if !dynamicTypeSize.isAccessibilitySize { StripItemTile(item: item, host: host) }
+                if !dynamicTypeSize.isAccessibilitySize { StripItemTile(info: info) }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.label(for: host))
-                    Text(item.detail(for: host))
+                    Text(info.label)
+                    Text(info.detail)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -311,8 +372,8 @@ private struct StripItemRow: View {
             // reorder handle takes its name from the row's label, so a description folded into
             // the label would make it "Reorder Escape, Esc key".
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(item.label(for: host))
-            .accessibilityValue(item.detail(for: host))
+            .accessibilityLabel(info.label)
+            .accessibilityValue(info.detail)
             // Read the name before the button, which also gives the reorder handle "Reorder
             // Escape" rather than "Reorder Remove Escape".
             .accessibilitySortPriority(1)
@@ -342,25 +403,24 @@ private struct StripItemRow: View {
 
 /// A Settings-style icon: the control's symbol on a rounded square tinted by its group.
 private struct StripItemTile: View {
-    let item: StripItem
-    var host: HostPlatform?
+    let info: StripRowInfo
     @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 30
     /// Grows with the text, but not so far that the name has no room left at the largest sizes.
     private var side: CGFloat { min(scaledSide, 40) }
 
     var body: some View {
         RoundedRectangle(cornerRadius: side * 0.27, style: .continuous)
-            .fill(item.tileTint.gradient)
+            .fill(info.tint.gradient)
             .frame(width: side, height: side)
             .overlay {
                 Group {
-                    if let keycap = item.keycapText(for: host) {
+                    if let keycap = info.keycap {
                         Text(keycap)
                             .font(.system(size: side * 0.34, weight: .bold))
                             .minimumScaleFactor(0.6)
                             .padding(.horizontal, 2)
                     } else {
-                        Image(systemName: item.symbol(for: host))
+                        Image(systemName: info.symbol)
                             .symbolVariant(.fill)
                             .font(.system(size: side * 0.5, weight: .semibold))
                     }
@@ -388,7 +448,8 @@ extension StripItem {
 
 /// The real strip, expanded and inert, on a small dark desktop so it reads as the session.
 struct ControlStripPreview: View {
-    let items: [StripItem]
+    let entries: [StripEntry]
+    var shortcuts: [CustomShortcut] = []
     var dock: ToolbarDock = .bottomLeft
     var host: HostPlatform?
 
@@ -400,7 +461,7 @@ struct ControlStripPreview: View {
         ControlStrip(
             isCollapsed: .constant(false), dock: .constant(dock), stickyModifiers: .constant([]),
             touchMode: .constant(.trackpad), onKey: { _, _ in }, onShowKeyboard: {}, onSendClipboard: {},
-            onSendPassword: {}, onHostCommand: { _ in }, onDisconnect: {}, items: items, host: host, isPreview: true)
+            onSendPassword: {}, onHostCommand: { _ in }, onDisconnect: {}, entries: entries, shortcuts: shortcuts, host: host, isPreview: true)
             .allowsHitTesting(false)
             .scaleEffect(Self.scale)
             .modifier(ScaledLayout(scale: Self.scale))
@@ -418,7 +479,16 @@ struct ControlStripPreview: View {
             .environment(\.colorScheme, .dark)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Preview of the control strip")
-            .accessibilityValue(items.isEmpty ? "Menu and collapse button only" : items.map { $0.label(for: host) }.joined(separator: ", "))
+            .accessibilityValue(labels.isEmpty ? "Menu and collapse button only" : labels.joined(separator: ", "))
+    }
+
+    private var labels: [String] {
+        entries.compactMap { entry in
+            switch entry {
+            case .item(let item): item.label(for: host)
+            case .shortcut(let id): shortcuts.first { $0.id == id }?.displayName(for: host)
+            }
+        }
     }
 }
 
