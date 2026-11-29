@@ -69,7 +69,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    @ViewBuilder var destination: some View {
+    var destination: some View { page.settingsPickers() }
+
+    @ViewBuilder private var page: some View {
         switch self {
         case .appearance: AppearanceSettings()
         case .controls: ControlSettings()
@@ -99,7 +101,52 @@ struct SettingsPageLabel: View {
         } icon: {
             SettingsIconTile(symbol: page.symbol, color: page.color)
         }
+        .labelStyle(.settingsRow)
     }
+}
+
+/// A Settings row's tile beside its words, or above them at the accessibility sizes: beside them,
+/// "Appearance" at the largest size broke inside the word ("Appear-ance").
+struct SettingsRowLabelStyle: LabelStyle {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                configuration.icon
+                configuration.title
+            }
+        } else {
+            Label { configuration.title } icon: { configuration.icon }
+        }
+    }
+}
+
+extension View {
+    /// Settings' menu pickers at the accessibility sizes open a list of their own instead: in the
+    /// row, the chosen value was cut to a few letters ("Unic…e Text"). A picker that sets its own
+    /// style (the inline ones) keeps it.
+    func settingsPickers() -> some View { modifier(SettingsPickers()) }
+}
+
+private struct SettingsPickers: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.navigationLink)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension LabelStyle where Self == SettingsRowLabelStyle {
+    static var settingsRow: SettingsRowLabelStyle { SettingsRowLabelStyle() }
 }
 
 /// A white symbol on a small coloured rounded square, like the system's Settings.
@@ -138,11 +185,9 @@ struct SettingsHeaderRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Casement")
                         .font(.title3.weight(.semibold))
-                    HStack(spacing: 5) {
-                        Image(systemName: syncSymbol)
-                        Text(syncLine)
-                    }
-                    .font(.subheadline)
+                    // One text, so the glyph wraps with the words instead of standing beside a column.
+                    Text("\(Image(systemName: syncSymbol)) \(syncLine)")
+                        .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }
             }
@@ -354,6 +399,7 @@ struct SettingsSearchResults: View {
                             } icon: {
                                 SettingsIconTile(symbol: SettingsPage.help.symbol, color: SettingsPage.help.color)
                             }
+                            .labelStyle(.settingsRow)
                         }
                     }
                 }
@@ -377,6 +423,7 @@ struct SettingsSearchResults: View {
         } icon: {
             SettingsIconTile(symbol: item.page.symbol, color: item.page.color)
         }
+        .labelStyle(.settingsRow)
         .accessibilityElement(children: .combine)
     }
 }

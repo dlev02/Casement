@@ -74,6 +74,7 @@ private struct SetUpComputerRow: View {
             } icon: {
                 SettingsIconTile(symbol: "checklist", color: .accentColor)
             }
+            .labelStyle(.settingsRow)
         }
         .foregroundStyle(.primary) // a row like its neighbours, not a tinted link
         .accessibilityIdentifier("settings.setUpComputer")

@@ -248,7 +248,7 @@ struct DebugScreenView: View {
     @ViewBuilder private var content: some View {
         switch screen {
         case .settings: SettingsScreen()
-        case .controls: ControlSettings()
+        case .controls: ControlSettings().settingsPickers()
         case .security: SecuritySettings()
         case .help: HelpScreen()
         case .report: ReportProblemScreen()
