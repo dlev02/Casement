@@ -53,6 +53,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `editingInteractionConfiguration = .none`, or iPadOS's own three-finger undo, redo and copy
   gestures take the fingers. The recognizer needs real fingers: the simulator has no three-finger
   input, so the gesture itself is unverified until tried on a device.
+  **Outside the picture** (2026-11-29): in Direct Touch (and for the Pencil, and fingers beside a
+  connected mouse) a finger that *lands* more than `PointerMapping.touchMargin` (22 pt, about a
+  fingertip) outside the drawn picture does nothing: the finger and Pencil recognizers' delegate
+  (`gestureRecognizer(_:shouldReceive:)`, `takesTouch(at:)`) refuses the touch, two-finger taps and
+  scrolls included. On an upright iPhone the empty area under the picture was a third of the screen
+  and every stray tap there clicked the computer's bottom edge, where the Dock is (integration test
+  2, bug 1). A drag that began on the picture still follows the finger past the edge, and within the
+  margin a touch still lands on the edge (letterbox bars beside an iPad's picture). Trackpad mode, a
+  mouse or trackpad pointer, and the Pencil canvas keep the whole view. Checked on the iPhone
+  simulator against `--synthetic-text-focus` (taps above, below and beside the picture toggled
+  nothing; on it and within the margin they did) upright, with the keyboard up, and on an iPad
+  simulator sideways with letterbox bars. Tests: `PointerMappingTests.uprightPhoneIgnoresTouchesAwayFromThePicture`,
+  `letterboxBarsKeepAFingertipOfEdge`.
   **Edges**: every absolute position goes through `PointerMapping` (pure, `PointerMappingTests`):
   past or within `edgeSnap` (2 pt) of the picture's edge lands on the Mac's outermost row/column,
   and an edge position within `cornerSnap` (16 pt) of a corner lands in the corner. macOS reveals
