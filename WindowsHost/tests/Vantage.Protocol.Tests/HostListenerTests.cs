@@ -546,19 +546,29 @@ public class HostListenerTests
         var client = new TestClient();
         var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
         await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
+        // Every message is noted, so a failure says what arrived instead of a bare null (it failed once
+        // in 124 ms right after stream stats were added, and never again in 9 runs on 2026-11-29).
+        var seen = new List<string>();
         HostStatus status;
-        do status = await Loopback.Next<HostStatus>(connection); while (status.IsScreenUnavailable != true);
-        // The picture comes back (starting with an IDR) and the note is cleared, in either order.
+        do
+        {
+            status = await Loopback.Next<HostStatus>(connection);
+            seen.Add($"status unavailable={status.IsScreenUnavailable}");
+        } while (status.IsScreenUnavailable != true);
+        // The picture comes back (starting with an IDR) and the note is cleared, in either order;
+        // anything else in between (stream stats, cursor) is ignored.
         VideoFrame? frame = null;
         var cleared = false;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while ((frame is null || !cleared) && await connection.ReceiveAsync(limit.Token) is { } message)
         {
+            seen.Add(message is HostStatus s ? $"status unavailable={s.IsScreenUnavailable}" : message.GetType().Name);
             if (message is VideoFrame video) frame ??= video;
             if (message is HostStatus { IsScreenUnavailable: false }) cleared = true;
         }
-        Assert.True(frame!.IsKeyframe);
-        Assert.True(cleared);
+        Assert.True(frame is not null, "no frame came back: " + string.Join(", ", seen));
+        Assert.True(frame.IsKeyframe, "the first frame back wasn't a keyframe: " + string.Join(", ", seen));
+        Assert.True(cleared, "the note never cleared: " + string.Join(", ", seen));
         connection.Close();
     }
 
