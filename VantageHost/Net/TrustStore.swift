@@ -14,6 +14,10 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         var addedAt: Date
         /// The device's hardware model when it paired ("iPad16,6"); nil for older pairings.
         var model: String?
+        /// When a screen session from it last signed in; nil until it does (older pairings too).
+        var lastConnectedAt: Date?
+        /// How it reached this Mac then: "tailnet", "localNetwork" or "loopback" (`PeerReach`).
+        var lastRoute: String?
         var id: String { fingerprint }
         /// What it is, for an icon: from the model, else guessed from the name.
         var symbol: String { DeviceSymbol.for(model: model, name: name) }
@@ -78,6 +82,21 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         guard var clients = loadClientsLocked() else { return }
         guard let index = clients.firstIndex(where: { $0.fingerprint == fingerprint }), clients[index].name != name else { return }
         clients[index].name = name
+        save(clients)
+        onChange?()
+    }
+
+    /// A screen session from this device signed in: when, and how it reached this Mac (Settings ›
+    /// Devices). One Keychain write per connection.
+    func recordConnection(fingerprint: String, reach: PeerReach) {
+        lock.lock(); defer { lock.unlock() }
+        guard var clients = loadClientsLocked(), let index = clients.firstIndex(where: { $0.fingerprint == fingerprint }) else { return }
+        clients[index].lastConnectedAt = Date()
+        clients[index].lastRoute = switch reach {
+        case .tailnet: "tailnet"
+        case .localNetwork: "localNetwork"
+        case .loopback: "loopback"
+        }
         save(clients)
         onChange?()
     }

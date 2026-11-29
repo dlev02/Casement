@@ -448,6 +448,7 @@ final class HostController {
                                           guard let self else { return }
                                           self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key, reach: reach))
                                           self.status = .connected(clientCount: self.connectedDevices.count)
+                                          self.trust.recordConnection(fingerprint: key, reach: reach)
                                       }
                                   },
                                   onAuthenticated: { [weak self] session in

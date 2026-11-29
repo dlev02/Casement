@@ -249,23 +249,9 @@ private struct DevicesSettingsTab: View {
                 } else {
                     let connected = Set(controller.connectedDevices.map(\.fingerprint))
                     ForEach(controller.trustedClients.sorted { $0.addedAt > $1.addedAt }) { client in
-                        LabeledContent {
-                            HStack(spacing: 12) {
-                                if connected.contains(client.id) { ConnectedBadge() }
-                                Button("Rename…") { newName = client.name; renaming = client }
-                                Button("Remove…") { removing = client }
-                            }
-                        } label: {
-                            Label {
-                                Text(client.name)
-                                Text("Paired \(client.addedAt, format: .relative(presentation: .named))")
-                            } icon: {
-                                // One width for every glyph, so the names line up.
-                                Image(systemName: client.symbol)
-                                    .frame(width: 22)
-                            }
-                        }
-                        .help("Key \(client.fingerprint)")
+                        PairedDeviceSettingsRow(client: client, isConnected: connected.contains(client.id),
+                                                onRename: { newName = client.name; renaming = client },
+                                                onRemove: { removing = client })
                     }
                 }
             } header: {
@@ -287,6 +273,118 @@ private struct DevicesSettingsTab: View {
             Button("Rename") { controller.rename(client.fingerprint, to: newName) }
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// One paired device in Settings › Devices: what it is, when it paired and last connected and
+/// how; details (its key among them) behind the info button; Remove asks first.
+private struct PairedDeviceSettingsRow: View {
+    let client: TrustStore.TrustedClient
+    let isConnected: Bool
+    let onRename: () -> Void
+    let onRemove: () -> Void
+    @State private var showingDetails = false
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 10) {
+                if isConnected { ConnectedBadge() }
+                Button { showingDetails = true } label: {
+                    Image(systemName: "info.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Details and key")
+                .accessibilityLabel("Details for \(client.name)")
+                .popover(isPresented: $showingDetails, arrowEdge: .trailing) {
+                    PairedDeviceDetails(client: client, onRename: { showingDetails = false; onRename() })
+                }
+                Button("Remove…", action: onRemove)
+            }
+        } label: {
+            Label {
+                Text(client.name)
+                Text(PairedDeviceText.summary(client))
+            } icon: {
+                // One width for every glyph, so the names line up.
+                Image(systemName: client.symbol)
+                    .frame(width: 22)
+            }
+        }
+        .contextMenu {
+            Button("Rename…", action: onRename)
+            Button("Remove…", role: .destructive, action: onRemove)
+        }
+    }
+}
+
+/// The info popover: when the device paired and last connected, how, and its key.
+private struct PairedDeviceDetails: View {
+    let client: TrustStore.TrustedClient
+    let onRename: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: client.symbol)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30)
+                    .accessibilityHidden(true)
+                Text(client.name)
+                    .font(.headline)
+                Spacer(minLength: 12)
+                Button("Rename…", action: onRename)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Paired").foregroundStyle(.secondary)
+                    Text(client.addedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                GridRow {
+                    Text("Last connected").foregroundStyle(.secondary)
+                    Text(client.lastConnectedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not since this was recorded"))
+                }
+                if let route = PairedDeviceText.route(client) {
+                    GridRow {
+                        Text("Connects over").foregroundStyle(.secondary)
+                        Text(route)
+                    }
+                }
+                GridRow(alignment: .firstTextBaseline) {
+                    Text("Key").foregroundStyle(.secondary)
+                    Text(client.fingerprint)
+                        .font(.callout.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+}
+
+/// How Settings › Devices words a paired device.
+enum PairedDeviceText {
+    /// "Paired Nov 3 · Tailscale, 2 hr. ago": when it paired, then how and when it last connected.
+    static func summary(_ client: TrustStore.TrustedClient) -> String {
+        let paired = String(localized: "Paired \(client.addedAt.formatted(.dateTime.month(.abbreviated).day()))")
+        guard let last = client.lastConnectedAt else { return paired }
+        // Under a minute reads "now" (a connection recorded a moment after this draws would say "in 0 sec.").
+        let when = Date.now.timeIntervalSince(last) < 60 ? String(localized: "now")
+            : last.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        if let route = route(client) { return String(localized: "\(paired) · \(route), \(when)") }
+        return String(localized: "\(paired) · Connected \(when)")
+    }
+
+    static func route(_ client: TrustStore.TrustedClient) -> String? {
+        switch client.lastRoute {
+        case "tailnet": String(localized: "Tailscale")
+        case "localNetwork": String(localized: "Local network")
+        case "loopback": String(localized: "This Mac")
+        default: nil
         }
     }
 }
