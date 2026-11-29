@@ -168,6 +168,7 @@ final class HostController {
             Task { @MainActor in HostNotifications.shared.pairedThroughAccount(name) }
         }
         accountPairing.start(name: computerName)
+        LogFile.shared.keepOut([computerName], from: "this Mac")
         #if DEBUG
         if let fingerprint = HostOptions.shared.removeDeviceAtLaunch { trust.revoke(fingerprint: fingerprint) }
         #endif

@@ -539,7 +539,7 @@ actor AgentHub {
         }
         approvals[id] = approval
         approvalOrder.append(id)
-        log.info("approval \(id, privacy: .public) for agent \(agentID, privacy: .public): \(title, privacy: .public)")
+        log.info("approval \(id, privacy: .public) for agent \(agentID, privacy: .public): \(title, privacy: .private)") // may name a document
         publish()
         return id
     }

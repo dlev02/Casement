@@ -91,7 +91,7 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func pairingNotice(title: String, body: String) {
         guard !HostOptions.shared.syntheticCapture else {
-            Log(.trust).info("notification (synthetic, not posted): \(title, privacy: .public)")
+            Log(.trust).info("notification (synthetic, not posted): \(title, privacy: .private)") // titles name the device
             return
         }
         post(title: title, body: body, category: nil, userInfo: [:])

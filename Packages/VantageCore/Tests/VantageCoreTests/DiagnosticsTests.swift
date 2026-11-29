@@ -39,6 +39,35 @@ import Testing
         #expect(line.text.contains("NSPOSIXErrorDomain 61"))
     }
 
+    /// Lines the integration test found carrying a computer's or device's name into the file: a
+    /// refusal's words, a failed connection, a notification's title. Their call sites now write the
+    /// words private; the file also keeps out every name the app knows (`LogFile.keepOut`).
+    @Test func logFileKeepsOutNamesItWasGiven() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "casement-log-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = LogFile()
+        file.start(in: directory, launchLine: "Test 1.0")
+        file.keepOut(["Studio Mac", "Mac"], from: "computers")
+        file.keepOut(["Casement Dec C"], from: "paired devices")
+        file.append("refused (hostIdentity): Studio Mac's identity has changed since Casement last connected to it.", level: .error, category: "client")
+        file.append("connection error: connectionFailed(\"Studio Mac refused the connection.\")", level: .error, category: "client")
+        file.append("notification: Casement Dec C Paired", level: .info, category: "trust")
+        let code = "hostIdentity"
+        let refusal = "Studio Mac's identity has changed"
+        let line: LogMessage = "refused (\(code, privacy: .public)): \(refusal, privacy: .private)"
+        file.append(line.text, level: .error, category: "client")
+        let contents = file.contents()
+        for leak in ["Studio Mac", "Casement Dec C"] { #expect(!contents.contains(leak), "\(leak) reached the file: \(contents)") }
+        for kept in ["refused (hostIdentity): <name>'s identity has changed", "refused (hostIdentity): <private>",
+                     "<name> Paired", "Test 1.0"] {
+            #expect(contents.contains(kept), "\(kept) missing: \(contents)")
+        }
+        // A source replaces its own names; another source's stay.
+        file.keepOut([], from: "computers")
+        file.append("still Casement Dec C, now Studio Mac", level: .error, category: "test")
+        #expect(file.contents().contains("still <name>, now Studio Mac"))
+    }
+
     @Test func logFileStaysWithinTwoSegments() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "casement-log-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -20,7 +20,10 @@ final class DeviceStore {
     private let defaultsKey = "vantage.savedDevices"
     private let defaults = UserDefaults.standard
 
-    var devices: [SavedDevice] = []
+    var devices: [SavedDevice] = [] {
+        // The log file writes these names as <name> whatever a line says (`LogFile.keepOut`).
+        didSet { if devices.map(\.name) != oldValue.map(\.name) { LogFile.shared.keepOut(devices.map(\.name), from: "computers") } }
+    }
     var sort: DeviceSort = .lastConnected {
         didSet { defaults.set(sort.rawValue, forKey: "vantage.sort") }
     }

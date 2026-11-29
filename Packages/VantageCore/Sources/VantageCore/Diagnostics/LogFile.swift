@@ -32,7 +32,9 @@ public final class LogFile: @unchecked Sendable {
     private var buffer = Data()
     private var pending: [String] = []
     private var flushScheduled = false
-    private let redactor = ReportRedactor()
+    private var redactor = ReportRedactor()
+    /// Names to keep out of the file, by who gave them (`keepOut`).
+    private var namesBySource: [String: [String]] = [:]
     private let timestamps: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -69,6 +71,17 @@ public final class LogFile: @unchecked Sendable {
     }
 
     public var isStarted: Bool { queue.sync { directory != nil } }
+
+    /// Names this device knows (its computers, the devices paired with this Mac, this Mac's own)
+    /// are written `<name>`, whatever a line marked public: a net under the call sites' privacy,
+    /// since a refusal's or an error's words can carry a computer's name. `source` replaces what it
+    /// gave before. Lines already waiting to be written are redacted when they were logged.
+    public func keepOut(_ names: [String], from source: String) {
+        queue.async {
+            self.namesBySource[source] = names
+            self.redactor = ReportRedactor(terms: Array(self.namesBySource.values.joined()))
+        }
+    }
 
     func append(_ text: String, level: LogLevel, category: String) {
         let date = Date()

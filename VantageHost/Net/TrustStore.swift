@@ -34,7 +34,10 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     private let log = Log(.trust)
     private let lock = NSLock()
     /// The list as last read or written; nil until the first read succeeds.
-    private var loadedClients: [TrustedClient]?
+    private var loadedClients: [TrustedClient]? {
+        // The log file writes paired devices' names as <name> whatever a line says (`LogFile.keepOut`).
+        didSet { if let loadedClients { LogFile.shared.keepOut(loadedClients.map(\.name), from: "paired devices") } }
+    }
     /// The code on show, with its ten-minute and five-miss rules (`PairingCodes`, VantageCore).
     private var codes = PairingCodes(fixedCode: HostOptions.shared.fixedPairingCode)
     /// The pairing link shown beside it as a QR code: issued and withdrawn with the code, one

@@ -877,7 +877,7 @@ actor HostSession {
         configuration.partialDirectory = env.resumeFolder
         let engine = FileTransferEngine(channel: fileChannel, role: .host, configuration: configuration)
         fileEngine = engine
-        log.info("file channel attached; receiving into \(destination.directory.path(percentEncoded: false), privacy: .public)")
+        log.info("file channel attached; receiving into \(destination.directory.path(percentEncoded: false), privacy: .private)")
         let host = peerHost, fallback = clientName, peers = env.peers
         Task { await engine.run() }
         // The name it has under Paired Devices, unless that's still iOS's "iPad"; then the

@@ -574,7 +574,8 @@ final class ClientSession {
                 while opened == nil, !remaining.isEmpty {
                     var refused = false
                     guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session", refused: &refused) else {
-                        throw ChannelError.connectionFailed(refused ? "\(device.name) refused the connection." : "No route to \(device.name) answered.")
+                        // Logged, so no name: "refused" is what `failure(of:)` looks for.
+                        throw ChannelError.connectionFailed(refused ? "the computer refused the connection" : "no route to the computer answered")
                     }
                     let candidate = remaining[index]
                     channel = connected
@@ -594,7 +595,7 @@ final class ClientSession {
                         timeout?.cancel()
                         await connected.close()
                         let routeName = candidate.description
-                        log.info("\(routeName, privacy: .public) route didn't work (\(error.localizedDescription, privacy: .public)); trying the next")
+                        log.info("\(routeName, privacy: .public) route didn't work (\(Self.loggable(error), privacy: .public)); trying the next")
                         remaining.removeFirst(index + 1)
                     }
                 }
@@ -667,7 +668,8 @@ final class ClientSession {
                 timeout?.cancel()
                 await channel?.close()
                 guard connectionID == id, !Task.isCancelled else { return }
-                log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .public)")
+                // The words name the computer ("Studio Mac's identity has changed…"); the code says which refusal.
+                log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .private)")
                 self.channel = nil
                 fileLink.screenDidEnd()
                 state = .failed(error.message)
@@ -713,6 +715,12 @@ final class ClientSession {
 
     /// What a failed attempt means for the person: no answer at all, a refusal, or a connection
     /// that ended early. `opened` is whether any route connected.
+    /// An error as a log line may write it: a refusal by its code, since its words name the computer.
+    nonisolated static func loggable(_ error: any Error) -> String {
+        if let refusal = error as? ProtocolErrorMessage { return "refused (\(refusal.code))" }
+        return error.localizedDescription
+    }
+
     nonisolated static func failure(of error: any Error, opened: Bool) -> ConnectFailure {
         let text = "\(error)".lowercased()
         if text.contains("refused") || text.contains("econnrefused") { return .refused }
@@ -814,7 +822,7 @@ final class ClientSession {
 
         guard case let .authResult(result)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
-        log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message.map { ": " + $0 } ?? "", privacy: .public)")
+        log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message == nil ? "" : ": ", privacy: .public)\(result.message ?? "", privacy: .private)")
         // A link that paired, or one the computer refused, is spent either way.
         if link != nil, proof != nil, result.status == .ok || result.status == .denied, let device { PairingLinkInbox.shared.done(for: device.id) }
         switch result.status {

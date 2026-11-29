@@ -33,6 +33,16 @@ versions). Nothing is ever sent by the apps.
   address, log its kind: `ReportRedactor.addressKind(host)` gives "Tailscale address", "LAN address",
   "loopback address", "tailnet name", "Bonjour service"… A private value is written `<private>`
   everywhere, Console included (the line reaches `os.Logger` already redacted).
+- **Words that name things are private**: a refusal's or an error's words often name the computer
+  ("Studio Mac's identity has changed…", "… refused the connection"), and so do a notification's
+  title, an agent approval's title and a folder or file path. Log the code public and the words
+  `.private` (`ClientSession.loggable` writes a `ProtocolErrorMessage` as "refused (code)"), and don't
+  build a thrown error's text from a name when the error gets logged. Under that, the file keeps out
+  every name the device knows (`LogFile.keepOut(_:from:)`: the client's computers from `DeviceStore`,
+  the host's paired devices from `TrustStore` and this Mac's own name from `HostController`), written
+  `<name>` whatever a line marked public. Until 2026-11-29 the client's file held computers' names in
+  refusal and reconnect lines, though the FAQ said it didn't; `DiagnosticsTests.logFileKeepsOutNamesItWasGiven`
+  pins the cases found.
 - **Say what and keep the code**: a line names the thing involved (route, codec, display size,
   permission, attempt number) and interpolates an `Error` directly (`\(error)`), which writes its
   description with its domain and code (`… (NSPOSIXErrorDomain 61)`), or a Swift error's case with
