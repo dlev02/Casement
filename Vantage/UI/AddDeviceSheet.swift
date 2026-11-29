@@ -25,6 +25,7 @@ struct AddDeviceSheet: View {
     @State private var initialUseVirtualDisplay = false
     @State private var playAudio = false
     @State private var curtain = false
+    @State private var fillWindows = false
     @State private var password = ""
     /// The password as the Keychain had it: showing that one asks for Face ID first.
     @State private var savedPassword = ""
@@ -169,6 +170,14 @@ struct AddDeviceSheet: View {
             Text("Asks the Mac for a BetterDisplay virtual screen that matches this device. Off streams the Mac's main display, which connects fastest. Casement connects only over your Tailscale network.")
         }
 
+        #if os(iOS)
+        Section {
+            Toggle("Fill Windows", isOn: $fillWindows)
+        } footer: {
+            Text("Each window you switch to fills the Mac's screen while you're connected, and goes back when you leave.")
+        }
+        #endif
+
         Section {
             TextField("Account Name", text: $username)
                 .textContentType(.username)
@@ -204,6 +213,7 @@ struct AddDeviceSheet: View {
         initialUseVirtualDisplay = useVirtualDisplay
         playAudio = existing.playMacAudio == true
         curtain = existing.curtain == true
+        fillWindows = existing.fillWindows == true
         password = DeviceSecrets.password(for: existing) ?? ""
         savedPassword = password
         username = DeviceSecrets.username(for: existing) ?? ""
@@ -234,6 +244,9 @@ struct AddDeviceSheet: View {
         }
         device.playMacAudio = playAudio ? true : nil
         device.curtain = curtain ? true : nil
+        #if os(iOS)
+        if !isPC { device.fillWindows = fillWindows ? true : nil }
+        #endif
         let home = homeAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         device.homeAddress = home.isEmpty ? nil : home
         device.controlStrip = controlStrip

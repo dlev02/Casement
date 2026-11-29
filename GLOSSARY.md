@@ -112,6 +112,14 @@ _Avoid_: preset, resolution, bitrate mode
 While a device is connected, the computer's displays go black and its own keyboard and mouse stop working, so nobody at the computer sees or interrupts the session. The screen in Casement stays the same.
 _Avoid_: privacy screen, blackout, screen lock
 
+**Apps rail**:
+The apps open on the Mac, shown as icons in a glass rail that comes out of the Apps item in the control strip (a small fanned stack of the front apps' icons). Tapping one brings that app to the front on the Mac; touch and hold hides or quits it. iPhone and iPad, Macs only. Code name: `RemoteApps`, `AppsRail`.
+_Avoid_: app switcher, dock, launcher
+
+**Fill Windows**:
+A per-computer choice that makes each window you bring forward on the Mac fill its screen (below the menu bar, clear of the Dock), so a phone always shows one big window. Casement Host puts the windows back when it's turned off or the session ends. Not full screen. Code name: `SavedDevice.fillWindows`, `WindowAssist`.
+_Avoid_: maximize, zoom, full screen
+
 **Mac Audio / PC Audio**:
 The computer's sound, played on the device during a session.
 _Avoid_: sound streaming, remote audio

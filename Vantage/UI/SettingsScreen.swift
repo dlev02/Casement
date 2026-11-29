@@ -97,6 +97,7 @@ struct ControlSettings: View {
     @AppStorage("vantage.touchMode") private var touchMode = InputController.TouchMode.trackpad
     @AppStorage("vantage.trackpadSensitivity") private var sensitivity = 1.5
     @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
+    @AppStorage(ScreenSessionModel.keyboardForTextFieldsKey) private var keyboardForTextFields = true
     @AppStorage("vantage.softwareKeyboardMode") private var keyboardMode = SoftwareKeyboardMode.unicode
     @AppStorage("vantage.toolbarDock") private var dock = ToolbarDock.bottomLeft
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
@@ -178,6 +179,10 @@ struct ControlSettings: View {
                 Picker("On-Screen Keyboard", selection: $keyboardMode) {
                     ForEach(SoftwareKeyboardMode.allCases) { mode in Text(mode.label).tag(mode) }
                 }
+                #if os(iOS)
+                Toggle("Show Keyboard for Text Fields", isOn: $keyboardForTextFields)
+                    .accessibilityIdentifier("settings.keyboardForTextFields")
+                #endif
             } header: {
                 Text("Keyboard")
             } footer: {
@@ -753,6 +758,10 @@ extension HelpScreen {
                          "Trackpad moves the Mac's pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch in the control strip or in Settings → Controls."),
                 FAQEntry("How do I right-click or middle-click?",
                          "Two-finger tap is a right-click and three-finger tap is a middle-click. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
+                FAQEntry("How do I switch apps on the Mac?",
+                         "Tap Apps in the control strip (the small stack of icons) to see every app open on the Mac, the one in front marked with a dot. Tap one to bring it forward, or touch and hold it to hide or quit it. If you've taken Apps off the strip, it's in the session menu too. To have each window you switch to fill the Mac's screen, turn on Fill Windows in the session menu or the Mac's settings in Casement; Casement Host puts the windows back when you turn it off or disconnect."),
+                FAQEntry("Why doesn't the keyboard come up when I tap a text field?",
+                         "Casement opens the keyboard when the Mac says your tap landed in a text field, unless a keyboard is attached. Chrome, Slack, VS Code and other apps built on Chromium or Electron don't tell macOS where their text fields are, so tap the keyboard button in those. Turn it off in Settings → Controls → Show Keyboard for Text Fields."),
                 FAQEntry("What do three-finger swipes do?",
                          "In Trackpad mode they work as on a Mac's own trackpad: swipe three fingers left or right to move between Spaces, up for Mission Control, and down for the front app's windows. On a PC the same swipes move between desktops, open Task View, and show the desktop. They also work on the trackpad half of an iPhone folded like a laptop. Turn them off in Settings → Controls → Three-Finger Swipes."),
     ]

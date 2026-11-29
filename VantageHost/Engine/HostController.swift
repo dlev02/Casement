@@ -91,7 +91,9 @@ final class HostController {
                                                  picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage),
                                                  refreshRate: options.syntheticRefresh,
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
-                                                 captureFailsFor: captureFailsFor)
+                                                 captureFailsFor: captureFailsFor,
+                                                 apps: SyntheticApps(cycleEvery: options.syntheticAppCycleSeconds.map { .seconds($0) }),
+                                                 windows: SyntheticWindowAssist(textFocusOnClick: options.syntheticTextFocus))
         }
         return MacHostEnvironment.make(hostName: hostName, platform: options.platform, allowsSelfCurtain: options.allowsSelfCurtain,
                                        fileDestination: files, captureFailsFor: captureFailsFor)

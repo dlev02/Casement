@@ -85,6 +85,40 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Login/Screen Sharing say On or offer Turn On…). Removing a paired device asks first.
   General → Local network connections (off by default) restarts the listener with or without the
   Bonjour advertisement; sessions already open carry on (Local network in [connection.md](connection.md)).
+- **Running apps** (`System/RunningApps.swift`, for the Apps rail): one list per Mac, kept only while
+  a session is subscribed, of `.regular` apps (Dock icons) less the host itself: the front app, then
+  most recently activated, seeded from the on-screen window order (`CGWindowListCopyWindowInfo`
+  owner pids, which need no Screen Recording grant) and kept current from `NSWorkspace`'s launch,
+  terminate, activate, hide and unhide notifications (80 ms coalescing, sent only when the list
+  changed). Icon ids hash the bundle path and its `Info.plist` date, so nothing is drawn for the list;
+  an icon is drawn at 120 px sRGB through ImageIO only when a device asks (real icons 13–17 KB; 128 px
+  reached 19 KB), at most 48 kept. **Activating**: since macOS 14 `NSRunningApplication.activate` from
+  a background app is cooperative and may be ignored, so the host unhides the app and opens it
+  through Launch Services (`NSWorkspace.openApplication(at:configuration:)`, `activates`), which
+  brings it forward and sends the reopen event a Dock click sends, so an app with no window makes one;
+  `activate(options:)` is only the fallback for an app without a bundle. Hide is `hide()`; Quit is
+  `terminate()`, which lets the app ask to save. Checked on this Mac with a throwaway command-line
+  tool and TextEdit (launched hidden in the background, then brought forward in 58 ms by the same
+  calls); never yet from a device on a real host.
+- **Fill Windows and text focus** (`System/WindowAssist.swift`, rules in `System/WindowRules.swift`,
+  `HostWindowTests`): one per Mac, running only while some session wants either. An `AXObserver` on
+  the front app (re-attached on `didActivateApplication`, 0.25 s messaging timeout) hears focused and
+  main window changes and focused-element changes; nothing polls. Fill Windows moves and sizes the
+  focused window to its screen's `visibleFrame` (converted to Accessibility's top-left coordinates;
+  the screen it overlaps most) when it's an ordinary window (`AXWindow`/`AXStandardWindow`, movable,
+  resizable, not full screen, minimized or modal), once per window (`WindowFillLedger`, 256 at most),
+  so a window the person resizes afterwards stays as they left it. When the last session wanting it
+  turns it off or ends, windows still where they were put go back. With Stage Manager on, the visible
+  frame is the intended result. An app's open panel at launch is a standard window too, so it fills.
+  Text focus counts text fields, text areas, search fields, combo boxes, secure fields and a web
+  page's editable area, settles for 80 ms (moving between fields passes through an element with no
+  role), and is sent only on change. **Chromium and Electron apps** (Chrome, Slack, VS Code…) keep
+  their accessibility tree off unless an assistive app sets `AXManualAccessibility` or
+  `AXEnhancedUserInterface`, which slows them and changes some of their animations, so the host
+  doesn't, and their fields aren't reported; the FAQ tells people to use the keyboard button there.
+  Checked with throwaway tools against TextEdit on this Mac (Accessibility already granted there):
+  the frame set and read back exactly, and the observer reported `AXTextArea` focus. Still needs a
+  device check through a real host: both, plus Stage Manager and a second display.
 - **Virtual HID probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a CoreHID virtual
   touchscreen and gamepad at launch and logs `created` or `refused`; nothing feeds them yet. It is
   the check that `com.apple.developer.hid.virtual.device` reached the profile. Plan and the

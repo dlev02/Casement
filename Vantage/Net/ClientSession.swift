@@ -79,6 +79,13 @@ final class ClientSession {
     /// Mac audio (`audioConfig`, then `audioPacket`s) for the player. Only flows after
     /// `setMacAudio(true)` on a host that offers audio.
     var onAudio: ((Message) -> Void)?
+    /// The Apps rail and text focus (`appList`, `appIcon`, `textFocus`). Only flows after the
+    /// device subscribed or asked (`appCommand`, `windowOptions`).
+    var onApps: ((Message) -> Void)?
+    /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
+    var hostOffersApps: Bool { capabilities?.apps == true }
+    /// The host fills windows and reports text focus; never send `windowOptions` otherwise.
+    var hostOffersWindowOptions: Bool { capabilities?.windowFill == true || capabilities?.textFocus == true }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
@@ -638,6 +645,8 @@ final class ClientSession {
             hostStatus = status
         case .curtainStatus(let status):
             curtainStatus = status
+        case .appList, .appIcon, .textFocus:
+            onApps?(message)
         case .dictationResult(let result):
             onDictationResult?(result)
         case .audioConfig, .audioPacket:

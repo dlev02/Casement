@@ -225,6 +225,12 @@ public sealed record HostCapabilities
     [JsonPropertyName("inputOnlySessions")] public bool? InputOnlySessions { get; init; }
     /// <summary>The host takes <see cref="StylusEvent"/> (the Mac host only).</summary>
     [JsonPropertyName("stylus")] public bool? Stylus { get; init; }
+    /// <summary>The Apps rail (<see cref="AppCommand"/>; the Mac host only).</summary>
+    [JsonPropertyName("apps")] public bool? Apps { get; init; }
+    /// <summary>Fill Windows (<see cref="WindowOptions"/>; the Mac host only).</summary>
+    [JsonPropertyName("windowFill")] public bool? WindowFill { get; init; }
+    /// <summary><see cref="TextFocus"/> reports (the Mac host only).</summary>
+    [JsonPropertyName("textFocus")] public bool? TextFocus { get; init; }
 }
 
 public sealed record HostReadiness

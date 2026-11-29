@@ -71,6 +71,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   UIKit; it also needs `GCMouse` deltas the simulator can't produce and a full-screen scene. Don't
   add `prefersPointerLocked = true` back: if SwiftUI ever honoured it, UIKit hover stops and no
   mouse would move the Mac's pointer.
+- **Keyboard for text fields** (Settings → Controls → Show Keyboard for Text Fields,
+  `vantage.keyboardForTextFields`, on by default; iPhone and iPad): the session asks a host with
+  `textFocus` for focus reports (`WindowOptions.reportTextFocus`), and `TextFocusKeyboard` (pure,
+  `TextFocusKeyboardTests`) decides: a focus change counts only within 1 s of the person's own press
+  on the picture (a `pointerEvent` down passing through `InputController.send`), never with a
+  hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
+  closes only a keyboard it opened when focus leaves after the next press. The model publishes a
+  `KeyboardRequest`; the layout applies it and reports the keyboard's state back. Each decision is
+  logged (`session` category) with what decided it. The simulator reports the Mac's keyboard as
+  attached, so check it there with `-VantageIgnoreHardwareKeyboard 1` and a synthetic host started
+  with `--synthetic-text-focus`. Which Mac apps report focus: see Fill Windows and text focus in
+  [mac-host.md](mac-host.md) (not Chromium or Electron apps). Needs a device check on a real iPhone
+  with a real host.
 - **Trackpad & Keyboard** (input-only session; the Mac's menu in the list, iOS only, Macs only):
   `ClientFeatures.inputOnly` → `SessionAdmission.Kind.inputOnly` (signed as `.screen`, so an older
   host sees a screen session waiting for a display and the client hangs up when

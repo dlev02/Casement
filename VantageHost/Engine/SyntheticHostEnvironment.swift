@@ -14,7 +14,8 @@ nonisolated enum SyntheticHostEnvironment {
     static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, display: FakeDisplay = FakeDisplay(),
                      picture: CGImage? = nil, refreshRate: Double = 60, fileDestination: @escaping @Sendable () -> FileDestination,
                      resumeFolder: @escaping @Sendable (UUID) -> URL? = { _ in nil },
-                     captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock()) -> HostEnvironment {
+                     captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock(),
+                     apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist()) -> HostEnvironment {
         HostEnvironment(hostName: hostName, platform: platform,
                         screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate),
                         screenRecordingGranted: { true }, accessibilityGranted: { true },
@@ -22,7 +23,8 @@ nonisolated enum SyntheticHostEnvironment {
                         makeStatusMonitor: { SyntheticStatusMonitor(display: display) },
                         makeInputSink: nil, makeClipboard: nil,
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
-                        fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock)
+                        fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
+                        apps: apps, windows: windows)
     }
 
     /// Where a synthetic host keeps what is its own (its identity), beside the real host's folder

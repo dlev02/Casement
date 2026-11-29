@@ -9,7 +9,7 @@ import VantageCore
             .control, .option, .command, .shift,
             .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
             .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
-            .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+            .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ])
         #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain])
     }
@@ -157,7 +157,7 @@ import VantageCore
     /// File the same way, once.
     @Test func layoutsSavedAsTheMacAudioStandardPickUpSendFileOnce() throws {
         let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
-        #expect(ControlStripLayout.standardHistory.count == 4)
+        #expect(ControlStripLayout.standardHistory.count == 5)
         let macAudioStandard = ControlStripLayout.standardHistory[1]
         #expect(macAudioStandard.contains(.macAudio) && !macAudioStandard.contains(.sendFile))
         defaults.set(1, forKey: ControlStripLayout.standardVersionKey)
@@ -166,7 +166,21 @@ import VantageCore
         // Version 1 had already moved the oldest standard; a layout still equal to it was chosen.
         #expect(perMac == [nil, ControlStripLayout.standardHistory[0]])
         #expect(ControlStripLayout(rawValue: defaults.string(forKey: ControlStripLayout.defaultsKey)!) == .standard)
-        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 3)
+        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 4)
+    }
+
+    /// Someone on the Start and Task Manager standard picks up Apps the same way, once, and a
+    /// Mac or Vision Pro, which can't show Apps, skips it without losing it.
+    @Test func layoutsSavedAsThePreviousStandardPickUpAppsOnce() throws {
+        let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
+        let previous = ControlStripLayout.standardHistory[3]
+        #expect(!previous.contains(.apps) && ControlStripLayout.standard.contains(.apps))
+        defaults.set(3, forKey: ControlStripLayout.standardVersionKey)
+        defaults.set(previous.rawValue, forKey: ControlStripLayout.defaultsKey)
+        #expect(ControlStripLayout.upgradeSavedLayouts(defaults: defaults, perMac: [previous]) == [nil])
+        #expect(ControlStripLayout(rawValue: defaults.string(forKey: ControlStripLayout.defaultsKey)!) == .standard)
+        #expect(!ControlStripLayout.standard.visibleItems(excluding: [.keyboard, .apps]).contains(.apps))
+        #expect(StripItem.unavailable(on: .windows).contains(.apps))
     }
 
     // MARK: Wrapping
@@ -177,7 +191,7 @@ import VantageCore
         let items = ControlStripLayout.standard.items
         let rows = ControlStripLayout.rows(items, count: 3) { $0.category }
         #expect(rows.flatMap { $0 } == items)
-        #expect(widths(rows) == [10, 5, 5]) // modifiers + keys | shortcuts | actions
+        #expect(widths(rows) == [10, 5, 6]) // modifiers + keys | shortcuts | actions
         for row in rows.dropFirst() {
             let before = items[items.firstIndex(of: row[0])! - 1]
             #expect(before.category != row[0].category)
@@ -186,7 +200,7 @@ import VantageCore
 
     @Test func twoRowsAreAsEvenAsTheGroupsAllow() {
         let rows = ControlStripLayout.rows(ControlStripLayout.standard.items, count: 2) { $0.category }
-        #expect(widths(rows) == [10, 10])
+        #expect(widths(rows) == [10, 11])
     }
 
     @Test func oneRowAndTooFewControlsStayTogether() {

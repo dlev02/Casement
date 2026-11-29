@@ -235,11 +235,20 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host takes `stylusEvent` (Apple Pencil pressure and tilt as tablet events). Nil from
     /// older hosts, which would drop the session on that kind.
     public var stylus: Bool?
+    /// The host lists its running apps and brings one forward, hides or quits it (`appCommand`,
+    /// `appList`, `appIcon`). Nil from older hosts and the Windows host.
+    public var apps: Bool?
+    /// The host can make each window that comes forward fill the screen
+    /// (`WindowOptions.fillWindows`). Nil from older hosts and the Windows host.
+    public var windowFill: Bool?
+    /// The host can say when the front app's focus enters or leaves a text field (`textFocus`).
+    /// Nil from older hosts and the Windows host.
+    public var textFocus: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
-                inputOnlySessions: Bool? = nil, stylus: Bool? = nil) {
+                inputOnlySessions: Bool? = nil, stylus: Bool? = nil, apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -255,6 +264,9 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.canControlAdminApps = canControlAdminApps
         self.inputOnlySessions = inputOnlySessions
         self.stylus = stylus
+        self.apps = apps
+        self.windowFill = windowFill
+        self.textFocus = textFocus
     }
 }
 

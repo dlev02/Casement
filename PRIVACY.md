@@ -36,7 +36,7 @@ Casement connects only to the places below, and only when you use the matching f
 
 | Where | When | What is sent |
 | --- | --- | --- |
-| Your own computers, over Tailscale | When you connect, check availability, transfer files, or dictate | The session itself: screen video, sound, input, clipboard content, files, and dictation audio |
+| Your own computers, over Tailscale | When you connect, check availability, transfer files, or dictate | The session itself: screen video, sound, input, clipboard content, files, and dictation audio. While a session shows the Apps rail, the names and icons of the apps open on that Mac come back to your device; they're kept in memory for the session and never saved |
 | Your own computers, over your local network or a cable | Only if you turn on **Local network connections** in Casement Host and **Local Network** in Casement, for a computer this device has already paired with | The same session, encrypted end to end by Casement |
 | Your local network (Bonjour) | While those settings are on: Casement Host announces itself, and Casement looks for it | Casement Host announces the Mac's name, Casement's port, and a short fingerprint of the Mac's public identity key to devices on the same network. Casement only listens |
 | Your Mac's built-in Screen Sharing (port 5900) | Only when you use Type Password or Log In with Screen Sharing | Your saved Mac account name and password, to type them at the Mac |

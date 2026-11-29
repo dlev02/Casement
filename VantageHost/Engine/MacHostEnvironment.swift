@@ -28,7 +28,7 @@ nonisolated enum MacHostEnvironment {
                         dictation: MacDictation(), peers: TailscalePeers(),
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
-                        naturalScroll: { naturalScrollSetting })
+                        naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist())
     }
 
     /// System Settings → Trackpad/Mouse → Natural Scrolling, a global default that's absent while

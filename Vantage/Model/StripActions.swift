@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import VantageCore
 
@@ -40,6 +41,21 @@ struct FitDisplayToggle {
     /// Why the toggle is dimmed while connected to a host that can't fit its display.
     var unavailableReason: String?
     var onToggle: () -> Void = {}
+}
+
+/// What the strip and session menu need for the Apps rail and Fill Windows (iPhone and iPad).
+struct AppsAction {
+    /// The running apps, for the strip's stack; nil when the host can't list them (a PC, an
+    /// older Casement Host), which leaves the menu's Apps row out.
+    var apps: RemoteApps?
+    var isRailOpen = false
+    var onToggleRail: () -> Void = {}
+    /// The stack's frame on screen, for the rail's icons to fly out of.
+    var onStackFrame: (CGRect) -> Void = { _ in }
+    /// Fill Windows for this computer; `isFillAvailable` false leaves the row out.
+    var fillsWindows = false
+    var isFillAvailable = false
+    var onToggleFill: () -> Void = {}
 }
 
 /// The session menu's Quality choice.

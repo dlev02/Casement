@@ -94,6 +94,37 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   description folded into the label made it "Reorder Escape, Esc key" on iOS 27. Tests:
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
   `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`.
+- **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
+  `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
+  `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host
+  offers it). The strip's Apps item draws the front three apps' icons fanned like a deck; while the
+  rail is open their place shows the stack symbol, tinted. `RemoteApps` subscribes (`appCommand`)
+  only while the strip shows Apps or the rail is open, keeps the host's `appList`, asks only for
+  icons it lacks, and keeps decoded icons in a shared memory cache (`AppIconCache`, 96 at most,
+  nothing on disk). **Placement**: a phone held sideways gets a column just inside the camera's inset
+  on the strip's side, between the strip and the far end; with the keyboard up and no height left
+  there, a column on the far edge; everywhere else a row by the strip on the side facing the picture,
+  above it (or below when there's no room, as when the keyboard pushes the strip to the top); in
+  tabletop, along the bottom of the upright half. **Motion** (compared frame by frame with Drew's
+  reference at 60 fps): the rail is pulled out of the stack like a pill stretching — glass and icons
+  start folded on the stack, opaque within 70 ms, and spread along the rail on one spring (0.26 s,
+  bounce 0.05; most of the way at 150 ms, settled by about 250), each icon 8 ms behind the last;
+  closing folds them back (0.22 s, no bounce). Only icons that land in view fly; the rest appear
+  once the rail settles and clips to its rounded shape. Reduce Motion fades in place. **Rules**: tap
+  brings the app forward (`.bringForward` haptic) and closes the rail, since the picture is what you
+  wanted back; touch and hold offers Hide and Quit; a tap on the picture while it's open only closes
+  it (the dismiss layer sits under the strip, which stays usable); VoiceOver reads each icon as the
+  app's name with "Front" or "Hidden", Escape closes the rail. Closed, nothing of it is on screen to
+  catch touches. Checked on the iPhone 18 Pro simulator against a synthetic host both ways round,
+  light and dark, the strip in two corners, with the keyboard up, rotated while open and with Reduce
+  Motion; still unchecked: iPad, iPhone Duo tabletop (no Duo simulator in that run), Dynamic Type at
+  accessibility sizes, and the feel on a real iPhone.
+- **Fill Windows** (`SavedDevice.fillWindows`, `DeviceStore.setFillWindows`, synced like the other
+  per-computer choices; iPhone and iPad only): the Edit Computer sheet's Fill Windows (Macs) and the
+  session menu (full menu with Audio and Curtain, the phone's short menu in the Mac submenu, beside
+  Apps). `ScreenSessionModel` sends `windowOptions` at each connection and on each change to a host
+  with `windowFill` or `textFocus`, and nothing when it has never wanted either; the Mac client and
+  visionOS send none. Host side: Fill Windows in [mac-host.md](mac-host.md).
 - **Session menu** (`ControlStrip.sessionMenu`): `fullMenu` where both size classes are regular (iPad), `shortMenu` wherever either is compact (a phone), because a phone in landscape shows about seven rows and the full menu has over twenty: Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸ (Dictation History… sits here, after Send Clipboard, while the history is on), Mac/PC ▸ (includes Fit Display / Virtual Display on compact), Controls ▸, Disconnect. The rows are shared (`fullMenu` places Fit Display / Virtual Display and Quality right under Audio and Curtain; compact puts Quality in the Mac/PC submenu).
 - **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in
   `Model/ConnectionDetails.swift`, 2026-11-23): the session menu's Connection item
@@ -132,7 +163,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only): call sites name what happened, never how it feels — `.latch`/`.unlatch` (a sticky
   modifier you tapped; one a key press clears stays quiet), `.start`/`.stop` (dictation's mic),
   `.snap` (the strip lands in a corner), `.press` (a long press grabs or clicks), `.secondaryClick`
-  (two/three-finger tap), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
+  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
   dropped session via `ConnectionHaptics`, password typed through Screen Sharing, rejected
   pairing code, dictation failed). In a view use `.haptic(_:trigger:)` or `.haptic(trigger:) { old,
   new in Haptic? }` (SwiftUI `sensoryFeedback`); from a callback `Haptics.play(_:)` (e.g. a file
