@@ -192,6 +192,14 @@ final class DeviceStore {
         save()
     }
 
+    /// A session ended: Last Connected becomes now. Not stamped as an edit, so it doesn't sync a
+    /// change to other devices by itself.
+    func markLeft(_ id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[index].lastConnected = Date()
+        save()
+    }
+
     func update(_ device: SavedDevice) {
         guard let index = devices.firstIndex(where: { $0.id == device.id }) else { return }
         let old = devices[index]

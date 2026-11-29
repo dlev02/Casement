@@ -20,6 +20,8 @@ protocol ScreenSessionStore: AnyObject {
     func recordHostKey(_ key: Data, for id: UUID)
     /// The person replaced a changed identity with a pairing link's, and the connection proved it.
     func replaceHostKey(_ key: Data, for id: UUID)
+    /// A session with the computer just ended: its Last Connected time.
+    func markLeft(_ id: UUID)
     /// The computer's own Natural Scrolling setting, kept unless the person chose one.
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID)
     func setPlayMacAudio(_ on: Bool, for id: UUID)
@@ -35,6 +37,7 @@ extension ScreenSessionStore {
     func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
     func recordModel(_ model: String, for id: UUID) {}
     func replaceHostKey(_ key: Data, for id: UUID) {}
+    func markLeft(_ id: UUID) {}
 }
 
 /// The session wants the software keyboard shown or hidden; `serial` makes each one new.
@@ -97,6 +100,8 @@ final class ScreenSessionModel {
     let macAudio = MacAudioPlayer()
     /// Log In for a Mac that doesn't answer, on the connecting screen.
     let logInOffer = LogInOffer()
+    /// The connection was open at the last state change (`markLeft`).
+    @ObservationIgnored private var hadConnection = false
     /// The computer's running apps (the Apps rail and the strip's stack of icons).
     let apps = RemoteApps()
     /// Agents at work on the computer, for the banner and its approvals.
@@ -438,6 +443,8 @@ final class ScreenSessionModel {
     /// Disconnects for good: the screen closes.
     func end() {
         Self.log.notice("session ended by the person (\(String(describing: self.session.state), privacy: .public))")
+        if hadConnection { store.markLeft(device.id) }
+        hadConnection = false
         stop()
         isEnded = true
     }
@@ -1341,6 +1348,9 @@ final class ScreenSessionModel {
     }
 
     private func connectionStateChanged(_ state: ClientSession.State) {
+        // Last Connected is when the session ended, not when it began.
+        if hadConnection, state != .connected { store.markLeft(device.id) }
+        hadConnection = state == .connected
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS },
                                      goingAway: { [weak self] in self?.session.goingAway })
