@@ -287,7 +287,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   "Try Again in 4:39" (a `TimelineView` while the card is up; the pause covers links and the
   Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
   Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
-  the card takes the width it's given, is as tall as its words while they fit and scrolls inside the
+  the card takes the width it's given (at most 560 pt on a wide screen), is as tall as its words while they fit and scrolls inside the
   height only when they don't (`ViewThatFits`), and stops growing at accessibility3
   (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
   bordered buttons; the session panel's status line puts the route and Encrypted on lines of their

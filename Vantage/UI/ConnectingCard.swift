@@ -24,6 +24,9 @@ struct ConnectingCard<LogInOffer: View>: View {
     @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
     @Environment(DeviceStore.self) private var store: DeviceStore?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var check = ConnectionCheck()
     @State private var showsCheck = false
     /// The first attempt has been going long enough that the person should see the ways forward.
@@ -65,7 +68,7 @@ struct ConnectingCard<LogInOffer: View>: View {
         // At accessibility sizes the card takes the width it's given and scrolls inside the height,
         // and stops growing at accessibility3: past it "Check Connection" broke inside the word on a
         // phone, and the title cut off.
-        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 360)
+        .frame(maxWidth: maxCardWidth)
         .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .platformGlass(in: .rect(cornerRadius: 24))
@@ -87,6 +90,17 @@ struct ConnectingCard<LogInOffer: View>: View {
             try? await Task.sleep(for: .seconds(wait))
             hasGivenUpCallingItReconnecting = true
         }
+    }
+
+    /// 360 pt; at accessibility sizes the width it's given on a phone, and at most 560 pt on a
+    /// wide screen (an iPad sideways stretched it across the whole display).
+    private var maxCardWidth: CGFloat {
+        guard dynamicTypeSize.isAccessibilitySize else { return 360 }
+        #if os(iOS)
+        return horizontalSizeClass == .regular ? 560 : .infinity
+        #else
+        return 560
+        #endif
     }
 
     private var paddedContent: some View {
@@ -143,7 +157,7 @@ struct ConnectingCard<LogInOffer: View>: View {
                 // first word instead of standing alone to the left of the lines.
                 Group {
                     if phase == .notAnswering || phase == .failed {
-                        Text("\(Text(Image(systemName: "circle.fill")).font(.system(size: 8)).baselineOffset(2).foregroundStyle(.orange)) \(title)")
+                        Text("\(Text(Image(systemName: "circle.fill")).font(.caption2).baselineOffset(1).foregroundStyle(.orange)) \(title)")
                     } else {
                         Text(title)
                     }
