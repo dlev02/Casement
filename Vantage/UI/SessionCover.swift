@@ -1,0 +1,239 @@
+#if os(iOS)
+import os
+import SwiftUI
+import UIKit
+import VantageCore
+
+/// The screen session's full-screen cover on iPhone and iPad, presented from UIKit rather than
+/// with SwiftUI's `fullScreenCover`.
+///
+/// Pointer lock is decided by the topmost full-screen view controller, and SwiftUI's own cover
+/// never asks its content (`childViewControllerForPointerLock` is nil), so no view inside it could
+/// lock the pointer. Presenting the session in `SessionHostingController` makes the session's own
+/// controller the one iPadOS asks. It asks for the lock only while this device's screen is a
+/// trackpad and keyboard with nothing to point at (`PointerLockRequest`): the picture on a
+/// connected display, or Trackpad & Keyboard. Everything else is as SwiftUI's cover was: sheets,
+/// alerts and menus inside the session present from this controller, `dismiss` closes it, and
+/// `scenePhase` is passed in from the list's scene.
+extension View {
+    /// `offersExternalDisplay`: the session can show the computer on a connected display (a screen
+    /// session, not Trackpad & Keyboard).
+    func sessionCover<Item: Identifiable, Content: View>(item: Binding<Item?>, offersExternalDisplay: Bool = true,
+                                                         @ViewBuilder content: @escaping (Item) -> Content) -> some View {
+        background(SessionCoverPresenter(item: item, offersExternalDisplay: offersExternalDisplay, content: content))
+    }
+}
+
+/// Whether the session wants iPadOS to lock the pointer to it. One session is on screen at a
+/// time on iPhone and iPad, so this is shared.
+@MainActor
+final class PointerLockRequest {
+    static let shared = PointerLockRequest()
+    private(set) var isWanted = false
+    fileprivate weak var controller: UIViewController?
+
+    func set(_ wanted: Bool) {
+        guard wanted != isWanted else { return }
+        isWanted = wanted
+        controller?.setNeedsUpdateOfPrefersPointerLocked()
+        let scene = controller?.view.window?.windowScene
+        Log(.input)
+            .notice("Pointer lock \(wanted ? "requested" : "released", privacy: .public); locked: \(scene?.pointerLockState?.isLocked == true, privacy: .public)")
+    }
+}
+
+final class SessionHostingController<Content: View>: UIHostingController<Content> {
+    var onDismissed: (() -> Void)?
+    /// Asks iOS 27 for a connected display's scene (`ExternalDisplay`) while this session is up.
+    var offersExternalDisplay = false
+    private var displayRegistration: AnyObject?
+    private var defaultsObserver: (any NSObjectProtocol)?
+
+    override var prefersPointerLocked: Bool { PointerLockRequest.shared.isWanted }
+
+    /// iOS 27 gives an app a connected display only through a scene accessory registered by a view
+    /// controller on screen; without one the display mirrors. Registered here, so the display
+    /// mirrors as usual outside a session and shows the computer during one. (iOS 26 asks the
+    /// scene manifest in `Info.plist` instead.)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        guard offersExternalDisplay else { return }
+        updateDisplayRegistration()
+        // Settings → External Display can change while the session is up (from Settings in the
+        // session menu): turning it off hands the display back to mirroring.
+        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateDisplayRegistration() }
+        }
+    }
+
+    /// Registered only while the setting is on, never merely disabled: while any accessory is
+    /// registered, XCTest's synthesized taps stop reaching the session (real touches still do), so
+    /// UI tests that tap the strip launch with `-vantage.externalDisplay NO`.
+    private func updateDisplayRegistration() {
+        guard #available(iOS 27.0, *) else { return }
+        let wanted = ExternalDisplay.isEnabledInSettings
+        if wanted, displayRegistration == nil {
+            let configuration = UISceneConfiguration(name: "External Display", sessionRole: .windowExternalDisplayNonInteractive)
+            configuration.delegateClass = ExternalDisplaySceneDelegate.self
+            let registration = registerSceneAccessory(.externalNonInteractive(sceneConfiguration: configuration))
+            registration.isEnabled = true
+            displayRegistration = registration
+            ExternalDisplay.log.notice("Display accessory registered; available: \(registration.isAvailable, privacy: .public)")
+        } else if !wanted, let registration = displayRegistration as? UISceneAccessoryRegistration {
+            unregisterSceneAccessory(registration)
+            displayRegistration = nil
+            ExternalDisplay.log.notice("Display accessory unregistered")
+        }
+    }
+
+    isolated deinit {
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        PointerLockRequest.shared.controller = self
+        setNeedsUpdateOfPrefersPointerLocked()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        onDismissed?()
+        onDismissed = nil
+    }
+}
+
+/// The session's content with what SwiftUI's own cover would have passed down.
+struct SessionCoverRoot<Content: View>: View {
+    let content: Content
+    let scenePhase: ScenePhase
+    var close: SessionCoverClose = SessionCoverClose()
+
+    var body: some View {
+        content
+            .environment(\.scenePhase, scenePhase)
+            .environment(\.closeSessionCover, close)
+    }
+}
+
+/// Closes the session's cover. SwiftUI's `dismiss` doesn't reliably reach a controller UIKit
+/// presented (a Disconnect from the strip ended the session and left the cover up), so the
+/// session calls this as well; outside a `sessionCover` it does nothing.
+struct SessionCoverClose {
+    fileprivate var action: (() -> Void)?
+    func callAsFunction() { action?() }
+}
+
+extension EnvironmentValues {
+    @Entry var closeSessionCover = SessionCoverClose()
+}
+
+private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewControllerRepresentable {
+    @Binding var item: Item?
+    let offersExternalDisplay: Bool
+    let content: (Item) -> Content
+    @Environment(\.scenePhase) private var scenePhase
+
+    func makeUIViewController(context: Context) -> CoverAnchor {
+        let anchor = CoverAnchor()
+        anchor.view.isHidden = true
+        anchor.view.isUserInteractionEnabled = false
+        anchor.onAppear = { [weak coordinator = context.coordinator, weak anchor] in
+            guard let coordinator, let anchor else { return }
+            coordinator.presentPending(from: anchor)
+        }
+        return anchor
+    }
+
+    func updateUIViewController(_ anchor: CoverAnchor, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.clearItem = { [binding = $item] id in
+            if binding.wrappedValue?.id as AnyHashable? == id { binding.wrappedValue = nil }
+        }
+        let close = SessionCoverClose { [weak coordinator] in coordinator?.closeFromInside() }
+        let root = item.map { SessionCoverRoot(content: content($0), scenePhase: scenePhase, close: close) }
+        coordinator.offersExternalDisplay = offersExternalDisplay
+        coordinator.show(root, id: item.map { AnyHashable($0.id) }, from: anchor)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor final class Coordinator {
+        var clearItem: ((AnyHashable) -> Void)?
+        var offersExternalDisplay = false
+        private var presented: (id: AnyHashable, controller: SessionHostingController<SessionCoverRoot<Content>>)?
+        /// Chosen before the list was on screen (a launch that connects at once): presented when it is.
+        private var pending: (root: SessionCoverRoot<Content>, id: AnyHashable)?
+
+        /// The session ended itself (Disconnect): close the cover; `onDismissed` clears the item.
+        func closeFromInside() {
+            guard let (id, controller) = presented else { return }
+            presented = nil
+            pending = nil
+            clearItem?(id)
+            if !controller.isBeingDismissed, controller.presentingViewController != nil { controller.dismiss(animated: true) }
+        }
+
+        func presentPending(from anchor: UIViewController) {
+            guard let pending, presented == nil else { return }
+            self.pending = nil
+            present(pending.root, id: pending.id, from: anchor)
+        }
+
+        func show(_ root: SessionCoverRoot<Content>?, id: AnyHashable?, from anchor: UIViewController) {
+            if let presented, presented.id == id, let root {
+                presented.controller.rootView = root
+                return
+            }
+            if let presented {
+                // Another computer was chosen, or the cover was closed from outside.
+                self.presented = nil
+                presented.controller.onDismissed = nil
+                presented.controller.dismiss(animated: root == nil) { [weak self, weak anchor] in
+                    guard let self, let anchor, let root, let id else { return }
+                    self.present(root, id: id, from: anchor)
+                }
+                return
+            }
+            guard let root, let id else {
+                pending = nil
+                return
+            }
+            present(root, id: id, from: anchor)
+        }
+
+        private func present(_ root: SessionCoverRoot<Content>, id: AnyHashable, from anchor: UIViewController) {
+            guard anchor.viewIfLoaded?.window != nil else {
+                pending = (root, id)
+                return
+            }
+            pending = nil
+            let controller = SessionHostingController(rootView: root)
+            controller.modalPresentationStyle = .fullScreen
+            controller.offersExternalDisplay = offersExternalDisplay
+            controller.onDismissed = { [weak self] in
+                guard let self, self.presented?.controller === controller else { return }
+                self.presented = nil
+                self.clearItem?(id)
+            }
+            presented = (id, controller)
+            // From the top of whatever is already presented (a sheet left open in the list, say).
+            var presenter = anchor.view.window?.rootViewController ?? anchor
+            while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+            presenter.present(controller, animated: true)
+        }
+    }
+}
+/// Where the cover presents from; says when it's on screen, since a session chosen at launch can
+/// arrive before it is.
+final class CoverAnchor: UIViewController {
+    var onAppear: (() -> Void)?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onAppear?()
+    }
+}
+#endif

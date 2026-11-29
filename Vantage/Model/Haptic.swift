@@ -4,8 +4,8 @@ import Foundation
 /// `.haptic(_:trigger:)` from a view or `Haptics.play(_:)` from a callback (`UI/Haptics.swift`).
 ///
 /// Haptics confirm what the eye can't: a gesture that was recognized, a state that changed under
-/// the thumb, an outcome that happened out of sight. Pointer movement, scrolling, typing, and plain
-/// taps never buzz.
+/// the thumb, an outcome that happened out of sight. Pointer movement, scrolling, typing (but for
+/// the on-screen Mac keyboard's `.keyPress`), and plain taps never buzz.
 nonisolated enum Haptic: Equatable, Sendable {
     /// A sticky modifier (or similar latch) turned on.
     case latch
@@ -19,12 +19,15 @@ nonisolated enum Haptic: Equatable, Sendable {
     case snap
     /// A touch gesture became a mouse press: a long press grabbed (Direct Touch) or clicked.
     case press
-    /// A multi-finger tap became a right- or middle-click.
+    /// A multi-finger tap (or a held finger, with Touch and Hold set so) became a right- or middle-click.
     case secondaryClick
     /// An app on the computer was brought to the front from the Apps rail.
     case bringForward
     /// A setup step finished by itself while you watched: Tailscale came on, the computer answered.
     case stepDone
+    /// A key on the on-screen Mac keyboard went down (`TabletopKeyboard`). The one exception to "no
+    /// haptics for typing": those keys have no travel, and the system keyboard has its own.
+    case keyPress
     /// Something you were waiting on worked: reconnected, a password typed, a file moved.
     case success
     /// Something needs attention but isn't over: the connection dropped and is being retried.

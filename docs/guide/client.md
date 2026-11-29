@@ -289,7 +289,59 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session menu (`qualityPicker`, `session.menu.quality`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
 - **Trackpad & Keyboard** (`DeviceActions.inputOnlyDevice` → `RemoteSessionScreen(inputOnly:)` →
   `ScreenSessionModel.isInputOnly`): an input-only session laid out as `TabletopDeck` full screen,
-  live as soon as it connects (no picture to wait for). Input rules in [input.md](input.md).
+  live as soon as it connects (no picture to wait for). Input rules in [input.md](input.md). A deck
+  that fills the screen (`TabletopDeck(fillsScreen:)`, here and on an external display) stacks the
+  keys in the bottom third under the trackpad on a phone held upright, offers only Trackpad or
+  Keyboard (a quick switch) where the vertical size class is compact, hides the keys and the switch
+  while a hardware keyboard is connected (`ConnectedInputDevices`, GameController's connect
+  notifications), and reads a mouse (`DeckMouse`, see Pointer lock in input.md). Its keys print ⌫
+  and ⇪ when narrower than 56 pt.
+- **Session cover** (`SessionCover.swift`, 2026-11-29): on iPhone and iPad the screen session and
+  Trackpad & Keyboard are presented from UIKit (`.sessionCover(item:)` →
+  `SessionHostingController`), not SwiftUI's `fullScreenCover`, because pointer lock is decided by
+  the topmost full-screen controller and SwiftUI's cover never asks its content. The controller
+  asks for the lock only while `PointerLockRequest` says this device is a trackpad and keyboard with
+  nothing to point at. Sheets, alerts and menus inside the session present from it as before;
+  `scenePhase` is passed in from the list's scene; `dismiss` doesn't reliably close a
+  UIKit-presented controller, so the layout also calls `closeSessionCover` when the session ends. A
+  session chosen before the list is on screen (a launch with `-VantageAutoConnect`, a widget) waits
+  in `pending` until the anchor appears; presenting clears it, or the stale request re-opened the
+  session the moment Disconnect closed it. `SessionUITests.testDisconnectButtonReturnsToDeviceList`
+  covers the close.
+- **External display** (`ExternalDisplay.swift`, Settings → External Display,
+  `vantage.externalDisplay` on by default, `vantage.externalDisplayDeck`): a display connected by
+  cable or AirPlay during a screen session shows the computer full screen at the display's own size
+  and shape, and this device becomes the deck (`inputOnlyDeck`, which the layout shows whenever
+  `externalScreen` is set). iOS 27 hands an app such a display only through a scene accessory a
+  view controller registers (`registerSceneAccessory(.externalNonInteractive…)`, in
+  `SessionHostingController`, registered only while the setting is on and never for Trackpad &
+  Keyboard); without one the display mirrors, so outside a session it mirrors as usual. iOS 26 reads
+  the scene manifest in `Vantage/Info.plist` instead (`UIWindowSceneSessionRoleExternalDisplayNonInteractive`
+  → `ExternalDisplaySceneDelegate`; the generated manifest is off for the iPhone SDKs only, since it
+  would replace ours), which takes the display whenever the app is in front and leaves it black
+  outside a session. An iPad extending its desktop (Stage Manager) gets no such scene; the session
+  is a window someone drags there. The picture is the session's one `AVSampleBufferDisplayLayer`,
+  moved (`addSublayer`) into `ExternalPictureView` and back into a new `RemoteInteractionView`
+  when the display goes, so the stream never restarts; a PC's local pointer is drawn there too. The
+  viewport becomes the display's points at its scale ([connection.md](connection.md)), so a Mac with
+  Virtual Display on (or a PC) refits to it and anything else letterboxes. App Lock covers it:
+  `LockCurtain` sets `ExternalDisplay.isCovered`, which shows only `LockGlyph` there. Checked on
+  the iPhone simulator with its pretend display ([testing.md](testing.md)): picture moves and fits
+  1920 × 1080, the deck sends pointer moves and keys, unplugging brings the picture back, App Lock
+  covers it. Needs a device: a real cable and AirPlay (latency), iOS 26, an iPad mirroring and one
+  in Stage Manager, and a display that changes mode while connected.
+- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
+  Trackpad) and Touch and Hold (Drag or Secondary Click) are chosen from small phone pictures
+  (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps
+  `TimelineView` that pauses outside the active scene and shows a still under Reduce Motion; a
+  `List` drops off-screen rows, so they cost nothing there. Tracking Speed and Scrolling Speed are
+  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks). Natural
+  Scrolling stays per computer; Controls links to `NaturalScrollingSettings`, which edits each saved
+  computer's own setting. On iPhone, Mouse has Set Up a Mouse on iPhone (`MouseSetupScreen`): the
+  four AssistiveTouch switches with a drawn picture each, Open Settings (only Casement's own page
+  can be opened) and `MouseButtonTable`, which reads the current button mapping. The simulator's
+  Settings has no AssistiveTouch or Trackpad & Mouse page, so those paths are Apple's published
+  ones, unchecked on a device.
 - **Local Network** (Settings → Connection; `LocalDiscovery`): see [connection.md](connection.md).
 - **iPhone Duo tabletop** (`TabletopDeck.swift`, iOS 27.1): half-folded with the fold running
   across (the inner display in portrait; open flat in landscape the fold runs top to bottom), the
@@ -318,7 +370,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   visionOS compiles them out. Debug: `-VantageForceHaptics 1` treats an iPad as capable,
   `-VantageHapticProbe 1` lists what played as `session.hapticProbe`'s value. Tests:
   `HapticTests` (connection rules), `HapticsUITests` (its synthetic host must not run
-  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone.
+  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone. The one
+  exception to "never for typing": `.keyPress`, a light tap for each non-modifier key on the
+  on-screen Mac keyboard (`TabletopKeyboard`), which Drew asked for; those keys have no travel, and
+  the system keyboard has its own feedback. A held finger set to Secondary Click plays
+  `.secondaryClick`.
 - **Siri / Shortcuts / Spotlight / widgets**: `ConnectToMacIntent` (+ `VantageShortcuts` phrases
   like "Connect to ⟨Mac⟩ in Casement", from the display name) runs in-app and drops the id into `PendingConnection`;
   `ContentView` opens the session once the app is unlocked. Widgets tap through

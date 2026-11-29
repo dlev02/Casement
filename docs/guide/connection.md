@@ -125,6 +125,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   picture or the connecting overlay, never the layout shifting; the screen-parameter changes the
   switch causes land while the start is under way or inside `restartDebounce` and restart nothing.
   A display that never reaches the mode is streamed as it is, after the 4 s.
+- **External display viewport** (client, iOS): while the picture is on a connected display
+  (`ExternalDisplay`, [client.md](client.md)) the viewport is that display's size in points at its
+  own scale, not the device's (`RemoteSessionLayout.measuredViewport`); the iPhone Duo fold is
+  ignored meanwhile. The display's scene arrives a few hundred ms after the session's first request
+  (iOS 27 only offers it once the session's controller registers for it), so a display already
+  plugged in costs one refit at the start, and the change goes through `viewportChanged` like a
+  rotation. A host that can't fit (a Mac without Virtual Display, the synthetic host) keeps its
+  display and the external picture letterboxes; unplugging sends the device's viewport back.
 - **The first picture** (client): with Fit Display on, `ClientSession.isAwaitingFittedStream` holds
   from the connection's fitted `selectDisplay` until the host's `streamConfig` answers it; the
   overlay says "Fitting display…" and `pictureCover` keeps the picture black. A viewport change

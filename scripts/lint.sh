@@ -68,7 +68,7 @@ if [ "$mode" != commits ]; then
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------
   app_swift=('Vantage/*.swift' 'VantageHost/*.swift' 'Shared/*.swift' 'VantageWidgets/*.swift' 'Packages/VantageCore/Sources/*.swift')
 
-  report "Pointer lock is off on purpose (docs/guide/input.md)" \
+  report "Pointer lock is asked for only while the device shows no picture, never unconditionally (docs/guide/input.md)" \
     "$(grep_files 'prefersPointerLocked[[:space:]]*(:[^=]*)?=[[:space:]]*true|prefersPointerLocked:[[:space:]]*Bool[[:space:]]*\{[[:space:]]*true' "${app_swift[@]}" | code_only)"
   report "MessageChannel must read with minimumIncompleteLength: 1 (CLAUDE.md, Transport)" \
     "$(grep_files 'minimumIncompleteLength:[[:space:]]*[^1 ]|minimumIncompleteLength:[[:space:]]*1[0-9]' 'Packages/VantageCore/Sources/VantageCore/Transport/*.swift' | code_only)"

@@ -9,6 +9,9 @@ struct SettingsScreen: View {
                 NavigationLink { AppearanceSettings() } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
                 #endif
                 NavigationLink { ControlSettings() } label: { Label("Controls", systemImage: "keyboard") }
+                #if os(iOS)
+                NavigationLink { ExternalDisplaySettings() } label: { Label("External Display", systemImage: "display") }
+                #endif
             }
             Section {
                 NavigationLink { ConnectionSettings() } label: { Label("Connection", systemImage: "network") }
@@ -120,9 +123,6 @@ private struct DeviceListLayoutSection: View {
 #endif
 
 struct ControlSettings: View {
-    @AppStorage("vantage.touchMode") private var touchMode = InputController.TouchMode.trackpad
-    @AppStorage("vantage.trackpadSensitivity") private var sensitivity = 1.5
-    @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
     @AppStorage(ScreenSessionModel.keyboardForTextFieldsKey) private var keyboardForTextFields = true
     @AppStorage("vantage.softwareKeyboardMode") private var keyboardMode = SoftwareKeyboardMode.unicode
     @AppStorage("vantage.toolbarDock") private var dock = ToolbarDock.bottomLeft
@@ -147,6 +147,11 @@ struct ControlSettings: View {
             #if os(macOS)
             macKeyboardSection
             mouseSection
+            Section {
+                ScrollSpeedRow()
+            } header: {
+                Text("Trackpad and Wheel")
+            }
             dictationSection
             Section {
                 customizeLink
@@ -167,38 +172,14 @@ struct ControlSettings: View {
                 LabeledContent("Click", value: "Look and pinch")
                 LabeledContent("Drag", value: "Pinch and move")
                 LabeledContent("Right-Click", value: "Pinch and hold")
+                ScrollSpeedRow()
             } header: {
                 Text("Pointer")
             } footer: {
                 Text("The Mac's pointer goes where you were looking when you pinch.")
             }
             #else
-            Section {
-                Picker("Touch", selection: $touchMode) {
-                    ForEach(InputController.TouchMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Trackpad Sensitivity")
-                        Spacer()
-                        Text(sensitivity.formatted(.number.precision(.fractionLength(1))) + "×")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .accessibilityHidden(true)
-                    }
-                    Slider(value: $sensitivity, in: 0.5...3, step: 0.1)
-                        .accessibilityLabel("Trackpad sensitivity")
-                        .accessibilityValue("\(sensitivity.formatted(.number.precision(.fractionLength(1)))) times")
-                }
-                Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
-                    .accessibilityIdentifier("settings.threeFingerSwipes")
-            } header: {
-                Text("Pointer")
-            } footer: {
-                Text("Trackpad moves the Mac's pointer like a laptop trackpad and taps to click. Direct Touch clicks exactly where you tap. In Trackpad, three-finger swipes work as on a Mac's trackpad: left and right switch Spaces, up opens Mission Control, and down shows the app's windows.")
-            }
+            TouchSettingsSections()
             #endif
 
             Section {
@@ -264,7 +245,7 @@ struct ControlSettings: View {
                     Toggle("Haptics", isOn: $haptics)
                         .accessibilityIdentifier("settings.haptics")
                 } footer: {
-                    Text("Light taps confirm held keys, dictation, moving the controls, and dropped connections.")
+                    Text("Light taps confirm held keys, keys on the on-screen Mac keyboard, dictation, moving the controls, and dropped connections.")
                 }
             }
 
@@ -296,6 +277,11 @@ struct ControlSettings: View {
     /// middle button through UIKit and the side buttons through GameController.
     @ViewBuilder private var mouseSection: some View {
         Section {
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                NavigationLink { MouseSetupScreen() } label: { Text("Set Up a Mouse on iPhone") }
+            }
+            #endif
             mouseButtonPicker("Middle Button", button: .middle, selection: $middleButton)
             mouseButtonPicker("Back Button", button: .back, selection: $backButton)
             mouseButtonPicker("Forward Button", button: .forward, selection: $forwardButton)
@@ -814,13 +800,17 @@ extension HelpScreen {
     #else
     private static let touchEntries: [FAQEntry] = [
                 FAQEntry("Trackpad or Direct Touch?",
-                         "Trackpad moves the Mac's pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch in the control strip or in Settings → Controls."),
+                         "Trackpad moves the Mac's pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch in the control strip or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
                 FAQEntry("How do I right-click or middle-click?",
-                         "Two-finger tap is a right-click and three-finger tap is a middle-click. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
+                         "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
                 FAQEntry("How do I switch apps on the Mac?",
                          "Tap Apps in the control strip (the small stack of icons) to see every app open on the Mac, the one in front marked with a dot. Tap one to bring it forward, or touch and hold it to hide or quit it. If you've taken Apps off the strip, it's in the session menu too. To have each window you switch to fill the Mac's screen, turn on Fill Windows in the session menu or the Mac's settings in Casement; Casement Host puts the windows back when you turn it off or disconnect."),
                 FAQEntry("Why doesn't the keyboard come up when I tap a text field?",
                          "Casement opens the keyboard when the Mac says your tap landed in a text field, unless a keyboard is attached. Chrome, Slack, VS Code and other apps built on Chromium or Electron don't tell macOS where their text fields are, so tap the keyboard button in those. Turn it off in Settings → Controls → Show Keyboard for Text Fields."),
+                FAQEntry("Can I use a monitor or TV?",
+                         "Yes. During a session, plug this device into a display or choose a TV in Screen Mirroring: the computer fills the display at its own shape and size (with Virtual Display on for a Mac), and this device becomes its trackpad and keyboard. Unplug it and the picture comes back. A hardware keyboard types and hides the on-screen keys; on iPad a mouse moves the computer's pointer. Turn it off in Settings → External Display. An iPad that extends its desktop with Stage Manager doesn't need this: drag the session's window onto the display."),
+                FAQEntry("Can I use a mouse with my iPhone?",
+                         "Yes, through AssistiveTouch. Settings → Controls → Mouse → Set Up a Mouse on iPhone walks through the four switches, and lists what each button does in a session."),
                 FAQEntry("What do three-finger swipes do?",
                          "In Trackpad mode they work as on a Mac's own trackpad: swipe three fingers left or right to move between Spaces, up for Mission Control, and down for the front app's windows. On a PC the same swipes move between desktops, open Task View, and show the desktop. They also work on the trackpad half of an iPhone folded like a laptop. Turn them off in Settings → Controls → Three-Finger Swipes."),
     ]

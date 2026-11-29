@@ -225,7 +225,8 @@ private struct DeviceActionPresentations: ViewModifier {
                 AddDeviceSheet().appLockCurtain()
             }
             #if os(iOS)
-            .fullScreenCover(item: $actions.inputOnlyDevice) { device in
+            // From UIKit, so an iPad's mouse can drive the computer through pointer lock (`SessionCover`).
+            .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false) { device in
                 RemoteSessionScreen(device: device, inputOnly: true).environment(store)
             }
             #endif

@@ -7,6 +7,9 @@ struct VantageApp: App {
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+    #elseif os(iOS)
+    /// Takes a connected display's scene, so a session can show the computer there (`ExternalDisplay`).
+    @UIApplicationDelegateAdaptor(ClientAppDelegate.self) private var appDelegate
     #endif
 
     init() {

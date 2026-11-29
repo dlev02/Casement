@@ -203,6 +203,12 @@ decode, input, or Tailscale code.
   download and memory on a real iPhone, and every Mac change in a signed Mac build (see
   `mac-client.md`, Settings).
 
+- External display, mouse and touch settings (2026-11-29): checked on the iPhone simulator with its
+  pretend display and the synthetic host. Still needing hands: a real cable and AirPlay, iOS 26's
+  path, an iPad mirroring and one in Stage Manager, pointer lock and a real mouse on iPad, a mouse
+  through AssistiveTouch on iPhone, and the iOS Settings paths on the mouse setup page (see
+  `client.md` and `input.md`).
+
 - The published Windows ARM64 packages (1.5, 1.6) probably won't start: they were published with
   `-p:Platform=x64`, so 44 native files, `Microsoft.ui.xaml.dll` among them, were x64. The script now passes the
   real platform and `check-package-arch.ps1` fails a release on the wrong kind of binary; 1.7 (2026-11-20)

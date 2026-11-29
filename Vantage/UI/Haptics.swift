@@ -162,6 +162,7 @@ extension Haptic {
         case .secondaryClick: .impact(weight: .light, intensity: 0.6)
         case .bringForward: .impact(weight: .light, intensity: 0.5)
         case .stepDone: .impact(weight: .light, intensity: 0.8)
+        case .keyPress: .impact(weight: .light, intensity: 0.45)
         case .success: .success
         case .warning: .warning
         case .error: .error
@@ -181,6 +182,7 @@ extension Haptic {
         case .secondaryClick: (.light, 0.6)
         case .bringForward: (.light, 0.5)
         case .stepDone: (.light, 0.8)
+        case .keyPress: (.light, 0.45)
         case .success, .warning, .error: (.medium, 1)
         }
     }

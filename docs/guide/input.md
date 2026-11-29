@@ -65,12 +65,43 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   from `InputController.viewSize` + `displayPointSize` on every use (a rect stored at layout time
   kept the default display's shape). Cancelled pans/long presses release in place. UI test:
   `PointerEdgeUITests` (`hover()` to each edge; `-VantagePointerProbe 1` exposes the last Mac
-  position as `session.pointerProbe`'s value). **Pointer lock is off on purpose**: the session's
-  SwiftUI presentation controller never consults a child's `prefersPointerLocked`
-  (`childViewControllerForPointerLock` is nil), so locking would mean presenting the session from
-  UIKit; it also needs `GCMouse` deltas the simulator can't produce and a full-screen scene. Don't
-  add `prefersPointerLocked = true` back: if SwiftUI ever honoured it, UIKit hover stops and no
-  mouse would move the Mac's pointer.
+  position as `session.pointerProbe`'s value). **Pointer lock is on only where nothing is under the
+  pointer** (2026-11-29): while this device's screen is just the deck (the picture on an external
+  display, or Trackpad & Keyboard) `PointerLockRequest` asks, and `SessionHostingController` (the
+  session presented from UIKit, see Session cover in [client.md](client.md); SwiftUI's own cover
+  never consulted a child's `prefersPointerLocked`) answers `prefersPointerLocked`. iPadOS grants it
+  only to a full-screen app, so a Stage Manager window or Slide Over stays unlocked. Never ask for
+  it in an ordinary session where the picture is under the pointer: there the hover handler moves
+  the computer's pointer to where the iPad's is, and with the lock UIKit stops hovering, so no
+  mouse would move it. `scripts/lint.sh` still refuses a literal `prefersPointerLocked = true`.
+  While the scene's `pointerLockState.isLocked` (`UIPointerLockState.didChangeNotification`) the
+  deck's `TrackpadSurface(readsMouse:)` runs `DeckMouse` → `GameControllerMouse`: `GCMouse` motion
+  (`InputController.mouseMoved(by:)`, y turned over by `screenDelta`, accelerated with
+  `acceleratedGain`; `moveBy` without a picture, the tracked pointer on the streamed display with
+  one, so clicks land where the picture shows it and a PC's local pointer follows), the left, right,
+  middle and first two side buttons (`mouseButton`, through `MouseButtonMapping`; every button still
+  down is released when reading stops) and the wheel as lines (`mouseScrolled`, Natural Scrolling
+  applied); the surface's own wheel recognizers stand down meanwhile (`mouseReadElsewhere`). iPhone
+  has no pointer lock: a mouse pairs through AssistiveTouch, and with Perform Touch Gestures off its
+  clicks stop being taps, so there the reader runs whenever the deck is on screen (Settings →
+  Controls → Mouse → Set Up a Mouse on iPhone). Pure parts: `MouseInputTests`. Unverified without
+  hardware: whether iPadOS grants the lock to this presentation, the sign of `GCMouse` deltas and
+  wheel values, notch size, and what an iPhone app receives from an AssistiveTouch mouse.
+- **Touch and Hold** (Settings → Controls, `TouchAndHold`, `vantage.touchAndHold`): a finger held
+  0.35 s either picks up (`.drag`, the default and what it always did: Direct Touch presses at the
+  finger and follows it; Trackpad, and the deck's trackpad, presses where the pointer is, moves it
+  with the finger and lets go on lift, so a hold that never moves is still a click) or right-clicks
+  once where the pointer is (`.secondaryClick`). Before 2026-11-29 a hold in Trackpad mode was only
+  a click; there was no secondary click on a held finger except on visionOS (pinch and hold, which
+  is unchanged). **Direct Touch with a Mouse or Trackpad** (`vantage.directTouchWithPointer`, on):
+  while `ConnectedInputDevices.hasPointer` (any `GCMouse`, which includes a Magic Keyboard's
+  trackpad), fingers on the picture point directly whatever the touch mode; the deck's trackpad is
+  always relative. **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
+  middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
+  take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
+  away from 1× whole lines and pixels carry their fraction to the next event, because the host
+  rounds each scroll (`MouseInputTests`). All three are read with the other pointer settings
+  (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
 - **Keyboard for text fields** (Settings → Controls → Show Keyboard for Text Fields,
   `vantage.keyboardForTextFields`, on by default; iPhone and iPad): the session asks a host with
   `textFocus` for focus reports (`WindowOptions.reportTextFocus`), and `TextFocusKeyboard` (pure,
@@ -95,8 +126,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   gesture it counts from its own last position, after a 100 ms pause from the system's). The client
   shows `TabletopDeck` full screen (trackpad, on-screen Mac keyboard, or both; the strip on top), its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
-  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's own trackpad or mouse
-  doesn't drive it (that needs pointer lock, see above).
+  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
+  pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a

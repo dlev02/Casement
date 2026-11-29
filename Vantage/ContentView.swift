@@ -58,7 +58,8 @@ struct ContentView: View {
             selectedDevice = nil
         }
         #else
-        .fullScreenCover(item: $selectedDevice) { device in
+        // Presented from UIKit, so the session can ask iPadOS for pointer lock (`SessionCover`).
+        .sessionCover(item: $selectedDevice) { device in
             // The session stays up under the lock, as on the Mac: `LockCurtain` covers it (and
             // takes every touch and key) until Face ID clears, then it's there, already connected.
             RemoteSessionScreen(device: device).environment(store)
@@ -330,6 +331,8 @@ private struct LockCurtain: UIViewRepresentable {
 
         func update(locked: Bool, appearance: AppAppearance) {
             isLocked = locked
+            // A connected display shows the lock glyph too, never the computer.
+            ExternalDisplay.shared.isCovered = locked
             self.appearance = appearance
             apply()
         }

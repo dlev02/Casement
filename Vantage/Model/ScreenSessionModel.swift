@@ -1177,6 +1177,7 @@ final class ScreenSessionModel {
         var threeFingerSwipes: Bool?
         var keyboardForTextFields: Bool?
         var mouseButtonActions: [PointerButton: MouseButtonAction]?
+        var pointer: PointerPreferences?
         var defaultStripLayout: ControlStripLayout?
         var capturesShortcuts: Bool?
     }
@@ -1211,6 +1212,11 @@ final class ScreenSessionModel {
         if mouse != readDefaults.mouseButtonActions {
             readDefaults.mouseButtonActions = mouse
             input.mouseButtonActions = mouse
+        }
+        let pointer = PointerPreferences.read(from: defaults)
+        if pointer != readDefaults.pointer {
+            readDefaults.pointer = pointer
+            input.preferences = pointer
         }
         let keyboard = defaults.string(forKey: Self.keyboardModeKey).flatMap(SoftwareKeyboardMode.init(rawValue:)) ?? .unicode
         if keyboard != readDefaults.keyboardMode {

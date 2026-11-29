@@ -32,6 +32,14 @@ _Avoid_: LAN mode, direct mode, offline mode
 Using a device as a Mac's trackpad and keyboard with no picture, from the Mac's menu in the list. Code: input-only session (`ClientFeatures.inputOnly`, `SessionAdmission.Kind.inputOnly`).
 _Avoid_: headless mode, remote, input mode
 
+**External display**:
+A monitor or TV connected to an iPhone or iPad by cable or AirPlay, where a screen session shows the computer at the display's own size and shape while the device becomes its trackpad and keyboard. Settings → External Display. Code: `ExternalDisplay`, the external display scene.
+_Avoid_: second screen, desk mode, DeX mode, mirroring (mirroring is what iOS does when Casement doesn't take the display)
+
+**Deck**:
+What the device shows when it is only the computer's trackpad and keyboard: the control strip over a trackpad, the on-screen Mac keyboard, or both (Trackpad & Keyboard, an external display, an iPhone Duo folded like a laptop). Code: `TabletopDeck`, `TabletopDeckMode`.
+_Avoid_: lower half (only right for the fold), input panel
+
 **Paired device**:
 A device that a computer's Casement Host trusts, after one pairing. Casement Host lists them as Paired Devices.
 _Avoid_: client, trusted client (in anything a person reads)
@@ -109,8 +117,12 @@ The menu at the end of the control strip with everything else a session can do.
 _Avoid_: more menu, overflow menu
 
 **Touch mode**:
-How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are.
+How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are. While a mouse or trackpad is connected, fingers touch directly whatever the mode (Direct Touch with a Mouse or Trackpad, on by default).
 _Avoid_: input mode, pointer mode
+
+**Touch and Hold**:
+What a finger held still does: picks up what's under the pointer to drag it (the default), or a secondary click. Code: `TouchAndHold`.
+_Avoid_: long press (in UI text), press and hold
 
 **View Only**:
 A session that shows the screen and sends no input.
