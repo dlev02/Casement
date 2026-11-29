@@ -285,7 +285,12 @@ private struct MacDeviceDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
-                DeviceIconTile(os: device.os, size: 64)
+                if LastScreenStore.shared.hasPicture(device.id) {
+                    LastScreenThumbnail(device: device, cornerRadius: 10, glyphSize: 30)
+                        .frame(width: 128)
+                } else {
+                    DeviceIconTile(os: device.os, size: 64)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(device.name)
                         .font(.title.weight(.bold))

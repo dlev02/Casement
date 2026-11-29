@@ -443,6 +443,7 @@ struct SecuritySettings: View {
     @AppStorage(AppLockDelay.settingKey) private var lockDelay = AppLockDelay.standard.rawValue
     @AppStorage(PasswordConfirmation.settingKey) private var confirmPasswords = true
     @Environment(DeviceStore.self) private var store
+    private let previews = LastScreenStore.shared
 
     var body: some View {
         Form {
@@ -481,6 +482,13 @@ struct SecuritySettings: View {
             Section {
                 Toggle("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", isOn: $confirmPasswords)
                     .accessibilityIdentifier("settings.confirmPasswords")
+            }
+
+            Section {
+                Toggle("Show Last Screen", isOn: Binding(get: { previews.isEnabled }, set: { previews.isEnabled = $0 }))
+                    .accessibilityIdentifier("settings.lastScreen")
+            } footer: {
+                Text("Shows each computer in the list as you left it. The pictures stay on \(LocalDevice.this); turning this off deletes them.")
             }
 
             cloudSection
@@ -684,7 +692,7 @@ struct HelpScreen: View {
             FAQEntry("Can someone else connect to my Mac or PC?",
                      "Only a device on your tailnet that you've paired, using a key the computer has already trusted. Casement Host refuses connections from any address outside Tailscale's range."),
             FAQEntry("What does Casement store on this device?",
-                     "Your saved Macs and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account name and password, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn it off in Settings → Controls, it also keeps the last \(DictationHistory.limit) dictations you sent, on this device only."),
+                     "Your saved Macs and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account name and password, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Controls) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
             FAQEntry("What does iCloud sync share?",
                      "Your saved Macs, their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once. Turn it on in Settings → Privacy & Security."),
         ]),

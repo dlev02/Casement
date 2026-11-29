@@ -1,0 +1,121 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Keeps a screen session's last screen for the computer list (`LastScreenStore`): when the
+/// session ends, when the app leaves the foreground during it, and at most once a minute while
+/// the picture is live. Never in a Trackpad & Keyboard session, which has no picture.
+@MainActor
+final class LastScreenRecorder {
+    private let deviceID: UUID
+    private let video: VideoStreamController
+    private let store: LastScreenStore
+    /// The picture is live and the computer is still in the list.
+    private let canCapture: @MainActor () -> Bool
+    private var periodic: Task<Void, Never>?
+    private var observers: [any NSObjectProtocol] = []
+    private var lastCapture: ContinuousClock.Instant?
+
+    static let interval: Duration = .seconds(60)
+
+    init(deviceID: UUID, video: VideoStreamController, store: LastScreenStore = .shared,
+         canCapture: @escaping @MainActor () -> Bool) {
+        self.deviceID = deviceID
+        self.video = video
+        self.store = store
+        self.canCapture = canCapture
+    }
+
+    func start() {
+        guard periodic == nil else { return }
+        periodic = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: Self.interval) } catch { return }
+                self?.capture(throttled: true)
+            }
+        }
+        #if canImport(UIKit)
+        // Before the app switcher's snapshot and before the session lets go of the connection.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.capture(throttled: false) }
+            })
+        #endif
+    }
+
+    /// Takes the picture now (the session is ending), then stops.
+    func finish() {
+        capture(throttled: false)
+        stop()
+    }
+
+    func stop() {
+        periodic?.cancel()
+        periodic = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+    }
+
+    private func capture(throttled: Bool) {
+        guard store.isEnabled, canCapture() else { return }
+        if throttled, let lastCapture, ContinuousClock.now - lastCapture < Self.interval - .seconds(1) { return }
+        lastCapture = .now
+        let id = deviceID
+        video.captureDisplayedPicture { [store] data in
+            guard let data else { return }
+            Task { @MainActor in store.saveIfStillListed(data, for: id) }
+        }
+    }
+}
+
+extension LastScreenStore {
+    /// Saves unless the computer was removed while the picture was being made.
+    func saveIfStillListed(_ data: Data, for id: UUID) {
+        guard LastScreenStore.isListed?(id) ?? true else { return }
+        save(data, for: id)
+    }
+
+    /// Whether a computer is still in the list; the app's `DeviceStore` sets it.
+    @MainActor static var isListed: ((UUID) -> Bool)?
+}
+
+/// What this device remembers about its own connections to each computer, for the Info sheet:
+/// the route the last one took and when it first connected (which proves it was paired). Kept
+/// in this device's defaults (`vantage.connectionHistory`), never synced: another device's
+/// pairing and routes are its own.
+@MainActor
+enum ConnectionHistory {
+    struct Entry: Codable, Equatable {
+        var firstConnected: Date?
+        var lastConnected: Date?
+        /// The last connection went over the local network rather than Tailscale.
+        var lastRouteWasLocal: Bool?
+    }
+
+    static let defaultsKey = "vantage.connectionHistory"
+
+    static func entry(for id: UUID, defaults: UserDefaults = .standard) -> Entry? { load(defaults)[id.uuidString] }
+
+    static func recordConnection(for id: UUID, local: Bool, defaults: UserDefaults = .standard) {
+        var all = load(defaults)
+        var entry = all[id.uuidString] ?? Entry()
+        let now = Date()
+        if entry.firstConnected == nil { entry.firstConnected = now }
+        entry.lastConnected = now
+        entry.lastRouteWasLocal = local
+        all[id.uuidString] = entry
+        defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
+    }
+
+    static func remove(_ id: UUID, defaults: UserDefaults = .standard) {
+        var all = load(defaults)
+        guard all.removeValue(forKey: id.uuidString) != nil else { return }
+        defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
+    }
+
+    private static func load(_ defaults: UserDefaults) -> [String: Entry] {
+        guard let data = defaults.data(forKey: defaultsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
+    }
+}

@@ -12,6 +12,7 @@ struct DeviceListScreen: View {
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
     /// Files keep moving with a Mac after its session closes; its row shows them.
     private let transfers = FileTransferCenter.shared
+    private let previews = LastScreenStore.shared
 
     var body: some View {
         @Bindable var store = store
@@ -68,7 +69,7 @@ struct DeviceListScreen: View {
             let devices = store.sortedDevices
             ForEach(devices) { device in
                 DeviceListItem(device: device, isFirst: device.id == devices.first?.id, isLast: device.id == devices.last?.id,
-                               availability: status(of: device),
+                               showsPicture: showsPictures, availability: status(of: device),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
                                onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
@@ -89,9 +90,10 @@ struct DeviceListScreen: View {
 
     private var gridView: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], spacing: 16) {
+            // Cards with a picture are tall, so they go two across even on a phone.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: showsPictures ? 160 : 200), spacing: 16)], spacing: 16) {
                 ForEach(store.sortedDevices) { device in
-                    DeviceCard(device: device, availability: status(of: device),
+                    DeviceCard(device: device, showsPicture: showsPictures, availability: status(of: device),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
                                onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
@@ -139,6 +141,12 @@ struct DeviceListScreen: View {
     /// Nothing at all while checks are off, rather than a "Checking…" that never ends.
     private func status(of device: SavedDevice) -> HostAvailability? {
         availabilityChecks ? availability.statuses[device.id] ?? .checking : nil
+    }
+
+    /// Once any computer has a last screen, every card and row makes room for one, so the grid
+    /// and the list stay even; those without one show their glyph there.
+    private var showsPictures: Bool {
+        previews.isEnabled && store.devices.contains { previews.hasPicture($0.id) }
     }
 
     private var availabilityKey: String {
@@ -494,11 +502,19 @@ struct TailscaleBanner: View {
 
 struct DeviceRow: View {
     let device: SavedDevice
+    var showsPicture = false
     var availability: HostAvailability? = .checking
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The last screen's thumbnail, 16:10 at the icon tile's height.
+    static let pictureWidth: CGFloat = 64
     var body: some View {
         HStack(spacing: 14) {
-            DeviceIconTile(os: device.os, size: 44)
+            if showsPicture {
+                LastScreenThumbnail(device: device, cornerRadius: 9, glyphSize: 19)
+                    .frame(width: Self.pictureWidth)
+            } else {
+                DeviceIconTile(os: device.os, size: 44)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 // One line each, except at accessibility sizes, where they wrap rather than truncate.
                 Text(device.name)
@@ -533,6 +549,7 @@ private struct DeviceListItem: View {
     /// Where the row sits in its section, which rounds only its outer corners.
     let isFirst: Bool
     let isLast: Bool
+    let showsPicture: Bool
     let availability: HostAvailability?
     let files: FileTransferController?
     let onOpen: () -> Void
@@ -563,7 +580,7 @@ private struct DeviceListItem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
-                DeviceRow(device: device, availability: availability)
+                DeviceRow(device: device, showsPicture: showsPicture, availability: availability)
                     #if os(visionOS)
                     // The row's own insets, inside the button, so the gaze highlight fills the
                     // whole row rather than hugging its text (the list adds none; see below).
@@ -575,7 +592,8 @@ private struct DeviceListItem: View {
             .accessibilityAction(named: "Send Files") { onSendFiles() }
             if let files, files.hasActiveTransfers {
                 DeviceTransferBadge(files: files, macName: device.name, onOpen: onShowTransfers)
-                    .padding(.leading, 58 + Self.rowInsets.leading) // under the name, past the 44 pt icon and its spacing
+                    // Under the name, past the icon (or picture) and its spacing.
+                    .padding(.leading, (showsPicture ? DeviceRow.pictureWidth : 44) + 14 + Self.rowInsets.leading)
                     .padding(.bottom, 6 + Self.rowInsets.bottom)
                     .transition(.opacity)
             }
@@ -608,6 +626,7 @@ struct DropTargetHint: View {
 /// bottom shows them.
 struct DeviceCard: View {
     let device: SavedDevice
+    var showsPicture = false
     var availability: HostAvailability? = .checking
     var files: FileTransferController?
     var onOpen: () -> Void = {}
@@ -619,28 +638,42 @@ struct DeviceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top) {
-                        DeviceIconTile(os: device.os, size: 48)
-                        Spacer()
-                        if let last = device.lastConnected {
-                            Text(lastConnectedText(last))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                Group {
+                    if showsPicture {
+                        // The picture inset by the same margin all round, its corners concentric
+                        // with the card's.
+                        VStack(alignment: .leading, spacing: 12) {
+                            LastScreenThumbnail(device: device, cornerRadius: 20 - Self.pictureInset, glyphSize: 34) { showsPicture in
+                                LastScreenCardBadges(device: device, showsPicture: showsPicture)
+                            }
+                            .padding([.horizontal, .top], Self.pictureInset)
+                            details
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 16)
                         }
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(device.name).font(.body.weight(.semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        Text(device.host).font(.subheadline).foregroundStyle(.secondary).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        if let availability { AvailabilityLabel(status: availability) }
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(alignment: .top) {
+                                DeviceIconTile(os: device.os, size: 48)
+                                Spacer()
+                                if let last = device.lastConnected {
+                                    Text(lastConnectedText(last))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            details
+                        }
+                        .padding(16)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // The button reaches the card's edges, so all of it opens the Mac and, on
                 // visionOS, the gaze highlight fills the card.
-                .padding(16)
                 .contentShape(.rect)
                 .accessibilityElement(children: .combine)
+                // The time over the picture goes with it; VoiceOver still hears it.
+                .accessibilityValue(showsPicture ? device.lastConnected.map(lastConnectedText) ?? "" : "")
             }
             .rowButtonStyle(in: .rect(cornerRadius: 20, style: .continuous))
             .accessibilityAction(named: "Send Files") { onSendFiles() }
@@ -665,6 +698,16 @@ struct DeviceCard: View {
         .animation(.easeOut(duration: isDropTargeted ? 0.2 : 0.15), value: isDropTargeted)
         .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: dropFiles != nil, isTargeted: $isDropTargeted,
                                                         files: { dropFiles?() ?? FileTransferController() }))
+    }
+
+    private static let pictureInset: CGFloat = 8
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(device.name).font(.body.weight(.semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            Text(device.host).font(.subheadline).foregroundStyle(.secondary).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            if let availability { AvailabilityLabel(status: availability) }
+        }
     }
 }
 

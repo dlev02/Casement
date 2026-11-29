@@ -36,6 +36,27 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   from Tailscale… and Add Manually… as two equal bordered buttons, side by side where they fit.
   It is the setup guide for a two-part product, so the steps stay spelled out; buttons in a
   window's content are bordered, not glass (`CODING_STANDARDS.md`).
+- **Last screen** (`LastScreenStore`, `LastScreenRecorder`, `LastScreenThumbnail`, 2026-11-28):
+  each card and row shows a small picture of what the computer showed when this device last saw
+  it. Settings → Privacy & Security → Show Last Screen (`vantage.lastScreenPreviews`, on by
+  default); off deletes every picture at once, and removing a computer deletes its own
+  (`DeviceStore.forgetOnThisDevice`, also when iCloud removes it). Files are
+  `Application Support/Vantage/previews/<device id>`: HEIC (JPEG fallback), ≤ 800 px on the long
+  side, a few KB to tens of KB, complete file protection on iOS and visionOS, excluded from
+  backups, never synced, never in `DeviceCatalog`, never logged. The session model owns a
+  recorder while the picture is live (never in Trackpad & Keyboard): it captures in `stop()`,
+  on `willResignActive` (before the switcher's snapshot and `suspend()`), and at most once a
+  minute. The picture is `AVSampleBufferVideoRenderer.displayedPixelBuffer()` (iOS 17.4+; the
+  Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
+  (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
+  no second decoder. Once any computer has a picture every card and row makes room for one (the
+  glyph stands in for the rest), and the grid goes two across on a phone (`minimum: 160`). The
+  frame is 16:10; a picture more than 20 % off that (a display fitted to an upright phone) shows
+  whole over a blur of itself instead of cropped. Over a picture the platform and time are white
+  on a top dim. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
+  app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
+  switcher). The Mac client shows it in the selected computer's header. Test:
+  `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once

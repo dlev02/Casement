@@ -1,0 +1,182 @@
+import CoreGraphics
+import CoreImage
+import CoreVideo
+import Foundation
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+import os
+
+/// Each computer's last screen: a small picture of what it showed when this device last saw it,
+/// for its card and row in the computer list (Settings → Privacy & Security → Show Last Screen).
+///
+/// The pictures never leave this device: one file per computer in
+/// `Application Support/Vantage/previews/<device id>`, complete file protection on iOS, excluded
+/// from backups, never synced and never in the widget catalog. Turning the setting off deletes
+/// every picture at once; removing a computer deletes its own (`DeviceStore.remove`).
+@MainActor @Observable
+final class LastScreenStore {
+    static let shared = LastScreenStore()
+    /// Settings → Privacy & Security → Show Last Screen. On unless turned off.
+    static let settingKey = "vantage.lastScreenPreviews"
+
+    /// Whether pictures are kept and shown. Turning it off deletes them all.
+    var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            defaults.set(isEnabled, forKey: Self.settingKey)
+            if !isEnabled { removeAll() }
+        }
+    }
+    /// Bumped whenever a computer's picture is written or deleted, so its views read it again.
+    private(set) var revisions: [UUID: Int] = [:]
+    /// The computers with a picture on disk.
+    private(set) var stored: Set<UUID> = []
+
+    @ObservationIgnored private let directory: URL
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Decoded pictures, one per computer in the list at most.
+    @ObservationIgnored private var cache: [UUID: CGImage] = [:]
+    @ObservationIgnored private var loading: Set<UUID> = []
+    @ObservationIgnored private var missing: Set<UUID> = []
+    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "lastScreen")
+
+    init(directory: URL = LastScreenStore.defaultDirectory, defaults: UserDefaults = .standard) {
+        self.directory = directory
+        self.defaults = defaults
+        isEnabled = defaults.object(forKey: Self.settingKey) as? Bool ?? true
+        stored = storedIDs()
+    }
+
+    /// Whether the list has a picture to show for this computer.
+    func hasPicture(_ id: UUID) -> Bool { isEnabled && stored.contains(id) }
+
+    nonisolated static var defaultDirectory: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appending(path: "Vantage/previews", directoryHint: .isDirectory)
+    }
+
+    func fileURL(for id: UUID) -> URL { directory.appending(path: id.uuidString, directoryHint: .notDirectory) }
+
+    /// The computers that have a picture on disk.
+    func storedIDs() -> Set<UUID> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        return Set(names.compactMap(UUID.init(uuidString:)))
+    }
+
+    /// Keeps `data` (an encoded picture, `LastScreenEncoder`) as the computer's last screen.
+    func save(_ data: Data, for id: UUID) {
+        guard isEnabled else { return }
+        do {
+            try prepareDirectory()
+            #if os(iOS) || os(visionOS)
+            try data.write(to: fileURL(for: id), options: [.atomic, .completeFileProtection])
+            #else
+            try data.write(to: fileURL(for: id), options: .atomic)
+            #endif
+            cache[id] = nil
+            missing.remove(id)
+            stored.insert(id)
+            revisions[id, default: 0] += 1
+        } catch {
+            log.error("couldn't keep a last screen: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Deletes one computer's picture (the computer was removed).
+    func remove(_ id: UUID) {
+        try? FileManager.default.removeItem(at: fileURL(for: id))
+        forget(id)
+    }
+
+    /// Deletes every picture (the setting was turned off).
+    func removeAll() {
+        let ids = storedIDs().union(cache.keys)
+        try? FileManager.default.removeItem(at: directory)
+        for id in ids { forget(id) }
+        log.info("deleted every last screen")
+    }
+
+    /// The computer's picture if it's in memory; otherwise nil, and it's read in the background
+    /// (its revision changes once it's there).
+    func image(for id: UUID) -> CGImage? {
+        guard isEnabled else { return nil }
+        if let image = cache[id] { return image }
+        guard !loading.contains(id), !missing.contains(id) else { return nil }
+        loading.insert(id)
+        let url = fileURL(for: id)
+        Task.detached(priority: .userInitiated) {
+            let image = Self.decode(url)
+            await MainActor.run { self.loaded(image, for: id) }
+        }
+        return nil
+    }
+
+    private func loaded(_ image: CGImage?, for id: UUID) {
+        loading.remove(id)
+        guard isEnabled else { return }
+        if let image {
+            cache[id] = image
+            revisions[id, default: 0] += 1
+        } else {
+            missing.insert(id)
+        }
+    }
+
+    private func forget(_ id: UUID) {
+        cache[id] = nil
+        stored.remove(id)
+        missing.insert(id)
+        if revisions[id] != nil { revisions[id, default: 0] += 1 }
+    }
+
+    private func prepareDirectory() throws {
+        guard !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+    }
+
+    nonisolated private static func decode(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+}
+
+/// Turns the picture on screen into the small file `LastScreenStore` keeps: about 800 pixels on
+/// the long side, HEIC (JPEG where HEIC can't be written), a few tens of KB.
+nonisolated enum LastScreenEncoder {
+    static let longSide: CGFloat = 800
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func encode(_ pixelBuffer: CVPixelBuffer) -> Data? {
+        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let scale = min(1, longSide / max(extent.width, extent.height))
+        var scaled = image
+        if scale < 1, let filter = CIFilter(name: "CILanczosScaleTransform") {
+            filter.setValue(image, forKey: kCIInputImageKey)
+            filter.setValue(scale, forKey: kCIInputScaleKey)
+            filter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            scaled = filter.outputImage ?? image
+        }
+        let rect = scaled.extent.integral
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let cgImage = context.createCGImage(scaled, from: rect, format: .RGBA8, colorSpace: space) else { return nil }
+        return encode(cgImage)
+    }
+
+    static func encode(_ image: CGImage) -> Data? {
+        write(image, as: .heic, quality: 0.55) ?? write(image, as: .jpeg, quality: 0.7)
+    }
+
+    private static func write(_ image: CGImage, as type: UTType, quality: Double) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+}

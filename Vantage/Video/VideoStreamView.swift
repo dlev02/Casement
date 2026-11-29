@@ -84,6 +84,23 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         }
     }
 
+    /// The picture on screen right now, encoded small for the computer list
+    /// (`LastScreenEncoder`), or nil when nothing is showing. The renderer hands back the pixel
+    /// buffer it's displaying (`displayedPixelBuffer`), so nothing is decoded twice; the
+    /// encoding runs off the decode queue.
+    func captureDisplayedPicture(_ completion: @escaping @Sendable (Data?) -> Void) {
+        queue.async {
+            guard let pixelBuffer = self.renderer.displayedPixelBuffer() else {
+                completion(nil)
+                return
+            }
+            nonisolated(unsafe) let buffer = pixelBuffer
+            DispatchQueue.global(qos: .utility).async {
+                completion(LastScreenEncoder.encode(buffer))
+            }
+        }
+    }
+
     private func applyConfig(_ config: VideoConfig) {
         currentConfig = config
         awaitingConfig = false

@@ -19,6 +19,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 - In the Keychain: this device's identity key, used to prove to your computers that it's really this device. If you choose to add them, it also holds your Tailscale API token or OAuth client, and the account name and password for each Mac you saved one for.
 - The last 30 dictations you sent, so you can copy or send one again. They stay on that device, are never synced or backed up, and are deleted when you turn off **Save Dictation History** in Settings › Controls.
 - The Parakeet speech model, if you choose to download it for dictation on your device.
+- A small picture of each computer's screen as you last saw it, shown in your list of computers. Each stays on that device: it's protected while the device is locked, never synced or backed up, and never shown in widgets. Turning off **Show Last Screen** in Settings › Privacy & Security deletes them all; removing a computer deletes its picture.
 - Files you receive, in the app's own folder (on iPhone and iPad, Files › On My iPhone/iPad › Casement › Received; on a Mac, your Downloads folder).
 
 **In Casement Host:**
@@ -28,7 +29,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 - Files you send to the computer, saved to Downloads or the folder you choose.
 - On a PC with **Control administrator prompts and apps** on: Casement Host Service's key (proving the service to Casement Host) and its logs, in `C:\ProgramData\Casement Host Service`, readable only by Windows and administrators. Turning the setting off deletes them.
 
-Removing a device in Casement deletes the secrets saved for it. Deleting the app deletes its data, though Apple's Keychain items can outlive the app on some devices.
+Removing a computer in Casement deletes the secrets and the picture saved for it. Deleting the app deletes its data, though Apple's Keychain items can outlive the app on some devices.
 
 ## What goes over the network
 

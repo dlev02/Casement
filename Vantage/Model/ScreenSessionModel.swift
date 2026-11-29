@@ -173,6 +173,8 @@ final class ScreenSessionModel {
     private var screenSharingTask: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var watchers: [Task<Void, Never>] = []
+    /// Keeps the computer's last screen for the list while the picture is live (`LastScreenStore`).
+    @ObservationIgnored private var lastScreen: LastScreenRecorder?
     private var defaultsObserver: (any NSObjectProtocol)?
     private var queuedTestFile = false
 
@@ -256,6 +258,18 @@ final class ScreenSessionModel {
         startWatching()
         connect(pairingCode: ClientOptions.pairingCode)
         startFeedbackLoop()
+        startLastScreen()
+    }
+
+    /// A Trackpad & Keyboard session has no picture to keep.
+    private func startLastScreen() {
+        guard !isInputOnly else { return }
+        let recorder = LastScreenRecorder(deviceID: device.id, video: video) { [weak self] in
+            guard let self else { return false }
+            return isLive && store.savedDevice(device.id) != nil
+        }
+        recorder.start()
+        lastScreen = recorder
     }
 
     /// Lets go of the connection and everything the session was doing. The computer's transfers
@@ -263,6 +277,9 @@ final class ScreenSessionModel {
     func stop() {
         guard phase == .running else { return }
         phase = .stopped
+        // While the picture is still there.
+        lastScreen?.finish()
+        lastScreen = nil
         // Before the watchers go: a clip being prepared, recorded or transcribed is dropped (and
         // the computer told, while the connection is still up), so the mic never opens afterwards.
         dictation.cancel()
@@ -791,6 +808,7 @@ final class ScreenSessionModel {
     private func connectionStateChanged(_ state: ClientSession.State) {
         if state == .connected {
             store.markConnected(device)
+            ConnectionHistory.recordConnection(for: device.id, local: session.route?.isLocal == true)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
             if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }
