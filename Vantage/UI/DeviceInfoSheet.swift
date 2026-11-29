@@ -161,11 +161,19 @@ struct DeviceInfoSheet: View {
 
     private func pairedText(_ device: SavedDevice) -> String {
         if status == .pairingRequired { return "Not Yet" }
-        if let first = history?.firstConnected {
-            return "With a code, \(first.formatted(date: .abbreviated, time: .omitted))"
+        // Nil: paired before this device kept how, so only when.
+        let how: String? = switch history?.pairedBy {
+        case .appleAccount?: "Through your Apple Account"
+        case .link?: "With a pairing link"
+        case .code?: "With a code"
+        case nil: nil
+        }
+        if let date = history?.pairedAt ?? history?.firstConnected {
+            let day = date.formatted(date: .abbreviated, time: .omitted)
+            return how.map { "\($0), \(day)" } ?? day
         }
         switch status {
-        case .ready, .online, .needsPermission, .incompatible: return "With a Pairing Code"
+        case .ready, .online, .needsPermission, .incompatible: return how ?? "Yes"
         case .checking: return "Checking…"
         default: return "Not Known Yet"
         }

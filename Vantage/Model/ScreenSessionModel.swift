@@ -1080,7 +1080,7 @@ final class ScreenSessionModel {
             sentWindowOptions = nil
             sendWindowOptions()
             store.markConnected(device)
-            ConnectionHistory.recordConnection(for: device.id, local: session.isOffTailnet == true)
+            ConnectionHistory.recordConnection(for: device.id, local: session.isOffTailnet == true, pairedBy: session.pairedBy)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
             if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }

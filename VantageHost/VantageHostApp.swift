@@ -10,6 +10,9 @@ enum HostEntry {
         // entitlements its provisioning profile doesn't grant before it gets here, so an exit
         // code of 0 says this build will launch (scripts/make-mac-release.sh).
         if CommandLine.arguments.contains("--launch-check") { exit(0) }
+        #if DEBUG
+        if CommandLine.arguments.contains("--account-pairing-keychain-check") { exit(AccountPairingHost.keychainCheck()) }
+        #endif
         CurtainGuard.runIfAsked()
         HostDiagnostics.start() // the log file and MetricKit, before anything else logs
         VantageHostApp.main()

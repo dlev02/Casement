@@ -25,13 +25,15 @@ enum HostAvailability: Equatable, Sendable {
     }
 
     /// The host's availability, plus the platform its challenge named (nil when it never got that
-    /// far, or from an older host, which is a Mac). Checks the local network first when the
-    /// computer is advertising there, since that's where a connection would go.
+    /// far, or from an older host, which is a Mac), and, for a computer that still needs pairing,
+    /// whether this device holds its Apple Account pairing secret (the session would pair without
+    /// a code). Checks the local network first when the computer is advertising there, since
+    /// that's where a connection would go.
     static func probe(_ device: SavedDevice, identity: DeviceIdentity,
-                      timeout: Duration = .seconds(5)) async -> (availability: HostAvailability, platform: HostPlatform?) {
+                      timeout: Duration = .seconds(5)) async -> (availability: HostAvailability, platform: HostPlatform?, pairsThroughAccount: Bool) {
         guard !Task.isCancelled,
               let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
-              let port = NWEndpoint.Port(rawValue: address.port) else { return (.unavailable, nil) }
+              let port = NWEndpoint.Port(rawValue: address.port) else { return (.unavailable, nil, false) }
         var saved = device
         saved.host = address.host
         let routes = HostRoute.candidates(for: saved, port: port)
@@ -39,10 +41,10 @@ enum HostAvailability: Equatable, Sendable {
             let result = await probe(route, device: device, identity: identity, timeout: min(timeout, route.connectTimeout))
             // Only a computer that checked out locally counts; anything odd there (an imposter on the
             // network, a refusal) is settled over the saved address instead.
-            if [.ready, .online, .needsPermission].contains(result.availability) { return (result.availability, result.platform) }
+            if [.ready, .online, .needsPermission].contains(result.availability) { return (result.availability, result.platform, false) }
         }
         let result = await probe(routes[routes.count - 1], device: device, identity: identity, timeout: timeout)
-        return (result.availability, result.platform)
+        return (result.availability, result.platform, result.pairsThroughAccount)
     }
 
     /// Why one route didn't check out, finer than `HostAvailability` (Test on save says which).
@@ -68,7 +70,8 @@ enum HostAvailability: Equatable, Sendable {
     /// long the TCP connection took to open (one round trip, nil when it never opened), and why it
     /// didn't check out.
     static func probe(_ route: HostRoute, device: SavedDevice, identity: DeviceIdentity,
-                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?, failure: Failure?) {
+                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?, failure: Failure?,
+                                                   pairsThroughAccount: Bool) {
         let channel = MessageChannel(connection: NWConnection(to: route.endpoint, using: VantageNetwork.tcpParameters()))
         let timer = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
@@ -78,6 +81,8 @@ enum HostAvailability: Equatable, Sendable {
         var platform: HostPlatform?
         var connectTime: Duration?
         var failure: Failure?
+        /// The computer's key, verified or on record: what an Apple Account pairing item would be filed under.
+        var hostKey = device.hostPublicKey
         let status: HostAvailability = await withTaskCancellationHandler {
             do {
                 let started = ContinuousClock.now
@@ -120,7 +125,7 @@ enum HostAvailability: Equatable, Sendable {
                 // This runs in the background, so it signs nothing for a host that can't prove it's
                 // the one this device was paired with (and the signature is good for a probe only).
                 do {
-                    _ = try exchange.verify(challenge, expected: device.hostPublicKey)
+                    hostKey = try exchange.verify(challenge, expected: device.hostPublicKey)
                 } catch HostIdentityCheck.Failure.unsigned {
                     return .incompatible
                 } catch HostIdentityCheck.Failure.changed {
@@ -149,7 +154,9 @@ enum HostAvailability: Equatable, Sendable {
             } catch { return .unavailable }
         } onCancel: { Task { await channel.close() } }
         await channel.close()
-        return (status, platform, connectTime, failure)
+        // Never contacts anything: the item, if any, is in this device's own Keychain.
+        let pairsThroughAccount = status == .pairingRequired && hostKey.flatMap(AccountPairingItems.secret(for:)) != nil
+        return (status, platform, connectTime, failure, pairsThroughAccount)
     }
 }
 

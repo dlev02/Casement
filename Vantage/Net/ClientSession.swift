@@ -41,6 +41,9 @@ final class ClientSession {
     /// screen remembers it on the saved device (`DeviceStore.recordHostKey`), and every later
     /// connection must present the same one.
     private(set) var hostPublicKey: Data?
+    /// How this device paired on this connection (a code, a link, the Apple Account); nil when it
+    /// was already paired. The session screen keeps it in `ConnectionHistory` for Info.
+    private(set) var pairedBy: PairingMethod?
     private(set) var lastRTTMillis: Double = 0
     /// How the current connection reaches the computer; nil until one is open.
     private(set) var route: HostRoute?
@@ -700,8 +703,15 @@ final class ClientSession {
         // A pairing link scanned or pasted for this computer: the hello names it, so a computer
         // off Tailscale lets this unpaired device get as far as a challenge.
         let link = device.flatMap { PairingLinkInbox.shared.link(for: $0.id) }
+        // Off Tailscale an unpaired device must also name an Apple Account pairing secret before
+        // any challenge: the one held for the key on record (never one learned here), and only
+        // when this device has never signed in to the computer, so a paired device's hellos
+        // don't carry it.
+        let namedAccount = link == nil && !rules.mayLearnKey && device.map { ConnectionHistory.entry(for: $0.id)?.firstConnected == nil } == true
+            ? device?.hostPublicKey.flatMap(AccountPairingItems.secret(for:)) : nil
         var prepared = exchange.prepare(hello)
-        prepared.pairingLink = link?.id
+        prepared.pairingLink = link?.id ?? namedAccount?.id
+        pairedBy = nil
         try await channel.send(.hello(prepared))
 
         let first = try await channel.receive()
@@ -709,7 +719,7 @@ final class ClientSession {
             // Turned away before a challenge (off Tailscale and not paired, or a link it no longer shows).
             if link != nil, let device { PairingLinkInbox.shared.done(for: device.id) }
             throw ProtocolErrorMessage(code: refused.status.rawValue, message: Self.earlyRefusal(refused, sentLink: link != nil,
-                                                                                                device: device))
+                                                                                                sentAccount: namedAccount != nil, device: device))
         }
         guard case let .challenge(challenge)? = first else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
@@ -728,20 +738,28 @@ final class ClientSession {
             throw ProtocolErrorMessage(code: "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
                                                                                       host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
+        // Not paired yet and no link: the Apple Account pairing secret the person's iCloud Keychain
+        // holds for exactly the key this computer just proved it has. On Tailscale with no key on
+        // record, that item is what authenticates a never-seen computer's key; off Tailscale the
+        // key is the one on record. A code the person typed (over Tailscale) goes instead.
+        let typedCode = challenge.isPaired || !rules.mayLearnKey ? nil : pairingCode
+        let account = challenge.isPaired || link != nil || typedCode != nil ? nil
+            : namedAccount.flatMap { $0.hostPublicKey == hostPublicKey ? $0 : nil } ?? hostPublicKey.flatMap(AccountPairingItems.secret(for:))
         // Off Tailscale the code would only go to a computer this device can't tell from one in
         // the middle, so it stays here; that computer pairs this device over Tailscale.
-        // A pairing link proves itself anywhere: its key was pinned before connecting.
-        if !challenge.isPaired, !rules.mayLearnKey, link == nil {
+        // A pairing link or Apple Account secret proves itself anywhere: its key was pinned.
+        if !challenge.isPaired, !rules.mayLearnKey, link == nil, account == nil {
             throw ProtocolErrorMessage(code: "route", message: HostRoute.Refusal.needsPairing.message(
                 deviceName: device?.name ?? challenge.hostName, host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
         let transcript = exchange.transcript(for: challenge, purpose: .screen)
         let signature = try identity.sign(transcript)
-        // Unpaired: a code the person typed (over Tailscale) goes as before; otherwise the link's
-        // proof over exactly what was signed. The secret itself never leaves this device.
-        let typedCode = challenge.isPaired || !rules.mayLearnKey ? nil : pairingCode
+        // Unpaired: a code the person typed (over Tailscale) goes as before; otherwise the link's or
+        // the account secret's proof over exactly what was signed. The secret never leaves this device.
         let proof = challenge.isPaired || typedCode != nil ? nil
             : link.map { PairingLink.proof(secret: $0.secret, id: $0.id, clientBytes: transcript) }
+                ?? account.map { AccountPairing.proof($0, clientBytes: transcript) }
+        if account != nil, proof != nil { log.info("pairing through the Apple Account") }
         let auth = Authenticate(signature: signature, pairingCode: typedCode, pairingProof: proof)
         // Sealed from here when the host answered the key share; the pairing code with it.
         let keys = try exchange.sessionKeys(for: challenge)
@@ -752,9 +770,10 @@ final class ClientSession {
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
         log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message.map { ": " + $0 } ?? "", privacy: .public)")
         // A link that paired, or one the computer refused, is spent either way.
-        if proof != nil, result.status == .ok || result.status == .denied, let device { PairingLinkInbox.shared.done(for: device.id) }
+        if link != nil, proof != nil, result.status == .ok || result.status == .denied, let device { PairingLinkInbox.shared.done(for: device.id) }
         switch result.status {
         case .ok:
+            if !challenge.isPaired { pairedBy = typedCode != nil ? .code : link != nil ? .link : account != nil ? .appleAccount : nil }
             displays = result.displays ?? []
             capabilities = result.capabilities
             if let platform = result.capabilities?.platform { hostPlatform = platform }
@@ -774,10 +793,15 @@ final class ClientSession {
 
     /// What to say when the computer turns the hello away. A Casement Host from before pairing
     /// links refuses an unpaired device off Tailscale with its own words about Tailscale.
-    private static func earlyRefusal(_ result: AuthResult, sentLink: Bool, device: SavedDevice?) -> String {
+    private static func earlyRefusal(_ result: AuthResult, sentLink: Bool, sentAccount: Bool, device: SavedDevice?) -> String {
         let message = result.message ?? "\(device?.name ?? "The computer") refused the connection."
         if sentLink, message.hasPrefix("Pair this device over Tailscale first") {
             return "Update Casement Host on \(device?.hostNoun.the ?? "the computer") to pair this way."
+        }
+        // The computer doesn't take the Apple Account secret this device holds (turned off there,
+        // replaced and not synced yet, or this device was removed): its words are about links.
+        if sentAccount, result.status == .denied, !message.hasPrefix("Too many") {
+            return HostRoute.Refusal.needsPairing.message(deviceName: device?.name ?? "the computer", host: device?.hostNoun ?? HostNoun(.macOS))
         }
         return message
     }

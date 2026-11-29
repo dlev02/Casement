@@ -4,5 +4,10 @@
 <dict>
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)me.drewlevinson.casement</string>
+		<string>$(AppIdentifierPrefix)me.drewlevinson.casement.shared</string>
+	</array>
 </dict>
 </plist>

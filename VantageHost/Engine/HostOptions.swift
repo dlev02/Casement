@@ -41,6 +41,13 @@ import VantageCore
 ///   to open on a simulator (`simctl openurl`). Only the person who launched the host sees it.
 /// - `--loopback-as-private`: a loopback peer meets the rules of a home-network or VPN peer (key
 ///   share required, paired already or bringing the pairing link), so those rules run in a test.
+/// - `--account-pairing`: Apple Account pairing is available and on, with its secret kept in memory
+///   instead of iCloud Keychain (a synthetic or unprofiled host has none otherwise). Settings'
+///   switch then changes it for this run only, writing nothing.
+/// - `--print-account-pairing`: with `--account-pairing`, write the secret's test token to standard
+///   output whenever one is made, for a simulator test to pass as `-VantageAccountPairingItem`.
+/// - `--remove-device <fingerprint>`: at launch, remove that paired device as Settings › Devices'
+///   Remove does (so it's remembered as removed), on a host whose windows a test mustn't touch.
 /// - `--synthetic-app-cycle 4`: a synthetic host brings another of its pretend apps to the front
 ///   that often while a device watches the Apps rail.
 /// - `--synthetic-text-focus`: a synthetic host reports a text field focused a moment after one
@@ -77,6 +84,12 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let loopbackAsPrivate: Bool
     /// Print each pairing link to standard output (DEBUG only).
     let printPairingLink: Bool
+    /// Apple Account pairing with an in-memory secret (DEBUG only).
+    let accountPairingInMemory: Bool
+    /// Print the in-memory Apple Account pairing secret's test token (DEBUG only).
+    let printAccountPairing: Bool
+    /// A paired device to remove at launch (DEBUG only).
+    let removeDeviceAtLaunch: String?
     /// Probe virtual HID device creation at launch (DEBUG only).
     let virtualHID: Bool
     let fixedPairingCode: String?
@@ -150,6 +163,13 @@ nonisolated final class HostOptions: @unchecked Sendable {
         localNetwork = args.contains("--local-network")
         loopbackAsPrivate = args.contains("--loopback-as-private")
         printPairingLink = args.contains("--print-pairing-link")
+        accountPairingInMemory = args.contains("--account-pairing")
+        printAccountPairing = args.contains("--print-account-pairing")
+        if let index = args.firstIndex(of: "--remove-device"), index + 1 < args.count {
+            removeDeviceAtLaunch = args[index + 1]
+        } else {
+            removeDeviceAtLaunch = nil
+        }
         virtualHID = args.contains("--virtual-hid")
         if let index = args.firstIndex(of: "--port"), index + 1 < args.count,
            let value = UInt16(args[index + 1]), value > 0 { port = value }
@@ -254,6 +274,9 @@ nonisolated final class HostOptions: @unchecked Sendable {
         localNetwork = false
         loopbackAsPrivate = false
         printPairingLink = false
+        accountPairingInMemory = false
+        printAccountPairing = false
+        removeDeviceAtLaunch = nil
         virtualHID = false
         fixedPairingCode = nil
         port = 47820

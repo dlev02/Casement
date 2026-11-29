@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Re-signs a built Casement Host (a Debug build, usually) with the Developer ID identity and the
-# Developer ID provisioning profile, so it carries com.apple.developer.hid.virtual.device and can
-# create virtual HID devices on this Mac. For local checks of the virtual pointer and keyboard;
-# releases sign through make-mac-release.sh. The app is changed in place: sign a copy.
+# Developer ID provisioning profile, so it carries com.apple.developer.hid.virtual.device and the
+# shared Keychain group (VantageHost-VirtualHID.entitlements): it can create virtual HID devices
+# on this Mac and keep Apple Account pairing's secret in iCloud Keychain. For local checks of
+# those; releases sign through make-mac-release.sh. The app is changed in place: sign a copy.
 #
 #   scripts/sign-host-with-profile.sh <Casement Host.app> <profile.provisionprofile>
 #
@@ -39,4 +40,4 @@ cp VantageHost/VantageHost-VirtualHID.entitlements "$entitlements"
   -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
 codesign --force --sign "$identity" -o runtime --timestamp=none --entitlements "$entitlements" "$app"
 scripts/check-host-profile.sh app "$app" "$profile"
-print "Signed $app with the Developer ID identity and the virtual HID entitlement."
+print "Signed $app with the Developer ID identity, the virtual HID entitlement and the shared Keychain group."

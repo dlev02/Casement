@@ -93,7 +93,9 @@ public struct Hello: Codable, Sendable {
     public var clientKeyShare: Data?
     /// The id of the pairing link this device scanned or pasted (`PairingLink.id`, 8 bytes), sent
     /// while it pairs that way, so a host can let an unpaired device off Tailscale get as far as a
-    /// challenge. Absent from older clients; ignored by older hosts.
+    /// challenge. Off Tailscale it may instead name the Apple Account pairing secret the device
+    /// holds for the key on record (`AccountPairingSecret.id`, same size). Absent from older
+    /// clients; ignored by older hosts.
     public var pairingLink: Data?
 
     public init(protocolVersion: UInt16 = VantageProtocol.version, clientName: String, deviceModel: String, appVersion: String, clientPublicKey: Data, supportedCodecs: [VideoCodec], maxDecodeWidth: Int, maxDecodeHeight: Int, viewport: Viewport?, isReadinessProbe: Bool? = nil, features: ClientFeatures? = nil, clientNonce: Data? = nil, clientKeyShare: Data? = nil, pairingLink: Data? = nil) {
@@ -181,7 +183,9 @@ public struct Authenticate: Codable, Sendable {
     /// One-time pairing code shown on the host, required when not yet paired (over Tailscale).
     public var pairingCode: String?
     /// Instead of a code: the device's proof that it saw the pairing link named in its hello
-    /// (`PairingLink.proof` over the transcript it signs, 32 bytes). Absent from older clients.
+    /// (`PairingLink.proof` over the transcript it signs, 32 bytes), or that it holds the
+    /// computer's Apple Account pairing secret (`AccountPairing.proof`: the secret's 8-byte id,
+    /// then the 32-byte MAC; 40 bytes, so the length says which). Absent from older clients.
     public var pairingProof: Data?
 
     public init(signature: Data, pairingCode: String? = nil, pairingProof: Data? = nil) {

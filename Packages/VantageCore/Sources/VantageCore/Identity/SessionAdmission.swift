@@ -8,18 +8,30 @@ public protocol PairingAuthority: AnyObject, Sendable {
     func consumePairingCode(_ code: String) -> PairingCheck
     /// Records a device that just paired.
     func trust(_ publicKey: Data, name: String, model: String?)
-    /// Whether `id` names the pairing link on show: `.accepted` when it's live, `.unavailable`
-    /// when not (none, another, run out), `.paused`/`.locked` while wrong answers keep pairing shut.
+    /// Whether `id` names the pairing link on show or the live Apple Account pairing secret
+    /// (`AccountPairingGate.status`): `.accepted` when it's live, `.unavailable` when not (none,
+    /// another, run out), `.paused`/`.locked` while wrong answers keep pairing shut.
     func pairingLinkStatus(id: Data) -> PairingCheck
     /// Checks a device's proof for the link `id` over `clientBytes`: an accepted proof uses the
     /// link (and the code beside it) up; a wrong one burns the link and counts as a wrong code.
     func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck
+    /// Checks a device's Apple Account pairing proof (`AccountPairing.proof`, id first) over
+    /// `clientBytes` (`AccountPairingGate.check`): `.accepted` pairs it; a wrong proof for the live
+    /// secret counts as a wrong code; an older secret, the feature off, or a device removed from
+    /// this computer is `.unavailable` and counts for nothing.
+    func consumeAccountPairingProof(_ proof: Data, clientPublicKey: Data, clientBytes: Data) -> PairingCheck
+    /// Records a device that just paired, and how.
+    func trust(_ publicKey: Data, name: String, model: String?, method: PairingMethod)
 }
 
 public extension PairingAuthority {
     /// A host without pairing links (older stores, test doubles).
     func pairingLinkStatus(id: Data) -> PairingCheck { .unavailable }
     func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck { .unavailable }
+    /// A host without Apple Account pairing (the Windows host's rules, test doubles).
+    func consumeAccountPairingProof(_ proof: Data, clientPublicKey: Data, clientBytes: Data) -> PairingCheck { .unavailable }
+    /// A store that doesn't keep how a device paired.
+    func trust(_ publicKey: Data, name: String, model: String?, method: PairingMethod) { trust(publicKey, name: name, model: model) }
 }
 
 public enum PairingCheck: Sendable, Equatable {
@@ -316,14 +328,35 @@ public enum SessionAdmission {
             }
             guard signatureValid else { return .refused(AuthResult(status: .badSignature), delay: .zero) }
             var newlyPaired = false
-            if !isPaired, let proof = auth.pairingProof, let linkID = hello.pairingLink, let clientNonce {
-                // The link's proof is over exactly what the device signed.
-                let clientBytes = AuthTranscript.clientBytes(clientNonce: clientNonce, hostNonce: hostNonce, hostPublicKey: hostPublicKey,
-                                                             clientPublicKey: hello.clientPublicKey, purpose: AuthPurpose(hello: hello),
-                                                             keyShares: keyShares)
+            // A proof is over exactly what the device signed.
+            let clientBytes = clientNonce.map {
+                AuthTranscript.clientBytes(clientNonce: $0, hostNonce: hostNonce, hostPublicKey: hostPublicKey,
+                                           clientPublicKey: hello.clientPublicKey, purpose: AuthPurpose(hello: hello), keyShares: keyShares)
+            }
+            if !isPaired, let proof = auth.pairingProof, proof.count == AccountPairing.proofLength, let clientBytes {
+                // Apple Account pairing: the secret came from the person's iCloud Keychain. Anything
+                // short of a pairing falls back to what an unpaired device meets anyway (the code
+                // over Tailscale, the pairing link elsewhere), so a stale secret costs nothing.
+                let fallback = peer == .privateNetwork
+                    ? AuthResult(status: .denied, message: "Scan the pairing code on the Mac again, or pair over Tailscale.")
+                    : AuthResult(status: .pairingRequired, message: "Enter the pairing code shown on the Mac")
+                switch pairing.consumeAccountPairingProof(proof, clientPublicKey: hello.clientPublicKey, clientBytes: clientBytes) {
+                case .accepted:
+                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel, method: .appleAccount)
+                    newlyPaired = true
+                case .incorrect:
+                    return .refused(fallback, delay: .seconds(1))
+                case .unavailable:
+                    return .refused(fallback, delay: .zero)
+                case .paused(let until):
+                    return .refused(SessionAdmission.pausedResult(until: until, now: now), delay: .seconds(1))
+                case .locked:
+                    return .refused(SessionAdmission.lockedResult, delay: .seconds(1))
+                }
+            } else if !isPaired, let proof = auth.pairingProof, let linkID = hello.pairingLink, let clientBytes {
                 switch pairing.consumePairingProof(proof, linkID: linkID, clientBytes: clientBytes) {
                 case .accepted:
-                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel)
+                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel, method: .link)
                     newlyPaired = true
                 case .incorrect:
                     // `denied`, not `badPairingCode`: there's no code to type again; the link is gone.
@@ -347,7 +380,7 @@ public enum SessionAdmission {
                 }
                 switch pairing.consumePairingCode(code) {
                 case .accepted:
-                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel)
+                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel, method: .code)
                     newlyPaired = true
                 case .incorrect:
                     // Slow down guessing; the code is also burned after a few misses.
@@ -391,9 +424,10 @@ public enum SessionAdmission {
     /// nothing else protects the stream, so the device must offer a key share, the challenge
     /// answers it and everything after is sealed, and the six-digit code is refused: a first
     /// pairing there could be answered by a device in the middle (the device has no key to compare
-    /// yet). Only a device already paired, or one naming the live pairing link (`linkStatus`, the
-    /// trust store's answer for `Hello.pairingLink`), gets a challenge; the link carried the host's
-    /// key to the device, which proves it saw the link's secret in `authenticate`.
+    /// yet). Only a device already paired, or one naming the live pairing link or Apple Account
+    /// pairing secret (`linkStatus`, the trust store's answer for `Hello.pairingLink`), gets a
+    /// challenge; the link or the person's iCloud Keychain carried the host's key to the device,
+    /// which proves it holds the secret in `authenticate`.
     public static func begin(hello: Hello, identity: DeviceIdentity, hostName: String, hostVersion: String = "1.0", platform: HostPlatform?,
                              isPaired: Bool, peer: PeerReach = .tailnet, linkStatus: PairingCheck = .unavailable,
                              peerTailnetName: () -> String? = { nil }, nonce: Data = AuthTranscript.randomNonce(), now: Date = Date()) throws -> Begin {

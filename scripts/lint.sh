@@ -75,7 +75,7 @@ if [ "$mode" != commits ]; then
   report "Never run tccutil from the app (docs/guide/mac-host.md, setup window)" \
     "$(grep_files 'tccutil' "${app_swift[@]}" | code_only)"
   report "Never change a Keychain item's access rules: kSecAttrAccess raises a system dialog (CLAUDE.md)" \
-    "$(grep_files 'kSecAttrAccess([^iC]|$)' "${app_swift[@]}" | code_only)"
+    "$(grep_files 'kSecAttrAccess([^iCG]|$)' "${app_swift[@]}" | code_only)"
   report "The donation link lives only on GitHub: App Review 3.1.1 (docs/guide/releases.md)" \
     "$(grep_files '[Kk]o-?[Ff]i' Vantage VantageHost Shared VantageWidgets docs/app-store/metadata docs/app-store/review-notes.txt | allowed)"
   report "Log through os.Logger, not print (shared guide: diagnostics)" \
@@ -84,6 +84,8 @@ if [ "$mode" != commits ]; then
     "$(grep_files 'Host\.current\(\)' 'Vantage/*.swift' 'Shared/*.swift' | code_only)"
   report "The virtual HID entitlement needs a profile, so it lives only in VantageHost-VirtualHID.entitlements, applied by the scripts that have one (docs/guide/releases.md)" \
     "$(grep_files 'hid\.virtual\.device|VantageHost-VirtualHID' VantageHost/VantageHost.entitlements Vantage.xcodeproj/project.pbxproj | allowed)"
+  report "Casement Host's Keychain group (Apple Account pairing) needs a profile too, so it lives only in VantageHost-VirtualHID.entitlements (docs/guide/releases.md)" \
+    "$(grep_files 'keychain-access-groups' VantageHost/VantageHost.entitlements | allowed)"
   report "Log through ILogger, not the console, in the Windows host's libraries and app" \
     "$(grep_files '^[[:space:]]*Console\.(Write|Error)' 'WindowsHost/src/*.cs' ':!WindowsHost/src/Vantage.SyntheticHost' ':!WindowsHost/src/Vantage.Host.Windows.Cli' | allowed)"
 else
