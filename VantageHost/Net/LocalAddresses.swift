@@ -14,8 +14,10 @@ nonisolated enum LocalAddresses {
         var id: String { address }
     }
 
-    /// The addresses right now, Wi-Fi and Ethernet before VPNs.
+    /// The addresses right now, Wi-Fi and Ethernet before VPNs. A synthetic host (DEBUG) has only
+    /// loopback, so its pairing link, Settings and screenshots never carry this Mac's real address.
     static func current() async -> [Entry] {
+        if HostOptions.shared.syntheticCapture { return [Entry(kind: "Loopback", address: "127.0.0.1")] }
         let types = await interfaceTypes()
         var entries: [Entry] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?

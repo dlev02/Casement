@@ -26,7 +26,7 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     }
 
     private let defaults = HostOptions.shared.syntheticCapture || HostOptions.shared.allowsSelfCurtain
-        ? UserDefaults(suiteName: "com.benjaminlevinson.vantage.synthetic")! : .standard
+        ? HostOptions.shared.testDefaults : .standard
     private let key = "vantage.trustedClients"
     private let keychain = HostOptions.shared.syntheticCapture || HostOptions.shared.allowsSelfCurtain
         ? nil : KeychainStore(service: "com.benjaminlevinson.vantage.host")

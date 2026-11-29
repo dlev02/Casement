@@ -70,7 +70,8 @@ import VantageCore
 /// - `--keep-awake`: Keep This Mac Awake is on and holds its assertion, even on a synthetic host
 ///   (which otherwise never takes it), without writing the setting (`pmset -g assertions` checks).
 /// - `--demo-names`: the menu and Settings call this Mac "Studio" on `studio.tail1234.ts.net`
-///   instead of its real names (publishable screenshots).
+///   instead of its real names (publishable screenshots). Always on for a synthetic host, whose
+///   local addresses are only 127.0.0.1 (`LocalAddresses`), so its pairing link carries nothing real.
 /// - `--allow-pairing-again`: press Allow Pairing Again at launch (`HostController.allowPairingAgain`,
 ///   what the menu's and Settings' buttons call), for lockout walk-throughs without a click.
 ///
@@ -90,6 +91,10 @@ nonisolated final class HostOptions: @unchecked Sendable {
     static let shared = HostOptions()
 
     let syntheticCapture: Bool
+    /// Where a synthetic or self-curtain test host keeps its paired devices, pairing pause and
+    /// settings: one suite per port, as its log and agent data are, so hosts from several worktrees
+    /// no longer overwrite each other's lists (an older build also dropped fields it didn't know).
+    var testDefaults: UserDefaults { UserDefaults(suiteName: "com.benjaminlevinson.vantage.synthetic.\(port)")! }
     /// Take local-network connections whatever Settings says (DEBUG only).
     let localNetwork: Bool
     /// Treat a loopback peer as a private-network one (key share required, paired or a pairing
@@ -295,7 +300,9 @@ nonisolated final class HostOptions: @unchecked Sendable {
         }
         keepAwakeForTesting = args.contains("--keep-awake")
         allowPairingAgainAtLaunch = args.contains("--allow-pairing-again")
-        demoNames = args.contains("--demo-names")
+        // A synthetic host never shows or sends this Mac's real names (its pairing link reached a
+        // test device with them, and its screenshots get published).
+        demoNames = args.contains("--demo-names") || syntheticCapture
         if let index = args.firstIndex(of: "--synthetic-app-cycle"), index + 1 < args.count, let seconds = Double(args[index + 1]), seconds > 0 {
             syntheticAppCycleSeconds = seconds
         } else {
