@@ -371,6 +371,14 @@ struct ScrollSpeedRow: View {
         } maximumValueLabel: {
             Image(systemName: "hare.fill").accessibilityHidden(true)
         }
-        .accessibilityValue("\(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Scrolling Speed")
+        .accessibilityValue("\(SpeedSlider.word(for: (ScrollSpeed.sliderValue(for: scrollSpeed) - ScrollSpeed.sliderRange.lowerBound) / (ScrollSpeed.sliderRange.upperBound - ScrollSpeed.sliderRange.lowerBound))), \(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+        .accessibilityAdjustableAction { direction in
+            let range = ScrollSpeed.sliderRange, step = (range.upperBound - range.lowerBound) / 10
+            let now = ScrollSpeed.sliderValue(for: scrollSpeed)
+            let next = direction == .increment ? min(range.upperBound, now + step) : max(range.lowerBound, now - step)
+            scrollSpeed = ScrollSpeed.speed(forSliderValue: next)
+        }
     }
 }

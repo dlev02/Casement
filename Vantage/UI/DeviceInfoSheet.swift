@@ -353,7 +353,8 @@ struct CheckStepRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            icon.frame(width: 22)
+            // Hidden: a checkmark symbol made VoiceOver call the row Selected; the value says how it went.
+            icon.frame(width: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title)
                 if let detail = step.detail { Text(detail).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }

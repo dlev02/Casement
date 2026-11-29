@@ -119,9 +119,34 @@ struct SpeedSlider: View {
             } maximumValueLabel: {
                 Image(systemName: "hare.fill").foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .accessibilityValue(spokenValue)
+            // One adjustable element with a value in words: the slider's own value was its raw
+            // position ("0.4").
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(title))
+            .accessibilityValue("\(Self.word(for: fraction)), \(spokenValue)")
+            .accessibilityAdjustableAction { direction in
+                let step = (range.upperBound - range.lowerBound) / 10
+                switch direction {
+                case .increment: value = min(range.upperBound, value + step)
+                case .decrement: value = max(range.lowerBound, value - step)
+                @unknown default: break
+                }
+            }
         }
         .padding(.vertical, 2)
+    }
+
+    private var fraction: Double { (value - range.lowerBound) / (range.upperBound - range.lowerBound) }
+
+    /// Slowest…Fastest, as the tortoise and hare at the ends say it.
+    static func word(for fraction: Double) -> String {
+        switch fraction {
+        case ..<0.1: "Slowest"
+        case ..<0.4: "Slow"
+        case ..<0.6: "Medium"
+        case ..<0.9: "Fast"
+        default: "Fastest"
+        }
     }
 }
 

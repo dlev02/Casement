@@ -210,6 +210,8 @@ struct FirstRunPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Under the flow or setup, the list isn't there for VoiceOver either.
+            .accessibilityHidden(firstRun.isShowingSetup || firstRun.phase != nil)
             #if os(iOS)
             .fullScreenCover(isPresented: flowIsPresented, onDismiss: openPendingDevice) {
                 flow
