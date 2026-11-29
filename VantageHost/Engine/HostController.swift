@@ -90,6 +90,7 @@ final class HostController {
     let computerName = readComputerName()
 
     private static func readComputerName() -> String {
+        if HostOptions.shared.syntheticCapture, let name = HostOptions.shared.syntheticName { return name }
         if HostOptions.shared.demoNames { return "Studio" }
         return (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
     }

@@ -70,6 +70,8 @@ import VantageCore
 ///   the client can be tried against a pretend Windows PC. Any other value is sent as given.
 /// - `--keep-awake`: Keep This Mac Awake is on and holds its assertion, even on a synthetic host
 ///   (which otherwise never takes it), without writing the setting (`pmset -g assertions` checks).
+/// - `--synthetic-name "Office PC"`: what a synthetic host calls itself instead of "Studio", so two
+///   test hosts can be told apart on a device.
 /// - `--demo-names`: the menu and Settings call this Mac "Studio" on `studio.tail1234.ts.net`
 ///   instead of its real names (publishable screenshots). Always on for a synthetic host, whose
 ///   local addresses are only 127.0.0.1 (`LocalAddresses`), so its pairing link carries nothing real.
@@ -155,6 +157,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let syntheticImage: String?
     /// The model a synthetic host reports (`--host-model "Mac mini (2024)"`; none without it).
     let syntheticModel: String?
+    /// What a synthetic host calls itself (`--synthetic-name "Office PC"`; "Studio" without it).
+    let syntheticName: String?
     /// The pretend display's refresh rate (`--synthetic-refresh`, DEBUG only; 60 otherwise).
     let syntheticRefresh: Double
     /// `--synthetic-fits-display` (DEBUG only).
@@ -288,6 +292,11 @@ nonisolated final class HostOptions: @unchecked Sendable {
             syntheticModel = args[index + 1]
         } else {
             syntheticModel = nil
+        }
+        if let index = args.firstIndex(of: "--synthetic-name"), index + 1 < args.count, !args[index + 1].isEmpty {
+            syntheticName = args[index + 1]
+        } else {
+            syntheticName = nil
         }
         if let index = args.firstIndex(of: "--synthetic-refresh"), index + 1 < args.count, let hz = Double(args[index + 1]), hz >= 1 {
             syntheticRefresh = hz

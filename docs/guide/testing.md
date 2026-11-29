@@ -72,6 +72,8 @@ open -n ".deriveddata/Build/Products/Debug/Casement Host.app" --args --synthetic
 xcrun simctl launch <sim> me.drewlevinson.casement -VantageAutoConnect 127.0.0.1:47821 -VantagePairingCode 246810
 ```
 
+`--synthetic-name "Office PC"` has a synthetic host call itself that instead of "Studio", so two
+test hosts can be told apart on a device (a PC's link sheet then says "Ends your session with Office PC").
 `--host-model "MacBook Pro (14-inch, Nov 2023)"` (DEBUG) has a synthetic host report a model
 (`AuthResult.hostModel`) so cards show one; without it a synthetic host sends none.
 `--synthetic-capture` streams a rendered test pattern and never touches ScreenCaptureKit, so the
