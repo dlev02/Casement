@@ -28,14 +28,51 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   iOS apps.
   The list's Grid/List is its own toolbar button beside Sort, and Settings → Appearance →
   Computer List.
+- **First launch and Set Up a Computer** (`FirstRun` and `SetupMemory`/`SetupProgress` in
+  `Model/FirstRun.swift`; `OpeningGreeting`/`CasementMark` in `UI/FirstRunGreeting.swift`;
+  `FirstRunFlow`, `WelcomeCard`, `FirstRunPresentation` in `UI/FirstRunFlow.swift`; `SetupGuide` in
+  `UI/SetupGuide.swift`; 2026-11-29). A launch with no computers saved and the welcome never seen
+  opens, in one full-screen cover on iPhone (a centred card over a lavender wash on iPad; a sheet on
+  the Mac and visionOS): **the greeting** (the mark drawn in SwiftUI from the icon's geometry,
+  frame in, pane swinging open on its hinge with light behind it, the name rising; about two
+  seconds, a tap skips it, still and brief under Reduce Motion), which resolves into **the welcome**
+  (the mark moves into the card through `matchedGeometryEffect`; name, one line, four points, one
+  Continue), then **the steps**: Install Casement Host (link, Send Link, Handoff; Continue moves on
+  and the step waits with a spinner until the computer answers), Tailscale (Open or Get by
+  `TailscaleReachability.isAppInstalled`, which needs `tailscale` in `LSApplicationQueriesSchemes`;
+  the optional key row pushes `TailscaleAccountScreen`), Add the Computer (Add from Tailscale /
+  Add Manually; the first computer saved after setup opened becomes its computer), Pair and
+  Connect (where the code is, through `HostNoun.pairingInstruction` and the computer's name; Connect
+  closes the flow and opens the session, whose `PairingPrompt` asks for the code). Every state is
+  live: Tailscale from reachability (re-read when the app comes back), the host and pairing from an
+  availability probe of that computer every 3 s until it answers, then every 10 s, only while setup
+  is on screen; a step finishing plays `Haptic.stepDone` (iPhone). Leaving is expected:
+  `vantage.firstRun.inSetup` brings a relaunch straight back to the steps, and `SetupMemory`
+  (`vantage.setup.memory`: moved past the host step, the computer's id) keeps the place; Connect
+  forgets it so the next setup starts fresh. Later closes it. Never shown when computers exist at
+  launch (an update, or iCloud's list; `vantage.firstRun.welcomed` is then set), and the greeting or
+  welcome steps aside if iCloud's list lands while they're up; a widget, Siri, link, file or
+  `-VantageAutoConnect` launch skips the greeting. No research-backed reason for a "your computers
+  are here" moment turned up, so a synced device just opens on its list. Reopened by Settings ›
+  Help › Set Up a Computer (iOS, visionOS; closes Settings first, one sheet at a time), Help › Set
+  Up a Computer… on the Mac, and the empty list, all as a sheet. Debug: `-VantageOpenScreen
+  greeting|welcome|setup` opens that screen whatever was seen (writes nothing but the flow's own
+  progress), `-VantageFirstLaunch 1` forgets the welcome and setup were seen and starts at the
+  greeting, `-VantageTailscaleOff 1` reports Tailscale off until the app has been left once (for
+  walks of the Tailscale step). Walked end to end on the iPhone simulator against a synthetic host
+  (greeting, welcome, each step turning into a check, leaving mid-flow and returning, pairing, the
+  first session, relaunch with none of it, Settings › Help › Set Up a Computer) and checked on a
+  13-inch iPad simulator, light and dark, and at the largest accessibility text size. Needs a
+  device check: the haptic's feel, Handoff of the download link, Open/Get Tailscale with the real
+  app, and the Mac and visionOS sheets (built, not run).
 - **Device list and Settings**: the list's gear opens Settings as a sheet with Done on every
   device (`DeviceActions.showSettings`; `SettingsSheet` on iOS and visionOS, `MacSettingsSheet`
   on the Mac), never a pushed page: Drew wanted the list to stay where it is. The pages push
-  inside the sheet's own stack. An empty list shows `DeviceListEmptyState`: the three setup
-  steps (install Casement Host, add the computer, pair) with a link to the download, then Add
-  from Tailscale… and Add Manually… as two equal bordered buttons, side by side where they fit.
-  It is the setup guide for a two-part product, so the steps stay spelled out; buttons in a
-  window's content are bordered, not glass (`CODING_STANDARDS.md`). Its picture is
+  inside the sheet's own stack. An empty list shows `DeviceListEmptyState`: one line on what's needed, Set Up a
+  Computer (prominent; opens the same steps as the first launch, rather than a second copy of
+  them), then Add from Tailscale… and Add Manually… as two equal bordered buttons, side by side
+  where they fit; buttons in a window's content are bordered, not glass (`CODING_STANDARDS.md`).
+  Its picture is
   `ComputerSearchAnimation` (this device, travelling dots, a computer, rings spreading from the
   device; `TimelineView` at 30 fps only while on screen, still under Reduce Motion, one VoiceOver
   element), which Add from Tailscale also shows while it loads the tailnet and while any computer
@@ -43,7 +80,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   it (`GetHostLink`, also in Add from Tailscale's footer), and while the empty list, Add from
   Tailscale or Add Computer is up the app publishes an `NSUserActivityTypeBrowsingWeb` activity for
   the download page (`offersHostDownloadThroughHandoff` in `AddComputerViews.swift`, iOS only), so a Mac on the same iCloud
-  account offers it in its Dock; the empty list says so in one line. Handoff itself needs two real
+  account offers it in its Dock; setup's first step says so in one line. Handoff itself needs two real
   devices and hasn't been seen working yet.
 - **Last screen** (`LastScreenStore`, `LastScreenRecorder`, `LastScreenThumbnail`, 2026-11-28):
   each card and row shows a small picture of what the computer showed when this device last saw

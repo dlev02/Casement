@@ -36,6 +36,14 @@ _Avoid_: headless mode, remote, input mode
 A device that a computer's Casement Host trusts, after one pairing. Casement Host lists them as Paired Devices.
 _Avoid_: client, trusted client (in anything a person reads)
 
+**Welcome**:
+What Casement shows the first time it opens with no computers saved: a short greeting (the mark's pane swinging open), then one card saying what Casement is, then Set Up a Computer. Code: `FirstRun`, `OpeningGreeting`, `WelcomeCard`.
+_Avoid_: onboarding, tutorial, intro (in anything a person reads)
+
+**Set Up a Computer**:
+The steps from nothing to the first session (install Casement Host, Tailscale, add the computer, pair and connect), each checking itself off. Opens after the welcome and from Settings, the Help menu on a Mac, and the empty list. Casement Host's own window is Set Up Casement Host. Code: `SetupGuide`, `ComputerSetupStep`.
+_Avoid_: wizard, onboarding, getting started
+
 ## Connecting
 
 **Tailnet**:
