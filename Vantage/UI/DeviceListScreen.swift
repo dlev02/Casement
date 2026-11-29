@@ -395,12 +395,10 @@ struct DeviceSortPicker: View {
     }
 }
 
-/// No computers saved yet: the three steps to the first one, with the two ways to add it. The
-/// steps are the setup itself (Casement Host is a separate download), so they're spelled out
-/// rather than left to a one-line description.
+/// No computers saved yet: the way into Set Up a Computer (the same steps as the first launch,
+/// not a second copy of them), with the two ways to add one for those who know what they want.
 struct DeviceListEmptyState: View {
     let actions: DeviceActions
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
@@ -408,35 +406,33 @@ struct DeviceListEmptyState: View {
                 VStack(spacing: 18) {
                     ComputerSearchAnimation(computerSymbol: "desktopcomputer.and.macbook")
                         .accessibilityHidden(true)
-                    Text("Add a Mac or PC")
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                }
-
-                VStack(alignment: .leading, spacing: 14) {
-                    step(1) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Install Casement Host on the computer")
-                            GetHostLink()
-                            #if os(iOS)
-                            Text("Your Mac's Dock offers the link too.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            #endif
-                        }
+                    VStack(spacing: 8) {
+                        Text("Add a Mac or PC")
+                            .font(.title2.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Casement Host on the computer, Tailscale on both, and a code to pair once.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    step(2) { Text("Add the computer here") }
-                    step(3) { Text("Pair once with the code Casement Host shows") }
+                    .frame(maxWidth: 360)
                 }
-                .frame(maxWidth: 340, alignment: .leading)
 
-                // Side by side where there's room; stacked and full width on a phone.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { addButtons }
-                    VStack(spacing: 10) { addButtons }
+                VStack(spacing: 14) {
+                    Button { FirstRun.shared.showSetup() } label: {
+                        Text("Set Up a Computer").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("deviceList.setUp")
+                    // Side by side where there's room; stacked on a narrow phone or large text.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { addButtons }
+                        VStack(spacing: 10) { addButtons }
+                    }
                 }
-                .controlSize(.large)
-                .frame(maxWidth: 440)
+                .frame(maxWidth: 400)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 32)
@@ -448,30 +444,17 @@ struct DeviceListEmptyState: View {
         .accessibilityIdentifier("deviceList.empty")
     }
 
-    /// The same width each, so neither button looks like an afterthought.
+    /// The same width each, so neither looks like an afterthought. Titles never wrap: when the
+    /// pair doesn't fit on a line, `ViewThatFits` stacks them.
     @ViewBuilder private var addButtons: some View {
-        // Titles never wrap: when the pair doesn't fit on a line, `ViewThatFits` stacks them.
         Button { actions.showTailscaleDevices = true } label: {
             Text("Add from Tailscale…").fixedSize().frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         Button { actions.showAddDevice = true } label: {
             Text("Add Manually…").fixedSize().frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-    }
-
-    private func step(_ number: Int, @ViewBuilder _ text: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: "\(number).circle.fill")
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .accessibilityLabel("Step \(number)")
-            text()
-                .fixedSize(horizontal: false, vertical: true) // wrap, never truncate
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
