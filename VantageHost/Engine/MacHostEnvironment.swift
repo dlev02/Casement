@@ -6,7 +6,7 @@ import VantageCore
 import os
 
 /// The real Mac behind a `HostSession`: ScreenCaptureKit displays and capture, a BetterDisplay
-/// virtual display, the power assertion and `pmset`, the lock monitor, CGEvent input, the
+/// virtual display, the power assertion and `pmset`, the lock monitor, virtual HID and CGEvent input, the
 /// pasteboard, the Mac's sound, the curtain, dictation engines and the Tailscale CLI.
 nonisolated enum MacHostEnvironment {
     static func make(hostName: String, platform: HostPlatform, allowsSelfCurtain: Bool,
@@ -17,11 +17,11 @@ nonisolated enum MacHostEnvironment {
                         accessibilityGranted: { InputInjector.hasPermission() },
                         makePower: { MacPower() },
                         makeStatusMonitor: { LockMonitor() },
-                        makeInputSink: { frame in
+                        makeInputSink: { frame, clientOnThisComputer in
                             #if DEBUG
                             InputEventLog.startIfRequested()
                             #endif
-                            return InputInjector(displayFrame: frame)
+                            return InputInjector(displayFrame: frame, allowsVirtualHID: !clientOnThisComputer)
                         },
                         makeClipboard: { ClipboardBridge() },
                         audio: MacAudio(), curtain: MacCurtain(allowsSelfCurtain: allowsSelfCurtain),

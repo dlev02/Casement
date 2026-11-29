@@ -723,6 +723,8 @@ extension HelpScreen {
                  "While a session window is in front, almost all of them: ⌘Q, ⌘W, ⌘C and the rest act on the Mac you're controlling, not on Casement. Hold ⌃⌥⌘ with a key to reach Casement instead, for example ⌃⌥⌘W to disconnect. Turn this off in Settings → Controls to keep the usual shortcuts for Casement."),
         FAQEntry("How do I send ⌘Tab or ⌘Space?",
                  "macOS keeps those for itself, so Casement can't pass them along from the keyboard. Choose them from the Session menu's Mac submenu, or put Spotlight in the control strip."),
+        FAQEntry("Can I click Little Snitch alerts and other security prompts?",
+                 "Yes, with a current Casement Host for Mac: it clicks and types through a virtual mouse and keyboard that macOS treats like ones plugged into the Mac, so apps that ignore other remote-control input, such as Little Snitch's alerts and Raycast, answer it. Older versions can't click them; there, Little Snitch's Settings → Security → Allow GUI Scripting lets them through, but it lets every app on the Mac click its alerts."),
         FAQEntry("How do I right-click or scroll?",
                  "The same way as on this Mac: your mouse and trackpad buttons, gestures, and scrolling go straight through, and the other Mac's pointer follows yours inside the window."),
         FAQEntry("Why can't I type into a password box?",

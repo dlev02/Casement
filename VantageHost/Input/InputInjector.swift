@@ -5,13 +5,21 @@ import Foundation
 import VantageCore
 import os
 
-/// Injects pointer, scroll, and keyboard events onto the host using CGEvent.
+/// Injects pointer, scroll, and keyboard events onto the host.
 ///
-/// All events are posted to `.cgSessionEventTap`, each stamped with
-/// `VantageProtocol.injectedEventMarker` so a client on this same Mac can tell them from the
-/// user's own input and never sends them back. The injector tracks held buttons, modifier
-/// flags, and pressed keys so it can release everything on disconnect (no stuck ⌘). Requires the
-/// Post Event / Accessibility permission; the app must be unsandboxed.
+/// Two paths. **Virtual HID** (`VirtualHIDInput`, when the build carries the entitlement):
+/// mouse buttons and keys go out through a virtual mouse and keyboard, which macOS and every app
+/// take for hardware, so Little Snitch's alerts, Raycast's ⌘Space and secure text fields answer
+/// them; the pointer is still placed with a CGEvent move first, exact on any display. **CGEvent**
+/// for everything else, and for everything when the devices can't be made or the client runs on
+/// this same Mac: events posted to `.cgSessionEventTap`, each stamped with
+/// `VantageProtocol.injectedEventMarker` so a client on this Mac can tell them from the user's
+/// own input and never sends them back (a virtual device's events can't carry the stamp).
+/// Scrolling (its phases and momentum), the Pencil (pressure, tilt, proximity) and Unicode text
+/// stay on CGEvents always: a HID mouse has no scroll phases, a HID pen loses pressure, and a
+/// keyboard has no key for an emoji. The injector tracks held buttons, modifier flags, and pressed
+/// keys so it can release everything on disconnect (no stuck ⌘). CGEvents need the Post Event /
+/// Accessibility permission; the app must be unsandboxed.
 nonisolated final class InputInjector: @unchecked Sendable {
     private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
     private let queue = DispatchQueue(label: "vantage.input", qos: .userInteractive)
@@ -45,10 +53,50 @@ nonisolated final class InputInjector: @unchecked Sendable {
     private var stylusInRange = false
     private var stylusDown = false
 
-    init(displayFrame: CGRect, naturalScroll: Bool = false) {
+    /// The virtual mouse and keyboard, once made (a moment after `init`); nil means CGEvents.
+    private var hid: VirtualHIDInput?
+    /// What the virtual keyboard holds, in step with `keyboard`.
+    private var hidKeys = HIDKeyboardReport()
+    /// Modifiers pressed on the virtual keyboard for a click that carried them (a sticky ⌘ from
+    /// the control strip), let go after its button comes up.
+    private var hidClickModifiers: UInt8 = 0
+    /// Log the path each event takes (DEBUG `--log-input-events`).
+    private let logsPaths: Bool
+
+    /// `allowsVirtualHID` false keeps everything on CGEvents (a client on this same Mac: its
+    /// echo guard needs the stamp only CGEvents carry).
+    init(displayFrame: CGRect, naturalScroll: Bool = false, allowsVirtualHID: Bool = true) {
         self.displayFrame = displayFrame
         self.naturalScroll = naturalScroll
+        // Real (and virtual HID) input keeps working in the moment after each posted event.
         source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents], state: .eventSuppressionStateSuppressionInterval)
+        let choice = InputPathChoice.current
+        #if DEBUG
+        logsPaths = HostOptions.shared.logInputEvents
+        #else
+        logsPaths = false
+        #endif
+        guard choice != .cgEvent else {
+            log.info("input path: CGEvent (asked for)")
+            return
+        }
+        guard allowsVirtualHID else {
+            log.info("input path: CGEvent (the client is on this Mac)")
+            return
+        }
+        Task { [weak self] in
+            guard let input = await VirtualHIDInput.make() else {
+                if choice == .hid { self?.log.error("input path: virtual HID was asked for but macOS refused the devices") }
+                return
+            }
+            self?.queue.async { self?.adopt(input) }
+        }
+    }
+
+    private func adopt(_ input: VirtualHIDInput) {
+        // Whatever the old path holds stays with it; new presses take the new one.
+        hid = input
+        log.info("input path: virtual HID for buttons and keys, CGEvent for moves, scrolls, the Pencil and text")
     }
 
     deinit {
@@ -122,6 +170,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
         }
         let button = cgButton(effectiveButton)
 
+        if let hid, event.action == .down || event.action == .up {
+            pressWithHID(hid, event: event, at: point, flags: flags)
+            return
+        }
+
         guard let cgEvent = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
             log.error("could not create pointer event")
             return
@@ -137,7 +190,64 @@ nonisolated final class InputInjector: @unchecked Sendable {
         post(cgEvent)
         pointerEventCount += 1
         if event.action == .down || event.action == .up || pointerEventCount == 1 {
-            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) trusted=\(AXIsProcessTrusted())")
+            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) trusted=\(AXIsProcessTrusted()) path cgevent")
+        }
+    }
+
+    /// A press or release on the virtual mouse, where the picture says: the pointer goes there
+    /// first with a CGEvent (if it isn't there already) and the button changes once macOS has
+    /// moved it, since the two travel different roads and the click could otherwise land where
+    /// the pointer was.
+    private func pressWithHID(_ hid: VirtualHIDInput, event: PointerEvent, at point: CGPoint, flags: CGEventFlags) {
+        let moveType: CGEventType = heldButtons.subtracting([event.button]).first.map(dragType(for:)) ?? .mouseMoved
+        var settledAfter = 0
+        if !followsPointer {
+            let now = CGEvent(source: nil)?.location ?? point
+            if abs(now.x - point.x) >= 0.5 || abs(now.y - point.y) >= 0.5 {
+                if let move = CGEvent(mouseEventSource: source, mouseType: moveType, mouseCursorPosition: point, mouseButton: .left) {
+                    move.flags = flags
+                    post(move)
+                }
+                settledAfter = waitForPointer(at: point)
+            }
+        }
+        let bit = Self.hidButtonBit(event.button)
+        if event.action == .down {
+            let wanted = HIDKeyboardReport.modifierBits(for: event.modifiers) & ~hidKeys.modifiers & ~hidClickModifiers
+            if wanted != 0 {
+                hidClickModifiers |= wanted
+                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
+            }
+            hid.setButtons(hid.buttons | bit)
+        } else {
+            hid.setButtons(hid.buttons & ~bit)
+            if hid.buttons == 0, hidClickModifiers != 0 {
+                hidClickModifiers = 0
+                hid.setKeyboard(modifiers: hidKeys.modifiers, keys: hidKeys.keys)
+            }
+        }
+        pointerEventCount += 1
+        log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path hid\(settledAfter > 0 ? " (pointer there after \(settledAfter) ms)" : "", privacy: .public)")
+    }
+
+    /// Waits (at most 50 ms) for macOS to put the pointer at `point`; returns how many
+    /// milliseconds that took, at least 1.
+    private func waitForPointer(at point: CGPoint) -> Int {
+        for elapsed in 1 ... 50 {
+            usleep(1000)
+            if let now = CGEvent(source: nil)?.location, abs(now.x - point.x) < 1, abs(now.y - point.y) < 1 { return elapsed }
+        }
+        log.error("pointer didn't reach \(Int(point.x)),\(Int(point.y)) within 50 ms; pressing anyway")
+        return 50
+    }
+
+    private static func hidButtonBit(_ button: PointerButton) -> UInt8 {
+        switch button {
+        case .left: 1 << 0
+        case .right: 1 << 1
+        case .middle: 1 << 2
+        case .back: 1 << 3
+        case .forward: 1 << 4
         }
     }
 
@@ -253,7 +363,31 @@ nonisolated final class InputInjector: @unchecked Sendable {
             DispatchQueue.main.async { NSWorkspace.shared.open(url) }
             return
         }
-        post(keyboard.strokes(for: event))
+        let strokes = keyboard.strokes(for: event)
+        if let hid {
+            pressWithHID(hid, strokes)
+        } else {
+            post(strokes)
+            if logsPaths, !strokes.isEmpty { log.info("key 0x\(String(event.keyCode, radix: 16), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) path cgevent") }
+        }
+    }
+
+    /// The strokes on the virtual keyboard, one report per change; a key with no HID usage (Fn)
+    /// goes as a CGEvent.
+    private func pressWithHID(_ hid: VirtualHIDInput, _ strokes: [KeyboardSequencer.Stroke]) {
+        for stroke in strokes {
+            switch hidKeys.apply(stroke) {
+            case .changed:
+                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
+                if logsPaths { log.info("key \(stroke.description, privacy: .public) path hid") }
+            case .unchanged:
+                break
+            case .unmapped:
+                post([stroke])
+                if logsPaths { log.info("key \(stroke.description, privacy: .public) path cgevent (no HID usage)") }
+            }
+        }
+        currentFlags = keyboard.modifierFlags
     }
 
     private func post(_ strokes: [KeyboardSequencer.Stroke]) {
@@ -299,6 +433,17 @@ nonisolated final class InputInjector: @unchecked Sendable {
     func releaseAll() {
         queue.async {
             self.stopMomentum()
+            var keyStrokes = self.keyboard.releaseAll()
+            if let hid = self.hid {
+                // The virtual devices let go of everything at once; what CGEvents hold follows
+                // (the Pencil's button, a key with no HID usage).
+                let buttons: [PointerButton] = [.left, .right, .middle, .back, .forward]
+                self.heldButtons.subtract(buttons.filter { hid.buttons & Self.hidButtonBit($0) != 0 })
+                hid.releaseAll()
+                self.hidKeys.reset()
+                self.hidClickModifiers = 0
+                keyStrokes = keyStrokes.filter { HIDKeyboardReport.usage(forVirtualKey: $0.keyCode) == nil && HIDKeyboardReport.modifierBit(forVirtualKey: $0.keyCode) == nil }
+            }
             for button in self.heldButtons {
                 if let cgEvent = CGEvent(mouseEventSource: self.source, mouseType: self.upType(for: button), mouseCursorPosition: self.lastPointer, mouseButton: self.cgButton(button)) {
                     self.post(cgEvent)
@@ -308,7 +453,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
             self.stylusDown = false
             if self.stylusInRange { self.postProximity(entering: false) }
             // Keys first, then each held modifier comes up as its own key.
-            self.post(self.keyboard.releaseAll())
+            self.post(keyStrokes)
             if !self.currentFlags.isEmpty {
                 self.currentFlags = []
                 if let cgEvent = CGEvent(keyboardEventSource: self.source, virtualKey: 0, keyDown: false) {

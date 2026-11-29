@@ -112,13 +112,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   also sends `.function` on those shortcuts for older hosts. ⌘Space: Spotlight's hot key and
   Carbon hot keys (Alfred and co.) answer injected keys, but Raycast only answers a physical
   keyboard (session tap, HID tap, HID-state source, device bits and human timing all fail; it runs
-  a HID-level tap plus its own IOHID listener), so while Spotlight's shortcut (hot key 64) is off and
-  Raycast is running the host opens `raycast://` instead (`SearchShortcut`). That's a heuristic:
+  a HID-level tap plus its own IOHID listener). The virtual keyboard (below) is a keyboard as far as
+  macOS is concerned, so Raycast should answer it, but that hasn't been tried (it opens a launcher on
+  the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
+  key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
   Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
-  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. Keys stay on
+  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. CGEvent keys stay on
   `.cgSessionEventTap`: a HID-tap post buys nothing and runs through every other app's HID tap.
-  `--log-input-events` (DEBUG host) logs each key event reaching the session with its flags
-  (listen-only tap; text keys typed on the Mac itself are logged without a key code). Tests:
+  `--log-input-events` (DEBUG host) logs each key and click reaching the HID level (`hidtap`) and
+  the session (`tap`) with its flags, source state and origin (`casement-hid`, `hardware`, or the
+  posting pid), and which path the injector sent each one by (`path hid` / `path cgevent`); text
+  keys typed on the Mac itself are logged without a key code. Tests:
   `HostInputTests` (in `xcrun swift test`), `MacShortcutTests`. A PC's shortcuts: see
   [pc-on-the-client.md](pc-on-the-client.md).
   `DeviceSecrets` keeps one Mac password (and optional account name) per computer in the
@@ -145,6 +149,51 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Secure Input. Shifted characters get an explicit Shift_L. The live handshake test is opt-in:
   `VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore` (a bogus
   account, expects a clean rejection). A real sign-in still needs a device check.
+- **Virtual HID** (Casement Host for Mac, `VirtualHIDInput`, 2026-11-29): when the host is signed
+  with `com.apple.developer.hid.virtual.device` and a profile that grants it (releases made with
+  `--hid-profile`, see [releases.md](releases.md)), each screen or Trackpad & Keyboard session's
+  injector makes a virtual mouse ("Casement Pointer": five buttons, relative X/Y) and keyboard
+  ("Casement Keyboard": US ANSI, 6-key rollover, LED output) with CoreHID, vendor 0xF0C5 (ours,
+  nobody's real ID), products 3 and 5, and sends **button presses and key strokes** through them:
+  macOS stamps their events like a USB mouse and keyboard (source state 1 = HID system, no posting
+  pid), so apps that drop injected input answer them. Little Snitch 6.5's alerts drop simulated
+  `leftMouseDown/Up` and `keyDown/Up` (`-[NSEvent isSimulated]`: state 1, its own pid, or Apple's
+  Screen Sharing binaries pass), which is why a device couldn't click them. **Pointer position stays
+  a CGEvent move** (`mouseMoved`/`…Dragged` posted as before, exact on every display, with
+  `PointerMapping`'s edges and `moveBy` unchanged); a press waits (≤ 50 ms, measured 1–8 ms) until
+  the system pointer is where the move put it, then sends a zero-movement report with the buttons,
+  so the click lands there and macOS applies no acceleration. That avoids the absolute-HID question
+  entirely (whether an absolute device maps to one display or all of them; untested here, this Mac
+  had one display). Reports go out synchronously through the device's `IOHIDUserDevice`
+  (`IOHIDUserDeviceHandleReportWithTimeStamp`), so they keep their order with the CGEvents. **What
+  stays on CGEvents**: scrolling (phases and momentum), the Pencil (pressure, tilt, proximity),
+  Unicode text (`typeText`, dictation, emoji), Fn on its own (no page-7 usage), every event until
+  the devices are ready, and everything for a client on this same Mac (`makeInputSink`'s
+  `clientOnThisComputer`): a virtual device's events can't carry `injectedEventMarker`, so the
+  client's echo guard would see them as the user's. **Keys**: `HIDKeyboardReport` keeps the report
+  in step with `KeyboardSequencer`'s strokes (`HIDKeyMap` backwards; Backslash 0x31 and Insert 0x49
+  where two usages share a key); repeats are dropped because macOS repeats a held key itself; a
+  click carrying modifiers (a sticky ⌘) presses them on the virtual keyboard for that click.
+  Measured: macOS adds Fn and the keypad bit to arrows and Fn to F-keys from a HID keyboard by
+  itself (↑ arrived with flags 0xa00100, Fn + keypad; F1 with 0x800100), so Mission Control's ⌃↑ needs nothing added, keys come out in the Mac's layout, no Keyboard Setup
+  Assistant and no "allow accessory" prompt (StandardType 0 = ANSI, localization US), no TCC grant
+  needed. Click counts come from macOS's own timing (double-click interval), not `clickCount`.
+  **Readiness**: reports sent before macOS has made and opened the device's event service are
+  dropped without an error (measured: clicks 0.6 s after creation lost); `make` waits until each
+  device has an `IOHIDEventService` with an `IOHIDEventServiceUserClient` under it (28–31 ms here),
+  and input goes by CGEvent until then. **Teardown**: `releaseAll` sends all-zero reports; the
+  devices go with the injector at the session's end (and with the process if the host dies, so
+  nothing stays held). Without the entitlement `HIDVirtualDevice(properties:)` is nil, one line
+  says "virtual HID unavailable", and everything stays on CGEvents as before. Side effects while a
+  session is open: System Settings may show a Mouse pane, and "Ignore built-in trackpad when mouse
+  is present" would ignore the trackpad (unverified). DEBUG: `--input-path hid|cgevent`,
+  `--input-script <file>` (steps through a real injector, then quits; see
+  [testing.md](testing.md)). Checked on this Mac (macOS 27.2) with a Developer ID-signed Debug host,
+  in a throwaway window: clicks, double-click, right-click, drag, letters, ⇧, ⌥, ↑ and F1 arrived as
+  state 1, pid 0, sender = the device's event service; a secure text field took the keys (it also
+  took CGEvent keys from the Accessibility-trusted host, so Secure Event Input in an ordinary app
+  isn't the wall `input.md` once said; the lock screen is untested). Needs a device check: a real
+  session from an iPad, the lock screen, Raycast's ⌘Space, two displays.
 - **Local pointer** (a PC; the Remote Desktop model): the client says `Hello.features.localCursor`;
   a host with `HostCapabilities.cursorShapes` (the Windows host: `ICursorSource`,
   `WindowsCursorSource` polls `GetCursorInfo` at 120 Hz and draws a new handle on black and white

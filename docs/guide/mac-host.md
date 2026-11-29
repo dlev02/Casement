@@ -71,7 +71,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   while any session wants it): a shielding-level black window per screen, left out of the picture
   by window ID (`CurtainWindows`, `ScreenCapture.makeFilter`, `refreshFilter`; measured: luma 0.90
   excluded, 0 included), and `InputBlocker`, an active tap at `.cghidEventTap` on its own thread,
-  which drops everything physical; the host posts at the session tap, past it. Keys from macOS's
+  which drops everything physical; the host posts its CGEvents at the session tap, past it. The
+  session's virtual mouse and keyboard (`VirtualHIDInput`, see Virtual HID in [input.md](input.md))
+  do pass through it and look like hardware (pid 0, state 1), so it lets through any event whose
+  sender, CGEvent field 87 (undocumented; measured to be the registry ID of the event service
+  macOS made for the device, what `hidutil list` shows), is one of the live sessions' devices
+  (`VirtualHIDInput.isCasementDevice`); without that the curtain would block remote control.
+  Measured at a listen-only HID tap; the curtain itself with virtual HID still needs a device check
+  (raising it on the Mac the check ran on would have blacked out its screen mid-use). Keys from macOS's
   Screen Sharing (any process under `/System/Library/CoreServices/RemoteManagement`, found by the
   event's source pid and `proc_pidpath`) also pass, so a password a device types at the lock screen
   through Screen Sharing reaches it with the curtain up; the log (`curtain` category) names each
@@ -129,10 +136,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   assertion unless DEBUG `--keep-awake` (on without writing the setting). Checked with `pmset -g
   assertions` on a synthetic host with `--keep-awake`: the assertion is listed while it runs and gone
   after it quits.
-- **Virtual HID probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a CoreHID virtual
-  touchscreen and gamepad at launch and logs `created` or `refused`; nothing feeds them yet. It is
-  the check that `com.apple.developer.hid.virtual.device` reached the profile. Plan and the
-  entitlement request: [docs/research/virtual-hid.md](../research/virtual-hid.md).
+- **Virtual HID** (`VirtualHIDInput`): the virtual mouse and keyboard sessions click and type
+  through when the build carries `com.apple.developer.hid.virtual.device` (Virtual HID in
+  [input.md](input.md); signing in [releases.md](releases.md)). A Debug build signed for development
+  doesn't carry it (the App ID has "HID Virtual Device" but not its development variant), so to try
+  it locally re-sign a copy: `scripts/sign-host-with-profile.sh <copy of Casement Host.app>
+  <Developer ID profile>` (Developer ID identity, the profile embedded, the entitlement added; the
+  copy matches the release host's designated requirement, so it shares its Accessibility grant).
+  **Probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a gamepad and then a touchscreen
+  three ways (no `displayUUID`, the main display's UUID as a string, as a CFUUID), logging
+  `created`/`refused` and every screen's `NSScreen.touchCapabilities` before and after; it never
+  sends a report. Results in [docs/research/virtual-hid.md](../research/virtual-hid.md).
 - **Host updates** (`VantageHost/Updates`; Sparkle 2, linked into the host target only, never the client):
   the Windows host's rules on Sparkle's machinery. `UpdatePolicy` (pure, `HostUpdateTests`): first check 2 min
   after launch, then every 24 h, an hour after a failure, none at all while Install Updates Automatically
@@ -191,7 +205,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   tailnet host then the home address, which is reachable pre-login only through a Tailscale subnet
   router on the home LAN.
 - **Lock screen / password fields**: Secure Event Input blocks CGEvent keystrokes from every
-  third-party app. The host detects lock and secure-input state (`LockMonitor`; one per session, so it
+  third-party app (that was the finding; on macOS 27.2 a secure field in an ordinary app took
+  CGEvent keys from the Accessibility-trusted host, 2026-11-29). A host with virtual HID types
+  through a keyboard macOS treats as real, which Secure Event Input doesn't stop; whether that
+  reaches the lock screen (loginwindow) is untested. The host detects lock and secure-input state (`LockMonitor`; one per session, so it
   reads the lock from `CGSessionCopyCurrentDictionary` at start and each second, since a session that
   begins at a locked Mac gets no notification and used to report only a secure field) and the client shows
   a banner; the key button then types the saved password through Apple's `screensharingd` (see Mac

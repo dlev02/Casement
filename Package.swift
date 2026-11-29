@@ -27,7 +27,8 @@ let package = Package(
         // the Keychain, launch options or a real display, so loopback tests can drive the same
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements"],
+                path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements",
+                          "VantageHost-VirtualHID.entitlements"],
                 sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift",
@@ -38,7 +39,7 @@ let package = Package(
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),
         // Host keyboard sequencing and scroll momentum: the events the injector posts.
         .target(name: "VantageHostInput", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost/Input", sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift"]),
+                path: "VantageHost/Input", sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift"]),
         .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/ClientSessionTests"),
         // The Mac host's session over loopback with synthetic adapters: handshake, stream start,
