@@ -266,7 +266,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
   offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
   entering that state. Attempts carry on with the usual backoff and the first that gets through
-  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card. At accessibility sizes
+  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card.
+  **Refusals Try Again can't fix** (`ClientSession.refusal`, 2026-11-29): a changed identity leads
+  with Scan Pairing QR Code and Forget Identity… (no Try Again or Check Connection); too many wrong
+  pairing codes says when pairing opens again ("…opens again at 8:48 AM", from the minutes in the
+  host's own words, `SessionAdmission.pausedMinutes`) and its only button counts down, disabled,
+  "Try Again in 4:39" (a `TimelineView` while the card is up; the pause covers links and the
+  Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
+  Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
   the card takes the width it's given, scrolls inside the height and stops growing at accessibility3
   (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
   bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
@@ -467,7 +474,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   UIKit-presented controller, so the layout also calls `closeSessionCover` when the session ends. A
   session chosen before the list is on screen (a launch with `-VantageAutoConnect`, a widget) waits
   in `pending` until the anchor appears; presenting clears it, or the stale request re-opened the
-  session the moment Disconnect closed it. `SessionUITests.testDisconnectButtonReturnsToDeviceList`
+  session the moment Disconnect closed it. A request made while another cover is up (Trackpad &
+  Keyboard, or the list's own) closes that one at once rather than waiting in `pending` for a later
+  Disconnect. **Computers chosen from outside the list** (2026-11-29): `AppPresence` follows
+  `PendingConnection.requestedMacID` itself and calls `openRequested` at once when unlocked (after
+  the pairing link's sheet has gone, so the cover isn't closed mid-animation); the list's own
+  `onChange` for it is held while a session covers the list, which is why Pair in a pairing link's
+  sheet mid-session used to do nothing until Disconnect, which then opened the new computer. Pair,
+  a widget link, Siri and a shortcut now all end the session on screen and open theirs; a request for
+  the computer already on screen does nothing, unless `restartsOpenSession` (a replaced identity)
+  asks `VisibleSessionCover.reopenForANewStart()` to start it over. `VisibleSessionCover.deviceID`
+  names the computer on screen, so a link's sheet can say "Ends your session with Studio"
+  (`navigationSubtitle`) and title its button Pair and Connect. Checked on the iPhone and the iPad
+  simulators: the PC's link over the Mac's session, Pair and Connect, the PC's session at once,
+  Disconnect back to the list; a widget link to the PC over the Mac's session switched at once. `SessionUITests.testDisconnectButtonReturnsToDeviceList`
   covers the close.
 - **External display** (`ExternalDisplay.swift`, Settings → External Display,
   `vantage.externalDisplay` on by default, `vantage.externalDisplayDeck`): a display connected by
@@ -505,7 +525,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `settingsSearchLanding()` scrolls to the row with that `settingsAnchor`, which lights with the accent
   for 1.6 s (no animation under Reduce Motion). Help answers that match follow, opening Help & FAQ already
   searching (`HelpScreen(query:)`). **A new row gets an entry in `SettingsSearchItem.all` and
-  `settingsAnchor(title)`**, or search can't find it. No search on the Mac (its Settings are tabs).
+  `settingsAnchor(title)`**, or search can't find it. What's set per computer or in a session
+  (Quality, Codec, Curtain, Mac Audio, Virtual Display, Display Size, Fill Windows, Siri, Mac Password,
+  Private Address, Connect When Casement Opens, Disconnect, Sleep Display) is listed too
+  (`SettingsSearchItem(_:elsewhere:keywords:)`): the result says where ("In the session panel and Edit
+  Computer") and opens the help about it. No search on the Mac (its Settings are tabs). **Largest
+  text sizes** (2026-11-29): page rows put their tile above their name (`.labelStyle(.settingsRow)`;
+  beside it "Appearance" broke as "Appear-ance"), menu pickers on Settings pages open a list of their
+  own (`settingsPickers()`; the row showed "Unic…e Text"), and Connection's rows are `LabeledContent`,
+  which stacks. Large navigation titles still truncate at AX5, as the system's do.
   Debug: `-VantageOpenScreen appearance|controls|dictation|externalDisplay|connection|security|help|about|editMac|pairing|pairingPC`.
   Checked on the iPhone 18 Pro simulator light and dark, default and AX5; search for "speed" landed on
   Scrolling Speed. Needs a device check: VoiceOver order through results, iPad and Vision Pro layout.
@@ -522,7 +550,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   says it. Recorded on the iPhone simulator; needs a look on iPad, the Mac client and Vision Pro.
 - **Tint** (2026-11-29): `AccentColor` (client and widgets) is plum, #7B4A93 light and #9E78C6 dark, from the
   icon's frame and pane (`brand/generate-icons.py`); switches stay green and statuses keep green, orange and
-  red. One line to overrule: empty the colour set. Casement Host keeps its slate look.
+  red. One line to overrule: empty the colour set. Casement Host keeps its slate look. **Filled buttons**
+  use `prominentFill()` (`ProminentFill`, #7B4A93 in light and dark, white words 6.5:1): the accent's
+  dark variant, right for plum *text* on dark backgrounds, put white words on light lavender (3.5:1)
+  on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
+  agent banner and dictation history (another workstream's) still use the plain accent.
 - **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
   Trackpad) and Touch and Hold (Drag or Secondary Click) are chosen from small phone pictures
   (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps

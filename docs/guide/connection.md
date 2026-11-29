@@ -183,7 +183,34 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   and Vision Pro). Pair saves the computer with the link's key (or updates the one saved under it;
   one saved at that address under another key keeps it and shows Identity changed), keeps the link
   in memory for that computer and opens it; `ClientSession.handshake` sends the proof unless the
-  person typed a code. An older Mac host off Tailscale refuses the hello ("Update Casement Host on
+  person typed a code. **Which saved computer a link is for** (`PairingLinkMatch`, 2026-11-29): one
+  saved with the link's key is `known` (the sheet is titled with its name, says "Already added",
+  offers only to add a private address the link has and it lacks, and Connect keeps the link for the
+  connection, so a computer that removed this device pairs it again; Done when its session is the one
+  on screen); none with the key but one saved at the link's address (its Tailscale name or a private
+  address, same port; never by name) under another key is `identityChanged`; else new. Before this
+  `DeviceStore.add` merged a "new" link into the entry at the same address, renaming it and keeping
+  the old key, so the connection still failed "identity has changed". **Replacing a changed
+  identity**: the sheet names the computer, says the link carries a new identity and to use it only
+  if Casement Host was reinstalled or reset there and the link came from its screen, shows both
+  fingerprints, and has one button, Replace Identity and Pair (no toolbar default). It only
+  remembers the link with `replacesIdentity` (`PairingLinkInbox`): the connection then pins the
+  link's key instead of the saved one at the saved addresses, and `ClientSession.replacedHostKey` is
+  set only after the computer signed with that key and accepted the link's proof (or already trusted
+  this device under it); the session screen then writes it over the saved key
+  (`DeviceStore.replaceHostKey`, secrets moved with it). A wrong key fails the identity check, a
+  wrong secret is `denied`, and either way the saved key stays and the link is spent
+  (`ClientSessionTests.aPairingLinkReplacesAChangedIdentityOnlyOnceItProvesItsSecret`). What someone
+  who sends a link can do: what a first pairing with a link allows, and no more. The saved addresses
+  are kept, so the connection goes to the real computer, which can't prove a key it doesn't hold;
+  only someone who can answer at the saved address (on path on a private network; never a Tailscale
+  address, which WireGuard authenticates) and gets the person to read the warning and tap Replace
+  could take over the entry, its saved Mac password included. **A key learned on a session's first
+  connection holds for its reconnections** (`ClientSession` keeps it on its own copy): before
+  2026-11-29 a reconnection compared against the copy taken before the key was learned (none) and
+  accepted whatever key answered next. The identity-changed card leads with Scan Pairing QR Code
+  (with a camera) and Forget Identity… (confirmed; forgets the key and tries again), not Try Again.
+  An older Mac host off Tailscale refuses the hello ("Update Casement Host on
   the Mac to pair this way."); one over Tailscale, and the Windows host, ignore both fields and ask
   for the code. Tests: `SessionAdmissionTests` (pairs once off Tailscale, a wrong proof burns and
   counts, the code refused unchecked off Tailscale, an unknown link gets no challenge, a replayed

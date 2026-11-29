@@ -101,7 +101,7 @@ bound.
   to Mail, Messages, Files or AirDrop; Open an Issue opens the bug form with `versions`, `client`,
   `host` and `what` filled in (the field ids in `.github/ISSUE_TEMPLATE/bug_report.yml`), never the log.
 - **Casement Host**: Settings › Help (`HelpSettingsTab`: What happened?, what's included, Show
-  Report…, Save a Report… and Report a Problem…, the log's size with Clear Logs, links to help and the
+  Report… and Save… beside it, Report a Problem… as the one prominent button, the log's size with Clear Logs, links to help and the
   privacy policy) and the menu's More (Save a Report…, Report a Problem…). Save a Report… asks where
   (the Desktop by default), writes the file and selects it in Finder; Report a Problem… opens the bug
   form with the versions filled in. Sections: App and Mac (version, model, macOS, the listener's
