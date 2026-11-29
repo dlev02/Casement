@@ -122,7 +122,41 @@ final class RemoteInteractionView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var canBecomeFirstResponder: Bool { true }
+    /// Only while a hardware keyboard is connected, the one thing it takes first responder for.
+    /// Holding it with no keyboard attached made every system menu in the session (a context
+    /// menu, a menu-style picker in a sheet over it) leave iOS's type-to-select key input on this
+    /// view, which raised the software keyboard and kept it up (iOS 27; design audit #2).
+    override var canBecomeFirstResponder: Bool {
+        #if os(iOS)
+        GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        #else
+        true
+        #endif
+    }
+
+    #if os(iOS)
+    /// Takes the keyboard when one connects, and lets go when the last one goes.
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    /// Watches while the view is in a window; stops when it leaves.
+    private func watchHardwareKeyboard() {
+        let center = NotificationCenter.default
+        guard window != nil else {
+            keyboardObservers.forEach(center.removeObserver)
+            keyboardObservers = []
+            return
+        }
+        guard keyboardObservers.isEmpty else { return }
+        keyboardObservers = [
+            center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.window != nil { self.becomeFirstResponder() } }
+            },
+            center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, GCKeyboard.coalesced == nil, self.isFirstResponder { self.resignFirstResponder() } }
+            },
+        ]
+    }
+    #endif
 
     #if !os(visionOS)
     /// Suppress the iPadOS hardware-keyboard shortcut bar; Vantage provides its own control strip.
@@ -594,6 +628,7 @@ final class RemoteInteractionView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?(window)
+        watchHardwareKeyboard()
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil

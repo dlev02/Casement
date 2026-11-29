@@ -96,6 +96,10 @@ struct ControlStrip: View {
             .accessibilityAction(named: "Move to top right") { move(to: .topRight) }
             .accessibilityAction(named: "Move to bottom left") { move(to: .bottomLeft) }
             .accessibilityAction(named: "Move to bottom right") { move(to: .bottomRight) }
+            #if os(macOS)
+            // Not on iPhone and iPad: any system menu in a session leaves iOS's type-to-select
+            // keyboard input on the picture, and the software keyboard comes up and stays (the
+            // session panel's Move Controls and dragging do the same there).
             .contextMenu {
                 Section("Move Controls") {
                     ForEach(ToolbarDock.allCases) { position in
@@ -103,6 +107,7 @@ struct ControlStrip: View {
                     }
                 }
             }
+            #endif
         #endif
     }
 
@@ -364,6 +369,7 @@ struct ControlStrip: View {
         .accessibilityValue(files.progress.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
         .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.thePossessive) Downloads folder.")
         .accessibilityIdentifier("session.toolbar.sendFile")
+        #if !os(iOS) // see `liveSurface`: a system menu raises the keyboard in an iOS session
         .contextMenu {
             Button(action: files.onSend) {
                 Label("Send Files…", systemImage: StripItem.sendFile.symbol)
@@ -373,6 +379,7 @@ struct ControlStrip: View {
                 Label("Transfers…", systemImage: "arrow.up.arrow.down")
             }
         }
+        #endif
     }
 
     private func toggleCurtain() {
