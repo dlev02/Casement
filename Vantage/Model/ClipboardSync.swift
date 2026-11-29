@@ -58,6 +58,7 @@ enum ClipboardSync {
         }
         var payload = ClipboardPayload()
         var imageTooLarge = false
+        let started = ContinuousClock.now
         if hasImages {
             if let png = board.data(forPasteboardType: UTType.png.identifier) {
                 payload.imagePNG = png
@@ -74,9 +75,15 @@ enum ClipboardSync {
             payload.text = url.absoluteString
         }
         if payload.isEmpty {
-            // It said it had something and gave nothing: the paste prompt was declined, or it's a file.
-            let problem: ClipboardProblem = imageTooLarge ? .tooLarge : hasStrings || hasImages ? .notAllowed : .unsupported
-            log.info("send: read nothing (\(String(describing: problem), privacy: .public))")
+            // It said it had something and gave nothing. Declined only when the read waited on
+            // iOS's prompt long enough for a person to answer it; a read that came straight back
+            // empty never asked (Paste from Other Apps set to Deny, or the read failed), and
+            // telling a new user they refused something they were never asked was wrong.
+            let waited = ContinuousClock.now - started
+            let problem: ClipboardProblem = imageTooLarge ? .tooLarge
+                : !(hasStrings || hasImages) ? .unsupported
+                : waited > ClipboardOffer.promptedReadTime ? .notAllowed : .unreadable
+            log.info("send: read nothing after \(Int(waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000)) ms (\(String(describing: problem), privacy: .public))")
             return (payload, problem)
         }
         let (fitted, trimmed) = payload.fittingTheWire()
@@ -270,11 +277,24 @@ final class PasteboardSync {
 }
 #endif
 
+/// The note about Paste from Other Apps, with a button to Casement's page in Settings.
+enum PasteNote: Equatable {
+    /// iOS's paste prompt was declined, so nothing went.
+    case declined
+    /// The read came back empty without a prompt (Deny, or a failed read).
+    case unreadable
+    /// It went, after the prompt: once, how to stop iOS asking each time.
+    case allowTip
+}
+
 /// Why Send Clipboard didn't send what the person expects.
 enum ClipboardProblem: Equatable {
     case empty
-    /// The pasteboard has something, but reading it gave nothing: the paste prompt was declined.
+    /// The pasteboard has something, but reading it gave nothing after iOS's paste prompt: declined.
     case notAllowed
+    /// The pasteboard has something, but reading it gave nothing at once, with no prompt: Paste
+    /// from Other Apps is set to Deny, or the read failed. Never reported as declined.
+    case unreadable
     /// Only kinds Casement doesn't carry (a file).
     case unsupported
     /// Nothing fit in one message.
@@ -286,6 +306,7 @@ enum ClipboardProblem: Equatable {
         switch self {
         case .empty: "The clipboard is empty."
         case .notAllowed: "Casement wasn't allowed to paste. Allow Paste from Other Apps in Casement's settings in the Settings app."
+        case .unreadable: "Casement couldn't read what you copied. If Paste from Other Apps is set to Deny for Casement in the Settings app, set it to Ask or Allow."
         case .unsupported: "Send Clipboard sends text and pictures. Use Send Files for files."
         case .tooLarge: "That's too large to send to \(host.the)."
         case .imageLeftOut: "The picture was too large, so only its text went."

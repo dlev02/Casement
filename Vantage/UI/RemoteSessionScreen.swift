@@ -245,8 +245,8 @@ struct RemoteSessionLayout: View {
                         .transition(bannerTransition)
                 }
                 #if os(iOS)
-                if let declined = model.pastePermissionNote.value {
-                    PastePermissionNote(declined: declined) {
+                if let note = model.pastePermissionNote.value {
+                    PastePermissionNote(note: note) {
                         model.pastePermissionNote.clear()
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
