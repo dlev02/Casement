@@ -243,7 +243,32 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 24, floor
   2 Mbit/s; Fluid (`motion`) 60 fps on a still-ish screen and 120 in motion, 36 / 44, no still
   pass; Sharp Text (`text`) 30/60 fps, 28 / 38, still 20, floor 6 Mbit/s (`maximum`, not offered:
-  30/60, 24 / 34 / 18, 10 Mbit/s).
+  30/60, 24 / 34 / 18, 10 Mbit/s). **Held back for the connection** (2026-11-29): both hosts send
+  `streamStats` (kind 22, which every client since 2026-09-22 decodes and older ones ignored, so it
+  needs no gate) whenever the stream's bitrate moves: `bitrateKbps` is the AIMD target now,
+  `targetBitrateKbps` the stream's start (its `streamConfig`), `captureFPS` the current rate,
+  `encodeMillis`/`framesSkipped` 0 (not measured there). The Mac sends from `HostSession`
+  (`reportBitrate(since:)` around `qualityFeedback` and a Quality change); the PC from
+  `VideoPipeline.BitrateChanged` (feedback, `NoteBacklog`, Quality). Only lost frames or a backed-up
+  link take the bitrate below its start, so the session panel's "Picture quality is lower until the
+  connection improves" (`PictureHoldback`: under 0.75, clear at 0.9) never shows for a still or quiet
+  screen. After a burst of loss the host recovers 10 % every 2 s, so the line can stay half a minute.
+  `-VantageReportLoss <seconds>` (DEBUG) has the client report a lost frame in every window for that
+  long: against the PC synthetic host the line showed at 5376 of 7680 kbps and cleared at 7588. A
+  real bad link still needs a device check.
+- **Display Size** (session panel; `DisplaySize`): while fitting, the viewport asked for is the
+  device's points × 0.8 (Larger Text) or × 1.25 (More Space), scale ÷ the same, so pixels stay put
+  (`ScreenSessionModel.requestedViewport`, sent at connect and through `updateViewport` on a
+  change). A Mac's virtual display takes the points; a PC chooses its mode and scale from them.
+  `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
+- **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,
+  `authResultSiri`): the Mac host advertises it to screen and input-only sessions when its
+  environment can (`HostEnvironment.openSiri`) and opens `/System/Applications/Siri.app`
+  (`com.apple.siri.launcher`, a background launcher) with `NSWorkspace.openApplication`, which starts
+  Siri whatever its keyboard shortcut; macOS asks to turn Siri on if it's off. Checked on this Mac
+  (macOS 27.2): opening the launcher brought Siri to the front with key focus. A synthetic host logs
+  "open Siri (synthetic: nothing to open)"; checked from the session panel. The PC never advertises
+  it (Windows has no equivalent Casement can trust), and `HostSessionCore` ignores the command.
 - **Frame rate** (2026-11-22; both hosts): the stream runs at most at
   `AdaptiveController.fpsCap(requested:displayRefresh:)` (`FpsCap` on Windows): the smallest of
   `selectDisplay.targetFPS`, the captured display's refresh rate (after fitting) and 120

@@ -186,10 +186,11 @@ nonisolated final class SessionUITests: XCTestCase {
 
         let menu = app.buttons["Session Options"]
         menu.tap()
+        openPanelGroup("Files & Clipboard", app)
         let transfers = app.buttons["Transfers…"]
         XCTAssertTrue(transfers.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertTrue(app.buttons["Send File to Mac…"].exists)
-        screenshot("Session menu with Transfers", app)
+        screenshot("Session panel with Transfers", app)
         transfers.tap()
 
         func row(_ name: String) -> XCUIElement {
@@ -492,6 +493,7 @@ nonisolated final class SessionUITests: XCTestCase {
         func sleepDisplay() {
             XCTAssertTrue(menu.waitForExistence(timeout: 20), app.debugDescription)
             menu.tap()
+            openPanelGroup("Mac", app)
             let item = app.buttons["Sleep Display"]
             XCTAssertTrue(item.waitForExistence(timeout: 3), app.debugDescription)
             item.tap()
@@ -536,10 +538,18 @@ nonisolated final class SessionUITests: XCTestCase {
         screenshot("Picture back", app)
     }
 
+    /// The session panel keeps the rest of the old menu one tap down, in groups that fold out.
+    @MainActor private func openPanelGroup(_ title: String, _ app: XCUIApplication) {
+        let group = app.buttons[title]
+        XCTAssertTrue(group.waitForExistence(timeout: 3), app.debugDescription)
+        group.tap() // scrolls it into view first when it's below the short sheet's fold
+    }
+
     @MainActor private func openSessionEditor(_ app: XCUIApplication) {
         let menu = app.buttons["Session Options"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
+        openPanelGroup("Controls", app)
         let item = app.buttons["Customize Control Strip…"]
         XCTAssertTrue(item.waitForExistence(timeout: 3), app.debugDescription)
         item.tap()

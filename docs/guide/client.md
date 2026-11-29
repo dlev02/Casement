@@ -24,7 +24,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   here (`vantage.clipboard.lastReceived`, kept across launches; never the content) isn't written
   again: until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
   and Send Clipboard then sent the computer's old text back (checked in the simulator against the
-  PC synthetic host's `--clipboard-text` and a cold relaunch). Send Clipboard
+  PC synthetic host's `--clipboard-text` and a cold relaunch). **Offer to Send What I Copy** (2026-11-29;
+  iPhone and iPad; `ClipboardOffer` in `ClipboardSync.swift`, `ClipboardOfferPill` in `SessionNotices.swift`;
+  Settings → Connection → Clipboard, `vantage.offerClipboard`, on by default): leaving the app notes
+  `UIPasteboard.changeCount`; coming back, within 15 s of the session being live, a count Casement didn't
+  write or read itself and hasn't offered is offered once, by the strip (stacked like the dictation panel;
+  not while the panel or dictation is up): "Send Link/Text/Picture to Mac" from `hasImages`/`hasURLs`/
+  `hasStrings` (no prompt, content unread), and Paste, which sends then taps ⌘V (Ctrl V on a PC) through
+  `tapChord`, so the host writes the clipboard before the key. It clears after 6 s (15 with VoiceOver), on
+  any click, key or typing, and on leaving. **Allow Paste**: iOS 27's switch is Settings → Apps → Casement →
+  Paste from Other Apps (Ask / Deny / Allow; checked in the simulator). A read that waited over 350 ms was
+  the prompt: the first time, a one-time `PastePermissionNote` with a Settings button
+  (`vantage.clipboard.pasteNoteShown`); a declined read shows the note saying so (in place of the plain
+  `notAllowed` notice). Settings → Connection → Paste from Other Apps opens Casement's page
+  (`openSettingsURLString`). No `UIPasteControl`: its look is fixed, and the offer is a glass pill. Checked in
+  the iPhone simulator against the PC synthetic host's input log: offered after `simctl pbcopy` while away,
+  declined while set to Ask (nothing sent, no Ctrl V), then with Allow the text (35 B) and Ctrl V arrived.
+  Needs a device check: a real copy from Safari (Link) and Photos (Picture), the prompt's timing. Send Clipboard
   (`payloadForSending`) asks the pasteboard which kinds it holds (`hasStrings`, `hasImages`,
   `hasURLs`, which never prompt), reads only those, skips converting a picture over 40 MP, fits the
   message, and says why when it sends nothing or less (`ClipboardProblem` in `clipboardNotice`:
@@ -196,7 +212,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (value): the system reorder handle is named after the row's label ("Reorder Escape"), so a
   description folded into the label made it "Reorder Escape, Esc key" on iOS 27. Tests:
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
-  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`.
+  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
+  editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
+  `HostCommand.openSiri`; the session panel's Mac group has it too.
 - **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
   `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
   `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host
@@ -228,25 +246,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Apps). `ScreenSessionModel` sends `windowOptions` at each connection and on each change to a host
   with `windowFill` or `textFocus`, and nothing when it has never wanted either; the Mac client and
   visionOS send none. Host side: Fill Windows in [mac-host.md](mac-host.md).
-- **Session menu** (`ControlStrip.sessionMenu`): `fullMenu` where both size classes are regular (iPad), `shortMenu` wherever either is compact (a phone), because a phone in landscape shows about seven rows and the full menu has over twenty: Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸ (Dictation History… sits here, after Send Clipboard, while the history is on), Mac/PC ▸ (includes Fit Display / Virtual Display on compact), Controls ▸, Disconnect. The rows are shared (`fullMenu` places Fit Display / Virtual Display and Quality right under Audio and Curtain; compact puts Quality in the Mac/PC submenu).
-- **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in
-  `Model/ConnectionDetails.swift`, 2026-11-23): the session menu's Connection item
-  (`session.menu.connection`; full menu under Quality, the phone's short menu in the Mac/PC
-  submenu; the Mac's Session › Connection ⌃⌥⌘I; not in Trackpad & Keyboard) shows a glass card in
-  the corner across from the control strip (top right while the strip is hidden, in tabletop and
-  on visionOS), and the same item or the card's close button hides it. An iPhone held upright
-  (compact width, regular height) gets a short sheet instead (330 pt detent, background
-  interaction on). Only what the device measures or knows: round trip (the 250 ms ping loop's
-  mean per second, with a 30 s sparkline), route and the address the connection resolved
-  (`ClientSession.route`, `remoteAddress`), the decoded picture's pixels
-  (`VideoStreamController.pictureSize`), codec, frames and bits received per second, frames this
-  device couldn't use, quality and the platform. No host version (`Challenge.hostVersion` is
-  always "1.0") and no decode time (`lastDecodeMillis` times the hand-off to the renderer, not
-  the decode). The meter runs, and the model publishes, only while the card is open. Checked on
-  the iPad simulator against the Windows synthetic host (both strip corners, light and dark); the
-  iPhone sheet couldn't be opened by automation (the short menu's submenus dismiss on a synthetic
-  tap) and still needs a look.
-- **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session menu (`qualityPicker`, `session.menu.quality`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
+- **Session menu** (`ControlStrip.sessionMenu`, the Mac and visionOS; iPhone and iPad open the session panel instead): `fullMenu`, and `shortMenu` wherever either size class is compact (kept for reference; only the panel reaches iOS now): Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸, Mac/PC ▸, Controls ▸, Disconnect.
+- **Session panel** (`UI/SessionPanel.swift`, 2026-11-29; iPhone and iPad): the strip's session button (`session.toolbar.sessionPanel`, still labelled "Session Options") opens it in place of the system menu (`ControlStrip.onShowSessionPanel`; the Mac and visionOS pass nil and keep the menu, and the phone's long-menu scrolling trouble went with it). An iPhone held upright (compact width, regular height, not tabletop) gets a sheet (`.fraction(0.56)` and `.large`, background interaction up to the first, content scrolls); everywhere else glass beside the strip (`SessionPanelPlacement`: on a sideways phone a 372 pt column the screen's height on the strip's side, over its end; on an iPad 372 pt at the strip's corner, above it, or below a strip at the top, sized to its content and scrolling past that), growing out of the session button (scale 0.86 + opacity, spring 0.38 s / bounce 0.12; Reduce Motion fades), with a tap on the picture closing it rather than clicking (the strip stays usable). Contents: the computer's name; one status line (`wifi`/`network` symbol, route, the round trip from `ConnectionMeter`, lock + Encrypted, always true: WireGuard or `SessionCrypto`), which folds the Connection card's figures out under it (`ConnectionFactRows`; `model.isShowingConnection` means that on iOS), and the orange "Picture quality is lower until the connection improves" while `isPictureHeldBack` (`PictureHoldback` in `ConnectionDetails.swift`: the host's `streamStats` bitrate under 0.75 of the stream's start, clear again at 0.9; Quality in [connection.md](connection.md)); the meter runs while the panel is open (`measuresConnection`). Then six `PanelToggle`s, 3 columns (2 at accessibility sizes): Mac/PC Audio, Microphone (starts dictation and closes the panel), Touch (names the mode and flips Trackpad ↔ Direct Touch; hidden in Trackpad & Keyboard), Curtain, Keyboard (closes the panel), Disconnect; dimmed with the reason as the hint where the menu dimmed them. Display (not in Trackpad & Keyboard): Virtual Display / Fit Display with the host's reason in a footnote when it can't, **Display Size** while fitting (below), Quality as a segmented control, Fill Windows. Then three groups folding out one tap down (no system menus): Files & Clipboard (Send File…, Transfers…, Send Clipboard, Dictation History…), Mac/PC (Apps, Siri, the host's shortcuts, Type Password, Sleep Display, Lock), Controls (Move Controls segmented, Customize Control Strip…, Collapse Controls). A row that opens a sheet closes the panel first and waits 0.45 s on an iPhone (a sheet can't open over the panel's sheet). Identifiers kept: `session.menu.macAudio`, `.curtain`, `.fitDisplay`, `.quality`, `.connection`, `.sendFile`, `.transfers`, `.dictationHistory`, `.apps`, `.fillWindows`; new ones are `session.panel.*`. `SessionUITests` open a group (`openPanelGroup`) before its row; `testCustomizeControlsFromTheSession` and `testSleepDisplayShowsAsleepStateAndWakes` pass on the iPhone simulator. **Display Size** (`DisplaySize`, `SavedDevice.displaySize`, synced, `DeviceStore.setDisplaySize`): Larger Text 0.8, Default, More Space 1.25; `ScreenSessionModel.requestedViewport` asks for the device's points times the factor and its scale divided by it (the same pixels), at connect and on each change (a watcher sends `updateViewport`), shown as three drawn desktops with the size the host answered ("1336 × 700", `activeConfig.display` points). Checked on the iPhone 18 Pro simulator upright (sheet) and sideways (column) and an iPad Air 13" simulator, light and dark, against Mac and PC synthetic hosts: the toggles, More Space refitting the pretend display (874 → 1093 pt tall in the host log; `--synthetic-fits-display`), the status line appearing and clearing with `-VantageReportLoss 8`. Needs a device check: the feel and haptics, Dynamic Type at accessibility sizes, VoiceOver order, a real Mac with BetterDisplay at each size. **The stray keyboard** reported under the session menu and context menus didn't reproduce on this build (iPhone simulator, sideways and upright, with and without `-VantageIgnoreHardwareKeyboard`, with the old menu put back for the check). The likely cause was the synthetic host's `--synthetic-text-focus`, which reports a focused text field after a click reaches the picture, so the keyboard rule did what it should; the panel uses no system menu and swallows picture taps while open.
+- **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in `Model/ConnectionDetails.swift`, 2026-11-23): on the Mac (Session › Connection ⌃⌥⌘I) and visionOS (the session menu's Connection) a glass card in the corner across from the control strip (top right while the strip is hidden and on visionOS); on iPhone and iPad its rows (`ConnectionFactRows`) fold out of the session panel's status line instead. Only what the device measures or knows: round trip (the 250 ms ping loop's mean per second, with a 30 s sparkline), route and the address the connection resolved (`ClientSession.route`, `remoteAddress`), the decoded picture's pixels (`VideoStreamController.pictureSize`), codec, frames and bits received per second, frames this device couldn't use, quality and the platform. No host version (`Challenge.hostVersion` is always "1.0") and no decode time (`lastDecodeMillis` times the hand-off to the renderer, not the decode). The meter runs, and the model publishes, only while the card or the panel is open.
+- **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session panel (segmented, `session.menu.quality`) or the Mac's and visionOS's session menu (`qualityPicker`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
 - **Trackpad & Keyboard** (`DeviceActions.inputOnlyDevice` → `RemoteSessionScreen(inputOnly:)` →
   `ScreenSessionModel.isInputOnly`): an input-only session laid out as `TabletopDeck` full screen,
   live as soon as it connects (no picture to wait for). Input rules in [input.md](input.md).
@@ -266,7 +269,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only): call sites name what happened, never how it feels — `.latch`/`.unlatch` (a sticky
   modifier you tapped; one a key press clears stays quiet), `.start`/`.stop` (dictation's mic),
   `.snap` (the strip lands in a corner), `.press` (a long press grabs or clicks), `.secondaryClick`
-  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
+  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.switchedOn`/`.switchedOff` (a session panel toggle), `.changeApplied` (a Quality change; the display refitted to a new Display Size), `.muted`/`.unmuted` (dictation's microphone), `.tookBack` (dictated text undone), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
   dropped session via `ConnectionHaptics`, password typed through Screen Sharing, rejected
   pairing code, dictation failed). In a view use `.haptic(_:trigger:)` or `.haptic(trigger:) { old,
   new in Haptic? }` (SwiftUI `sensoryFeedback`); from a callback `Haptics.play(_:)` (e.g. a file

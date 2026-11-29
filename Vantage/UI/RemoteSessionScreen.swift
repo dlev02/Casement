@@ -66,6 +66,7 @@ struct RemoteSessionLayout: View {
     @State private var toolbarDock = ToolbarDock(rawValue: UserDefaults.standard.string(forKey: "vantage.toolbarDock") ?? "") ?? .bottomLeft
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -216,6 +217,17 @@ struct RemoteSessionLayout: View {
                         .padding(.top, 8)
                         .transition(bannerTransition)
                 }
+                #if os(iOS)
+                if let declined = model.pastePermissionNote.value {
+                    PastePermissionNote(declined: declined) {
+                        model.pastePermissionNote.clear()
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .padding(.top, 8)
+                    .padding(.horizontal, 16)
+                    .transition(bannerTransition)
+                }
+                #endif
                 if model.isDropTargeted && model.canSendFiles {
                     DropToSendHint(macName: device.name)
                         .padding(.top, 12)
@@ -250,6 +262,7 @@ struct RemoteSessionLayout: View {
             #else
             #if os(iOS)
             if model.apps.isRailOpen { appsRailDismissLayer }
+            if showsFloatingSessionPanel { sessionPanelDismissLayer }
             if model.isConnected, let tabletop, !model.isInputOnly {
                 tabletopDeck(tabletop)
             }
@@ -260,15 +273,21 @@ struct RemoteSessionLayout: View {
             #endif
             #if os(iOS)
             if railPresented { appsRail }
+            if showsFloatingSessionPanel { floatingSessionPanel }
             #endif
 
-            if model.isShowingConnection && model.isConnected && !model.isInputOnly && !connectionUsesSheet {
+            #if !os(iOS) // on iPhone and iPad the session panel holds the connection's figures
+            if model.isShowingConnection && model.isConnected && !model.isInputOnly {
                 ConnectionCard(facts: connectionFacts, onClose: { model.isShowingConnection = false })
                     .padding(connectionInsets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: connectionAlignment)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: connectionAnchor)))
             }
+            #endif
         }
+        #if os(iOS)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.38, bounce: 0.12), value: showsFloatingSessionPanel)
+        #endif
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.isShowingConnection)
         .animation(.smooth(duration: 0.35), value: model.isLive)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
@@ -379,6 +398,8 @@ struct RemoteSessionLayout: View {
         .animation(.smooth(duration: 0.3), value: model.screenSharingTyping)
         .animation(.smooth(duration: 0.3), value: model.macAudioNotice.value)
         .animation(.smooth(duration: 0.3), value: model.clipboardNotice.value)
+        .animation(.smooth(duration: 0.3), value: model.pastePermissionNote.value)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.clipboardOffer.value)
         // Hints and notices: in quickly with ease-out, out a little faster.
         .animation(.easeOut(duration: model.isDropTargeted ? 0.2 : 0.15), value: model.isDropTargeted && model.canSendFiles)
         .animation(.easeOut(duration: model.receivedNotice.value == nil ? 0.18 : 0.25), value: model.receivedNotice.value?.id)
@@ -444,13 +465,14 @@ struct RemoteSessionLayout: View {
         }
         .modifier(AdminShortcutConfirmation(model: model))
         #if os(iOS)
-        // An iPhone held upright: a card in a corner would cover most of the picture, so the
-        // figures come up in a short sheet that leaves the picture above it usable.
-        .sheet(isPresented: Binding(get: { model.isShowingConnection && connectionUsesSheet && model.isConnected },
-                                    set: { if !$0 && connectionUsesSheet { model.isShowingConnection = false } })) {
-            ConnectionCard(facts: connectionFacts, floats: false, onClose: { model.isShowingConnection = false })
-                .presentationDetents([.height(Self.connectionSheetHeight), .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(Self.connectionSheetHeight)))
+        // An iPhone held upright: the session panel comes up as a short sheet that leaves the
+        // picture above it live and usable; pulled up, it shows everything.
+        .sheet(isPresented: Binding(get: { model.isShowingSessionPanel && sessionPanelUsesSheet && model.isConnected },
+                                    set: { if !$0 && sessionPanelUsesSheet { model.isShowingSessionPanel = false } })) {
+            sessionPanel(floats: false)
+                .presentationDetents([.fraction(Self.sessionSheetFraction), .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(Self.sessionSheetFraction)))
+                .presentationContentInteraction(.scrolls)
                 .presentationDragIndicator(.visible)
         }
         #endif
@@ -495,8 +517,20 @@ struct RemoteSessionLayout: View {
             onToggleConnection: model.isInputOnly ? nil : { model.isShowingConnection.toggle() },
             files: model.sendFileAction,
             apps: appsAction,
+            onOpenSiri: { model.openSiri() },
+            onShowSessionPanel: sessionPanelOpener,
+            isShowingSessionPanel: model.isShowingSessionPanel,
             host: model.hostPlatform
         )
+    }
+
+    /// iPhone and iPad open the session panel; the Mac and visionOS keep the system menu.
+    private var sessionPanelOpener: (() -> Void)? {
+        #if os(iOS)
+        { model.isShowingSessionPanel.toggle() }
+        #else
+        nil
+        #endif
     }
 
     private var appsAction: AppsAction {
@@ -512,6 +546,7 @@ struct RemoteSessionLayout: View {
     private var floatingControls: some View {
         GeometryReader { geometry in
             VStack(alignment: toolbarAlignment.horizontal, spacing: 12) {
+                if !toolbarDock.isTop { clipboardOffer }
                 if !toolbarDock.isTop { dictationPanel }
                 if !model.areControlsHidden {
                     controlStrip
@@ -535,6 +570,7 @@ struct RemoteSessionLayout: View {
                             })
                 }
                 if toolbarDock.isTop { dictationPanel }
+                if toolbarDock.isTop { clipboardOffer }
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toolbarAlignment)
@@ -640,16 +676,87 @@ struct RemoteSessionLayout: View {
                              host: host)
     }
 
-    /// An iPhone held upright gets the short sheet; everything else the card in a corner.
-    private var connectionUsesSheet: Bool {
-        #if os(iOS)
+    #if os(iOS)
+    // MARK: Session panel
+
+    /// An iPhone held upright gets the panel as a short sheet; everything else glass by the strip.
+    private var sessionPanelUsesSheet: Bool {
         horizontalSizeClass == .compact && verticalSizeClass == .regular && tabletop == nil
-        #else
-        false
-        #endif
     }
 
-    private static let connectionSheetHeight: CGFloat = 330
+    private static let sessionSheetFraction: CGFloat = 0.56
+
+    private var showsFloatingSessionPanel: Bool {
+        model.isShowingSessionPanel && model.isConnected && !sessionPanelUsesSheet
+    }
+
+    private func sessionPanel(floats: Bool) -> some View {
+        SessionPanel(model: model, floats: floats, dock: $toolbarDock, isKeyboardShown: showKeyboard,
+                     onToggleKeyboard: { showKeyboard.toggle() },
+                     onCollapseControls: {
+                         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) { toolbarCollapsed = true }
+                     },
+                     connectionFacts: connectionFacts)
+    }
+
+    /// The panel beside the strip (above it, or below a strip at the top; a full-height column on
+    /// a phone held sideways), growing out of the session button.
+    private var floatingSessionPanel: some View {
+        GeometryReader { proxy in
+            let origin = proxy.frame(in: .global).origin
+            let strip = stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+            let placement = SessionPanelPlacement.make(
+                screen: proxy.size, insets: screenInsets, strip: model.areControlsHidden ? nil : strip,
+                dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
+                isPhoneLandscape: verticalSizeClass == .compact, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            // Against the strip: down from a strip at the top (and from the top of a sideways
+            // phone's column), up from one at the bottom.
+            let edge: Alignment = toolbarDock.isTop || verticalSizeClass == .compact ? .top : .bottom
+            sessionPanel(floats: true)
+                .frame(width: placement.frame.width)
+                .frame(maxHeight: placement.frame.height, alignment: edge)
+                .frame(width: placement.frame.width, height: placement.frame.height, alignment: edge)
+                .offset(x: placement.frame.minX, y: placement.frame.minY)
+        }
+        .ignoresSafeArea()
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86, anchor: sessionButtonAnchor)))
+    }
+
+    /// Where the session button sits on screen, for the panel to grow from: the strip's last row,
+    /// just before the collapse button.
+    private var sessionButtonAnchor: UnitPoint {
+        guard let strip = stripScreenFrame, let screen = screenSize, screen.width > 0, screen.height > 0 else {
+            return toolbarDock.anchor
+        }
+        return UnitPoint(x: (strip.maxX - 66) / screen.width, y: (strip.maxY - 26) / screen.height)
+    }
+
+    /// While the panel floats, a tap on the picture closes it rather than clicking the computer.
+    /// It sits under the strip, which stays usable.
+    private var sessionPanelDismissLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { model.isShowingSessionPanel = false }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+
+    /// "Send Link to Mac", by the strip, when the app came back with something new copied.
+    @ViewBuilder private var clipboardOffer: some View {
+        if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive {
+            ClipboardOfferPill(kind: kind, host: host,
+                               onSend: {
+                                   if model.sendClipboard() { Haptics.play(.success) }
+                               },
+                               onPaste: {
+                                   model.sendClipboardAndPaste()
+                               })
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
+        }
+    }
+    #else
+    @ViewBuilder private var clipboardOffer: some View { EmptyView() }
+    #endif
 
     /// The corner across from the control strip, so the two never meet; the top right while the
     /// strip is hidden, on visionOS (where it's an ornament) and in tabletop (over the picture).
@@ -871,11 +978,18 @@ struct RemoteSessionLayout: View {
         if model.dictation.isActive {
             DictationPanel(dictation: model.dictation,
                            isTypingBlocked: session.hostStatus?.isSecureInputActive == true,
+                           undo: model.sentDictation, route: model.dictationRoute, host: host,
                            onCopy: { text in
                                Self.copyToClipboard(text)
                                model.dictationCopied(text)
                            },
-                           onShowHistory: { model.showDictationHistory() })
+                           onShowHistory: { model.showDictationHistory() },
+                           onMicrophone: { model.dictationPressed(.toggle) },
+                           onUndo: {
+                               Haptics.play(.tookBack)
+                               model.undoDictation()
+                           },
+                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) })
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: toolbarDock.isTop ? .top : .bottom)))
         }
     }

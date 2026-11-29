@@ -157,9 +157,90 @@ nonisolated struct MicPacketizer {
     }
 }
 
+/// The language dictation listens for: chosen on the dictation panel's language button and kept
+/// for this device (`vantage.dictationLanguage`, a locale identifier), else the device's own.
 nonisolated enum DictationLanguage {
-    /// ISO 639-1 code for the Mac engines ("en" from en-US), or nil to use MacWhisper's own setting.
-    static func code(for locale: Locale = .current) -> String? {
+    static let key = "vantage.dictationLanguage"
+
+    /// The chosen locale's identifier; nil follows the device's language.
+    static var chosenIdentifier: String? {
+        get { UserDefaults.standard.string(forKey: key).flatMap { $0.isEmpty ? nil : $0 } }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// What Apple's speech model is asked for.
+    static var locale: Locale { chosenIdentifier.map(Locale.init(identifier:)) ?? .current }
+
+    /// ISO 639-1 code for the Mac engines and Parakeet ("en" from en-US), or nil to use the
+    /// engine's own setting.
+    static func code(for locale: Locale = DictationLanguage.locale) -> String? {
         locale.language.languageCode?.identifier.lowercased()
+    }
+
+    /// The panel's button: the language's code in capitals ("EN").
+    static var badge: String { (code() ?? "–").uppercased() }
+
+    /// The language's name in the device's language ("French"), with its region when the
+    /// identifier has one and it matters ("English (UK)").
+    static func name(of identifier: String) -> String {
+        Locale.current.localizedString(forIdentifier: identifier) ?? identifier
+    }
+
+    /// Languages MacWhisper takes (`mw transcribe --language`, Whisper's list).
+    static let whisperCodes = ["af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da", "de",
+                               "el", "en", "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht",
+                               "hu", "hy", "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "ln", "lo", "lt",
+                               "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my", "ne", "nl", "nn", "no", "oc", "pa", "pl",
+                               "ps", "pt", "ro", "ru", "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta",
+                               "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "yue", "zh"]
+
+    /// Languages Parakeet v3 knows (FluidAudio's `Language`; the choice keeps its output to the
+    /// language's script).
+    static let parakeetCodes = ["bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl",
+                                "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"]
+
+    /// The codes an engine that takes a plain language code accepts; nil for Apple's model, whose
+    /// list comes from the system (`SpeechTranscriber.supportedLocales`).
+    static func codes(for route: DictationRoute) -> [String]? {
+        switch route {
+        case .iPad: nil
+        case .onDeviceParakeet, .mac(.parakeet): parakeetCodes
+        case .mac(.macWhisper): whisperCodes
+        case .mac: nil
+        }
+    }
+}
+
+/// How dictated text that went to the computer is taken back, from how the host delivered it.
+/// Casement Host types text up to 16 UTF-16 units as key presses and pastes anything longer
+/// (both hosts: `HostSession` on the Mac, `ClipboardPaster` on a PC), so typed text is undone one
+/// character at a time with Backspace and pasted text with the computer's own Undo. A PC whose
+/// clipboard another app is holding types long text instead; its Ctrl Z undoes typing in the same
+/// apps it undoes a paste. After Return the text may already be gone (a message sent, a command
+/// run), so nothing can honestly take it back.
+nonisolated struct DictationUndo: Equatable, Sendable {
+    enum Method: Equatable, Sendable {
+        /// This many Backspaces (one per character, as typed).
+        case backspaces(Int)
+        /// Z with these modifiers: ⌘ on a Mac, Ctrl on a PC (sent as written, never remapped).
+        case undoShortcut(KeyModifiers)
+    }
+
+    var text: String
+    /// Nil when it can't be taken back.
+    var method: Method?
+
+    /// Longer than this, the host pastes rather than types.
+    static let typedLimit = 16
+
+    init(text: String, pressedReturn: Bool, host: HostPlatform) {
+        self.text = text
+        guard !pressedReturn, !text.isEmpty else {
+            method = nil
+            return
+        }
+        method = text.utf16.count > Self.typedLimit
+            ? .undoShortcut(host == .windows ? .control : .command)
+            : .backspaces(text.count)
     }
 }

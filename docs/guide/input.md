@@ -115,6 +115,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   60 Hz until `CADisableMinimumFrameDurationOnPhone` (Info.plist), which halves pointer update rate
   there; iPads are 120 Hz anyway. The Pencil sends its coalesced samples; fingers and trackpads send
   the latest position per frame, which is what the Mac shows.
+- **Taking dictation back** (`DictationUndo`, `ScreenSessionModel.undoDictation`): Undo on the
+  dictation panel removes the last text sent the way the host delivered it: one Backspace (0x33)
+  per character for text up to 16 UTF-16 units (typed), Z with ⌘ on a Mac or Ctrl on a PC for
+  longer text (pasted), both through `tapChord`, so neither is remapped. Possible only while
+  nothing else has reached the computer since (`inputSent` clears it on a click, key, typing or
+  stylus touch) and never after Return. Details in [dictation-and-audio.md](dictation-and-audio.md).
+- **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
+  picker did (`vantage.touchMode`), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`
   is a typealias) sends system-default chords; for a Mac (⌘Space, ⌃↑, ⌃↓, F11). The host posts keys the way a Mac keyboard does
   (`KeyboardSequencer`): a chord's modifiers go down first as their own flagsChanged keys (with

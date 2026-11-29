@@ -11,7 +11,7 @@ import VantageCore
             .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
             .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ])
-        #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain])
+        #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain, .siri])
     }
 
     @Test func macStartsWithWhatAKeyboardCantDo() {

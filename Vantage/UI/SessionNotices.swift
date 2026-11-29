@@ -309,3 +309,81 @@ struct PasswordPromptSheet: View {
         .presentationDetents([.medium])
     }
 }
+
+#if os(iOS)
+/// "Send Link to Mac": something copied in another app while Casement was away, offered by the
+/// control strip when the session comes back. Send puts it on the computer's clipboard; Paste also
+/// pastes it there. It goes by itself after a few seconds, or with the next input.
+struct ClipboardOfferPill: View {
+    let kind: ClipboardOfferKind
+    let host: HostNoun
+    let onSend: () -> Void
+    let onPaste: () -> Void
+
+    private var title: String { String(localized: "Send \(kind.noun) to \(host.name)") }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onSend) {
+                Label(title, systemImage: kind.symbol)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityIdentifier("session.clipboardOffer.send")
+            Capsule()
+                .fill(.primary.opacity(0.15))
+                .frame(width: 1, height: 22)
+                .accessibilityHidden(true)
+            Button(action: onPaste) {
+                Text("Paste")
+                    .padding(.leading, 12)
+                    .padding(.trailing, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Send and paste on \(host.the)")
+            .accessibilityIdentifier("session.clipboardOffer.paste")
+        }
+        .buttonStyle(.plain)
+        .font(.callout.weight(.medium))
+        .lineLimit(1)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.clipboardOffer")
+        .announcing(title)
+    }
+}
+
+/// Once, after iOS first asked "Allow Paste?": where to make it stop asking.
+struct PastePermissionNote: View {
+    /// iOS's paste prompt was declined, so nothing went.
+    let declined: Bool
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard")
+                .accessibilityHidden(true)
+            Text(declined ? "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
+                          : "To send without iOS asking each time, set Paste from Other Apps to Allow.")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Settings", action: onOpenSettings)
+                .buttonStyle(.onCardProminent)
+                .controlSize(.small)
+                .accessibilityLabel("Open Casement's Settings")
+                .accessibilityIdentifier("session.pasteNote.settings")
+        }
+        .font(.callout)
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .platformGlass(in: .rect(cornerRadius: 22))
+        .frame(maxWidth: 520)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.pasteNote")
+        .announcing(declined ? "Casement wasn't allowed to paste." : "Set Paste from Other Apps to Allow to send without iOS asking.")
+    }
+}
+#endif

@@ -32,6 +32,9 @@ final class ClientSession {
     private(set) var displays: [DisplayInfo] = []
     private(set) var capabilities: HostCapabilities?
     private(set) var activeConfig: StreamConfig?
+    /// The host's word on the stream's bitrate, sent whenever it moves (current hosts); nil until
+    /// then, and again with each new stream.
+    private(set) var streamStats: StreamStats?
     private(set) var hostName: String = ""
     private(set) var peerTailnetName: String?
     /// What the host runs: from the challenge as soon as it arrives, then from its capabilities.
@@ -730,7 +733,10 @@ final class ClientSession {
             onClipboard?(payload)
         case .streamConfig(let config):
             activeConfig = config
+            streamStats = nil // a new stream starts at its own bitrate
             if isAwaitingFittedStream { fittedStreamAnswered() }
+        case .streamStats(let stats):
+            streamStats = stats
         case .hostStatus(var status):
             #if DEBUG
             switch ClientOptions.hostStatusFixture {

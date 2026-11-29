@@ -57,6 +57,20 @@ struct ConnectionCard: View {
                 .accessibilityIdentifier("session.connection.close")
             }
 
+            ConnectionFactRows(facts: facts)
+        }
+        .padding(16)
+    }
+}
+
+/// The Connection card's figures, also folded into the session panel: what this device measures
+/// or already knows, one VoiceOver element per row.
+struct ConnectionFactRows: View {
+    let facts: ConnectionCard.Facts
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             group {
                 row("Latency", value: facts.details?.roundTripMillis.map { "\(Int($0.rounded())) ms" }) {
                     if let history = facts.details?.roundTripHistory, history.count > 1 {
@@ -93,7 +107,6 @@ struct ConnectionCard: View {
                 row("Computer", value: facts.host.name)
             }
         }
-        .padding(16)
     }
 
     @ViewBuilder private func group(@ViewBuilder _ rows: () -> some View) -> some View {

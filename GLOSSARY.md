@@ -97,8 +97,16 @@ The floating row of buttons over the screen (shortcuts, keyboard, dictation, fil
 _Avoid_: session controls, toolbar, dock, palette
 
 **Session menu**:
-The menu at the end of the control strip with everything else a session can do.
+The menu at the end of the control strip with everything else a session can do: on the Mac (also the menu bar's Session menu) and Vision Pro. On iPhone and iPad the same button opens the session panel.
 _Avoid_: more menu, overflow menu
+
+**Session panel**:
+What the control strip's session button opens on iPhone and iPad: the computer's name and how it's connected (route, round trip, encrypted, and when the computer has lowered the picture for the connection), big round toggles for the things done most (sound, microphone, touch mode, Curtain, keyboard, Disconnect), Display and Quality, then the rest of the session menu one tap down. A short sheet on an upright iPhone, glass beside the strip elsewhere. Code name: `SessionPanel`.
+_Avoid_: quick panel, control center, overlay
+
+**Display Size**:
+While the computer's display is fitted to the device, how much fits on it: **Larger Text**, **Default** or **More Space**, per computer. The device asks for its own size in points scaled by 0.8 or 1.25, keeping every pixel. Code name: `DisplaySize`, `SavedDevice.displaySize`.
+_Avoid_: resolution, zoom, scale
 
 **Touch mode**:
 How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are.

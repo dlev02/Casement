@@ -16,6 +16,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     case startMenu, spotlight, missionControl, applicationWindows, showDesktop, taskManager, typePassword, sendClipboard
     case sendFile, macAudio, curtain, dictate, keyboard, disconnect
     case apps
+    /// Starts Siri on a Mac (`HostCommand.openSiri`); in the editor's list, not the standard strip.
+    case siri
 
     /// Groups the strip separates with a thin divider, and the editor tints alike.
     enum Category: String, CaseIterable, Sendable {
@@ -69,6 +71,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "Keyboard"
         case .disconnect: "Disconnect"
         case .apps: "Apps"
+        case .siri: "Siri"
         }
     }
 
@@ -101,6 +104,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "keyboard"
         case .disconnect: "xmark.circle"
         case .apps: "square.stack.3d.up" // the strip draws the front apps' icons instead
+        case .siri: "siri"
         }
     }
 
@@ -136,6 +140,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case (.showDesktop, nil): return "F11. Win D on a PC"
         case (.typePassword, nil): return "Types the Mac's saved password. Macs only"
         case (.apps, nil): return "The apps open on the Mac, to bring one forward. Macs only"
+        case (.siri, nil): return "Starts Siri on the Mac. Macs only"
+        case (.siri, _): return "Starts Siri on \(host)"
         case (.macAudio, nil): return "Hear the computer's sound on \(LocalDevice.this)"
         case (.macAudio, _): return "Hear \(host)'s sound on \(LocalDevice.this)"
         case (.curtain, nil): return "Blacks out the computer's own screen while you work"
@@ -173,6 +179,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "Shows the on-screen keyboard"
         case .disconnect: "Ends the session right away"
         case .apps: "The apps open on the Mac, to bring one forward"
+        case .siri: "Starts Siri on the Mac"
         }
     }
 
@@ -181,7 +188,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .control, .option, .command, .shift: .modifiers
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
         case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard: .shortcuts
-        case .apps, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
+        case .apps, .siri, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
         }
     }
 
@@ -205,7 +212,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     static func unavailable(on platform: HostPlatform?) -> Set<StripItem> {
         switch platform {
         case nil: unavailableHere
-        case .windows?: unavailableHere.union([.typePassword, .apps])
+        case .windows?: unavailableHere.union([.typePassword, .apps, .siri])
         default: unavailableHere.union([.startMenu, .taskManager])
         }
     }

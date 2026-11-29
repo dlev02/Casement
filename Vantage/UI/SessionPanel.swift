@@ -1,0 +1,604 @@
+#if os(iOS)
+import SwiftUI
+import VantageCore
+
+/// The session panel (iPhone and iPad): what the control strip's session button opens in place of
+/// a long menu. The computer and how it's connected at the top (a tap folds the Connection
+/// figures out), the things done most as big round toggles, Display and Quality, then the rest of
+/// what the menu held, one tap down. A short sheet on an iPhone held upright; elsewhere glass
+/// beside the strip. The Mac's menu bar and visionOS keep the system menu.
+struct SessionPanel: View {
+    @Bindable var model: ScreenSessionModel
+    /// Glass of its own, floating over the picture; false inside a sheet, which has its own.
+    var floats = true
+    @Binding var dock: ToolbarDock
+    let isKeyboardShown: Bool
+    let onToggleKeyboard: () -> Void
+    let onCollapseControls: () -> Void
+    let connectionFacts: ConnectionCard.Facts
+
+    @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var expanded: Set<MoreGroup> = []
+    /// For the toggles' haptics: which way the last one went, and a count so two the same way both play.
+    @State private var switched = ModifierTap()
+
+    private var host: HostNoun { model.host }
+
+    var body: some View {
+        // As tall as it needs, scrolling only when the room runs out.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+        }
+        .modifier(PanelGlass(floats: floats))
+        .haptic(trigger: switched) { _, tap in tap.latched ? .switchedOn : .switchedOff }
+        .haptic(.changeApplied, trigger: model.quality)
+        .haptic(.changeApplied, trigger: model.displaySizeApplied)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Session")
+        .accessibilityIdentifier("session.panel")
+        .accessibilityAction(.escape) { close() }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            header
+            toggles
+            if !model.isInputOnly { display }
+            more
+        }
+        .padding(floats ? 18 : 20)
+        .padding(.top, floats ? 0 : 8)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(model.device.name)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.onCard)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("session.panel.close")
+            }
+            statusLine
+            if model.isPictureHeldBack {
+                Label("Picture quality is lower until the connection improves", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("session.panel.heldBack")
+            }
+            if model.isShowingConnection && !model.isInputOnly {
+                ConnectionFactRows(facts: connectionFacts)
+                    .padding(.top, 8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .accessibilityIdentifier("session.connection")
+            }
+        }
+        .animation(motion, value: model.isPictureHeldBack)
+        .animation(motion, value: model.isShowingConnection)
+    }
+
+    /// The route, the round trip and that it's encrypted, in one line; a tap shows every figure.
+    private var statusLine: some View {
+        Button {
+            model.isShowingConnection.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isLocal ? "wifi" : "network")
+                    .accessibilityHidden(true)
+                Text(statusText)
+                    .monospacedDigit()
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                Image(systemName: "lock.fill")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                Text("Encrypted")
+                if !model.isInputOnly {
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .rotationEffect(.degrees(model.isShowingConnection ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isInputOnly)
+        .accessibilityLabel("\(statusText), Encrypted")
+        .accessibilityHint(model.isShowingConnection ? "Hides the connection's details." : "Shows the connection's details.")
+        .accessibilityIdentifier("session.menu.connection")
+    }
+
+    private var isLocal: Bool { model.session.route?.isLocal == true }
+
+    private var statusText: String {
+        let route = isLocal ? String(localized: "Local Network") : "Tailscale"
+        guard let millis = model.connectionDetails?.roundTripMillis else { return route }
+        return "\(route) · \(Int(millis.rounded())) ms"
+    }
+
+    // MARK: Toggles
+
+    private var toggles: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 2 : 3)
+        return LazyVGrid(columns: columns, alignment: .center, spacing: 14) {
+            let audio = model.macAudioToggle
+            PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
+                        symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
+                        isOn: audio.isOn, unavailableReason: audio.unavailableReason,
+                        identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
+
+            PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
+                        isOn: model.dictation.isListening, unavailableReason: nil,
+                        identifier: "session.panel.microphone") {
+                let on = model.dictation.isListening
+                model.dictationPressed(.toggle)
+                switched = ModifierTap(count: switched.count + 1, latched: !on)
+                if !on { close() } // the dictation panel takes its place
+            }
+
+            if !model.isInputOnly {
+                PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
+                            isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
+                            identifier: "session.panel.touch") {
+                    let direct = model.touchMode == .direct
+                    withAnimation(.snappy(duration: 0.2)) { model.touchMode = direct ? .trackpad : .direct }
+                    switched = ModifierTap(count: switched.count + 1, latched: !direct)
+                }
+                .accessibilityValue(model.touchMode.label)
+                .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+            }
+
+            let curtain = model.curtainToggle
+            PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
+                        isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
+                        identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
+
+            PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
+                        identifier: "session.panel.keyboard") {
+                onToggleKeyboard()
+                close()
+            }
+
+            PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, tint: .red,
+                        identifier: "session.panel.disconnect") {
+                close()
+                model.disconnect()
+            }
+        }
+    }
+
+    private func flip(_ wasOn: Bool, _ toggle: () -> Void) {
+        withAnimation(.snappy(duration: 0.2)) { toggle() }
+        switched = ModifierTap(count: switched.count + 1, latched: !wasOn)
+    }
+
+    // MARK: Display and Quality
+
+    private var display: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Display")
+            let fit = model.fitDisplayToggle
+            Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
+                Label(model.fitDisplayLabel, systemImage: "aspectratio")
+            }
+            .disabled(!fit.isAvailable)
+            .accessibilityHint(fit.unavailableReason ?? "")
+            .accessibilityIdentifier("session.menu.fitDisplay")
+            if let reason = fit.unavailableReason {
+                Text(reason)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if model.isDisplaySizeAvailable {
+                displaySize
+                    .transition(.opacity)
+            }
+
+            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
+                ForEach(QualityPreset.offered, id: \.self) { preset in
+                    Text(preset.label).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.qualityChoice.isAvailable)
+            .accessibilityIdentifier("session.menu.quality")
+
+            let apps = model.appsAction
+            if apps.isFillAvailable {
+                Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
+                    Label("Fill Windows", systemImage: "macwindow")
+                }
+                .accessibilityIdentifier("session.menu.fillWindows")
+            }
+        }
+        .animation(motion, value: model.isDisplaySizeAvailable)
+    }
+
+    private var displaySize: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Display Size")
+                Spacer(minLength: 8)
+                if let size = model.fittedDisplaySize {
+                    Text("\(Int(size.width)) × \(Int(size.height))")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                        .accessibilityLabel("\(Int(size.width)) by \(Int(size.height)) points")
+                }
+            }
+            .animation(motion, value: model.fittedDisplaySize)
+            HStack(spacing: 10) {
+                ForEach(DisplaySize.allCases) { size in
+                    DisplaySizeOption(size: size, isSelected: model.displaySize == size) {
+                        withAnimation(.snappy(duration: 0.2)) { model.setDisplaySize(size) }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.panel.displaySize")
+    }
+
+    // MARK: More
+
+    private enum MoreGroup: Hashable { case files, computer, controls }
+
+    private var more: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            disclosure(.files, title: "Files & Clipboard", symbol: "doc.on.clipboard") {
+                row("Send File to \(host.name)…", symbol: StripItem.sendFile.symbol, identifier: "session.menu.sendFile",
+                    disabledReason: model.sendFileAction.unavailableReason) {
+                    closeThen { model.sendFileAction.onSend() }
+                }
+                row("Transfers…", symbol: "arrow.up.arrow.down", identifier: "session.menu.transfers") {
+                    closeThen { model.isShowingTransfers = true }
+                }
+                row("Send Clipboard to \(host.name)", symbol: "doc.on.clipboard", identifier: "session.menu.sendClipboard") {
+                    close()
+                    model.sendClipboard()
+                }
+                if savesDictationHistory {
+                    row("Dictation History…", symbol: "clock", identifier: "session.menu.dictationHistory") {
+                        closeThen { model.showDictationHistory() }
+                    }
+                }
+            }
+            Divider()
+            disclosure(.computer, title: host.name, symbol: host.symbol) {
+                if model.appsAction.apps != nil {
+                    row(model.apps.isRailOpen ? "Hide Apps" : "Apps", symbol: StripItem.apps.symbol, identifier: "session.menu.apps") {
+                        close()
+                        model.toggleAppsRail()
+                    }
+                }
+                if model.isSiriAvailable {
+                    row("Siri", symbol: StripItem.siri.symbol, identifier: "session.menu.siri") {
+                        close()
+                        model.openSiri()
+                    }
+                }
+                ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
+                    row(shortcut.label, symbol: shortcut.symbol) {
+                        close()
+                        model.sendShortcut(shortcut)
+                    }
+                }
+                if !host.isWindows {
+                    row("Type Password", symbol: "key.radiowaves.forward") {
+                        closeThen { model.typePassword() }
+                    }
+                }
+                row("Sleep Display", symbol: "moon") {
+                    close()
+                    model.sendHostCommand(.sleepDisplay)
+                }
+                row("Lock \(host.name)", symbol: "lock") {
+                    close()
+                    model.sendHostCommand(.lockScreen)
+                }
+            }
+            Divider()
+            disclosure(.controls, title: "Controls", symbol: "slider.horizontal.3") {
+                Picker(selection: Binding(get: { dock }, set: { corner in
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.55, bounce: 0.2)) { dock = corner }
+                })) {
+                    ForEach(ToolbarDock.allCases) { position in
+                        Image(systemName: position.symbol)
+                            .accessibilityLabel(position.label)
+                            .tag(position)
+                    }
+                } label: {
+                    Text("Move Controls")
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("session.panel.moveControls")
+                row("Customize Control Strip…", symbol: "slider.horizontal.3") {
+                    closeThen { model.isEditingControls = true }
+                }
+                row("Collapse Controls", symbol: "rectangle.compress.vertical") {
+                    close()
+                    onCollapseControls()
+                }
+            }
+        }
+        .animation(motion, value: expanded)
+    }
+
+    /// A group one tap away: its title, and its rows folded out under it.
+    private func disclosure(_ group: MoreGroup, title: String, symbol: String,
+                            @ViewBuilder rows: () -> some View) -> some View {
+        let isOpen = expanded.contains(group)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if isOpen { expanded.remove(group) } else { expanded.insert(group) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol)
+                        .frame(width: 26)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(title)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 12)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            if isOpen {
+                VStack(alignment: .leading, spacing: 0) { rows() }
+                    .padding(.leading, 38)
+                    .padding(.bottom, 6)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func row(_ title: String, symbol: String, identifier: String? = nil, disabledReason: String? = nil,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabledReason != nil)
+        .opacity(disabledReason == nil ? 1 : 0.4)
+        .accessibilityHint(disabledReason ?? "")
+        .accessibilityIdentifier(identifier ?? title)
+    }
+
+    private func sectionTitle(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: Actions
+
+    private var motion: Animation {
+        reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1)
+    }
+
+    private func close() {
+        model.isShowingSessionPanel = false
+    }
+
+    /// Closes the panel, then opens what it leads to once the panel has gone (a sheet can't
+    /// open over the panel's own sheet on an iPhone).
+    private func closeThen(_ action: @escaping @MainActor () -> Void) {
+        close()
+        let delay: Duration = floats ? .zero : .milliseconds(450)
+        Task { @MainActor in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            action()
+        }
+    }
+}
+
+/// One of the panel's big round toggles: the symbol in a circle, its name under it. On is filled
+/// with the accent colour; dimmed, with the reason as its VoiceOver hint, when it can't be used.
+private struct PanelToggle: View {
+    let title: String
+    let symbol: String
+    let isOn: Bool
+    let unavailableReason: String?
+    /// False for a choice between two modes (Touch), whose name says which.
+    var showsState = true
+    var tint: Color?
+    let identifier: String
+    let action: () -> Void
+
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 58
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium))
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(showsState && isOn ? Color.white : (tint ?? Color.primary))
+                    .frame(width: side, height: side)
+                    .background {
+                        Circle().fill(showsState && isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09)))
+                    }
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PanelPressStyle())
+        .disabled(unavailableReason != nil)
+        .opacity(unavailableReason == nil ? 1 : 0.35)
+        .animation(.snappy(duration: 0.2), value: isOn)
+        .accessibilityLabel(title)
+        .accessibilityValue(showsState ? (isOn ? "On" : "Off") : "")
+        .accessibilityAddTraits(showsState && isOn ? .isSelected : [])
+        .accessibilityHint(unavailableReason ?? "")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// A press that shrinks a little, like the strip's buttons.
+private struct PanelPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
+/// A Display Size choice: a small desktop whose windows are larger or smaller, like what the
+/// computer's screen will look like, with the name under it.
+private struct DisplaySizeOption: View {
+    let size: DisplaySize
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                DesktopPicture(scale: 1 / size.factor)
+                    .aspectRatio(1.6, contentMode: .fit)
+                    .padding(3)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSelected ? 2.5 : 1)
+                    }
+                Text(size.label)
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PanelPressStyle())
+        .accessibilityLabel(size.label)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityIdentifier("session.panel.displaySize.\(size.rawValue)")
+    }
+}
+
+/// A desktop in miniature: a menu bar and two windows, drawn at `scale` (larger for Larger Text).
+private struct DesktopPicture: View {
+    let scale: CGFloat
+
+    var body: some View {
+        Canvas { context, canvas in
+            let corner: CGFloat = 7
+            let screen = CGRect(origin: .zero, size: canvas).insetBy(dx: 0.5, dy: 0.5)
+            context.fill(Path(roundedRect: screen, cornerRadius: corner, style: .continuous),
+                         with: .linearGradient(Gradient(colors: [Color.accentColor.opacity(0.35), Color.accentColor.opacity(0.12)]),
+                                               startPoint: .zero, endPoint: CGPoint(x: canvas.width, y: canvas.height)))
+            let unit = canvas.height / 10 * scale
+            let bar = CGRect(x: 0, y: 0, width: canvas.width, height: max(2, unit * 0.9))
+            context.clip(to: Path(roundedRect: screen, cornerRadius: corner, style: .continuous))
+            context.fill(Path(bar), with: .color(.primary.opacity(0.18)))
+            let back = CGRect(x: unit * 2.6, y: bar.maxY + unit * 1.4, width: unit * 9, height: unit * 5.4)
+            let front = CGRect(x: unit * 0.9, y: bar.maxY + unit * 0.8, width: unit * 7.5, height: unit * 4.6)
+            for window in [back, front] {
+                let shape = Path(roundedRect: window, cornerRadius: unit * 0.5, style: .continuous)
+                context.fill(shape, with: .color(Color(white: window == front ? 0.98 : 0.9)))
+                context.stroke(shape, with: .color(.black.opacity(0.08)), lineWidth: 0.5)
+                for (index, color) in [Color.red, .yellow, .green].enumerated() {
+                    let dot = CGRect(x: window.minX + unit * (0.45 + CGFloat(index) * 0.55), y: window.minY + unit * 0.4,
+                                     width: unit * 0.35, height: unit * 0.35)
+                    context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.8)))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The panel's own glass when it floats over the picture.
+private struct PanelGlass: ViewModifier {
+    let floats: Bool
+
+    func body(content: Content) -> some View {
+        if floats {
+            content
+                .clipShape(.rect(cornerRadius: 28, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+        } else {
+            content
+        }
+    }
+}
+
+/// Where the floating panel goes: on a phone held sideways, a column the screen's height on the
+/// strip's side; on an iPad, beside the strip's corner, above it (or below a strip at the top).
+struct SessionPanelPlacement: Equatable {
+    var frame: CGRect
+    /// The corner it grows from: the session button's.
+    var anchor: UnitPoint
+
+    static let margin: CGFloat = 12
+
+    static func make(screen: CGSize, insets: EdgeInsets, strip: CGRect?, dockIsLeading: Bool, dockIsTop: Bool,
+                     isPhoneLandscape: Bool, isAccessibilitySize: Bool) -> SessionPanelPlacement {
+        let width = min(isAccessibilitySize ? 440 : 372, screen.width - 2 * margin)
+        let top = max(insets.top, margin)
+        let bottom = screen.height - max(insets.bottom, margin)
+        let leadingEdge = max(insets.leading, margin)
+        let trailingEdge = screen.width - max(insets.trailing, margin)
+        let x = dockIsLeading ? leadingEdge : trailingEdge - width
+        let anchor: UnitPoint = switch (dockIsLeading, dockIsTop) {
+        case (true, true): .topLeading
+        case (false, true): .topTrailing
+        case (true, false): .bottomLeading
+        case (false, false): .bottomTrailing
+        }
+        if isPhoneLandscape || strip == nil {
+            return SessionPanelPlacement(frame: CGRect(x: x, y: top, width: width, height: max(0, bottom - top)), anchor: anchor)
+        }
+        let strip = strip!
+        let stripX = dockIsLeading ? max(leadingEdge, strip.minX) : min(trailingEdge, strip.maxX) - width
+        if dockIsTop {
+            let y = strip.maxY + margin
+            return SessionPanelPlacement(frame: CGRect(x: stripX, y: y, width: width, height: max(0, bottom - y)), anchor: anchor)
+        }
+        let maxY = strip.minY - margin
+        return SessionPanelPlacement(frame: CGRect(x: stripX, y: top, width: width, height: max(0, maxY - top)), anchor: anchor)
+    }
+}
+#endif

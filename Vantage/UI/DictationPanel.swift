@@ -1,101 +1,109 @@
 import SwiftUI
 import VantageCore
+#if canImport(Speech)
+import Speech
+#endif
 
-/// The glass card that shows a dictation: live transcript and level while listening (with Pause
-/// and Stop), a spinner while the Mac transcribes, then editable text with Send, Send + Return,
-/// and Cancel.
+/// The glass card that shows a dictation. The words are the card: large and live as they are
+/// recognised, a one-line prompt before the first, editable once listening stops. Under them,
+/// compact round buttons: Cancel, the microphone (one tap mutes and unmutes, the words stay), the
+/// language, then Undo, Send + Return and Send. After Send the card stays a moment with Undo, which
+/// takes the text back off the computer and puts it back here.
 struct DictationPanel: View {
     @Bindable var dictation: DictationController
     /// macOS drops typed text while a secure field has focus; offer Copy instead of Send then.
     let isTypingBlocked: Bool
+    /// What was last sent and how it can be taken back (nil: nothing, or other input since).
+    var undo: DictationUndo?
+    /// The engine this device would use now, for the language button's choices.
+    var route: DictationRoute = .iPad
+    var host = HostNoun(.macOS)
     let onCopy: (String) -> Void
     /// Opens the recent dictations (hidden while Settings has the history off).
     let onShowHistory: () -> Void
+    var onMicrophone: () -> Void = {}
+    var onUndo: () -> Void = {}
+    var onLanguageChanged: () -> Void = {}
 
     @AppStorage(DictationHistory.enabledKey) private var savesHistory = true
+    @AppStorage(DictationLanguage.key) private var languageIdentifier = ""
 
     @FocusState private var editorFocused: Bool
+    @State private var isChoosingLanguage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .footnote) private var stopSide: CGFloat = 28
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
-            content
+            topLine
+            words
             if isTypingBlocked, canSend {
-                Label("A secure field on the Mac is blocking typing. Copy the text instead.", systemImage: "key.fill")
+                Label("A secure field on \(host.the) is blocking typing. Copy the text instead.", systemImage: "key.fill")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             buttons
         }
         .padding(16)
-        .frame(maxWidth: 460, alignment: .leading)
-        .platformGlass(in: .rect(cornerRadius: 24))
+        .frame(maxWidth: 520, alignment: .leading)
+        .platformGlass(in: .rect(cornerRadius: 28))
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: dictation.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dictation")
+        .accessibilityIdentifier("dictation.panel")
     }
 
-    // MARK: Header
+    // MARK: Top line
 
-    /// One line normally; at accessibility text sizes the status, the engine, and the buttons
-    /// each get a line of their own rather than squeezing into one.
-    @ViewBuilder private var header: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) { status }
-                engine
-                HStack(spacing: Self.controlSpacing) { controls }
+    /// What the card is doing, small, with the clock while recording, and History on the right.
+    /// Engine names show only once there is text, and only when they say something.
+    private var topLine: some View {
+        HStack(spacing: 6) {
+            statusIndicator
+            Text(statusTitle)
+                .contentTransition(.opacity)
+            if let startedAt = dictation.startedAt, dictation.phase == .listening {
+                TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    elapsedTime(dictation.elapsed(at: context.date))
+                }
+            } else if dictation.phase == .paused {
+                elapsedTime(dictation.elapsedBeforePause)
             }
-        } else {
-            HStack(spacing: 8) {
-                status
-                Spacer(minLength: 8)
-                engine
+            Spacer(minLength: 8)
+            if let engineName {
+                Label(engineName, systemImage: dictation.route.symbol)
+                    .labelStyle(.titleAndIcon)
                     .lineLimit(1)
-                HStack(spacing: Self.controlSpacing) { controls }
+            }
+            if savesHistory {
+                Button(action: onShowHistory) {
+                    Image(systemName: "clock")
+                        .font(.body)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.borderless)
+                .tint(.secondary)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 36)
+                .contentShape(.rect)
+                #endif
+                .accessibilityLabel("Dictation History")
+                .help("Dictation History")
+                .accessibilityIdentifier("dictation.history")
             }
         }
-    }
-
-    #if os(iOS)
-    private static let controlSpacing: CGFloat = 2 // each button already keeps a 44 pt target
-    #else
-    private static let controlSpacing: CGFloat = 8
-    #endif
-
-    @ViewBuilder private var status: some View {
-        statusIndicator
-        Text(statusTitle)
-            .font(.subheadline.weight(.semibold))
-            .contentTransition(.opacity)
-        if let startedAt = dictation.startedAt, dictation.phase == .listening {
-            TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                elapsedTime(dictation.elapsed(at: context.date))
-            }
-        } else if dictation.phase == .paused {
-            elapsedTime(dictation.elapsedBeforePause)
-        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.secondary)
+        .frame(minHeight: 30)
     }
 
     private func elapsedTime(_ seconds: TimeInterval) -> some View {
         Text(Duration.seconds(seconds), format: .time(pattern: .minuteSecond))
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.secondary)
-    }
-
-    /// Which engine wrote the text, once there is text: the Mac's (it may have fallen back to
-    /// another) or this device's Parakeet. Never while recording, where the header belongs to
-    /// the clock and the buttons, and never for the plain on-device default.
-    @ViewBuilder private var engine: some View {
-        if let engineName {
-            Label(engineName, systemImage: dictation.route.symbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-        }
+            .monospacedDigit()
     }
 
     private var engineName: String? {
@@ -106,72 +114,25 @@ struct DictationPanel: View {
         }
     }
 
-    /// History, then Pause or Resume and Stop while a recording is open.
-    @ViewBuilder private var controls: some View {
-        if savesHistory {
-            Button(action: onShowHistory) {
-                Image(systemName: "clock")
-                    .font(.body)
-                    .frame(width: stopSide, height: stopSide)
-            }
-            .buttonStyle(.borderless)
-            .tint(.secondary)
-            #if os(iOS)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(.rect)
-            #endif
-            .accessibilityLabel("Dictation History")
-            .help("Dictation History")
-            .accessibilityIdentifier("dictation.history")
-        }
-        if dictation.phase == .listening {
-            roundButton("Pause", symbol: "pause.fill") { dictation.pause() }
-                .accessibilityIdentifier("dictation.pause")
-        } else if dictation.phase == .paused {
-            roundButton("Resume", symbol: "play.fill") { dictation.resume() }
-                .accessibilityIdentifier("dictation.resume")
-        }
-        if dictation.phase == .listening || dictation.phase == .paused {
-            roundButton("Stop and Review", symbol: "stop.fill") { dictation.stop(then: .review) }
-                .accessibilityIdentifier("dictation.stop")
-        }
-    }
-
-    private func roundButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.footnote)
-                .frame(width: stopSide, height: stopSide)
-        }
-        .buttonStyle(.onCard)
-        .buttonBorderShape(.circle)
-        #if os(iOS)
-        .frame(minWidth: 44, minHeight: 44) // the glass circle grows with its padding; this keeps the target
-        .contentShape(.rect)
-        #endif
-        .accessibilityLabel(title)
-        .help(title)
-    }
-
     @ViewBuilder private var statusIndicator: some View {
         switch dictation.phase {
         case .listening:
             Circle()
                 .fill(.red)
-                .frame(width: 10, height: 10)
-                .scaleEffect(reduceMotion ? 1 : 0.8 + CGFloat(dictation.level) * 0.5)
-                .animation(.easeOut(duration: 0.12), value: dictation.level)
+                .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
         case .paused:
-            Image(systemName: "pause.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Image(systemName: "mic.slash.fill")
                 .accessibilityHidden(true)
         case .preparing, .transcribing:
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.mini)
         case .review:
-            Image(systemName: "text.bubble").foregroundStyle(.tint)
-                .accessibilityHidden(true) // the title beside it says Review
+            Image(systemName: "text.cursor")
+                .accessibilityHidden(true)
+        case .sent:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 .accessibilityHidden(true)
@@ -186,25 +147,35 @@ struct DictationPanel: View {
         case .preparing(let progress?): "Downloading speech model \(progress.formatted(.percent.precision(.fractionLength(0))))"
         case .preparing: "Getting ready…"
         case .listening: "Listening"
-        case .paused: "Paused"
-        case .transcribing: if case .mac = dictation.route { "Transcribing on Mac…" } else { "Transcribing…" }
+        case .paused: "Muted"
+        case .transcribing: if case .mac = dictation.route { "Transcribing on \(host.name)…" } else { "Transcribing…" }
         case .review: "Review"
+        case .sent: "Sent to \(host.name)"
         case .failed(let failure): failure.title
         }
     }
 
-    // MARK: Content
+    // MARK: Words
 
-    @ViewBuilder private var content: some View {
+    private var wordsFont: Font {
+        #if os(iOS)
+        horizontalSizeClass == .regular ? .title2 : .title3
+        #else
+        .title3
+        #endif
+    }
+
+    @ViewBuilder private var words: some View {
         switch dictation.phase {
         case .review:
             TextField("Nothing was recognized. Try again, or type here.", text: $dictation.text, axis: .vertical)
-                .lineLimit(1...6)
+                .lineLimit(1...7)
                 .focused($editorFocused)
-                .font(.body)
-                .padding(10)
-                .background(.primary.opacity(0.06), in: .rect(cornerRadius: 12))
+                .font(wordsFont)
                 .accessibilityLabel("Transcript")
+                .accessibilityIdentifier("dictation.transcript")
+        case .sent:
+            scrolling(Text(dictation.sentText).foregroundStyle(.secondary))
         case .failed(let failure):
             VStack(alignment: .leading, spacing: 8) {
                 Text(failure.message)
@@ -212,60 +183,74 @@ struct DictationPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if !dictation.text.isEmpty {
-                    transcriptText(Text(dictation.text))
+                    scrolling(Text(dictation.text))
                 }
             }
         case .preparing(let progress?):
             ProgressView(value: progress)
                 .accessibilityLabel("Speech model download")
         case .preparing:
-            EmptyView()
+            prompt("Getting the microphone ready…")
         default:
-            liveTranscript
+            liveWords
         }
     }
 
-    /// Final words in the primary color; the volatile guess trails in secondary. On the Mac
-    /// engine this is a preview; MacWhisper's text replaces it.
-    private var liveTranscript: some View {
+    /// Final words in the primary colour; the volatile guess trails in secondary. On the Mac's
+    /// engine this is a preview; its text replaces it. A tap stops listening and opens the words
+    /// for editing.
+    @ViewBuilder private var liveWords: some View {
         let transcript = dictation.transcript
         let committed = transcript.committed
-        let placeholder: String? = {
-            guard committed.isEmpty, transcript.volatile.isEmpty else { return nil }
-            if dictation.phase != .listening { return nil }
-            if dictation.route != .iPad, !dictation.hasLivePreview { return "Speak now. \(dictation.route.label) transcribes when you stop." }
-            return "Speak now…"
-        }()
-        return VStack(alignment: .leading, spacing: 10) {
-            if let placeholder {
-                Text(placeholder).foregroundStyle(.tertiary)
-            } else if !committed.isEmpty || !transcript.volatile.isEmpty {
-                transcriptText(Text("\(committed)\(committed.isEmpty ? "" : " ")\(Text(transcript.volatile).foregroundStyle(.secondary))"))
-                    .opacity(dictation.phase == .transcribing ? 0.55 : 1)
-            }
-            if dictation.phase == .listening || dictation.phase == .paused {
-                // Flat and dimmed while paused, so the card keeps its shape. A meter of its
-                // own for each stretch: the bars from before the pause don't linger.
-                LevelMeter(level: dictation.level)
-                    .id(dictation.phase == .paused)
-                    .frame(height: 36)
-                    .opacity(dictation.phase == .paused ? 0.4 : 1)
-            }
+        if committed.isEmpty && transcript.volatile.isEmpty {
+            prompt(placeholder)
+        } else {
+            scrolling(Text("\(committed)\(committed.isEmpty ? "" : " ")\(Text(transcript.volatile).foregroundStyle(.secondary))"))
+                .opacity(dictation.phase == .transcribing ? 0.55 : 1)
+                .contentShape(.rect)
+                .onTapGesture { if canEdit { edit() } }
+                .accessibilityAction(named: "Edit") { if canEdit { edit() } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func transcriptText(_ text: Text) -> some View {
+    private var placeholder: String {
+        switch dictation.phase {
+        case .paused: return String(localized: "Muted. Tap the microphone to keep going.")
+        case .transcribing: return ""
+        default:
+            if dictation.route != .iPad, !dictation.hasLivePreview {
+                return String(localized: "Speak now. \(dictation.route.label) writes it out when you stop.")
+            }
+            return String(localized: "Speak now…")
+        }
+    }
+
+    private func prompt(_ text: String) -> some View {
+        Text(text)
+            .font(wordsFont)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func scrolling(_ text: Text) -> some View {
         ScrollView {
             text
-                .font(.body)
+                .font(wordsFont)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
         .scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.bottom)
-        .frame(maxHeight: 140)
+        .frame(maxHeight: 180)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var canEdit: Bool { dictation.phase == .listening || dictation.phase == .paused }
+
+    private func edit() {
+        dictation.stop(then: .review)
+        editorFocused = true
     }
 
     // MARK: Buttons
@@ -278,115 +263,328 @@ struct DictationPanel: View {
         }
     }
 
-    /// Icons beside the titles where the row fits on one line; titles alone on a narrow phone,
-    /// rather than "Send + Return" wrapping onto two.
+    /// The row at its spacing where it fits, tighter on a narrow phone.
     private var buttons: some View {
         ViewThatFits(in: .horizontal) {
-            buttonRow.labelStyle(.titleAndIcon)
-            buttonRow.labelStyle(.titleOnly)
+            buttonRow(spacing: 10)
+            buttonRow(spacing: 4)
         }
-        .controlSize(.regular)
     }
 
-    private var buttonRow: some View {
-        HStack(spacing: 10) {
-            Button("Cancel", role: .cancel) { dictation.cancel() }
-                .buttonStyle(.onCard)
-                .keyboardShortcut(.cancelAction)
+    private func buttonRow(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            RoundButton(title: dictation.isSent ? "Close" : "Cancel", symbol: "xmark") {
+                if dictation.isSent { dictation.closeSent() } else { dictation.cancel() }
+            }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("dictation.cancel")
+            microphoneButton
+            languageButton
             Spacer(minLength: 0)
-            if case .failed(let failure) = dictation.phase {
-                if failure.opensSettings {
-                    Button("Open Settings") {
-                        if let url = failure.settings?.url { openURL(url) }
-                        dictation.cancel()
-                    }
-                    .buttonStyle(.onCardProminent)
-                } else if !dictation.text.isEmpty {
-                    copyButton
-                }
-            } else if isTypingBlocked, dictation.phase == .review {
-                copyButton.disabled(!canSend)
-            } else if dictation.phase != .transcribing, !isPreparing {
-                Button {
-                    dictation.stop(then: .send(pressReturn: true))
-                } label: {
-                    Label("Send + Return", systemImage: "return")
-                }
-                .buttonStyle(.onCard)
-                .disabled(!canSend || isTypingBlocked)
-                .accessibilityHint("Types the text on the Mac, then presses Return.")
-                Button {
-                    dictation.stop(then: .send(pressReturn: false))
-                } label: {
-                    Label("Send", systemImage: "arrow.up")
+            if case .failed(let failure) = dictation.phase, failure.opensSettings {
+                Button("Open Settings") {
+                    if let url = failure.settings?.url { openURL(url) }
+                    dictation.cancel()
                 }
                 .buttonStyle(.onCardProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSend || isTypingBlocked)
-                .accessibilityHint("Types the text on the Mac.")
+                .controlSize(.large)
+            } else {
+                undoButton
+                if isTypingBlocked || isFailedWithText {
+                    RoundButton(title: "Copy", symbol: "doc.on.doc", isProminent: true) {
+                        onCopy(dictation.text)
+                        dictation.cancel()
+                    }
+                    .disabled(dictation.text.isEmpty)
+                } else {
+                    RoundButton(title: "Send + Return", symbol: "return") {
+                        dictation.stop(then: .send(pressReturn: true))
+                    }
+                    .disabled(!canSend)
+                    .accessibilityHint("Types the text on \(host.the), then presses Return.")
+                    .accessibilityIdentifier("dictation.sendReturn")
+                    RoundButton(title: "Send", symbol: "arrow.up", isProminent: true) {
+                        dictation.stop(then: .send(pressReturn: false))
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSend)
+                    .accessibilityHint("Types the text on \(host.the).")
+                    .accessibilityIdentifier("dictation.send")
+                }
             }
         }
     }
 
-    private var copyButton: some View {
-        Button {
-            onCopy(dictation.text)
-            dictation.cancel()
-        } label: {
-            Label("Copy", systemImage: "doc.on.doc")
-        }
-        .buttonStyle(.onCardProminent)
+    private var isFailedWithText: Bool {
+        if case .failed = dictation.phase { !dictation.text.isEmpty } else { false }
     }
 
-    private var isPreparing: Bool {
-        if case .preparing = dictation.phase { true } else { false }
+    /// One tap mutes (the words and the recording stay open) and unmutes; once listening has
+    /// ended it starts again, adding to the words.
+    private var microphoneButton: some View {
+        let phase = dictation.phase
+        let isPreparing = if case .preparing = phase { true } else { false }
+        let title: String = switch phase {
+        case .listening: String(localized: "Mute")
+        case .paused: String(localized: "Unmute")
+        default: String(localized: "Dictate")
+        }
+        let symbol = switch phase {
+        case .listening: "mic.fill"
+        case .paused: "mic.slash.fill"
+        default: "mic"
+        }
+        return RoundButton(title: title, symbol: symbol, level: phase == .listening && !reduceMotion ? dictation.level : nil,
+                           isActive: phase == .listening) {
+            switch phase {
+            case .listening: dictation.pause()
+            case .paused: dictation.resume()
+            default: onMicrophone()
+            }
+        }
+        .disabled(phase == .transcribing || isPreparing)
+        .accessibilityValue(phase == .listening ? "Listening" : phase == .paused ? "Muted" : "")
+        .accessibilityIdentifier(phase == .listening ? "dictation.pause" : phase == .paused ? "dictation.resume" : "dictation.microphone")
+    }
+
+    private var languageButton: some View {
+        Button {
+            isChoosingLanguage = true
+        } label: {
+            Text(badge)
+                .font(.subheadline.weight(.semibold))
+                .monospaced()
+                .frame(width: RoundButton.side, height: RoundButton.side)
+        }
+        .buttonStyle(.onCard)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Language")
+        .accessibilityValue(DictationLanguage.name(of: DictationLanguage.locale.identifier))
+        .accessibilityIdentifier("dictation.language")
+        .help("Language")
+        .popover(isPresented: $isChoosingLanguage) {
+            DictationLanguagePicker(route: dictation.phase == .idle || dictation.isSent ? route : dictation.route,
+                                    host: host, selection: $languageIdentifier) {
+                isChoosingLanguage = false
+                onLanguageChanged()
+            }
+            #if os(iOS)
+            .presentationCompactAdaptation(.popover)
+            #endif
+        }
+    }
+
+    private var badge: String {
+        _ = languageIdentifier // redraws when the choice changes
+        return DictationLanguage.badge
+    }
+
+    /// Takes the last sent text back. Dimmed where the session can't honestly do it: Return was
+    /// pressed after it, something else has gone to the computer since, or nothing was sent.
+    private var undoButton: some View {
+        let possible = dictation.isSent && undo?.method != nil
+        return RoundButton(title: "Undo", symbol: "arrow.uturn.backward") { onUndo() }
+            .disabled(!possible)
+            .accessibilityHint(undoHint)
+            .accessibilityIdentifier("dictation.undo")
+    }
+
+    private var undoHint: String {
+        guard dictation.isSent else { return String(localized: "Takes back the last text sent, right after sending.") }
+        if case .sent(pressedReturn: true) = dictation.phase { return String(localized: "Return was pressed, so it can't be taken back.") }
+        if undo == nil { return String(localized: "Something else reached \(host.the) since.") }
+        return String(localized: "Removes the text from \(host.the) and brings it back here.")
     }
 }
 
-/// A row of bars that follows the microphone level. The newest level sits in the middle and
-/// older ones move outward, so speech reads as a moving shape rather than one block swelling.
-private struct LevelMeter: View {
-    let level: Float
-    private static let bars = 31
-    private static let center = bars / 2
-    @State private var history = [Float](repeating: 0, count: center + 1)
+/// A compact round button on the dictation card, its name for VoiceOver and the pointer. The
+/// microphone's shows the voice level as a ring.
+private struct RoundButton: View {
+    let title: String
+    let symbol: String
+    var level: Float?
+    var isActive = false
+    var isProminent = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// The glyph's square; the glass button style adds its own padding around it, which makes
+    /// the circle about 46 points on iOS.
+    #if os(iOS)
+    static let side: CGFloat = 30
+    #else
+    static let side: CGFloat = 26
+    #endif
 
     var body: some View {
-        GeometryReader { geometry in
-            HStack(alignment: .center, spacing: 3) {
-                ForEach(0..<Self.bars, id: \.self) { index in
-                    Capsule()
-                        .fill(.tint.opacity(0.75))
-                        .frame(height: max(3, geometry.size.height * height(for: index)))
+        let button = Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isProminent ? Color.white : isActive ? Color.red : Color.primary)
+                .opacity(isEnabled ? 1 : 0.3)
+                .frame(width: Self.side, height: Self.side)
+                .overlay {
+                    if let level {
+                        Circle()
+                            .stroke(Color.red.opacity(0.35 + Double(level) * 0.5), lineWidth: 2 + CGFloat(level) * 3)
+                            .padding(-CGFloat(level) * 3)
+                            .animation(.easeOut(duration: 0.1), value: level)
+                    }
+                }
+        }
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(title)
+        .help(title)
+        return Group {
+            if isProminent {
+                button.buttonStyle(.onCardProminent)
+            } else {
+                button.buttonStyle(.onCard)
+            }
+        }
+    }
+}
+
+/// The dictation language: this device's own first, then the languages the engine in use takes,
+/// remembered for this device. Apple's speech model lists its own; MacWhisper and Parakeet take a
+/// language code, and an engine that picks the language itself says so instead.
+private struct DictationLanguagePicker: View {
+    let route: DictationRoute
+    let host: HostNoun
+    @Binding var selection: String
+    let onChosen: () -> Void
+
+    @State private var choices: [String]?
+    @State private var showsAll = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let unsupported {
+                    Text(unsupported)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Section {
+                        row(nil)
+                        ForEach(suggested, id: \.self) { row($0) }
+                    } footer: {
+                        Text(engineNote)
+                    }
+                    if let all = choices, !all.isEmpty {
+                        Section {
+                            DisclosureGroup("All Languages", isExpanded: $showsAll) {
+                                ForEach(all, id: \.self) { row($0) }
+                            }
+                        }
+                    }
                 }
             }
-            .frame(maxHeight: .infinity)
+            .navigationTitle("Language")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
         }
-        .animation(.easeOut(duration: 0.1), value: history)
-        .onAppear { history = history.map { _ in level } }
-        .onChange(of: level) { _, level in
-            history.insert(level, at: 0)
-            history.removeLast()
-        }
-        .accessibilityHidden(true)
+        .frame(minWidth: 300, idealWidth: 320, minHeight: 360, idealHeight: 440)
+        .task { choices = await Self.choices(for: route) }
     }
 
-    private func height(for index: Int) -> CGFloat {
-        let distance = abs(index - Self.center)
-        let taper = 1 - Double(distance) / Double(Self.center) * 0.45
-        return CGFloat(Double(history[distance]) * taper)
+    private var engineNote: String {
+        switch route {
+        case .iPad: String(localized: "Apple's speech recognition on \(LocalDevice.this).")
+        case .onDeviceParakeet: String(localized: "Parakeet on \(LocalDevice.this).")
+        case .mac(let engine): String(localized: "\(DictationRoute.label(for: engine)) on \(host.the).")
+        }
+    }
+
+    /// An engine Casement can't pass a language to.
+    private var unsupported: String? {
+        if case .mac(let engine) = route, engine != .macWhisper, engine != .parakeet, engine != .apple {
+            return String(localized: "\(host.thePossessiveCapitalized) speech engine picks the language by itself.")
+        }
+        return nil
+    }
+
+    /// This device's other languages that the engine takes, and the current choice.
+    private var suggested: [String] {
+        guard let choices else { return [] }
+        let preferred = Locale.preferredLanguages.dropFirst().compactMap { wanted in
+            choices.first { Self.sameLanguage($0, wanted) }
+        }
+        var list = preferred
+        if !selection.isEmpty, let current = choices.first(where: { Self.sameLanguage($0, selection) }), !list.contains(current) {
+            list.insert(current, at: 0)
+        }
+        return list
+    }
+
+    private func row(_ identifier: String?) -> some View {
+        let isChosen = identifier.map { !selection.isEmpty && Self.sameLanguage($0, selection) } ?? selection.isEmpty
+        return Button {
+            selection = identifier ?? ""
+            onChosen()
+        } label: {
+            HStack {
+                if let identifier {
+                    Text(DictationLanguage.name(of: identifier))
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(DictationLanguage.name(of: Locale.current.identifier))
+                        Text("\(LocalDevice.thisCapitalized)'s Language")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if isChosen {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    /// The same language, ignoring region when either side has none ("fr" and "fr-CA").
+    private static func sameLanguage(_ a: String, _ b: String) -> Bool {
+        let left = Locale(identifier: a), right = Locale(identifier: b)
+        guard left.language.languageCode == right.language.languageCode else { return false }
+        guard let leftRegion = left.region, let rightRegion = right.region else { return true }
+        return leftRegion == rightRegion
+    }
+
+    /// What the engine takes, sorted by name.
+    private static func choices(for route: DictationRoute) async -> [String] {
+        let identifiers: [String]
+        if let codes = DictationLanguage.codes(for: route) {
+            identifiers = codes
+        } else {
+            #if canImport(Speech)
+            // The same fallback `LiveTranscriber` takes where SpeechTranscriber isn't offered.
+            let locales = SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocales : await DictationTranscriber.supportedLocales
+            identifiers = locales.map(\.identifier)
+            #else
+            identifiers = [Locale.current.identifier]
+            #endif
+        }
+        return identifiers.sorted { DictationLanguage.name(of: $0).localizedStandardCompare(DictationLanguage.name(of: $1)) == .orderedAscending }
     }
 }
 
 extension DictationController.Phase {
     /// The dictation moments worth feeling: the microphone opening and closing (hold to talk is
-    /// done looking at the Mac, not the panel) and a failure. Review and sending stay quiet, and
-    /// so does cancelling, which the panel closing already shows.
+    /// done looking at the computer, not the panel), muting and unmuting, and a failure. Review and
+    /// sending stay quiet, and so does cancelling, which the panel closing already shows.
     static func haptic(from old: Self, to new: Self) -> Haptic? {
         switch (old, new) {
         case (.listening, .listening), (.failed, .failed): nil
+        case (.paused, .listening): .unmuted
+        case (.listening, .paused): .muted
         case (_, .listening): .start
-        case (.listening, .transcribing), (.listening, .review), (.listening, .paused): .stop
+        case (.listening, .transcribing), (.listening, .review): .stop
         case (_, .failed): .error
         default: nil
         }

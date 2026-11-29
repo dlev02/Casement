@@ -23,6 +23,19 @@ nonisolated enum Haptic: Equatable, Sendable {
     case secondaryClick
     /// An app on the computer was brought to the front from the Apps rail.
     case bringForward
+    /// One of the session panel's big toggles landed on (the computer's sound, Curtain, Trackpad).
+    case switchedOn
+    /// …or off.
+    case switchedOff
+    /// A choice the computer carries out out of sight took effect: a new Quality, or the display
+    /// refitted to a new Display Size.
+    case changeApplied
+    /// Dictation's microphone was muted from the panel, the words kept.
+    case muted
+    /// …and listening again.
+    case unmuted
+    /// Dictated text was taken back off the computer.
+    case tookBack
     /// Something you were waiting on worked: reconnected, a password typed, a file moved.
     case success
     /// Something needs attention but isn't over: the connection dropped and is being retried.
