@@ -17,12 +17,13 @@ English (U.S.) only. The text uses U.S. spelling ("color"), unlike the README.
 | File | Fields |
 | --- | --- |
 | `metadata/app-info/en-US.json` | `name`, `subtitle`, `privacyPolicyUrl` |
-| `metadata/version/1.0/en-US.json` | `description`, `keywords`, `marketingUrl`, `promotionalText`, `supportUrl` |
+| `metadata/version/1.3/en-US.json` | `description`, `keywords`, `marketingUrl`, `promotionalText`, `supportUrl`, `whatsNew` |
 
 `whatsNew` is left out of 1.0 on purpose: App Store Connect does not take What’s New for an app’s first
-version. The 1.1 canonical file includes release notes for the Mac update. When pushing 1.1 to
-iOS or visionOS before their first public release, use a scoped copy with `whatsNew` omitted;
-all three TestFlight builds get the full [What to Test](testflight-1.1-build-7.txt) notes.
+version. The 1.3 canonical file (`metadata/version/1.3/en-US.json`) carries the current description,
+promotional text (updated for Tailscale, Local Network, and Private Address), and release notes.
+When pushing 1.3 to a platform before its first public release, use a scoped copy with `whatsNew`
+omitted; all three TestFlight builds get the full [What to Test](testflight-1.3-build-11.txt) notes.
 
 App Store Connect can expose both live and editable App Information records. Resolve the
 editable record with `asc apps info list`, then pass its explicit `--app-info` to metadata
@@ -70,9 +71,9 @@ Alternative, counted by `check-lengths.py`: `Your computers, privately` (25).
 
 ## Promotional text (170)
 
-> Control your Mac or Windows PC from iPhone, iPad, Mac, or Apple Vision Pro, privately over your own Tailscale network. Free and open source, with no account or tracking.
+> Control your Mac or Windows PC from iPhone, iPad, Mac, or Apple Vision Pro — over Tailscale, your local network, or your own VPN. Free, open source, no account.
 
-169 characters. You can change it at any time without a new review.
+160 characters. You can change it at any time without a new review.
 
 ## Keywords (100 bytes)
 

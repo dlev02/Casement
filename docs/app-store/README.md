@@ -1,8 +1,8 @@
 # App Store submission kit: Casement
 
-For the current 1.1 beta, see the [release log](../releases/1.1.md),
-[What to Test](testflight-1.1-build-7.txt), and
-[TestFlight release record](../testing/2026-11-06-testflight.md). The October preparation notes below are historical.
+For the current 1.3 beta, see the [release log](../releases/1.3.md),
+[What to Test](testflight-1.3-build-11.txt), and
+[metadata/version/1.3/en-US.json](metadata/version/1.3/en-US.json). The October preparation notes below are historical.
 
 > **Snapshot:** this folder records how Casement 1.0 was prepared for the App Store in October 2026, before submission. Statuses and IDs below reflect that moment; 1.0 (build 2) was submitted for review on 2026-10-12 for iOS, macOS and visionOS.
 

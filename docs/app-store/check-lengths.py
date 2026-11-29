@@ -12,7 +12,7 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent
 app_info = json.loads((root / "metadata/app-info/en-US.json").read_text())
-version = json.loads((root / "metadata/version/1.0/en-US.json").read_text())
+version = json.loads((root / "metadata/version/1.3/en-US.json").read_text())
 
 limits = [
     ("name", app_info["name"], 30, "chars"),
@@ -20,21 +20,23 @@ limits = [
     ("promotionalText", version["promotionalText"], 170, "chars"),
     ("description", version["description"], 4000, "chars"),
     ("keywords", version["keywords"], 100, "bytes"),
+    ("whatsNew (1.3)", version["whatsNew"], 4000, "chars"),
 ]
 
-# Alternative subtitles and What's New live in metadata.md; keep them here so they're counted too.
+# Alternative subtitles live in metadata.md; keep them here so they're counted too.
 extra = {
     "alt subtitle 1": "Your computers, privately",
-    "whatsNew (1.0.1+)": "Welcome to Casement. Control your Mac or Windows PC from iPhone, iPad, Mac, and Apple Vision Pro, privately over your own Tailscale network.",
 }
 for label, text in extra.items():
-    limit = 4000 if label.startswith("whatsNew") else 30
-    limits.append((label, text, limit, "chars"))
+    limits.append((label, text, 30, "chars"))
 
 notes_md = (root / "app-review.md").read_text()
 match = re.search(r"<!-- notes:start -->\n```text\n(.*?)```\n<!-- notes:end -->", notes_md, re.S)
 if match:
     limits.append(("review notes", match.group(1).rstrip("\n"), 4000, "bytes"))
+review_txt = root / "review-notes.txt"
+if review_txt.exists():
+    limits.append(("review-notes.txt", review_txt.read_text().rstrip("\n"), 4000, "bytes"))
 
 failed = False
 for label, text, limit, unit in limits:
