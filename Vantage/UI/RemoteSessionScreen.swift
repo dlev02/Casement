@@ -1136,7 +1136,8 @@ struct RemoteSessionLayout: View {
             ConnectingCard(device: device, session: session, host: host, isConnected: model.isConnected,
                            preparingText: session.isAwaitingFittedStream ? "Fitting display…" : "Starting screen capture…",
                            onRetry: { model.retry() }, onClose: { model.disconnect() },
-                           onPairingCode: { model.submitPairingCode($0) }, offersLogIn: model.logInOffer.offer != nil) {
+                           onPairingCode: { model.submitPairingCode($0) }, offersLogIn: model.logInOffer.offer != nil,
+                           goingAway: model.hostGoingAway) {
                 logInOffer
             }
             .padding(20)

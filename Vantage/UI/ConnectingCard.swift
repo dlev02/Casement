@@ -19,6 +19,8 @@ struct ConnectingCard<LogInOffer: View>: View {
     let onPairingCode: (String) -> Void
     /// Log In (or Save Password to Log In) is on the card: its sentence then says why.
     var offersLogIn = false
+    /// What Casement Host said about going away, this session or an earlier one (`ScreenSessionModel.hostGoingAway`).
+    var goingAway: HostGoingAway?
     @ViewBuilder var logInOffer: () -> LogInOffer
 
     @Environment(TailscaleReachability.self) private var reachability: TailscaleReachability?
@@ -210,13 +212,13 @@ struct ConnectingCard<LogInOffer: View>: View {
         guard phase == .notAnswering, let failure = session.lastFailure else { return routeLine }
         // Never "Casement Host isn't running" beside a Log In button without saying why logging in helps.
         if offersLogIn {
-            return switch session.goingAway {
+            return switch goingAway {
             case .restarting?: "\(device.name) is restarting. Log in to start Casement Host."
             case .loggingOut?: "\(device.name) logged out. Log in to start Casement Host."
             default: "If \(device.name) restarted, log in to start Casement Host."
             }
         }
-        if session.goingAway == .quitting { return "Casement Host was quit on \(host.the). Open it there to connect." }
+        if goingAway == .quitting { return "Casement Host was quit on \(host.the). Open it there to connect." }
         switch failure {
         case .noAnswer:
             return "It may be asleep or turned off, or not on \(usesTailscale ? "Tailscale" : "this network") right now."

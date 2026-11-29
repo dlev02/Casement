@@ -129,6 +129,11 @@ enum ConnectionHistory {
         var pairedAt: Date?
         /// Which way the last connection went; nil from builds before routes were told apart.
         var lastRoute: Route?
+        /// When this device last had Casement Host on the line (a session connected, then lost or
+        /// ended), and what the host said as it went (`HostStatus.goingAway`; nil for nothing said):
+        /// a new session or launch applies the Log In rule the last session did (`LogInOffer`).
+        var hostLastReached: Date?
+        var hostGoingAway: HostGoingAway?
 
         var route: Route? {
             lastRoute ?? lastRouteWasLocal.map { $0 ? .localNetwork : .tailscale }
@@ -155,6 +160,20 @@ enum ConnectionHistory {
         entry.lastConnected = now
         entry.lastRouteWasLocal = route != .tailscale
         entry.lastRoute = route
+        // Connected: whatever the host said about going away last time no longer holds.
+        entry.hostLastReached = now
+        entry.hostGoingAway = nil
+        all[id.uuidString] = entry
+        defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
+    }
+
+    /// A session that had Casement Host on the line lost it or ended, with what the host said as it
+    /// went, if anything.
+    static func recordHostLeft(for id: UUID, goingAway: HostGoingAway?, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        var all = load(defaults)
+        var entry = all[id.uuidString] ?? Entry()
+        entry.hostLastReached = date
+        entry.hostGoingAway = goingAway
         all[id.uuidString] = entry
         defaults.set(try? JSONEncoder().encode(all), forKey: defaultsKey)
     }
