@@ -16,6 +16,12 @@ extension ConnectionHistory.Route {
         }
     }
 
+    /// `spoken`, or "on This Mac" for a DEBUG test host on loopback, as Info and the session panel name it.
+    func spoken(for device: SavedDevice) -> String {
+        if let name = Self.testHostName(device.host) ?? device.privateAddress.flatMap(Self.testHostName) { return "on \(name)" }
+        return spoken
+    }
+
     /// What VoiceOver hears after the status, and the glyph's tooltip.
     var spoken: String {
         switch self {
@@ -125,7 +131,7 @@ struct DeviceNameLine: View {
                 Image(systemName: route.symbol)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .help(route.spoken)
+                    .help(route.spoken(for: device))
                     .accessibilityHidden(true)
             }
         }
@@ -198,7 +204,7 @@ enum DeviceAccessibility {
     static func label(_ device: SavedDevice, status: HostAvailability?) -> String {
         var parts = device.isNamedForItsKind ? [device.name] : [device.name, device.kindName]
         if let status, status != .checking { parts.append(status.actionWords ?? status.label) }
-        if let route = ConnectionHistory.lastRoute(for: device.id) { parts.append(route.spoken) }
+        if let route = ConnectionHistory.lastRoute(for: device.id) { parts.append(route.spoken(for: device)) }
         return parts.joined(separator: ", ")
     }
 }

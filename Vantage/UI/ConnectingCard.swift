@@ -206,6 +206,7 @@ struct ConnectingCard<LogInOffer: View>: View {
     private var routeLine: String {
         guard let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
               let port = NWEndpoint.Port(rawValue: address.port) else { return "" }
+        if let name = ConnectionHistory.Route.testHostName(address.host) { return "On \(name)" }
         var saved = device
         saved.host = address.host
         let kinds = HostRoute.candidates(for: saved, port: port).map(\.kind)

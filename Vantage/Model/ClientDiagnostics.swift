@@ -143,7 +143,17 @@ enum ClientDiagnostics {
             var parts = ["Computer \(index + 1): \(device.platform == .windows ? "PC" : "Mac")",
                          "\(device.connectionCount) connection\(device.connectionCount == 1 ? "" : "s")"]
             if let last = history?.lastConnected ?? device.lastConnected {
-                let route = history?.lastRouteWasLocal.map { $0 ? " over the local network" : " over Tailscale" } ?? ""
+                // The route as the device names it everywhere (GLOSSARY.md, Route); no address.
+                let route: String = if ConnectionHistory.Route.testHostName(device.host) != nil {
+                    " on this Mac"
+                } else {
+                    switch history?.route {
+                    case .tailscale?: " over Tailscale"
+                    case .localNetwork?: " over the local network"
+                    case .privateAddress?: " at its private address"
+                    case nil: ""
+                    }
+                }
                 parts.append("last \(ProblemReport.relative(last))\(route)")
             } else {
                 parts.append("never connected from this device")
