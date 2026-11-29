@@ -357,16 +357,30 @@ struct ClipboardOfferPill: View {
 
 /// Once, after iOS first asked "Allow Paste?": where to make it stop asking.
 struct PastePermissionNote: View {
-    /// iOS's paste prompt was declined, so nothing went.
-    let declined: Bool
+    let note: PasteNote
     let onOpenSettings: () -> Void
+
+    private var text: String {
+        switch note {
+        case .declined: "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
+        case .unreadable: "Casement couldn't read what you copied. Check Paste from Other Apps in Settings."
+        case .allowTip: "To send without iOS asking each time, set Paste from Other Apps to Allow."
+        }
+    }
+
+    private var announcement: String {
+        switch note {
+        case .declined: "Casement wasn't allowed to paste."
+        case .unreadable: "Casement couldn't read what you copied."
+        case .allowTip: "Set Paste from Other Apps to Allow to send without iOS asking."
+        }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "doc.on.clipboard")
                 .accessibilityHidden(true)
-            Text(declined ? "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
-                          : "To send without iOS asking each time, set Paste from Other Apps to Allow.")
+            Text(text)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Settings", action: onOpenSettings)
                 .buttonStyle(.onCardProminent)
@@ -382,7 +396,7 @@ struct PastePermissionNote: View {
         .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.pasteNote")
-        .announcing(declined ? "Casement wasn't allowed to paste." : "Set Paste from Other Apps to Allow to send without iOS asking.")
+        .announcing(announcement)
     }
 }
 #endif

@@ -53,6 +53,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `editingInteractionConfiguration = .none`, or iPadOS's own three-finger undo, redo and copy
   gestures take the fingers. The recognizer needs real fingers: the simulator has no three-finger
   input, so the gesture itself is unverified until tried on a device.
+  **Outside the picture** (2026-11-29): in Direct Touch (and for the Pencil, and fingers beside a
+  connected mouse) a finger that *lands* more than `PointerMapping.touchMargin` (22 pt, about a
+  fingertip) outside the drawn picture does nothing: the finger and Pencil recognizers' delegate
+  (`gestureRecognizer(_:shouldReceive:)`, `takesTouch(at:)`) refuses the touch, two-finger taps and
+  scrolls included. On an upright iPhone the empty area under the picture was a third of the screen
+  and every stray tap there clicked the computer's bottom edge, where the Dock is (integration test
+  2, bug 1). A drag that began on the picture still follows the finger past the edge, and within the
+  margin a touch still lands on the edge (letterbox bars beside an iPad's picture). Trackpad mode, a
+  mouse or trackpad pointer, and the Pencil canvas keep the whole view. Checked on the iPhone
+  simulator against `--synthetic-text-focus` (taps above, below and beside the picture toggled
+  nothing; on it and within the margin they did) upright, with the keyboard up, and on an iPad
+  simulator sideways with letterbox bars. Tests: `PointerMappingTests.uprightPhoneIgnoresTouchesAwayFromThePicture`,
+  `letterboxBarsKeepAFingertipOfEdge`.
   **Edges**: every absolute position goes through `PointerMapping` (pure, `PointerMappingTests`):
   past or within `edgeSnap` (2 pt) of the picture's edge lands on the Mac's outermost row/column,
   and an edge position within `cornerSnap` (16 pt) of a corner lands in the corner. macOS reveals
@@ -135,9 +148,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `shortcutsModified`), the later list winning. **Editor**: Record from a Keyboard (only while one is
   attached; `KeyRecorderView` reads `UIKey` presses through `HIDKeyMap`, or `NSEvent` on the Mac;
   modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
-  (letters, numbers, punctuation, arrows, navigation, F1–F20). Notation: ⌃⌥⇧⌘ then the key for a
-  Mac ("⇧⌘T"), Ctrl+Alt+Shift+Win+Key for a PC; Settings writes a PC's when every saved computer is
-  one. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
+  (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
+  (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
+  chosen; it used to start as ⇧F. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
+  Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
+  (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
+  writes each in that notation (one made in a PC session reads Ctrl+D there, though it still applies to
+  every computer and a Mac's App Keys show it as ⌃D); older shortcuts fall back to a PC's notation
+  when every saved computer is one. **In a PC session** the editor leaves out For (a PC lists no apps:
+  every shortcut there is for Every App) and the ⌘ symbol, and writes PC notation throughout. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
   ⌘L; Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack, Preview), matched by bundle id
   ignoring case. Tests: `CustomShortcutTests` (encoding, a newer build's list, notation, which keys
   show for which app, the browsers' real chords, the library, strip entries).

@@ -19,6 +19,8 @@ struct AppKeysRow: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A touch and hold opened the editor, so the release that follows mustn't also send the key.
+    /// Cleared when the next press begins, never on a timer: a hold that lasted past a timer sent
+    /// the key as well as opening the editor (holding Close Tab to change it closed the tab).
     @State private var heldKey: String?
 
     private var host: HostPlatform { model.hostPlatform }
@@ -141,12 +143,10 @@ struct AppKeysRow: View {
             .frame(minWidth: 40, minHeight: 40)
             .contentShape(.rect)
         }
-        .buttonStyle(AppKeyButtonStyle())
+        .buttonStyle(AppKeyButtonStyle(onPress: { heldKey = nil }))
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
             heldKey = key.id
             edit(key)
-            // The release usually follows at once; never let a stale hold swallow a later tap.
-            Task { try? await Task.sleep(for: .seconds(1)); if heldKey == key.id { heldKey = nil } }
         })
         .accessibilityAction(named: key.isOwn ? "Edit Shortcut" : "Edit a Copy") { edit(key) }
         .accessibilityLabel(key.name)
@@ -198,9 +198,12 @@ struct AppKeysRow: View {
 /// A key on glass: no chrome of its own, a soft press highlight, tinted while held.
 private struct AppKeyButtonStyle: ButtonStyle {
     var isActive = false
+    /// Told when a press begins, before any hold on it can be recognized.
+    var onPress: (() -> Void)?
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { onPress?() } }
             .foregroundStyle(isActive ? Color.accentColor : Color.primary)
             .background {
                 Capsule()

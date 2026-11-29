@@ -36,6 +36,22 @@ nonisolated struct PointerMapping: Equatable, Sendable {
     /// top or bottom edge, so a slide along the edge often stops just short of the corner.
     static let cornerSnap: CGFloat = 16
 
+    /// How far outside the picture a finger may land and still touch it: about a fingertip, so the
+    /// screen's very edge stays easy to hit beside thin letterbox bars.
+    static let touchMargin: CGFloat = 22
+
+    /// Whether a finger (or the Pencil) that lands at `viewPoint` touches the computer, for
+    /// everything that points where it lands (Direct Touch). A touch that begins in the empty
+    /// area around the picture does nothing: on an iPhone held upright that area can be a third
+    /// of the screen, and a stray touch there clicked the computer's bottom edge, where the Dock
+    /// is. A drag that began on the picture still follows the finger past its edge
+    /// (`displayPoint`). A mouse, a trackpad pointer and Trackpad mode use the whole view.
+    func takesTouch(at viewPoint: CGPoint) -> Bool {
+        let rect = videoRect
+        guard rect.width > 0, rect.height > 0 else { return false }
+        return rect.insetBy(dx: -Self.touchMargin, dy: -Self.touchMargin).contains(viewPoint)
+    }
+
     /// Where the picture is drawn in the view.
     var videoRect: CGRect {
         guard let area, area.width > 0, area.height > 0 else {

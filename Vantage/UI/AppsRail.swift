@@ -28,6 +28,8 @@ struct AppsStackGlyph: View {
             }
         }
         .frame(width: 30, height: 30)
+        // The strip's button names it ("Apps"); the icons' images were read out as "Hdr".
+        .accessibilityHidden(true)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.3, bounce: 0.2), value: isLifted)
         .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.15), value: stack.map(\.id))
     }

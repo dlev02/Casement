@@ -44,15 +44,30 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
     var keyCode: UInt16
     var modifiers: KeyModifiers
     var scope: ShortcutScope
+    /// The kind of computer it was made for, so Settings writes it the way it was written ("Ctrl+D"
+    /// for one made in a PC's session); nil is a Mac. It still applies to every computer.
+    var madeFor: HostPlatform?
 
-    init(id: UUID = UUID(), name: String, symbol: String? = nil, keyCode: UInt16, modifiers: KeyModifiers, scope: ShortcutScope = .everyApp) {
+    /// A new shortcut before a key is chosen: the editor shows no keys and won't save it.
+    static let noKey: UInt16 = 0xFFFF
+
+    init(id: UUID = UUID(), name: String, symbol: String? = nil, keyCode: UInt16, modifiers: KeyModifiers,
+         scope: ShortcutScope = .everyApp, madeFor: HostPlatform? = nil) {
         self.id = id
         self.name = name
         self.symbol = symbol
         self.keyCode = keyCode
         self.modifiers = modifiers.intersection(ShortcutNotation.recordable)
         self.scope = scope
+        self.madeFor = madeFor == .windows ? .windows : nil
     }
+
+    /// A new shortcut with nothing chosen yet, for `platform`'s kind of computer.
+    static func blank(scope: ShortcutScope = .everyApp, for platform: HostPlatform?) -> CustomShortcut {
+        CustomShortcut(name: "", keyCode: noKey, modifiers: [], scope: scope, madeFor: platform)
+    }
+
+    var hasKey: Bool { keyCode != Self.noKey }
 
     /// "⇧⌘T" for a Mac, "Ctrl+Shift+T" for a PC.
     func notation(for platform: HostPlatform?) -> String {
@@ -68,7 +83,7 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
 
 extension CustomShortcut: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, symbol, key, modifiers, app, appName
+        case id, name, symbol, key, modifiers, app, appName, platform
     }
 
     init(from decoder: any Decoder) throws {
@@ -84,6 +99,7 @@ extension CustomShortcut: Codable {
         } else {
             scope = .everyApp
         }
+        madeFor = try container.decodeIfPresent(String.self, forKey: .platform) == "windows" ? .windows : nil
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -97,6 +113,7 @@ extension CustomShortcut: Codable {
             try container.encode(bundleID, forKey: .app)
             try container.encode(name, forKey: .appName)
         }
+        if madeFor == .windows { try container.encode("windows", forKey: .platform) }
     }
 }
 
@@ -237,6 +254,16 @@ nonisolated enum ShortcutNotation {
         if modifiers.contains(.shift) { text += "⇧" }
         if modifiers.contains(.command) { text += "⌘" }
         return text
+    }
+
+    /// "Ctrl+Alt+" for a PC's modifiers before a key is chosen.
+    static func pcModifiers(_ modifiers: KeyModifiers) -> String {
+        var parts: [String] = []
+        if modifiers.contains(.control) { parts.append("Ctrl") }
+        if modifiers.contains(.option) { parts.append("Alt") }
+        if modifiers.contains(.shift) { parts.append("Shift") }
+        if modifiers.contains(.command) { parts.append("Win") }
+        return parts.map { $0 + "+" }.joined()
     }
 
     /// What VoiceOver reads: "Command Shift T", "Ctrl Shift T".

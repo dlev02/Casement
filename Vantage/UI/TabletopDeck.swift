@@ -107,12 +107,17 @@ struct TabletopDeck<Strip: View>: View {
         return mode
     }
 
+    /// A narrow deck (an upright phone) gives the strip the whole width, so it lays out in the
+    /// same two rows as in a session rather than three ragged ones beside the switch, and the
+    /// switch floats in the top corner of the trackpad (or the keys) instead.
+    private var switchOnTrackpad: Bool { horizontalSizeClass == .compact && verticalSizeClass == .regular }
+
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 strip()
                     .frame(maxWidth: .infinity)
-                if !keysAway { modePicker }
+                if !keysAway && !switchOnTrackpad { modePicker(axis: .vertical) }
             }
             GeometryReader { geometry in
                 if shown == .both && geometry.size.height > geometry.size.width {
@@ -138,6 +143,14 @@ struct TabletopDeck<Strip: View>: View {
                                 .transition(.opacity)
                         }
                     }
+                    // Keys shorter than the space sit at its foot, clear of the switch above them.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            // Over the top corner of whatever is below the strip (the trackpad, or the keys).
+            .overlay(alignment: .topTrailing) {
+                if !keysAway && switchOnTrackpad {
+                    modePicker(axis: .horizontal).padding(8)
                 }
             }
         }
@@ -154,9 +167,11 @@ struct TabletopDeck<Strip: View>: View {
             }
     }
 
-    /// Three small buttons stacked beside the strip, the height of its two rows.
-    private var modePicker: some View {
-        VStack(spacing: 4) {
+    /// Three small buttons stacked beside the strip, the height of its two rows; on a narrow
+    /// deck, side by side in the trackpad's corner.
+    private func modePicker(axis: Axis) -> some View {
+        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
             ForEach(switchesInsteadOfBoth ? [.trackpad, .keyboard] : TabletopDeckMode.allCases) { option in
                 Button {
                     mode = option
@@ -173,8 +188,8 @@ struct TabletopDeck<Strip: View>: View {
                 .accessibilityAddTraits(shown == option ? .isSelected : [])
             }
         }
-        .padding(6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .padding(axis == .vertical ? 6 : 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: axis == .vertical ? 20 : 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Lower Half")
     }

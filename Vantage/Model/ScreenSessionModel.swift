@@ -176,7 +176,7 @@ final class ScreenSessionModel {
     let clipboardOffer = TimedNotice<ClipboardOfferKind>()
     /// Where to make iOS stop asking "Allow Paste?": every time it was declined (true), and once
     /// the first time it asked (false).
-    let pastePermissionNote = TimedNotice<Bool>()
+    let pastePermissionNote = TimedNotice<PasteNote>()
     /// The last dictation typed on the computer, while it can still be taken back: nothing else
     /// has gone to the computer since.
     private(set) var sentDictation: DictationUndo?
@@ -645,9 +645,9 @@ final class ScreenSessionModel {
         let waited = ContinuousClock.now - started
         if !payload.isEmpty { session.send(.clipboard(payload)) }
         #if os(iOS)
-        if problem == .notAllowed {
-            // Declined: the note says so, with the way to Settings.
-            pastePermissionNote.show(true, for: .seconds(usesVoiceOver ? 20 : 10))
+        if problem == .notAllowed || problem == .unreadable {
+            // Declined, or read nothing without asking: the note says which, with the way to Settings.
+            pastePermissionNote.show(problem == .notAllowed ? .declined : .unreadable, for: .seconds(usesVoiceOver ? 20 : 10))
         } else if let problem {
             clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5))
         }
@@ -657,7 +657,7 @@ final class ScreenSessionModel {
             Self.clipboardLog.info("send: the read waited \(waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000) ms (the paste prompt)")
             if !UserDefaults.standard.bool(forKey: ClipboardOffer.noteShownKey) {
                 UserDefaults.standard.set(true, forKey: ClipboardOffer.noteShownKey)
-                pastePermissionNote.show(false, for: .seconds(usesVoiceOver ? 20 : 10))
+                pastePermissionNote.show(.allowTip, for: .seconds(usesVoiceOver ? 20 : 10))
             }
         }
         clipboardWatch.noteRead()
@@ -1015,15 +1015,25 @@ final class ScreenSessionModel {
         shortcutEditor = ShortcutEditorRequest(kind: .edit(id), platform: hostPlatform)
     }
 
+    /// A new shortcut for the app in front: a copy of `key`, or empty until a key is chosen. A PC
+    /// lists no apps, so one made there is for every app.
     func addShortcutForFrontApp(startingFrom key: AppKey? = nil) {
-        let scope: ShortcutScope = frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
-        let draft = CustomShortcut(name: key?.name ?? "", symbol: key?.symbol, keyCode: key?.keyCode ?? 0x03,
-                                   modifiers: key?.modifiers ?? [.shift], scope: scope)
+        let scope: ShortcutScope = hostPlatform == .windows ? .everyApp
+            : frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
+        var draft = CustomShortcut.blank(scope: scope, for: hostPlatform)
+        if let key {
+            draft.name = key.name
+            draft.symbol = key.symbol
+            draft.keyCode = key.keyCode
+            draft.modifiers = key.modifiers
+        }
         shortcutEditor = ShortcutEditorRequest(kind: .new(draft), platform: hostPlatform)
     }
 
     /// The Apps rail's way in from the session menu (for people who took Apps off the strip).
-    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly }
+    /// Never for a PC: the Apps rail and app keys are Mac ideas (the Windows host lists no apps; a
+    /// pretend PC that did put Safari's keys and "For: Safari" in a PC's App Keys).
+    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly && hostPlatform != .windows }
 
     /// Opens or closes the rail.
     func toggleAppsRail() {

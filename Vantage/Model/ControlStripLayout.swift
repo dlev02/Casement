@@ -112,7 +112,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .keyboard: "keyboard"
         case .disconnect: "xmark.circle"
         case .apps: "square.stack.3d.up" // the strip draws the front apps' icons instead
-        case .appKeys: "command.square" // the strip draws the front app's icon with ⌘ on it
+        // The strip draws the front app's icon with ⌘ on it; a PC has no ⌘ key.
+        case .appKeys: platform == .windows ? "star.square" : "command.square"
         case .siri: "siri"
         }
     }
