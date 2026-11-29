@@ -312,9 +312,33 @@ struct ConnectingCard<LogInOffer: View>: View {
                         onRetry()
                     }
                 } message: {
-                    Text("Do this only if Casement Host was reinstalled or reset on \(device.name). The next connection over Tailscale trusts the identity it finds there.")
+                    Text(forgetIdentityMessage)
                 }
         }
+    }
+
+    /// What forgetting leads to, said truthfully: only a connection over Tailscale trusts an identity
+    /// it has never seen (Local network and Private address in connection.md); anywhere else the
+    /// computer's pairing QR code is the way back.
+    private var forgetIdentityMessage: String {
+        let first = "Do this only if Casement Host was reinstalled or reset on \(device.name)."
+        guard Self.savedOnTailscale(device.host) else {
+            return first + " Casement trusts a new identity only over Tailscale or from \(host.the)'s pairing QR code, so pair it one of those ways afterwards."
+        }
+        if device.privateAddress != nil {
+            return first + " The next connection over Tailscale trusts the identity it finds there; its private address waits until then."
+        }
+        return first + " The next connection over Tailscale trusts the identity it finds there."
+    }
+
+    /// The saved address is on Tailscale: a `.ts.net` name or a Tailscale address, a short MagicDNS
+    /// name, or (in tests) loopback standing in for one.
+    static func savedOnTailscale(_ address: String) -> Bool {
+        let host = NWEndpoint.Host(address)
+        if VantageNetwork.isTailscaleAddress(host) { return true }
+        if VantageNetwork.isLoopback(host) { return !ClientOptions.loopbackIsPrivate }
+        let isLiteral = IPv4Address(address) != nil || IPv6Address(address) != nil
+        return !isLiteral && !address.contains(".")
     }
 
     private func retry() {

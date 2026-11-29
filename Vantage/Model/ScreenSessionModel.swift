@@ -472,7 +472,18 @@ final class ScreenSessionModel {
     func submitPairingCode(_ code: String) { connect(pairingCode: code) }
 
     private func connect(pairingCode: String?) {
-        session.connect(to: device, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+        session.connect(to: deviceToConnect, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+    }
+
+    /// The computer as opened, with the identity on record now. Forget Identity (the identity-changed
+    /// card, Edit Computer) is the person's decision that the next connection is a first one, so a
+    /// retry may not carry the key the session opened with; a key learned or replaced during this
+    /// session is recorded the moment it connects, so it holds here too. Reconnections inside one
+    /// connection keep `ClientSession`'s own copy and still refuse any other key.
+    var deviceToConnect: SavedDevice {
+        var target = device
+        if let saved = store.savedDevice(device.id) { target.hostPublicKey = saved.hostPublicKey }
+        return target
     }
 
     /// The app left the screen (background, the Mac going to sleep): let go of the connection
