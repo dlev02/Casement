@@ -198,6 +198,22 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   clipboard and then the key on one stream, and a key posted before a large clipboard was written
   pasted the old one. Tests: `HostClipboardTests` (`applyReturnsOnlyOnceTheClipboardIsWritten`). Both hosts keep what a password manager marks as private on the computer
   (`ClipboardBridge.privateMarkers`, `ClipboardFormats.IsPrivate`): it never reaches a client.
+  **Paste every time** (2026-11-29, both sides): a copy that crossed the wire is written for this
+  machine only (`prepareForNewContents(with: .currentHostOnly)` on a Mac, `localOnly` on iOS), since
+  Universal Clipboard would hand it on to the person's other devices, the computer it came from
+  among them, as a fresh copy that could land late over a newer one; the host's 1.5 s restore after
+  a dictation paste is written the same way. Every message goes through
+  `ClipboardPayload.fittingTheWire()` (VantageCore, `ClipboardFitTests`) before it's sent: one over
+  `Frame.maxPayloadLength` (a 24 MB PNG is 32 MB of base64) made the receiver close the connection,
+  and the host sent the same clipboard again as the next session started, so one big copy could
+  drop every reconnect; the image goes first, then the rich text. The host sends its clipboard once
+  per session (`sentInitialClipboard`), not on every capture restart (a wake, a refit, a quality
+  change each overwrote what the person had copied on the device since). Each crossing logs its
+  kinds and sizes, never content, under the `clipboard` category on both sides (`copied here`,
+  `from the device`, `from the computer`, `send`, `paste-through`), so the next "paste didn't work"
+  report says which way it failed. The host side is checked by `HostClipboardTests` only (a
+  synthetic host has no clipboard); a real Mac host still needs a look. iPhone and iPad: Clipboard
+  in [client.md](client.md). The Windows host has the same frame limit and wasn't changed.
 - **Audio and dictation**: the host's `AudioCapture` always leaves the client app
   (`AudioCapture.clientBundleIDs`, the new and the old bundle ID) out of the audio filter, so a Mac connected to itself doesn't
   echo. `MacAudioPlayer` on macOS has no audio session: the engine plays straight to the device,

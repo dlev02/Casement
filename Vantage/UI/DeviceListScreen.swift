@@ -174,9 +174,6 @@ final class DeviceActions {
     var editingDevice: SavedDevice?
     var deviceToDelete: SavedDevice?
     var deviceToLogIn: SavedDevice?
-    var logInStatus: LogInStatus?
-    /// A Mac that didn't answer over Tailscale, waiting for a yes before its home address is tried.
-    var deviceToLogInAtHome: SavedDevice?
     var transfersDevice: SavedDevice?
     /// Send Files… picks files for this Mac without opening its screen.
     var sendFilesDevice: SavedDevice?
@@ -201,37 +198,10 @@ final class DeviceActions {
         }
     }
 
-    /// Asks for Face ID first unless `confirmed` (the home-address retry, already asked about).
-    func logIn(to device: SavedDevice, atHomeAddress: Bool = false, confirmed: Bool = false) {
-        guard logInStatus?.isTyping != true else { return }
-        Task {
-            if !confirmed {
-                switch await PasswordConfirmation.confirm("Log in to \(device.name)") {
-                case .confirmed: break
-                case .cancelled: return
-                case .failed(let message):
-                    logInStatus = .failed(message)
-                    try? await Task.sleep(for: .seconds(6))
-                    logInStatus = nil
-                    return
-                }
-            }
-            logInStatus = .typing(device.name)
-            do {
-                try await ScreenSharingPassword.logIn(to: device, atHomeAddress: atHomeAddress)
-                logInStatus = .sent(device.name)
-                try? await Task.sleep(for: .seconds(3))
-            } catch is ScreenSharingPassword.HomeAddressAvailable {
-                // The Mac didn't answer over Tailscale; ask before typing the password anywhere else.
-                logInStatus = nil
-                deviceToLogInAtHome = device
-                return
-            } catch {
-                logInStatus = .failed(ScreenSharingPassword.message(for: error))
-                try? await Task.sleep(for: .seconds(6))
-            }
-            logInStatus = nil
-        }
+    /// Asks for Face ID, types the password through Screen Sharing, then waits for Casement Host
+    /// and offers Connect (`ScreenSharingLogIn`).
+    func logIn(to device: SavedDevice) {
+        ScreenSharingLogIn.shared.start(device, fromSession: false)
     }
 }
 
@@ -246,6 +216,7 @@ private struct DeviceActionPresentations: ViewModifier {
     @Bindable var actions: DeviceActions
     @Environment(DeviceStore.self) private var store
     private let transfers = FileTransferCenter.shared
+    private let logIn = ScreenSharingLogIn.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -307,27 +278,20 @@ private struct DeviceActionPresentations: ViewModifier {
                 Button("Type Password") { actions.logIn(to: device) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("Casement signs in to the Mac's Screen Sharing and types your saved password and Return. Use this when the Mac is at its login or lock screen, for example after a restart.")
+                Text("Casement signs in to the Mac's Screen Sharing, types your saved password and Return, and tells you when the Mac is ready. Use this when the Mac is at its login or lock screen, for example after a restart.")
             }
-            .confirmationDialog(
-                actions.deviceToLogInAtHome.map { "Type the password at \(ScreenSharingPassword.homeAddress(of: $0) ?? "its home address")?" } ?? "",
-                isPresented: Binding(get: { actions.deviceToLogInAtHome != nil }, set: { if !$0 { actions.deviceToLogInAtHome = nil } }),
-                titleVisibility: .visible,
-                presenting: actions.deviceToLogInAtHome
-            ) { device in
-                Button("Type Password") { actions.logIn(to: device, atHomeAddress: true, confirmed: true) }
-                Button("Cancel", role: .cancel) {}
-            } message: { device in
-                Text("“\(device.name)” didn't answer over Tailscale. Its home network address is a plain local address: away from home, whatever answers there would receive the password. Continue only on your home network or through your Tailscale subnet router.")
-            }
+            .logInHomeAddressQuestion(fromSession: false)
             .overlay(alignment: .bottom) {
-                if let logInStatus = actions.logInStatus {
-                    LogInStatusBadge(status: logInStatus)
-                        .padding(.bottom, 24)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                if let progress = logIn.progress, !progress.fromSession {
+                    LogInStatusBadge(progress: progress) {
+                        logIn.clear(progress.deviceID)
+                        PendingConnection.shared.requestedMacID = progress.deviceID
+                    }
+                    .padding(.bottom, 24)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.smooth(duration: 0.3), value: actions.logInStatus)
+            .animation(.smooth(duration: 0.3), value: logIn.progress)
     }
 }
 
@@ -780,45 +744,6 @@ func osSymbol(_ os: String) -> String {
     case let value where value.contains("windows"): "pc"
     case let value where value.contains("ios"): "ipad"
     default: "display"
-    }
-}
-
-/// Progress of "Log In with Screen Sharing" from the device list.
-enum LogInStatus: Equatable {
-    case typing(String), sent(String), failed(String)
-
-    var isTyping: Bool {
-        if case .typing = self { true } else { false }
-    }
-}
-
-struct LogInStatusBadge: View {
-    let status: LogInStatus
-
-    var body: some View {
-        HStack(spacing: 10) {
-            switch status {
-            case .typing(let name):
-                ProgressView().controlSize(.small)
-                Text("Logging in to \(name)…")
-            case .sent(let name):
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    .accessibilityHidden(true)
-                Text("Password sent to \(name). Connect once it finishes logging in.")
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                Text(message)
-            }
-        }
-        .font(.callout)
-        .multilineTextAlignment(.leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .platformGlass(in: .rect(cornerRadius: 22))
-        .frame(maxWidth: 560)
-        .padding(.horizontal)
-        .accessibilityElement(children: .combine)
     }
 }
 

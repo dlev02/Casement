@@ -39,6 +39,7 @@ namespace Vantage.Protocol.Messages;
 [JsonSerializable(typeof(AudioRequest))]
 [JsonSerializable(typeof(CurtainRequest))]
 [JsonSerializable(typeof(CurtainStatus))]
+[JsonSerializable(typeof(StreamPause))]
 [JsonSerializable(typeof(DictationControl))]
 [JsonSerializable(typeof(CursorShape))]
 [JsonSerializable(typeof(VideoConfig))]

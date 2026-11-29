@@ -1,38 +1,106 @@
 #if canImport(UIKit)
+import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
 import VantageCore
+import os
 
 /// Bridges `UIPasteboard` and the wire clipboard payload. Reading is only done on explicit
-/// user action (so iPadOS never shows a surprise paste banner); writing is silent.
+/// user action (Send Clipboard); writing is silent.
 @MainActor
 enum ClipboardSync {
+    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "clipboard")
+    /// The pasteboard's change count after the last write from the computer or read for sending.
+    private static var lastChangeCount = -1
+
+    /// A one-way fingerprint of the last payload written here, kept across launches (never the
+    /// content), so the clipboard a host sends as each session starts isn't written again after a
+    /// relaunch either.
+    static let lastReceivedKey = "vantage.clipboard.lastReceived"
+
+    /// The computer's clipboard arrived. Written for this device only (`localOnly`), so Universal
+    /// Clipboard doesn't carry it on to the person's Mac as a copy that comes back later. The same
+    /// payload again (the host sends its clipboard as every session starts, after every reconnect)
+    /// is skipped: the pasteboard already holds it, or something the person copied here since,
+    /// which it must not overwrite.
     static func apply(_ payload: ClipboardPayload) {
         guard !payload.isEmpty else { return }
+        let board = UIPasteboard.general
+        let fingerprint = fingerprint(of: payload)
+        if fingerprint == UserDefaults.standard.string(forKey: lastReceivedKey) {
+            log.info("from the computer: \(payload.summary, privacy: .public), the same as last time; kept what's here")
+            return
+        }
         var item: [String: Any] = [:]
         if let text = payload.text { item[UTType.utf8PlainText.identifier] = text }
         if let rtf = payload.rtf { item[UTType.rtf.identifier] = rtf }
         if let png = payload.imagePNG { item[UTType.png.identifier] = png }
-        UIPasteboard.general.setItems([item], options: [:])
+        board.setItems([item], options: [.localOnly: true])
+        UserDefaults.standard.set(fingerprint, forKey: lastReceivedKey)
+        lastChangeCount = board.changeCount
+        log.info("from the computer: \(payload.summary, privacy: .public)")
     }
 
-    /// Reads the iPad clipboard for sending to the Mac. Call only from a user-initiated action.
-    static func currentPayload() -> ClipboardPayload {
+    /// Reads the clipboard for sending to the computer. Call only from a user-initiated action.
+    static func currentPayload() -> ClipboardPayload { payloadForSending().payload }
+
+    /// The clipboard for sending, made to fit one message, and why it isn't what the person
+    /// expects, if it isn't. Only the kinds the pasteboard says it holds are read (asking which
+    /// kinds it holds never shows the paste prompt; each read may).
+    static func payloadForSending() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
         let board = UIPasteboard.general
-        var payload = ClipboardPayload()
-        if let data = board.data(forPasteboardType: UTType.png.identifier) {
-            payload.imagePNG = data
-        } else if let image = board.image, let png = image.pngData() {
-            payload.imagePNG = png
+        let hasImages = board.hasImages, hasStrings = board.hasStrings, hasURLs = board.hasURLs
+        lastChangeCount = board.changeCount
+        guard hasImages || hasStrings || hasURLs else {
+            let problem: ClipboardProblem = board.numberOfItems > 0 ? .unsupported : .empty
+            log.info("send: nothing to send (\(problem == .empty ? "empty" : "a kind Casement doesn't send", privacy: .public))")
+            return (ClipboardPayload(), problem)
         }
-        payload.rtf = board.data(forPasteboardType: UTType.rtf.identifier)
-        payload.text = board.string
-        return payload
+        var payload = ClipboardPayload()
+        var imageTooLarge = false
+        if hasImages {
+            if let png = board.data(forPasteboardType: UTType.png.identifier) {
+                payload.imagePNG = png
+            } else if let image = board.image {
+                // A photo is converted to PNG; one far beyond what a message carries isn't tried.
+                let pixels = image.size.width * image.scale * image.size.height * image.scale
+                if pixels <= Self.maxImagePixels { payload.imagePNG = image.pngData() } else { imageTooLarge = true }
+            }
+        }
+        if hasStrings {
+            payload.rtf = board.data(forPasteboardType: UTType.rtf.identifier)
+            payload.text = board.string
+        } else if hasURLs, let url = board.url, !url.isFileURL {
+            payload.text = url.absoluteString
+        }
+        if payload.isEmpty {
+            // It said it had something and gave nothing: the paste prompt was declined, or it's a file.
+            let problem: ClipboardProblem = imageTooLarge ? .tooLarge : hasStrings || hasImages ? .notAllowed : .unsupported
+            log.info("send: read nothing (\(String(describing: problem), privacy: .public))")
+            return (payload, problem)
+        }
+        let (fitted, trimmed) = payload.fittingTheWire()
+        log.info("send: \(fitted.summary, privacy: .public)\(trimmed.isEmpty ? "" : " (left out what didn't fit)", privacy: .public)")
+        if fitted.isEmpty { return (fitted, .tooLarge) }
+        return (fitted, imageTooLarge || trimmed.contains(.image) ? .imageLeftOut : nil)
     }
+
+    private static func fingerprint(of payload: ClipboardPayload) -> String {
+        var hash = SHA256()
+        for part in [payload.text.map { Data($0.utf8) }, payload.rtf, payload.imagePNG] {
+            hash.update(data: Data([part == nil ? 0 : 1]))
+            if let part { hash.update(data: part) }
+        }
+        return Data(hash.finalize()).base64EncodedString()
+    }
+
+    /// Bigger than this (about 40 MP) a picture isn't converted at all: its PNG wouldn't fit.
+    static let maxImagePixels: CGFloat = 40_000_000
 }
 #elseif os(macOS)
 import AppKit
 import VantageCore
+import os
 
 /// Bridges the Mac's general pasteboard and the wire clipboard payload (same calls as on iOS).
 ///
@@ -47,6 +115,18 @@ enum ClipboardSync {
 
     /// Reads the clipboard for sending to the Mac. Call only from a user-initiated action.
     static func currentPayload() -> ClipboardPayload { general.currentPayload() }
+
+    /// The clipboard for Send Clipboard, made to fit one message, and why it isn't what the
+    /// person expects, if it isn't.
+    static func payloadForSending() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
+        let payload = general.currentPayload()
+        guard !payload.isEmpty else {
+            return (payload, (general.pasteboard.pasteboardItems?.isEmpty ?? true) ? .empty : .unsupported)
+        }
+        let (fitted, trimmed) = payload.fittingTheWire()
+        if fitted.isEmpty { return (fitted, .tooLarge) }
+        return (fitted, trimmed.contains(.image) ? .imageLeftOut : nil)
+    }
 
     /// For ⌘V paste-through: the clipboard, only if it changed since it was last sent or written
     /// here, else nil. Call only from the paste itself.
@@ -65,6 +145,7 @@ final class PasteboardSync {
     static let maxImageBytes = 24 * 1024 * 1024
 
     let pasteboard: NSPasteboard
+    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "clipboard")
     /// The last payload applied here or read for sending.
     private(set) var lastSynced: ClipboardPayload?
     /// The pasteboard's change count right after that write or read.
@@ -80,21 +161,21 @@ final class PasteboardSync {
     func apply(_ payload: ClipboardPayload) {
         guard !payload.isEmpty else { return }
         if payload == lastSynced, pasteboard.changeCount == lastChangeCount { return }
-        pasteboard.clearContents()
-        var types: [NSPasteboard.PasteboardType] = []
-        if payload.text != nil { types.append(.string) }
-        if payload.rtf != nil { types.append(.rtf) }
-        if payload.imagePNG != nil { types += [.png, .tiff] }
-        pasteboard.declareTypes(types, owner: nil)
-        if let text = payload.text { pasteboard.setString(text, forType: .string) }
-        if let rtf = payload.rtf { pasteboard.setData(rtf, forType: .rtf) }
+        let item = NSPasteboardItem()
+        if let text = payload.text { item.setString(text, forType: .string) }
+        if let rtf = payload.rtf { item.setData(rtf, forType: .rtf) }
         if let png = payload.imagePNG {
-            pasteboard.setData(png, forType: .png)
+            item.setData(png, forType: .png)
             // Many Mac apps paste images only as TIFF.
-            if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
+            if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
         }
+        // This Mac only: Universal Clipboard would carry it on to the person's other devices, the
+        // computer it came from among them, as a copy that can land late over a newer one.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        pasteboard.writeObjects([item])
         lastSynced = payload
         lastChangeCount = pasteboard.changeCount
+        log.info("from the computer: \(payload.summary, privacy: .public)")
     }
 
     /// Reads the pasteboard and remembers it as sent.
@@ -113,7 +194,9 @@ final class PasteboardSync {
         lastChangeCount = pasteboard.changeCount
         guard !payload.isEmpty, payload != lastSynced else { return nil }
         lastSynced = payload
-        return payload
+        let fitted = payload.fittingTheWire().payload
+        log.info("paste-through: \(fitted.summary, privacy: .public)")
+        return fitted.isEmpty ? nil : fitted
     }
 
     private func read() -> ClipboardPayload {
@@ -131,3 +214,26 @@ final class PasteboardSync {
     }
 }
 #endif
+
+/// Why Send Clipboard didn't send what the person expects.
+enum ClipboardProblem: Equatable {
+    case empty
+    /// The pasteboard has something, but reading it gave nothing: the paste prompt was declined.
+    case notAllowed
+    /// Only kinds Casement doesn't carry (a file).
+    case unsupported
+    /// Nothing fit in one message.
+    case tooLarge
+    /// The picture didn't fit; the text went without it.
+    case imageLeftOut
+
+    func message(host: HostNoun) -> String {
+        switch self {
+        case .empty: "The clipboard is empty."
+        case .notAllowed: "Casement wasn't allowed to paste. Allow Paste from Other Apps in Casement's settings in the Settings app."
+        case .unsupported: "Send Clipboard sends text and pictures. Use Send File for files."
+        case .tooLarge: "That's too large to send to \(host.the)."
+        case .imageLeftOut: "The picture was too large, so only its text went."
+        }
+    }
+}

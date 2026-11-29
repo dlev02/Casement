@@ -40,6 +40,8 @@ public enum MessageKind : byte
     DictationControl = 64,
     /// <summary>Gated on <c>HostCapabilities.curtain</c>.</summary>
     CurtainRequest = 65,
+    /// <summary>Gated on <c>HostCapabilities.streamPause</c>; not advertised on Windows yet.</summary>
+    StreamPause = 66,
     CursorShape = 70,
     VideoConfig = 71,
     HostStatus = 72,

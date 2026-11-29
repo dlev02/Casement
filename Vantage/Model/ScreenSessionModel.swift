@@ -2,6 +2,7 @@ import Accessibility
 import Foundation
 import Observation
 import VantageCore
+import os
 
 /// What a screen session reads and records about its saved computer. `DeviceStore` is the app's;
 /// tests use one in memory.
@@ -71,6 +72,8 @@ final class ScreenSessionModel {
     let input = InputController()
     let dictation = DictationController()
     let macAudio = MacAudioPlayer()
+    /// Log In for a Mac that doesn't answer, on the connecting screen.
+    let logInOffer = LogInOffer()
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -118,6 +121,8 @@ final class ScreenSessionModel {
     let receivedNotice = TimedNotice<FileTransferController.Transfer>()
     /// Why the computer's sound stopped or couldn't start (also a refused Curtain).
     let macAudioNotice = TimedNotice<String>()
+    /// Why Send Clipboard sent nothing, or less than was copied.
+    let clipboardNotice = TimedNotice<String>()
     private let wakeRequest = TimedNotice<Bool>()
     private(set) var screenSharingTyping: ScreenSharingTypingState?
     var screenSharingError: String?
@@ -170,6 +175,7 @@ final class ScreenSessionModel {
     private var viewport: Viewport
     private var viewportDebounce: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
+    private var heldTicks = 0
     private var screenSharingTask: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var watchers: [Task<Void, Never>] = []
@@ -285,6 +291,10 @@ final class ScreenSessionModel {
         dictation.cancel()
         feedbackTask?.cancel()
         feedbackTask = nil
+        holdLimit?.cancel()
+        holdLimit = nil
+        endBackgroundTime?()
+        endBackgroundTime = nil
         viewportDebounce?.cancel()
         screenSharingTask?.cancel()
         screenSharingTask = nil
@@ -294,6 +304,8 @@ final class ScreenSessionModel {
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
+        logInOffer.stop()
+        clipboardNotice.clear()
         receivedNotice.clear()
         macAudioNotice.clear()
         wakeRequest.clear()
@@ -358,8 +370,87 @@ final class ScreenSessionModel {
         session.suspendForBackground()
     }
 
-    /// The app is back: pick up where the connection left off.
-    func resume() { session.retryNow() }
+    /// Settings → Connection → Stay Connected After Leaving, in seconds (0 is Off).
+    static let backgroundGraceKey = "vantage.backgroundGrace"
+    static let standardBackgroundGrace = 30
+    static var backgroundGrace: Duration {
+        let defaults = UserDefaults.standard
+        let seconds = defaults.object(forKey: backgroundGraceKey) == nil ? standardBackgroundGrace : defaults.integer(forKey: backgroundGraceKey)
+        return .seconds(max(0, seconds))
+    }
+
+    private var holdLimit: Task<Void, Never>?
+    /// How long before the system's background deadline the held connection is let go.
+    static let backgroundTimeMargin: Duration = .seconds(5)
+    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
+    private var endBackgroundTime: (() -> Void)?
+
+    /// The iPhone or iPad app went to the background. With Stay Connected After Leaving on and a
+    /// live connection, the connection is kept for that long (`ClientSession.holdForBackground`):
+    /// anything held on the computer is let go, dictation stops and the sound pauses, exactly as
+    /// when suspending, but coming back in time needs no handshake. `beginBackgroundTime` asks the
+    /// system for time to run (UIKit's background task); it returns the call that ends it and calls
+    /// `expired` if the system takes the time back early. Otherwise, or once the time runs out, it
+    /// is `suspend()`.
+    func leave(beginBackgroundTime: ((_ expired: @escaping @MainActor @Sendable () -> Void) -> (end: () -> Void, remaining: () -> Duration?)?)? = nil) {
+        let grace = Self.backgroundGrace
+        guard phase == .running, grace > .zero, session.state == .connected else {
+            suspend()
+            return
+        }
+        if dictation.isListening { dictation.stop(then: .review) }
+        stickyModifiers = []
+        guard session.holdForBackground() else {
+            suspend()
+            return
+        }
+        macAudio.connectionLost() // starts again from the host's next audioConfig
+        var remaining: (() -> Duration?)?
+        if let time = beginBackgroundTime?({ [weak self] in self?.holdRanOut(systemExpired: true) }) {
+            endBackgroundTime = time.end
+            remaining = time.remaining
+        }
+        holdLimit?.cancel()
+        holdLimit = Task { [weak self] in
+            // Once a second: the setting's time, or a little before the system's own deadline,
+            // whichever comes first, while the goodbye can still leave.
+            let deadline = ContinuousClock.now + grace
+            while ContinuousClock.now < deadline {
+                if let left = remaining?(), left <= Self.backgroundTimeMargin {
+                    Self.log.info("away: the system's background time is nearly up (\(left.components.seconds, privacy: .public) s)")
+                    break
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            self?.holdRanOut(systemExpired: false)
+        }
+    }
+
+    /// The time away ran out (or the system took it back): let go as `suspend()` always has. The
+    /// socket is cancelled at once; the system's own expiry must hear back before it returns,
+    /// while our own limit gives the goodbye a moment to leave.
+    private func holdRanOut(systemExpired: Bool) {
+        holdLimit?.cancel()
+        holdLimit = nil
+        if session.isHeldInBackground { suspend() }
+        guard let end = endBackgroundTime else { return }
+        endBackgroundTime = nil
+        if systemExpired {
+            end()
+        } else {
+            Task { try? await Task.sleep(for: .seconds(1)); end() }
+        }
+    }
+
+    /// The app is back: the held connection picks up where it was, or the connection is made again.
+    func resume() {
+        holdLimit?.cancel()
+        holdLimit = nil
+        endBackgroundTime?()
+        endBackgroundTime = nil
+        if session.resumeFromHold() { return }
+        session.retryNow()
+    }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
     /// host is asked to fit the new shape, so a live resize asks once, not per frame.
@@ -415,10 +506,12 @@ final class ScreenSessionModel {
         input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
     }
 
-    /// Send Clipboard: whatever is on the clipboard here, now.
+    /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
+    /// person expects (nothing there, a file, the paste prompt declined, too large).
     func sendClipboard() {
-        let payload = ClipboardSync.currentPayload()
+        let (payload, problem) = ClipboardSync.payloadForSending()
         if !payload.isEmpty { session.send(.clipboard(payload)) }
+        if let problem { clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5)) }
     }
 
     #if os(macOS)
@@ -523,6 +616,34 @@ final class ScreenSessionModel {
         passwordPrompt = nil
         refreshSavedSignIn()
         typePassword(confirmed: true)
+        return nil
+    }
+
+    // MARK: Log In
+
+    /// The connecting screen's Log In: types the saved password at the Mac's login window through
+    /// Screen Sharing after Face ID, then the session connects once Casement Host answers.
+    func logInFromConnectingScreen() {
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true)
+    }
+
+    /// The connecting screen's Save Password…: the sheet asks for both, then logs in.
+    func savePasswordForLogIn() { passwordPrompt = .logIn }
+
+    /// The sheet's Save & Log In: keeps both, then logs in without asking for Face ID about a
+    /// password just typed. Returns why the Keychain didn't take them, and then the sheet stays.
+    func savePasswordAndLogIn(password: String?, accountName: String?) -> String? {
+        let device = savedDevice
+        do {
+            if let password, !password.isEmpty { try DeviceSecrets.setPassword(password, for: device) }
+            if let accountName, !accountName.isEmpty { try DeviceSecrets.setUsername(accountName, for: device) }
+        } catch {
+            return error.localizedDescription
+        }
+        passwordPrompt = nil
+        refreshSavedSignIn()
+        logInOffer.refresh(savedDevice)
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true, confirmed: true)
         return nil
     }
 
@@ -756,6 +877,11 @@ final class ScreenSessionModel {
             case nil: break
             }
         }
+        // A log-in through Screen Sharing finished and Casement Host answers: connect now rather
+        // than at the next retry.
+        watch({ ScreenSharingLogIn.shared.progress(for: $0.device.id)?.phase }, same: { $0 == $1 }) { model, phase in
+            if phase == .ready, !model.isConnected { model.session.retryNow() }
+        }
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
@@ -806,6 +932,8 @@ final class ScreenSessionModel {
     }
 
     private func connectionStateChanged(_ state: ClientSession.State) {
+        logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
+                                     platform: { [weak self] in self?.hostPlatform ?? .macOS })
         if state == .connected {
             store.markConnected(device)
             ConnectionHistory.recordConnection(for: device.id, local: session.route?.isLocal == true)
@@ -873,6 +1001,12 @@ final class ScreenSessionModel {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, session.state == .connected else { continue }
+                // Away: a ping a second keeps the connection honest; no feedback (nothing's sent).
+                if session.isHeldInBackground {
+                    heldTicks &+= 1
+                    if heldTicks % 4 == 0 { session.ping() }
+                    continue
+                }
                 session.ping()
                 let feedback = video.snapshotStats(windowSeconds: 0.25, rttMillis: session.lastRTTMillis)
                 session.sendFeedback(feedback)

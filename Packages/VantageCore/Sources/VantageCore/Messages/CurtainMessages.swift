@@ -28,3 +28,18 @@ public struct CurtainStatus: Codable, Sendable, Equatable {
         self.unavailable = unavailable
     }
 }
+
+// MARK: - Stream pause
+//
+// The device left the screen for a moment (its app went to the background) but kept the
+// connection: the host sends no video or sound until it comes back. Sent only to a host whose
+// `HostCapabilities.streamPause` is true.
+
+/// Client → host: hold the stream (`paused`), or bring it back with a keyframe at once.
+public struct StreamPause: Codable, Sendable, Equatable {
+    public var paused: Bool
+
+    public init(paused: Bool) {
+        self.paused = paused
+    }
+}

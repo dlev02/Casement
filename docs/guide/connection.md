@@ -270,6 +270,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   restart (`ClientSession.setQuality` resends the last request with only the quality changed).
   On a PC the same pass runs, but NVIDIA's encoder ignores the QP ceiling altogether
   ([windows-host.md](windows-host.md)), so there it costs a few KB and changes nothing.
+- **Stream pause** (`streamPause` 66, gated on `HostCapabilities.streamPause`, Mac host only;
+  2026-11-29): a device whose app went to the background for a moment holds its connection
+  (Leaving for a moment in [client.md](client.md)) and asks the host to hold the stream. `HostSession.setPaused`
+  pauses the pacer (`VideoPacer.pause`: frames still refresh `latest`, nothing is encoded, an encode
+  that answers after the pause is thrown away and owes a keyframe, feedback is ignored so the bitrate
+  doesn't fall, no sharper still pass), and a pacer made by a restart meanwhile starts paused.
+  Capture keeps running, so the lifecycle sees frames and the watchdog and the stall watch stay quiet.
+  Sound stops (`stopAudio`) and starts over on the resume with a fresh `audioConfig`, so nothing
+  queued plays late; an `audioRequest` while paused only changes what the resume does. The resume is
+  `VideoPacer.resume`: a keyframe of the screen as it is, at once. Input, the clipboard, status,
+  pings and Curtain go on as usual. Test: `HostSessionTests.aPausedStreamSendsNothingAndTheResumeOpensWithAKeyframe`.
 - **Display sleep** (`PowerManager`/`DisplayPower`, `LockMonitor`, `HostSession`, through
   `HostPowerControl` and `HostStatusMonitor`, decided by `CaptureLifecycle`): while the
   display sleeps, ScreenCaptureKit lists no displays and stops any stream (SCStreamError -3815,

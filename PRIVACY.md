@@ -21,6 +21,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 - The Parakeet speech model, if you choose to download it for dictation on your device.
 - A small picture of each computer's screen as you last saw it, shown in your list of computers. Each stays on that device: it's protected while the device is locked, never synced or backed up, and never shown in widgets. Turning off **Show Last Screen** in Settings › Privacy & Security deletes them all; removing a computer deletes its picture.
 - Which computer to open when Casement starts, if you choose one, and the route and date of each computer's connections from that device, for its Info sheet. They stay on that device and aren't synced.
+- A fingerprint (a one-way hash, not the content) of the last clipboard a computer sent, so the same clipboard arriving again isn't pasted over something you copied since.
 - Files you receive, in the app's own folder (on iPhone and iPad, Files › On My iPhone/iPad › Casement › Received; on a Mac, your Downloads folder).
 
 **In Casement Host:**

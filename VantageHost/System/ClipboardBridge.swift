@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import VantageCore
+import os
 
 /// Polls the host pasteboard for changes and applies remote clipboard payloads without looping.
 /// Carries plain text, RTF, and images (as PNG).
@@ -22,6 +23,8 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
                                  NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]
 
     private let pasteboard: NSPasteboard
+    /// Sizes and kinds at each crossing, never the content.
+    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "clipboard")
     /// Main thread only.
     private var lastChangeCount: Int
     private var timer: DispatchSourceTimer?
@@ -61,7 +64,12 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             guard count != self.lastChangeCount else { return }
             self.lastChangeCount = count
             let payload = self.read()
-            if !payload.isEmpty { self.onLocalChange?(payload) }
+            if payload.isEmpty {
+                self.log.info("copied here: nothing to send (\(self.describeTypes(), privacy: .public))")
+            } else {
+                self.log.info("copied here: \(payload.summary, privacy: .public)")
+                self.onLocalChange?(payload)
+            }
         }
     }
 
@@ -114,7 +122,9 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         guard let held = heldClipboard else { return }
         heldClipboard = nil
         guard pasteboard.changeCount == pastedChangeCount else { return }
-        pasteboard.clearContents()
+        // Put back on this Mac only, like the paste it replaces: Universal Clipboard would hand
+        // it to the person's other devices as a new copy.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         let items = held.map { types in
             let item = NSPasteboardItem()
             for (type, data) in types { item.setData(data, forType: type) }
@@ -131,23 +141,30 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         }
     }
 
-    /// Main thread.
+    /// Main thread. Written for this Mac only: what came from a device must not travel on to the
+    /// person's other devices through Universal Clipboard, where it would come back later as a
+    /// copy and could land over a newer one.
     func write(_ payload: ClipboardPayload) {
-        pasteboard.clearContents()
-        var types: [NSPasteboard.PasteboardType] = []
-        if payload.text != nil { types.append(.string) }
-        if payload.rtf != nil { types.append(.rtf) }
-        if payload.imagePNG != nil { types.append(.png); types.append(.tiff) }
-        pasteboard.declareTypes(types, owner: nil)
-        if let text = payload.text { pasteboard.setString(text, forType: .string) }
-        if let rtf = payload.rtf { pasteboard.setData(rtf, forType: .rtf) }
+        let item = NSPasteboardItem()
+        if let text = payload.text { item.setString(text, forType: .string) }
+        if let rtf = payload.rtf { item.setData(rtf, forType: .rtf) }
         if let png = payload.imagePNG {
-            pasteboard.setData(png, forType: .png)
+            item.setData(png, forType: .png)
             if let image = NSImage(data: png), let tiff = image.tiffRepresentation {
-                pasteboard.setData(tiff, forType: .tiff)
+                item.setData(tiff, forType: .tiff)
             }
         }
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        pasteboard.writeObjects([item])
         lastChangeCount = pasteboard.changeCount
+        log.info("from the device: \(payload.summary, privacy: .public)")
+    }
+
+    /// The kinds on the pasteboard, for a copy that sent nothing (a file, a private item).
+    private func describeTypes() -> String {
+        if pasteboard.availableType(from: Self.privateMarkers) != nil { return "marked private" }
+        let types = pasteboard.types?.map(\.rawValue).prefix(4).joined(separator: ", ") ?? ""
+        return types.isEmpty ? "empty" : types
     }
 
     private func read() -> ClipboardPayload {

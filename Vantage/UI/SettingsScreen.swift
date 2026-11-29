@@ -366,6 +366,7 @@ struct ConnectionSettings: View {
     @Environment(TailscaleAccount.self) private var account
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
     @AppStorage(LocalDiscovery.enabledKey) private var localNetwork = false
+    @AppStorage(ScreenSessionModel.backgroundGraceKey) private var backgroundGrace = ScreenSessionModel.standardBackgroundGrace
 
     var body: some View {
         Form {
@@ -425,6 +426,17 @@ struct ConnectionSettings: View {
             } footer: {
                 Text("At home or over a cable, connects straight to a computer you've already paired that has Local network connections on in Casement Host, encrypted end to end by Casement. Elsewhere it goes over Tailscale.")
             }
+
+            #if os(iOS)
+            // The native Mac app and Vision Pro aren't suspended in the background; nothing to keep.
+            Section {
+                Picker("Stay Connected After Leaving", selection: $backgroundGrace) {
+                    Text("Off").tag(0)
+                    Text("30 Seconds").tag(ScreenSessionModel.standardBackgroundGrace)
+                }
+                .accessibilityIdentifier("settings.backgroundGrace")
+            }
+            #endif
 
             Section {
                 Toggle("Check Availability", isOn: $availabilityChecks)
@@ -630,7 +642,7 @@ struct HelpScreen: View {
                      "At home, yes. Turn on Local network connections in Casement Host's settings on the Mac and Settings → Connection → Local Network here. A Mac you've already paired (over Tailscale) is then found on the same Wi-Fi or over a cable even if its name or address changed, and the connection is encrypted end to end by Casement with fresh keys each time. Away from home, or if the Mac can't be found, it goes over Tailscale as usual. Pairing a new device still happens over Tailscale. Windows PCs connect over Tailscale only for now."),
             FAQEntry("Why does Casement want a Tailscale key?",
                      "Only to read your device list, so it can offer your Macs and PCs by name instead of making you type IP addresses. The key is read-only, lives in this device's Keychain, and is sent only to api.tailscale.com. Adding computers by name or IP by hand works without one."),
-        ]),
+        ] + leavingEntries),
         FAQSection("Windows PCs", [
             FAQEntry("Why can't I control Task Manager or administrator prompts?",
                      "Windows keeps administrator (UAC) prompts, the lock screen and apps that run as administrator, such as Task Manager, out of reach of ordinary apps, Casement Host included. In Casement Host on the PC, turn on General → Control administrator prompts and apps. Windows asks for permission once, at the PC, to install Casement Host Service, which lets this device see and answer those too. Programs running on the PC as you could also answer administrator prompts through it, so turn it on only if you need it. Without it, Casement asks before opening Task Manager and says when an app ignores you because it runs as administrator."),
@@ -662,7 +674,7 @@ struct HelpScreen: View {
             FAQEntry("Can I unlock a locked Mac?",
                      "If the Mac is asleep at its lock screen, \(typePasswordGesture): Casement types your saved password through Screen Sharing. That needs the account name and password saved for this Mac and Screen Sharing turned on."),
             FAQEntry("How do I log in after a restart?",
-                     "At the login window the Mac's own Tailscale isn't running yet, so Casement can't connect. Add the Mac's home network address (like 192.168.1.20) in its settings, keep a Tailscale subnet router at home (an always-on PC or Apple TV advertising your home network), then \(logInGesture) and choose Log In with Screen Sharing. Casement types your password there, the Mac logs in, and a minute later you can connect as usual."),
+                     "At the login window the Mac's own Tailscale isn't running yet, so Casement can't connect. Add the Mac's home network address (like 192.168.1.20) in its settings, keep a Tailscale subnet router at home (an always-on PC or Apple TV advertising your home network), then \(logInGesture) and choose Log In with Screen Sharing. Casement types your password there and tells you when the Mac is ready to connect. When you open a Mac that's waiting at its login window, Casement offers Log In to it right there and connects once it's ready."),
             FAQEntry("What does Restart Safely do?",
                      "It's in Casement Host's menu and settings, and it's offered when you restart while connected. You enter your Mac password once, FileVault unlocks by itself for that one restart, and the Mac comes back at the login window instead of the FileVault screen. From there, Log In with Screen Sharing gets you back in."),
         ]),
@@ -714,6 +726,7 @@ extension HelpScreen {
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or Spotlight?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, or add the Connect to Mac action to a Shortcut. The Mac opens in a window of its own. If Casement is locked with Touch ID, the connection waits until you unlock.")
     private static let logInGesture = "select the Mac in the sidebar"
+    private static let leavingEntries: [FAQEntry] = [] // the Mac app isn't suspended when it's in the background
     private static let typePasswordGesture = "choose Type Password in the Session menu (⌃⌥⌘P)"
     private static let receivedFilesPlace = "in this Mac's Downloads folder"
     private static let sendFilesAnswer = "Drag files onto a session window or onto a Mac in the sidebar, or choose Send File… in the Session menu (⌃⌥⌘U) or Send Files… on the Mac's page. Transfers keep going after you disconnect or close the window; Transfers… shows their progress."
@@ -743,7 +756,12 @@ extension HelpScreen {
     private static let typePasswordGesture = "pinch the key button"
     private static let receivedFilesPlace = "in the Files app, under On My Apple Vision Pro › Casement › Received"
     private static let listMenuGesture = "pinch and hold"
+    private static let leavingEntries: [FAQEntry] = []
     #else
+    private static let leavingEntries = [
+        FAQEntry("Does the session end when I switch apps?",
+                 "Not straight away. Casement keeps the connection for up to 30 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Anything you were holding down is let go and dictation stops. After that, Casement disconnects and reconnects when you return. Change it in Settings → Connection → Stay Connected After Leaving."),
+    ]
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or a widget?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, add the Connect to Mac action to a Shortcut or the Action button, put the Connect widget on your Home Screen, or add the Connect to Mac control to Control Center (it opens the Mac you used last). If Casement is locked with Face ID, the connection waits until you unlock.")
     private static let logInGesture = "long-press the Mac in the list"
@@ -752,7 +770,7 @@ extension HelpScreen {
     private static let listMenuGesture = "long-press"
     #endif
     private static let sendFilesAnswer = "Use Send File in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the session menu shows their progress."
-    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself. To send this device's clipboard, use Send Clipboard in the control strip or session menu; Casement never reads your clipboard without you asking. Text, rich text, and images are supported; files go through Send File instead."
+    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. To send this device's clipboard, use Send Clipboard in the control strip or session menu; Casement never reads your clipboard without you asking. If iOS asks whether Casement may paste, allow it (Paste from Other Apps in Casement's settings in the Settings app). Text, rich text, and images are supported; files go through Send File instead."
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []
     #else

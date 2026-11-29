@@ -242,9 +242,12 @@ public enum SessionAdmission {
         public var naturalScroll: Bool?
         /// Input-only sessions and the Pencil's tablet events (Casement Host for Mac).
         public var inputOnlyAndStylus: Bool
+        /// Holds video and sound while the device is away (`streamPause`; Casement Host for Mac).
+        public var streamPause: Bool
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
-                    dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false) {
+                    dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
+                    streamPause: Bool = false) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -252,6 +255,7 @@ public enum SessionAdmission {
             self.dictationEngines = dictationEngines
             self.naturalScroll = naturalScroll
             self.inputOnlyAndStylus = inputOnlyAndStylus
+            self.streamPause = streamPause
         }
     }
 
@@ -415,7 +419,8 @@ public enum SessionAdmission {
                                     dictationEngines: hello.features?.dictation == true ? host.dictationEngines : nil,
                                     audio: true, fileTransfer: takesFiles ? true : nil, filesOnlySessions: takesFiles ? true : nil,
                                     platform: host.platform, curtain: true, naturalScroll: host.naturalScroll,
-                                    inputOnlySessions: host.inputOnlyAndStylus ? true : nil, stylus: host.inputOnlyAndStylus ? true : nil)
+                                    inputOnlySessions: host.inputOnlyAndStylus ? true : nil, stylus: host.inputOnlyAndStylus ? true : nil,
+                                    streamPause: host.streamPause ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,

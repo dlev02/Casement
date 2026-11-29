@@ -77,6 +77,12 @@ actor HostSession {
     private var audioSource: (any AudioSource)?
     private var audioEncoder: AudioEncoder?
     private var audioStartedAt: UInt64 = 0
+    /// The device is away for a moment (`streamPause`): no video or sound goes out until it's back.
+    private var isPaused = false
+    /// Sound was on (or asked for) when the pause began, so the resume starts it again, fresh.
+    private var audioResumes = false
+    /// The clipboard as the session started has gone to the device (once; capture restarts don't resend it).
+    private var sentInitialClipboard = false
     /// The client said it can open a file channel; only then is a token issued.
     private var clientTakesFiles = false
     private let attachTokens: AttachTokenRegistry<HostSession>
@@ -191,7 +197,7 @@ actor HostSession {
         let abilities = SessionAdmission.HostAbilities(platform: env.platform, screenRecordingGranted: env.screenRecordingGranted(),
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
-                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true)
+                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true)
 
         switch kind {
         case .availabilityCheck:
@@ -335,9 +341,16 @@ actor HostSession {
                 }
             case .audioRequest(let request):
                 guard clientTakesAudio else { break } // never send audio kinds to a client that didn't ask for them
-                if request.enabled { await startAudio() } else { await stopAudio() }
+                if isPaused {
+                    // Kept for the resume; nothing plays to a device that's away.
+                    audioResumes = request.enabled
+                    if !request.enabled { await stopAudio() }
+                } else if request.enabled { await startAudio() } else { await stopAudio() }
             case .curtainRequest(let request):
                 await handleCurtain(request.enabled)
+            case .streamPause(let pause):
+                guard !isInputOnly else { break } // nothing streams to pause
+                await setPaused(pause.paused)
             case .disconnect:
                 return
             default:
@@ -429,6 +442,8 @@ actor HostSession {
             backlog.sent()
             channel.send(message) { _ in backlog.taken() }
         }
+        // A stream (re)started while the device is away stays quiet until it's back.
+        if isPaused { pacer?.pause() }
         // A frame may arrive before `start` returns; the lifecycle credits it to this start.
 
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
@@ -487,8 +502,12 @@ actor HostSession {
         }
         clipboard.start()
         self.clipboard = clipboard
+        // Once per session, not per capture restart: every resend overwrote what the person had
+        // copied on the device since.
+        guard !sentInitialClipboard else { return }
+        sentInitialClipboard = true
         let initial = clipboard.currentPayload()
-        if !initial.isEmpty { channel.sendDetached(.clipboard(initial)) }
+        if !initial.isEmpty { sendClipboard(initial) }
     }
 
     private func ingest(_ frame: CapturedFrame, epoch: UInt64) {
@@ -581,8 +600,39 @@ actor HostSession {
         pacer?.encodeTimedOut(encodeID, now: now)
     }
 
+    /// Holds or brings back the stream for a device that left its screen for a moment. Capture
+    /// keeps running, so frames still reach the lifecycle (its watchdog sees a live capture) and the
+    /// resume has the screen as it is now; the pacer encodes nothing meanwhile, so the stall watch
+    /// has nothing to wait on. Sound stops and starts over on the resume (a new `audioConfig`), so
+    /// nothing queued while away plays late.
+    private func setPaused(_ paused: Bool) async {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if paused {
+            pacer?.pause()
+            sharpenWatch?.cancel()
+            sharpenWatch = nil
+            audioResumes = audioSource != nil
+            await stopAudio()
+            log.info("stream paused: the device is away")
+        } else {
+            pacer?.resume(now: now)
+            watchStall()
+            watchSharpen()
+            log.info("stream resumed with a keyframe")
+            if audioResumes, clientTakesAudio, state == .streaming {
+                audioResumes = false
+                await startAudio()
+            }
+        }
+    }
+
+    /// Made to fit one frame first: an oversized one would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
-        channel.sendDetached(.clipboard(payload))
+        let (fitted, trimmed) = payload.fittingTheWire()
+        if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
+        guard !fitted.isEmpty else { return }
+        channel.sendDetached(.clipboard(fitted))
     }
 
     private func handle(_ command: HostCommand) async {

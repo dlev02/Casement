@@ -189,6 +189,12 @@ public actor MessageChannel {
         finish(error: nil)
     }
 
+    /// Cancels the connection from any isolation, now, for a caller that may not get to await
+    /// `close` (an app about to be suspended). The receive loop then ends as it would on a drop.
+    public nonisolated func cancelNow() {
+        connection.cancel()
+    }
+
     private func finish(error: (any Error)?) {
         guard !isClosed else { return }
         isClosed = true

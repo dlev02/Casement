@@ -30,6 +30,8 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case dictationControl = 64
     /// Capability-gated: only sent to hosts whose capabilities say `curtain`.
     case curtainRequest = 65
+    /// Capability-gated: only sent to hosts whose capabilities say `streamPause`.
+    case streamPause = 66
     case cursorShape = 70
     case videoConfig = 71
     case hostStatus = 72
