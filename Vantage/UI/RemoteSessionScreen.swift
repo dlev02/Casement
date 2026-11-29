@@ -811,6 +811,7 @@ struct RemoteSessionLayout: View {
                     Text(message).multilineTextAlignment(.center)
                     Button("Retry") { model.retry() }.buttonStyle(.onCardProminent)
                     Button("Close") { model.disconnect() }.buttonStyle(.onCard)
+                    ReportProblemButton()
                 }
             default:
                 EmptyView()

@@ -213,6 +213,7 @@ struct DebugScreenView: View {
         case .controls: ControlSettings()
         case .security: SecuritySettings()
         case .help: HelpScreen()
+        case .report: ReportProblemScreen()
         case .about: AboutScreen()
         case .tailscale: TailscaleAccountScreen()
         case .tailscaleOAuth: TailscaleOAuthSetup()

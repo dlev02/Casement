@@ -76,6 +76,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   iOS apps.
   The list's Grid/List is its own toolbar button beside Sort, and Settings → Appearance →
   Computer List.
+- **Report a Problem** (Settings → Help, About, Help › Report a Problem… on the Mac, and a failed or
+  ended session's card): see [diagnostics.md](diagnostics.md). Settings → Privacy & Security → Logs
+  shows the log's size and Clear Logs (`LogsPrivacySection`).
 - **Device list and Settings**: the list's gear opens Settings as a sheet with Done on every
   device (`DeviceActions.showSettings`; `SettingsSheet` on iOS and visionOS, `MacSettingsSheet`
   on the Mac), never a pushed page: Drew wanted the list to stay where it is. The pages push

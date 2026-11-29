@@ -108,4 +108,7 @@ defaults for one checkout at a time; 47821–47829 is also the PC's firewall ran
 never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself. Client debug
 flags (`-VantageSeedSamples 1`, `-VantageSeedHost`, `-VantageAutoConnect`, `-VantagePairingCode`)
 are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a shell function shadows
-`log` in Drew's profile).
+`log` in Drew's profile), or a run's own log file: a synthetic host writes
+`~/Library/Logs/Casement Host/Synthetic <port>/casement.log`, the simulator app
+`<data container>/Library/Logs/Casement/casement.log` (both redacted; see
+[diagnostics.md](diagnostics.md), which also has `--write-report` and `-VantageWriteReport`).

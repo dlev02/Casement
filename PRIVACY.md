@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective November 22, 2026**
+**Effective November 29, 2026**
 
 This policy covers the Casement apps for iPhone, iPad, Apple Vision Pro, and Mac, and Casement Host for Mac and Windows (together, "Casement"). Casement is made by Drew Levinson.
 
@@ -23,12 +23,14 @@ Casement stores the following on your devices to work. None of it is sent to the
 - Which computer to open when Casement starts, if you choose one, and the route and date of each computer's connections from that device, for its Info sheet. They stay on that device and aren't synced.
 - A fingerprint (a one-way hash, not the content) of the last clipboard a computer sent, so the same clipboard arriving again isn't pasted over something you copied since.
 - Files you receive, in the app's own folder (on iPhone and iPad, Files › On My iPhone/iPad › Casement › Received; on a Mac, your Downloads folder).
+- A short log of what Casement did (connecting, the route it took, the stream it got, errors and their codes), at most 512 KB, and any crash or hang reports Apple's MetricKit hands to the app (at most five). Names, addresses, file names, clipboard and dictation text, codes and keys are left out of the log as it's written. They stay in the app's own folder, protected while the device is locked, never synced or backed up, and are only used if you make a report (below). **Clear Logs** in Settings › Privacy & Security deletes them.
 
 **In Casement Host:**
 
 - The identity keys of devices you've paired, so they can reconnect without a new code. On a Mac, also when each one paired and last connected and whether it came over Tailscale or the local network (shown in Settings › Devices), and a count of wrong pairing codes, which pauses or locks pairing after too many.
 - Your host settings.
 - Files you send to the computer, saved to Downloads or the folder you choose.
+- A short log of what Casement Host did, at most 512 KB, and any crash reports MetricKit hands it, in `~/Library/Logs/Casement Host` on a Mac, readable only by you. **Clear Logs** in Casement Host's Settings › Help deletes them.
 - On a PC with **Control administrator prompts and apps** on: Casement Host Service's key (proving the service to Casement Host) and its logs, in `C:\ProgramData\Casement Host Service`, readable only by Windows and administrators. Turning the setting off deletes them.
 
 Removing a computer in Casement deletes the secrets and the picture saved for it. Deleting the app deletes its data, though Apple's Keychain items can outlive the app on some devices.
@@ -64,9 +66,15 @@ Casement asks for a permission only for the feature that needs it:
 
 If you turn on iCloud sync in Casement's settings, your saved passwords and Tailscale key sync between your devices through iCloud Keychain, which is end-to-end encrypted by Apple. When available, your list of computers syncs through your private iCloud storage. The developer can't see any of it.
 
+## Reporting a problem
+
+**Report a Problem** (Casement: Settings › Help; Casement Host: Settings › Help, or More › Save a Report…) makes one text file for you to send: what you write about the problem, the app and system versions and the device's model, the settings that change how Casement behaves, your computers' recent connections (when, and whether over Tailscale or the local network, never their names or addresses), on a Mac running Casement Host its permissions, displays, video encoder, Tailscale state (not names or addresses) and paired devices (their models, not their names), the crash reports above, and the recent log. Before the file is made, names, addresses, tailnet names, emails, keys and codes are taken out once more. **Show Report** shows every line before you send it.
+
+The report leaves your device only if you send it: through the share sheet (Mail, Messages, AirDrop, Files) or by saving it and attaching it somewhere yourself. **Open an Issue** opens GitHub's bug form in your browser with the version details filled in; GitHub issues are public, so attach the report there only if you're happy for anyone to read it, or email it instead. Nothing is sent automatically, and there is no Casement server to receive it.
+
 ## Crash reports
 
-Casement has no crash reporter of its own. If you've chosen to share analytics with app developers in your device's settings, Apple may pass along anonymous crash reports and usage statistics under [Apple's privacy policy](https://www.apple.com/legal/privacy/). You can turn that off in Settings › Privacy & Security › Analytics & Improvements.
+Casement has no crash reporter that sends anything. It keeps the crash and hang reports Apple's MetricKit gives it on your device (above), for a report you choose to send. If you've chosen to share analytics with app developers in your device's settings, Apple may pass along anonymous crash reports and usage statistics under [Apple's privacy policy](https://www.apple.com/legal/privacy/). You can turn that off in Settings › Privacy & Security › Analytics & Improvements.
 
 ## Donations
 

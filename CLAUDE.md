@@ -101,6 +101,7 @@ changing an area, read its guide; a change that spans areas reads each one.
 | `WindowsHost/`, golden vectors, the interop tests | [`windows-host.md`](docs/guide/windows-host.md) |
 | A release, a version bump, App Store Connect, the privacy manifest, the About links | [`releases.md`](docs/guide/releases.md) |
 | Running a real or synthetic host, loopback end-to-end tests, Keychain experiments | [`testing.md`](docs/guide/testing.md) |
+| Adding a log line (the `Log` helper, categories, what stays private), the log files, MetricKit, Report a Problem | [`diagnostics.md`](docs/guide/diagnostics.md) |
 
 A change to any wire message updates the Swift and C# golden vectors together (see Golden vectors in
 `windows-host.md`). When a change alters what a guide says, update that guide in the same change.

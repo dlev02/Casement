@@ -69,6 +69,7 @@ struct MacCommands: Commands {
         CommandGroup(replacing: .help) {
             Button("Casement Help") { openWindow(id: MacHelpWindow.sceneID) }
                 .keyboardShortcut("?", modifiers: .command)
+            Button("Report a Problem…") { openWindow(id: MacReportWindow.sceneID) }
         }
     }
 
