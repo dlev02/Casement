@@ -444,34 +444,28 @@ struct ConnectionSettings: View {
                 NavigationLink {
                     TailscaleAccountScreen()
                 } label: {
-                    HStack {
-                        Text("Tailscale Account")
-                        Spacer()
-                        Text(account.isSignedIn ? "Signed In" : "Not Signed In").foregroundStyle(.secondary)
-                    }
+                    // A labeled row stacks its value under its name at the largest sizes; an
+                    // HStack broke both inside words ("Tailsc ale Ac-count").
+                    LabeledContent("Tailscale Account", value: account.isSignedIn ? "Signed In" : "Not Signed In")
                 }
                 .settingsAnchor("Tailscale Account")
             } footer: {
                 Text("Add Macs and PCs from your Tailscale device list without typing their addresses.")
             }
             Section {
-                HStack {
-                    Text("Tailscale")
-                    Spacer()
+                LabeledContent("Tailscale") {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(reachability.isActive ? Color.green : Color.secondary)
                             .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
                         Text(reachability.isActive ? "Connected" : "Not Connected")
                     }
-                    .foregroundStyle(.secondary)
                 }
                 .settingsAnchor("Tailscale")
                 if let address = reachability.address {
-                    HStack {
-                        Text("This Device")
-                        Spacer()
-                        Text(address).foregroundStyle(.secondary).monospacedDigit()
+                    LabeledContent("This Device") {
+                        Text(address).monospacedDigit()
                     }
                 }
                 #if os(macOS)
@@ -518,16 +512,16 @@ struct ConnectionSettings: View {
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 } label: {
-                    HStack {
-                        Text("Paste from Other Apps")
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        Text("Settings")
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "arrow.up.forward")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
+                    LabeledContent {
+                        HStack(spacing: 4) {
+                            Text("Settings")
+                            Image(systemName: "arrow.up.forward")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    } label: {
+                        Text("Paste from Other Apps").foregroundStyle(Color.primary)
                     }
                 }
                 .accessibilityHint("Opens Casement's page in the Settings app.")
