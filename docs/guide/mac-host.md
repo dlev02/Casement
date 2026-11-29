@@ -109,7 +109,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
 - **Help** (Settings' last tab, `HelpSettingsTab`; and More › Save a Report… / Report a Problem… in
-  the menu): what happened, what a report includes with Show Report… and Save… (save panel, then
+  the menu): what happened, what a report includes (two columns, so Report a Problem… stays in view in the 570 pt window; one row each pushed it to the bottom edge) with Show Report… and Save… (save panel, then
   Finder) beside it, Report a Problem… (the bug form, prefilled) as the section's one prominent action, Logs with Clear Logs; see
   [diagnostics.md](diagnostics.md). The host's log is `~/Library/Logs/Casement Host/casement.log`.
 - **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation, Agents
