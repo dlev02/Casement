@@ -207,6 +207,7 @@ final class AppPresence {
         } onChange: {
             Task { @MainActor in
                 AppPresence.shared.followPairingLinks()
+                AppPresence.shared.pairingLinkRetries = 0 // each link gets its own wait
                 AppPresence.shared.presentPairingLink()
             }
         }
