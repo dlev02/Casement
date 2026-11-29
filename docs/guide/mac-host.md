@@ -142,10 +142,26 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `NSAppleEventsUsageDescription`); if that's refused the user restarts from the Apple menu. Only
   the wrong-password path has been exercised; a real staged restart still needs a check. See
   `docs/research/secure-input-and-reboot.md` §5.
-- **Login window**: `SavedDevice.homeAddress` (optional LAN IP) + device-list "Log In with Screen
-  Sharing" (`ScreenSharingPassword.logIn`) types the password via screensharingd, trying the
-  tailnet host then the home address, which is reachable pre-login only through a Tailscale subnet
-  router on the home LAN.
+- **Login window**: `SavedDevice.homeAddress` (optional LAN IP) + Log In with Screen Sharing
+  (`ScreenSharingPassword.logIn`) types the password via screensharingd, trying the tailnet host
+  then, after asking, the home address, which is reachable pre-login only through a Tailscale subnet
+  router on the home LAN. `ScreenSharingLogIn` (2026-11-29) carries it to the end: Face ID, typing,
+  then the signed availability check every 2 s for up to 90 s until Casement Host answers; one
+  log-in at a time, its `progress` read by every view. From the list's menu or swipe the status
+  says Typing…, Logging in…, then "⟨name⟩ is ready" with Connect (`PendingConnection`), clearing
+  itself after 20 s; if the host never answers, "⟨name⟩ hasn't answered. If it logged in, check that
+  Casement Host is set to open at login." **On the connecting screen** (`LogInOffer`): after 4 s of
+  a Mac not answering, if its Screen Sharing port (5900) answers at the tailnet or home address
+  (`ScreenSharingReachability`, a bare TCP connect, rechecked every 10 s), the overlay offers one
+  button: Log In to ⟨name⟩ with a password and account name saved, else Save Password… (the
+  password sheet's `.logIn` mode, both fields, Save & Log In). Never for a PC, and never without
+  the tap and Face ID, since Screen Sharing also answers on a logged-in Mac with Casement Host quit,
+  where the keys would land in the front app. Once the host answers the session connects at once
+  (`retryNow`). Debug: `-VantageLogInFixture 1` makes every computer's Screen Sharing answer and the
+  typing a 1 s no-op; launch with `-VantageAutoConnect` at a port with nothing listening, then start
+  a synthetic host there to watch it connect. Checked in the iPhone simulator with the fixture (offer,
+  sheet, waiting, auto-connect; the list's Ready, Connect, and the not-answering ending). A real
+  restarted Mac still needs a check.
 - **Lock screen / password fields**: Secure Event Input blocks CGEvent keystrokes from every
   third-party app. The host detects lock and secure-input state (`LockMonitor`; one per session, so it
   reads the lock from `CGSessionCopyCurrentDictionary` at start and each second, since a session that

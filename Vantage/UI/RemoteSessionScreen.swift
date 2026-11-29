@@ -257,6 +257,8 @@ struct RemoteSessionLayout: View {
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.isShowingConnection)
         .animation(.smooth(duration: 0.35), value: model.isLive)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: ScreenSharingLogIn.shared.progress(for: device.id))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.35), value: model.screenNote)
         #if os(visionOS)
         // Keep the window bar: it's how the session window is moved and closed.
@@ -402,10 +404,13 @@ struct RemoteSessionLayout: View {
         #endif
         .sheet(item: $model.passwordPrompt) { prompt in
             PasswordPromptSheet(prompt: prompt, onCancel: { model.passwordPrompt = nil }) { password, accountName in
-                model.savePasswordAndType(password: password, accountName: accountName)
+                prompt == .logIn
+                    ? model.savePasswordAndLogIn(password: password, accountName: accountName)
+                    : model.savePasswordAndType(password: password, accountName: accountName)
             }
             .appLockCurtain()
         }
+        .logInHomeAddressQuestion(fromSession: true)
         .sheet(isPresented: $model.isEditingControls) {
             NavigationStack {
                 MacControlStripEditor(deviceID: device.id)
@@ -739,6 +744,7 @@ struct RemoteSessionLayout: View {
             default:
                 EmptyView()
             }
+            logInOffer
             if case .failed = session.state {} else {
                 Button("Close") { model.disconnect() }.buttonStyle(.onCard)
             }
@@ -755,6 +761,29 @@ struct RemoteSessionLayout: View {
         .background(.black.opacity(0.8), in: .rect(cornerRadius: 24))
         .preferredColorScheme(.dark)
         #endif
+    }
+
+    /// A Mac that doesn't answer but whose Screen Sharing does is probably at its login window:
+    /// one button logs in there (after Face ID), then the session connects by itself.
+    @ViewBuilder private var logInOffer: some View {
+        let progress = ScreenSharingLogIn.shared.progress(for: device.id)
+        if let progress {
+            LogInProgressLine(progress: progress)
+                .transition(.opacity)
+        }
+        if let offer = model.logInOffer.offer, !model.isConnected,
+           progress.map({ !$0.phase.isBusy && $0.phase != .ready }) ?? true {
+            switch offer {
+            case .logIn:
+                Button("Log In to \(device.name)") { model.logInFromConnectingScreen() }
+                    .buttonStyle(.onCardProminent)
+                    .accessibilityIdentifier("session.logIn")
+            case .savePassword:
+                Button("Save Password…") { model.savePasswordForLogIn() }
+                    .buttonStyle(.onCardProminent)
+                    .accessibilityIdentifier("session.logIn.savePassword")
+            }
+        }
     }
 
     private var overlayProgress: some View {

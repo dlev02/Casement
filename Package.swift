@@ -19,7 +19,7 @@ let package = Package(
                     // The screen session model and what it drives (the picture, dictation, Type Password).
                     "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/DisplayFrameRate.swift",
                     "Dictation/DictationController.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
-                    "Net/ScreenSharingPassword.swift", "Mac/ThisMac.swift"],
+                    "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift"],
                 swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The Mac host's session (`HostSession`) with the synthetic stand-ins it runs on in tests
         // (`SyntheticHostEnvironment`: pretend display, test pattern, chime), its encoder and

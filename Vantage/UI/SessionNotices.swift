@@ -218,7 +218,7 @@ struct ScreenSharingTypingBadge: View {
     }
 }
 
-private extension View {
+extension View {
     /// Reads `text` aloud when the view appears and whenever it changes: these notices show up
     /// without VoiceOver's focus moving to them.
     func announcing(_ text: String) -> some View {
@@ -244,6 +244,7 @@ struct PasswordPromptSheet: View {
         switch prompt {
         case .missing: !password.isEmpty
         case .needsAccount: !username.trimmingCharacters(in: .whitespaces).isEmpty
+        case .logIn: !password.isEmpty && !username.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
 
@@ -265,17 +266,22 @@ struct PasswordPromptSheet: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
-                    if prompt == .missing {
+                    if prompt != .needsAccount {
                         PasswordField(title: "Mac Password", text: $password)
                     }
                 } footer: {
-                    Text(prompt == .missing
-                         ? "Casement keeps these in the Keychain and types the password when you \(LocalDevice.tap) the key button. The account name is optional; with it, the key button also works in password fields and on the lock screen."
-                         : "Your short account name or full name, as shown in System Settings → Users & Groups. Screen Sharing must be on for this account (System Settings → General → Sharing).")
+                    switch prompt {
+                    case .missing:
+                        Text("Casement keeps these in the Keychain and types the password when you \(LocalDevice.tap) the key button. The account name is optional; with it, the key button also works in password fields and on the lock screen.")
+                    case .needsAccount:
+                        Text("Your short account name or full name, as shown in System Settings → Users & Groups. Screen Sharing must be on for this account (System Settings → General → Sharing).")
+                    case .logIn:
+                        Text("Casement keeps these in the Keychain and types them at the Mac's login window through Screen Sharing.")
+                    }
                 }
             }
             .macGroupedForm()
-            .navigationTitle(prompt == .missing ? "Save Password" : "Mac Account")
+            .navigationTitle(prompt == .needsAccount ? "Mac Account" : "Save Password")
             #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -284,8 +290,8 @@ struct PasswordPromptSheet: View {
                     Button("Cancel", action: onCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save & Type") {
-                        saveError = onSave(prompt == .missing ? password : nil, username.isEmpty ? nil : username)
+                    Button(prompt == .logIn ? "Save & Log In" : "Save & Type") {
+                        saveError = onSave(prompt != .needsAccount ? password : nil, username.isEmpty ? nil : username)
                     }
                     .disabled(!canSave)
                 }

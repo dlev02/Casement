@@ -72,6 +72,8 @@ final class ScreenSessionModel {
     let input = InputController()
     let dictation = DictationController()
     let macAudio = MacAudioPlayer()
+    /// Log In for a Mac that doesn't answer, on the connecting screen.
+    let logInOffer = LogInOffer()
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -283,6 +285,7 @@ final class ScreenSessionModel {
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
+        logInOffer.stop()
         receivedNotice.clear()
         macAudioNotice.clear()
         wakeRequest.clear()
@@ -594,6 +597,34 @@ final class ScreenSessionModel {
         return nil
     }
 
+    // MARK: Log In
+
+    /// The connecting screen's Log In: types the saved password at the Mac's login window through
+    /// Screen Sharing after Face ID, then the session connects once Casement Host answers.
+    func logInFromConnectingScreen() {
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true)
+    }
+
+    /// The connecting screen's Save Password…: the sheet asks for both, then logs in.
+    func savePasswordForLogIn() { passwordPrompt = .logIn }
+
+    /// The sheet's Save & Log In: keeps both, then logs in without asking for Face ID about a
+    /// password just typed. Returns why the Keychain didn't take them, and then the sheet stays.
+    func savePasswordAndLogIn(password: String?, accountName: String?) -> String? {
+        let device = savedDevice
+        do {
+            if let password, !password.isEmpty { try DeviceSecrets.setPassword(password, for: device) }
+            if let accountName, !accountName.isEmpty { try DeviceSecrets.setUsername(accountName, for: device) }
+        } catch {
+            return error.localizedDescription
+        }
+        passwordPrompt = nil
+        refreshSavedSignIn()
+        logInOffer.refresh(savedDevice)
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true, confirmed: true)
+        return nil
+    }
+
     private func typeThroughScreenSharing() {
         guard screenSharingTyping != .typing else { return }
         stickyModifiers = []
@@ -824,6 +855,11 @@ final class ScreenSessionModel {
             case nil: break
             }
         }
+        // A log-in through Screen Sharing finished and Casement Host answers: connect now rather
+        // than at the next retry.
+        watch({ ScreenSharingLogIn.shared.progress(for: $0.device.id)?.phase }, same: { $0 == $1 }) { model, phase in
+            if phase == .ready, !model.isConnected { model.session.retryNow() }
+        }
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
@@ -874,6 +910,8 @@ final class ScreenSessionModel {
     }
 
     private func connectionStateChanged(_ state: ClientSession.State) {
+        logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
+                                     platform: { [weak self] in self?.hostPlatform ?? .macOS })
         if state == .connected {
             store.markConnected(device)
             // Hosts before the platform field are all Macs.

@@ -130,7 +130,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the passcode as fallback (`.deviceOwnerAuthentication`; Settings → Privacy & Security → Require
   Face ID to Type Passwords, `vantage.confirmPasswordTyping`, default on; a device with no passcode
   types straight away). A password just typed into the sheet isn't asked about again. In the list,
-  Face ID is the confirmation, so Log In skips its dialog where Face ID is asked. **Unlock and
+  Face ID is the confirmation, so Log In skips its dialog where Face ID is asked; the connecting
+  screen's Log In to ⟨name⟩ goes through the same prompt (Login window in [mac-host.md](mac-host.md)). **Unlock and
   Approve**: while a Mac reports a locked screen or Secure Event Input, `HostStatusBanner` carries a
   button (`HostUnlockOffer`): "Unlock with Face ID" / "Approve with Face ID" types through Screen
   Sharing; without a saved password or account name it reads "Save Password…" / "Add Account

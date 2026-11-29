@@ -94,6 +94,10 @@ enum ClientOptions {
     /// (or a secure field), for the status banner's Unlock and Approve with a synthetic host.
     static var hostStatusFixture: String? { value(for: "-VantageHostStatus") }
     static var skipsPasswordConfirmation: Bool { value(for: "-VantageSkipPasswordConfirmation") == "1" }
+    /// `-VantageLogInFixture 1`: Screen Sharing answers on every computer (port 5900 isn't
+    /// checked), and Log In types nothing and succeeds after a second. With no host listening yet,
+    /// a session's connecting screen then offers Log In; start the host to see it connect by itself.
+    static var logInFixture: Bool { value(for: "-VantageLogInFixture") == "1" }
 
     static var seedSampleDevices: Bool {
         #if DEBUG
