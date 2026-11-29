@@ -118,6 +118,12 @@ public sealed record HostListenerOptions
     /// <summary>Limit for the whole handshake (first message through <c>authenticate</c>).</summary>
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// This PC's own Tailscale addresses, read for every connection: only a connection that reached
+    /// one of them counts as coming through Tailscale. Tests replace it.
+    /// </summary>
+    public Func<IReadOnlySet<System.Net.IPAddress>> TailscaleAddresses { get; init; } = Net.PeerPolicy.LocalTailscaleAddresses;
+
     /// <summary><c>--send-file-on-connect PATH</c>: send this file to every client whose file channel attaches (DEBUG).</summary>
     public string? SendFileOnConnect { get; init; }
 

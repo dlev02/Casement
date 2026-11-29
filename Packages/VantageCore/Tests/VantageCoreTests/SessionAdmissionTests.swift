@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import VantageCore
 
@@ -240,6 +241,38 @@ struct SessionAdmissionTests {
         let (pairedChallenge, pairedPending) = try challenged(paired, trust: trust)
         #expect(pairedChallenge.isPaired)
         guard case .admitted(.screen, false) = pairedPending.finish(try answer(pairedChallenge, hello: paired), pairing: trust) else { Issue.record("a paired device was refused"); return }
+    }
+
+    /// 100.64.0.0/10 is also carrier-grade NAT's shared space and other VPNs' default range, so a
+    /// peer there counts as Tailscale only when the connection reached this computer's own
+    /// Tailscale address; anywhere else it's a private-network peer (encrypted, no six-digit code).
+    @Test func onlyAConnectionToThisComputersTailscaleAddressCountsAsTailscale() {
+        let own: Set<Data> = [Data([100, 64, 0, 1]), Data([0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])]
+        func reach(_ remote: String, at local: String?) -> PeerReach? {
+            PeerReach.classify(remote: NWEndpoint.Host(remote), local: local.map { NWEndpoint.Host($0) }, ownTailscaleAddresses: own)
+        }
+        #expect(reach("100.64.0.9", at: "100.64.0.1") == .tailnet)
+        #expect(reach("fd7a:115c:a1e0::9", at: "fd7a:115c:a1e0::1") == .tailnet)
+        #expect(reach("::ffff:100.64.0.9", at: "::ffff:100.64.0.1") == .tailnet)
+        // A neighbour on a carrier network, or another VPN in the same range, reaching Wi-Fi.
+        #expect(reach("100.64.0.44", at: "100.64.0.41") == .privateNetwork)
+        #expect(reach("100.64.0.9", at: "192.168.1.20") == .privateNetwork)
+        #expect(reach("100.64.0.9", at: nil) == .privateNetwork)
+        #expect(reach("fd7a:115c:a1e0::9", at: "fe80::1") == .privateNetwork)
+        // A spoofed Tailscale source with Tailscale quit: no own address to have reached.
+        #expect(PeerReach.classify(remote: NWEndpoint.Host("100.64.0.9"), local: NWEndpoint.Host("100.64.0.1"), ownTailscaleAddresses: []) == .privateNetwork)
+        #expect(reach("192.168.1.30", at: "192.168.1.20") == .privateNetwork)
+        #expect(reach("10.8.0.3", at: "100.64.0.1") == .privateNetwork)
+        #expect(reach("127.0.0.1", at: "127.0.0.1") == .loopback)
+        #expect(reach("203.0.113.7", at: "100.64.0.1") == nil)
+        #expect(reach("2001:db8::7", at: "fd7a:115c:a1e0::1") == nil)
+        // Before the connection starts: Tailscale's range always gets that far, private addresses
+        // only while the host takes them, public addresses never.
+        #expect(PeerReach.mayAccept(remote: NWEndpoint.Host("100.64.0.44"), acceptsPrivate: false, acceptsLoopback: false))
+        #expect(!PeerReach.mayAccept(remote: NWEndpoint.Host("192.168.1.30"), acceptsPrivate: false, acceptsLoopback: false))
+        #expect(PeerReach.mayAccept(remote: NWEndpoint.Host("192.168.1.30"), acceptsPrivate: true, acceptsLoopback: false))
+        #expect(!PeerReach.mayAccept(remote: NWEndpoint.Host("203.0.113.7"), acceptsPrivate: true, acceptsLoopback: true))
+        #expect(!PeerReach.mayAccept(remote: NWEndpoint.Host("127.0.0.1"), acceptsPrivate: true, acceptsLoopback: false))
     }
 }
 

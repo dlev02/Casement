@@ -323,7 +323,7 @@ public enum SessionAdmission {
     /// over the device's nonce when it sent one) and what to remember until the device answers.
     /// `peerTailnetName` is looked up only for a screen session (it costs a subprocess).
     ///
-    /// `peer` is where the connection came from. Outside Tailscale (`PeerReach.localNetwork`)
+    /// `peer` is where the connection came from. Outside Tailscale (`PeerReach.privateNetwork`)
     /// nothing else protects the stream, so the device must offer a key share, the challenge
     /// answers it and everything after is sealed, and pairing is refused: a first pairing there
     /// could be answered by a device in the middle (the device has no key to compare yet), so it
@@ -346,7 +346,7 @@ public enum SessionAdmission {
         // A share is answered only off the tailnet: inside it WireGuard already seals the stream.
         let clientShare = hello.clientKeyShare.flatMap { $0.count == SessionCrypto.shareLength ? $0 : nil }
         let hostShare = peer.encryptsWhenOffered && clientNonce != nil ? clientShare.map { _ in SessionKeyShare() } : nil
-        if peer == .localNetwork {
+        if peer == .privateNetwork {
             guard hostShare != nil else {
                 return .refused(AuthResult(status: .denied, message: "Update Casement on this device to connect over the local network."))
             }

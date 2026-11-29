@@ -45,6 +45,9 @@ public actor MessageChannel {
     public var isEncrypted: Bool { opener != nil }
 
     public nonisolated var remoteEndpoint: NWEndpoint? { connection.currentPath?.remoteEndpoint }
+    /// The address this side of the connection is bound to, once it has started (for an inbound
+    /// connection on a host, which of its addresses the peer reached).
+    public nonisolated var localEndpoint: NWEndpoint? { connection.currentPath?.localEndpoint }
     public nonisolated var endpoint: NWEndpoint { connection.endpoint }
 
     public init(connection: NWConnection, label: String = "vantage.channel", maxBufferedMessages: Int? = nil) {

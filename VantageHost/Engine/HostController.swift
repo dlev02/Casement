@@ -171,8 +171,8 @@ final class HostController {
                 Task { await session.curtainWindowsChanged() }
             }
         }
-        listener.onAccept = { [weak self] connection, reach in
-            Task { @MainActor in self?.accept(connection, reach: reach) }
+        listener.onAccept = { [weak self] connection in
+            Task { @MainActor in self?.accept(connection) }
         }
         listener.onStateChange = { [weak self] state in
             Task { @MainActor in self?.handleListenerState(state) }
@@ -398,9 +398,14 @@ final class HostController {
     /// Every connection starts by saying what it is: a `hello` opens a session; an
     /// `attachMedia` with a live token from the same address becomes that session's file channel.
     /// Anything else, or silence for 15 s, is dropped.
-    private func accept(_ connection: NWConnection, reach: PeerReach) {
+    ///
+    /// Before reading anything, the connection is classified by the address it arrived at
+    /// (`PeerReach.classify`): a peer in Tailscale's range that didn't reach this Mac's own
+    /// Tailscale address is a private-network peer, refused unless Local and VPN Connections is on.
+    private func accept(_ connection: NWConnection) {
         let peer = Self.describe(connection.endpoint)
         let peerHost = Self.hostPart(connection.endpoint)
+        let acceptsPrivate = acceptsLocalNetwork
         // Bounded so a file arriving faster than the disk takes it pushes back through TCP.
         let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64)
         Task {
@@ -409,9 +414,16 @@ final class HostController {
                 await channel.close()
             }
             defer { timeout.cancel() }
+            let reach: PeerReach
             let first: Message?
             do {
                 try await channel.start()
+                guard let classified = Self.reach(of: channel, acceptsPrivate: acceptsPrivate) else {
+                    log.error("rejecting \(peer, privacy: .public): it didn't arrive through Tailscale (at \(String(describing: channel.localEndpoint), privacy: .public)) and Local and VPN Connections is off")
+                    await channel.close()
+                    return
+                }
+                reach = classified
                 first = try await channel.receive()
             } catch {
                 log.error("connection from \(peer, privacy: .public) ended before it said anything")
@@ -421,6 +433,7 @@ final class HostController {
             timeout.cancel()
             switch first {
             case .hello(let hello):
+                log.info("\(String(describing: reach), privacy: .public) connection from \(peer, privacy: .public)")
                 startSession(hello: hello, channel: channel, peer: peer, peerHost: peerHost, reach: reach)
             case .attachMedia(let attach):
                 guard let session = attachTokens.claim(attach.sessionToken, peer: peerHost) else {
@@ -434,6 +447,28 @@ final class HostController {
                 log.error("refusing a connection from \(peer, privacy: .public) that opened with \(String(describing: first?.kind), privacy: .public)")
                 await channel.close()
             }
+        }
+    }
+
+    /// What a started connection is (`PeerReach.classify` against this Mac's Tailscale addresses
+    /// right now), or nil when this Mac doesn't take it. DEBUG `--loopback-as-private` treats a
+    /// loopback peer as a private-network one, so a test runs the rules a VPN or home-network
+    /// peer meets.
+    nonisolated private static func reach(of channel: MessageChannel, acceptsPrivate: Bool) -> PeerReach? {
+        guard case let .hostPort(remote, _)? = channel.remoteEndpoint ?? Optional(channel.endpoint) else { return nil }
+        let local: NWEndpoint.Host? = if case let .hostPort(host, _)? = channel.localEndpoint { host } else { nil }
+        guard let reach = PeerReach.classify(remote: remote, local: local, ownTailscaleAddresses: VantageNetwork.localTailscaleAddressBytes()) else {
+            return nil
+        }
+        switch reach {
+        case .tailnet: return .tailnet
+        case .privateNetwork: return acceptsPrivate ? .privateNetwork : nil
+        case .loopback:
+            #if DEBUG
+            return HostOptions.shared.loopbackAsPrivate ? .privateNetwork : .loopback
+            #else
+            return nil
+            #endif
         }
     }
 

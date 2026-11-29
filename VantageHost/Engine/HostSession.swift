@@ -19,7 +19,7 @@ import os
 /// keyboard: input, typed text, dictation and the clipboard, and never a display list, capture,
 /// video, audio or curtain.
 ///
-/// A connection from outside the tailnet (`PeerReach.localNetwork`) is sealed from the challenge
+/// A connection from outside the tailnet (`PeerReach.privateNetwork`) is sealed from the challenge
 /// on (`SessionCrypto`), and so is its file channel.
 actor HostSession {
     enum State: Equatable { case handshaking, streaming, filesOnly, closed }

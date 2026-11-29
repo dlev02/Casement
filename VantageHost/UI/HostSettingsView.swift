@@ -388,7 +388,7 @@ enum PairedDeviceText {
     static func route(_ client: TrustStore.TrustedClient) -> String? {
         switch client.lastRoute {
         case "tailnet": String(localized: "Tailscale")
-        case "localNetwork": String(localized: "Local network")
+        case "localNetwork": String(localized: "Local or VPN")
         case "loopback": String(localized: "This Mac")
         default: nil
         }

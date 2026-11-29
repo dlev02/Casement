@@ -94,7 +94,7 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         clients[index].lastConnectedAt = Date()
         clients[index].lastRoute = switch reach {
         case .tailnet: "tailnet"
-        case .localNetwork: "localNetwork"
+        case .privateNetwork: "localNetwork" // the stored name from before VPN connections
         case .loopback: "loopback"
         }
         save(clients)

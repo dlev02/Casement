@@ -340,9 +340,10 @@ public sealed class HostListener : IAsyncDisposable
                 return;
             }
             var remote = client.RemoteEndPoint as IPEndPoint;
-            if (remote is null || !PeerPolicy.IsAllowed(remote.Address, Options.AllowLoopback))
+            var local = client.LocalEndPoint as IPEndPoint;
+            if (remote is null || !PeerPolicy.IsAllowed(remote.Address, local?.Address, Options.TailscaleAddresses(), Options.AllowLoopback))
             {
-                _log.LogInformation("refusing a connection from {Peer}: not a tailnet address", remote?.Address);
+                _log.LogInformation("refusing a connection from {Peer} to {Local}: not through Tailscale", remote?.Address, local?.Address);
                 client.Dispose();
                 continue;
             }
