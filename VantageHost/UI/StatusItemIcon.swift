@@ -66,7 +66,7 @@ enum StatusItemIcon {
             case .connected(let count): count == 1 ? "1 device connected" : "\(count) devices connected"
             case .listening: "Ready for connections"
             case .error(let message): message
-            case .idle: "Not listening"
+            case .idle: "Not accepting connections"
             }
         }
         let receiving = active.allSatisfy { $0.direction == .receiving }

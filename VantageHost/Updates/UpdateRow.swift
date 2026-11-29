@@ -62,7 +62,7 @@ nonisolated struct UpdateRow: Equatable, Sendable {
         case .installing(let version):
             return UpdateRow(status: "Installing version \(version)…", action: .none)
         case .manualOnly(let version):
-            return UpdateRow(status: "Version \(version) is out.",
+            return UpdateRow(status: "Version \(version) is available.",
                              footer: "Casement Host can't replace itself where it is, so download the new version from GitHub.",
                              action: .download)
         case .failed(let message):
@@ -81,7 +81,7 @@ nonisolated struct UpdateRow: Equatable, Sendable {
     static func menu(for stage: UpdateStage) -> (title: String, action: UpdateRowAction)? {
         switch stage {
         case .ready(let version): ("Version \(version) is ready", .restart)
-        case .manualOnly(let version): ("Version \(version) is out", .download)
+        case .manualOnly(let version): ("Version \(version) is available", .download)
         default: nil
         }
     }

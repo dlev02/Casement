@@ -328,7 +328,7 @@ struct ConnectedDeviceRow: View {
                         Button(action: onSendFile) {
                             Image(systemName: "arrow.up.doc")
                         }
-                        .help("Send File to \(device.name)…")
+                        .help("Send Files to \(device.name)…")
                     }
                     Button { confirming = true } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -351,7 +351,7 @@ struct ConnectedDeviceRow: View {
             if !inside { confirming = false }
         }
         .contextMenu {
-            if let onSendFile { Button("Send File to \(device.name)…", action: onSendFile) }
+            if let onSendFile { Button("Send Files to \(device.name)…", action: onSendFile) }
             Button("Disconnect \(device.name)", role: .destructive, action: onDisconnect)
         }
         .accessibilityElement(children: .combine)

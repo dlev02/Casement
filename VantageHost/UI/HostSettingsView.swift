@@ -62,20 +62,20 @@ private struct RestartSettingsTab: View {
         Form {
             Section {
                 Toggle(isOn: $confirmRestart) {
-                    Text("Ask before restarting, shutting down, or logging out")
-                    Text("Including restarts from Software Update")
+                    Text("Ask Before Restarting")
+                    Text("Also shutting down and logging out, including Software Update")
                 }
                 if controller.canRestartSafely {
-                    LabeledContent("Restart without stopping at FileVault") {
+                    LabeledContent("Restart Without Stopping at FileVault") {
                         Button("Restart Safely…") { controller.restartSafely() }
                     }
                 }
             } header: {
-                Text("While a device is connected")
+                Text("While a Device Is Connected")
             } footer: {
                 Footer(controller.canRestartSafely
-                       ? "Casement Host asks first and can cancel the restart. Restart Safely unlocks FileVault by itself for one restart, so the Mac comes back at the login window; it's also offered when you restart while connected."
-                       : "Casement Host asks first and can cancel the restart.")
+                       ? "Restart Safely unlocks FileVault by itself for one restart, so the Mac comes back at the login window. It's also offered when you restart while connected."
+                       : "Someone at the Mac can cancel the restart.")
             }
             Section {
                 if let report = controller.readiness {
@@ -94,7 +94,7 @@ private struct RestartSettingsTab: View {
                 }
             } header: {
                 HStack {
-                    Text("Before login")
+                    Text("Before Login")
                     Spacer()
                     Button("Check Again") { controller.refreshReadiness() }
                         .controlSize(.small)
@@ -107,9 +107,9 @@ private struct RestartSettingsTab: View {
     }
 
     private var beforeLoginFooter: String {
-        let lockScreen = "macOS blocks apps from typing into the lock screen and password fields, so the key button on your iPad types your saved password through this Mac's own Screen Sharing instead."
+        let lockScreen = "macOS blocks apps from typing at the lock screen and in password fields, so Type Password on your device types your saved password through this Mac's own Screen Sharing instead."
         guard controller.readiness?.fileVaultOn == true else { return lockScreen }
-        return "With FileVault on, an unexpected restart waits at the FileVault screen, where Tailscale isn't running. To recover from afar, keep Remote Login on and a Tailscale subnet router at home, then SSH to this Mac's home address to unlock it. " + lockScreen
+        return "With FileVault on, an unexpected restart stops at the FileVault screen, before Tailscale starts. To recover from afar, keep Remote Login on and a Tailscale subnet router at home, then SSH to this Mac's home address to unlock it. " + lockScreen
     }
 
     /// On, or Off with a button to Sharing settings.
@@ -161,11 +161,11 @@ private struct GeneralSettingsTab: View {
             }
             UpdatesSection(updater: HostUpdater.shared)
             Section("This Mac") {
-                LabeledContent("Name on your tailnet") {
+                LabeledContent("Tailscale Name") {
                     Text(controller.tailscaleSelfName.isEmpty ? "—" : controller.tailscaleSelfName)
                         .textSelection(.enabled)
                 }
-                LabeledContent("Tailscale admin console") {
+                LabeledContent("Tailscale Admin Console") {
                     Button("Open") { controller.openTailscaleAdmin() }
                 }
                 LabeledContent {
@@ -174,7 +174,7 @@ private struct GeneralSettingsTab: View {
                         .textSelection(.enabled)
                 } label: {
                     Text("Identity")
-                    Text("Paired devices check this key")
+                    Text("Your devices check this key")
                 }
             }
             Section {
@@ -244,10 +244,10 @@ private struct DevicesSettingsTab: View {
                     } label: {
                         switch controller.pairingLockout {
                         case .paused(let until):
-                            Text("Pairing paused")
+                            Text("Pairing Paused")
                             Text("Opens again at \(Text(until, style: .time))")
                         default:
-                            Text("Pairing locked")
+                            Text("Pairing Locked")
                             Text("After too many wrong codes")
                         }
                     }
@@ -268,9 +268,7 @@ private struct DevicesSettingsTab: View {
                     }
                 }
             } header: {
-                Text("Paired devices")
-            } footer: {
-                Footer("A removed device is disconnected and needs a new pairing code to connect again.")
+                Text("Paired Devices")
             }
         }
         .formStyle(.grouped)
@@ -278,7 +276,7 @@ private struct DevicesSettingsTab: View {
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { client in
             Button("Remove", role: .destructive) { controller.revoke(client.fingerprint) }
         } message: { _ in
-            Text("It's disconnected now and needs a new pairing code to connect again.")
+            Text("It's disconnected and needs a new pairing code to connect again.")
         }
         .alert("Rename \(renaming?.name ?? "Device")", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { client in
