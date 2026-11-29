@@ -30,8 +30,7 @@ private func listen() async throws -> (NWListener, AsyncStream<MessageChannel>) 
 private func authenticate(_ channel: MessageChannel, status: AuthStatus, paired: Bool) async throws -> Authenticate {
     try await channel.start()
     guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
-    let host = DeviceIdentity()
-    let (challenge, pending) = try MockHost.challenge(for: hello, identity: host, hostName: "Test Mac", isPaired: paired)
+    let (challenge, pending) = try MockHost.challenge(for: hello, identity: MockHost.identity, hostName: "Test Mac", isPaired: paired)
     try await channel.send(.challenge(challenge))
     guard case .authenticate(let auth)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
     #expect(hello.clientNonce?.count == 32)
@@ -44,6 +43,10 @@ private func authenticate(_ channel: MessageChannel, status: AuthStatus, paired:
 /// same module Casement Host runs), answering a challenge the real client accepts and judging
 /// the client's signature the way a host does. The mock then sends whatever result its test needs.
 enum MockHost {
+    /// One key for every mock host, as a real host keeps its own: a reconnection that met another
+    /// key would rightly be refused (`ClientSession` pins the key its first connection learned).
+    static let identity = DeviceIdentity()
+
     static func challenge(for hello: Hello, identity: DeviceIdentity, hostName: String, isPaired: Bool, peerTailnetName: String? = nil,
                           hostPlatform: HostPlatform? = nil) throws -> (Challenge, SessionAdmission.Pending) {
         guard case .challenged(let challenge, let pending) = try SessionAdmission.begin(hello: hello, identity: identity, hostName: hostName,
@@ -363,6 +366,31 @@ struct SessionLifecycleTests {
             session.disconnect()
             try await server.value
         }
+    }
+
+    /// Security: a reconnection in the same session must meet the key the first connection learned.
+    @Test @MainActor func aReconnectionThatMeetsAnotherKeyIsRefused() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let server = Task {
+            var iterator = channels.makeAsyncIterator()
+            for identity in [DeviceIdentity(), DeviceIdentity()] {
+                let channel = try #require(await iterator.next())
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                try await channel.send(.challenge(MockHost.challenge(for: hello, identity: identity, hostName: "Test Mac", isPaired: true).0))
+                guard case .authenticate? = try await channel.receive() else { continue } // the second never signs
+                try await channel.send(.authResult(AuthResult(status: .ok)))
+                _ = try await channel.receive() // the stream request, then drop it
+                await channel.close()
+            }
+        }
+        let session = ClientSession(identity: DeviceIdentity())
+        defer { session.disconnect() }
+        session.connect(to: SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue),
+                        viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.refusal == .identityChanged }
+        try await server.value
     }
 
     /// The live pairing link a host shows, judged as `TrustStore` does.
