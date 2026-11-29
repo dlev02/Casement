@@ -1255,6 +1255,9 @@ final class ScreenSessionModel {
         session.onAgents = { [agents] state in agents.apply(state) }
         agents.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
+        dictation.computerTranscribes = { [weak self] in
+            self?.session.dictationEngines?.contains { $0 == .macWhisper || $0 == .parakeet } == true
+        }
         dictation.deliver = { [weak self, input] text, pressReturn in
             input.typeText(text)
             if pressReturn { input.tapChord(keyCode: 0x24, modifiers: []) }

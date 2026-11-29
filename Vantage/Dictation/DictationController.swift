@@ -103,6 +103,9 @@ final class DictationController {
 
     /// Sends a protocol message to the host (dictation control and audio).
     var send: ((Message) -> Void)?
+    /// The computer can transcribe (MacWhisper or Parakeet there), so On the Mac is a way forward
+    /// when this device can't.
+    var computerTranscribes: () -> Bool = { false }
     /// Types final text on the Mac through the normal text path, optionally pressing Return.
     var deliver: ((String, Bool) -> Void)?
     /// True right before the microphone takes the audio session (`.playAndRecord`), false right
@@ -281,7 +284,7 @@ final class DictationController {
                 try openMicrophone()
             } catch {
                 log.error("dictation couldn't resume: \(error.localizedDescription, privacy: .public)")
-                fail(Failure(title: "Dictation Unavailable", message: error.localizedDescription))
+                fail(plainFailure(for: error))
                 return
             }
         }
@@ -418,7 +421,7 @@ final class DictationController {
             fail(failure)
         } catch {
             log.error("dictation couldn't start: \(error.localizedDescription, privacy: .public)")
-            fail(Failure(title: "Dictation Unavailable", message: error.localizedDescription))
+            fail(plainFailure(for: error))
         }
     }
 
@@ -667,12 +670,29 @@ final class DictationController {
     }
 
     private func fail(_ failure: LiveTranscriber.Failure) {
+        let onTheMac = computerTranscribes()
         switch failure {
         case .unsupportedLocale(let name):
-            fail(Failure(title: "Language Not Supported", message: "Dictation on \(LocalDevice.this) doesn't support \(name). Choose On the Mac in Settings → Dictation to transcribe on your Mac."))
-        case .assetsUnavailable, .needsDownload:
-            fail(Failure(title: "Speech Model Unavailable", message: "This \(LocalDevice.noun) couldn't get the speech model. Check your internet connection and try again, or transcribe on the Mac."))
+            fail(Failure(title: "Language Not Supported",
+                         message: onTheMac ? "Choose On the Mac in Settings → Dictation to dictate in \(name)."
+                                           : "Dictation on \(LocalDevice.this) doesn't support \(name)."))
+        case .assetsUnavailable:
+            fail(Failure(title: "Speech Model Unavailable",
+                         message: onTheMac ? "Choose On the Mac in Settings → Dictation to transcribe there instead."
+                                           : "This \(LocalDevice.noun) has no speech model for this language."))
+        case .needsDownload, .downloadFailed:
+            fail(Failure(title: "Couldn't Download the Speech Model",
+                         message: onTheMac ? "Connect to the internet and try again, or choose On the Mac in Settings → Dictation."
+                                           : "Connect to the internet and try again."))
         }
+    }
+
+    /// Anything else that stops dictation, in plain words; the system's own text is only logged.
+    private func plainFailure(for error: any Error) -> Failure {
+        if let capture = error as? MicrophoneCapture.CaptureError, let words = capture.errorDescription {
+            return Failure(title: "Microphone Unavailable", message: words)
+        }
+        return Failure(title: "Dictation Unavailable", message: "Dictation couldn't start. Try again in a moment.")
     }
 
     private func fail(_ failure: Failure) {

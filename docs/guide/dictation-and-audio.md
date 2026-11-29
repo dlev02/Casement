@@ -84,7 +84,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the engine and the panel labels it. Settings rows put values and buttons on the trailing edge
   (the Parakeet model's state, size and Download/Cancel/Remove share one row). `ParakeetRuntime` sits behind
   `BuiltInSpeechEngine`, which the SPM host tests stub (the root package never builds FluidAudio).
-  `--open-settings dictation` (DEBUG) opens the host's Settings in a window for screenshots. Debug: `-VantageDictationFixture listening|paused|review|macTranscribing|macReview|failed|download`
+  `--open-settings dictation` (DEBUG) opens the host's Settings in a window for screenshots.
+  **The panel never shows a system error** (2026-11-29): every failure has a title and one plain
+  sentence; the system's text goes to the log (`dictation` category). The speech model's download,
+  preparation and start (`LiveTranscriber.readyingModel`) fail as `downloadFailed`: "Couldn't
+  Download the Speech Model", "Connect to the internet and try again." plus ", or choose On the Mac
+  in Settings → Dictation." only when the computer offers MacWhisper or Parakeet
+  (`DictationController.computerTranscribes`; a PC or a synthetic host has none). Anything else that
+  stops dictation starting is "Dictation Unavailable: Dictation couldn't start. Try again in a
+  moment." (the microphone's own failures keep their plain `CaptureError` words). Before, an
+  offline device showed "assistant.en_US asset unavailable after attempted download, final state:
+  Not Installing". Microphone and Speech permissions, Parakeet's download and the computer's
+  answers (`HostTranscriber` maps its engines' errors) were already plain; deleting the device's
+  Parakeet model no longer appends the system's error. Checked on the iPhone simulator (no internet)
+  against a synthetic host. Debug: `-VantageDictationFixture listening|paused|review|macTranscribing|macReview|failed|download`
   shows the panel without the mic; `-VantageDictationSpeak "text"` sends TTS audio through the whole
   Mac path in the simulator against a real host (a synthetic host has had no dictation since the
   2026-11-07 session split, so there it reports "No Clip Engine"), or through

@@ -182,7 +182,7 @@ final class OnDeviceParakeet {
             log.info("Parakeet model removed")
         } catch {
             log.error("couldn't remove Parakeet model: \(error.localizedDescription, privacy: .public)")
-            state = .failed("Casement couldn't delete the model: \(error.localizedDescription)")
+            state = .failed("Casement couldn't delete the model. Try again.")
         }
     }
 
