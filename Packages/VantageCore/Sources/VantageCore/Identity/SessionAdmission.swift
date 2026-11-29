@@ -273,10 +273,12 @@ public enum SessionAdmission {
         public var streamPause: Bool
         /// The Apps rail, Fill Windows and text focus (`apps`, `windowFill`, `textFocus`).
         public var appsAndWindows: Bool
+        /// `AuthResult.hostModel`, sent with every `ok`; nil sends none.
+        public var model: String?
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
-                    streamPause: Bool = false, appsAndWindows: Bool = false) {
+                    streamPause: Bool = false, appsAndWindows: Bool = false, model: String? = nil) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -286,6 +288,7 @@ public enum SessionAdmission {
             self.inputOnlyAndStylus = inputOnlyAndStylus
             self.streamPause = streamPause
             self.appsAndWindows = appsAndWindows
+            self.model = model
         }
     }
 
@@ -451,7 +454,8 @@ public enum SessionAdmission {
     /// The result an admitted availability check receives before the connection ends.
     public static func availabilityResult(host: HostAbilities) -> AuthResult {
         AuthResult(status: .ok, readiness: HostReadiness(screenRecordingGranted: host.screenRecordingGranted,
-                                                         accessibilityGranted: host.accessibilityGranted))
+                                                         accessibilityGranted: host.accessibilityGranted),
+                   hostModel: host.model)
     }
 
     /// Why an input-only session can't open on this host right now, or nil: it needs only the

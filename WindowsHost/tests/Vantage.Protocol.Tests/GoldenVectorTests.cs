@@ -105,6 +105,11 @@ public class GoldenVectorTests
         }),
         ("authResultPairing", new AuthResult { Status = AuthStatus.PairingRequired, Message = "Enter the pairing code shown on the PC" }),
         ("authResultProbe", new AuthResult { Status = AuthStatus.Ok, Readiness = new HostReadiness { ScreenRecordingGranted = true, AccessibilityGranted = true } }),
+        ("authResultProbeModel", new AuthResult
+        {
+            Status = AuthStatus.Ok, Readiness = new HostReadiness { ScreenRecordingGranted = true, AccessibilityGranted = false },
+            HostModel = "MacBook Pro (14-inch, Nov 2023)",
+        }),
         ("displayList", new DisplayList { Displays = [Display] }),
         ("selectDisplayFit", new SelectDisplay
         {

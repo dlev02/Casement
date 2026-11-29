@@ -11,7 +11,7 @@ import os
 nonisolated enum MacHostEnvironment {
     static func make(hostName: String, platform: HostPlatform, allowsSelfCurtain: Bool,
                      fileDestination: @escaping @Sendable () -> FileDestination, captureFailsFor: Duration?) -> HostEnvironment {
-        HostEnvironment(hostName: hostName, platform: platform,
+        HostEnvironment(hostName: hostName, platform: platform, model: MacModel.marketingName,
                         screen: MacScreen(),
                         screenRecordingGranted: { ScreenCapture.preflightPermission() },
                         accessibilityGranted: { InputInjector.hasPermission() },

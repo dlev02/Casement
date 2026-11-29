@@ -69,6 +69,7 @@ struct MacRootView: View {
             await availability.monitor(store.devices)
         }
         .onChange(of: availability.platforms) { _, platforms in store.recordPlatforms(platforms) }
+        .onChange(of: availability.models) { _, models in store.recordModels(models) }
         .onChange(of: requireBiometrics) { _, _ in store.refreshSpotlight() }
         // A pairing link opened in Casement (`vantage://pair…`): Add Computer, filled in from it.
         .sheet(item: Binding(get: { AppLock.shared.isLocked ? nil : PairingLinkInbox.shared.opened },
@@ -303,7 +304,7 @@ private struct MacDeviceDetail: View {
                     Text(device.name)
                         .font(.title.weight(.bold))
                         .lineLimit(1)
-                    Text(device.host)
+                    Text(device.kindName)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if let availability { AvailabilityLabel(status: availability) }

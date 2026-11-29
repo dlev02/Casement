@@ -37,6 +37,8 @@ final class ClientSession {
     /// What the host runs: from the challenge as soon as it arrives, then from its capabilities.
     /// Nil from older hosts, which are all Macs.
     private(set) var hostPlatform: HostPlatform?
+    /// What the computer is, as its host said once this device signed in (`AuthResult.hostModel`).
+    private(set) var hostModel: String?
     /// The host's verified Ed25519 public key, once its challenge checked out. The session
     /// screen remembers it on the saved device (`DeviceStore.recordHostKey`), and every later
     /// connection must present the same one.
@@ -758,6 +760,7 @@ final class ClientSession {
             displays = result.displays ?? []
             capabilities = result.capabilities
             if let platform = result.capabilities?.platform { hostPlatform = platform }
+            hostModel = result.hostModel
             onCursorShape?(nil) // until the host sends the pointer it leaves out of the video
             return (true, result.sessionToken, keys)
         case .pairingRequired, .badPairingCode:

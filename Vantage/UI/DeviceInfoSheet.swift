@@ -221,6 +221,7 @@ struct DeviceInfoSheet: View {
         guard !Task.isCancelled else { return }
         status = result.availability
         if let platform = result.platform { store.recordPlatform(platform, for: device.id) }
+        if let model = result.model { store.recordModel(model, for: device.id) }
     }
 }
 

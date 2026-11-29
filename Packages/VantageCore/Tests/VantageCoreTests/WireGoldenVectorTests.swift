@@ -53,6 +53,8 @@ import Testing
                                                                                naturalScroll: false, canControlAdminApps: false)))),
         ("authResultPairing", .authResult(AuthResult(status: .pairingRequired, message: "Enter the pairing code shown on the PC"))),
         ("authResultProbe", .authResult(AuthResult(status: .ok, readiness: HostReadiness(screenRecordingGranted: true, accessibilityGranted: true)))),
+        ("authResultProbeModel", .authResult(AuthResult(status: .ok, readiness: HostReadiness(screenRecordingGranted: true, accessibilityGranted: false),
+                                                        hostModel: "MacBook Pro (14-inch, Nov 2023)"))),
         ("displayList", .displayList(DisplayList(displays: [display]))),
         ("selectDisplayFit", .selectDisplay(SelectDisplay(selection: .fitViewport(Viewport(widthPoints: 1210, heightPoints: 834, scale: 2)),
                                                           targetFPS: 60, quality: .auto, preferredCodec: .hevc, useVirtualDisplay: false))),

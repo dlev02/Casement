@@ -129,6 +129,10 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// until this device has paired. Not `homeAddress`, which is where Screen Sharing answers at the
     /// login window. Optional so devices saved by earlier builds decode; syncs with the entry.
     var privateAddress: String?
+    /// What the computer is, as its Casement Host last said ("MacBook Pro (14-inch, Nov 2023)",
+    /// `AuthResult.hostModel`). Nil until a host that sends it has answered, and from a PC for
+    /// now; cards then say "Mac" or "PC". Optional so earlier builds decode; syncs with the entry.
+    var model: String?
 
     /// The private address as host and port, nil when none is saved or it doesn't parse.
     var privateEndpoint: ConnectionAddress? {
@@ -140,6 +144,17 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     var platform: HostPlatform { HostPlatform(savedOS: os) }
     /// "Mac" or "PC" for this device.
     var hostNoun: HostNoun { HostNoun(platform) }
+    /// What the list says the computer is: the model it reported, short enough for one line
+    /// ("MacBook Pro (14-inch)"), else "Mac" or "PC". Info shows the whole model.
+    var kindName: String { model.map(Self.shortModel) ?? hostNoun.name }
+
+    /// "MacBook Pro (14-inch, Nov 2023)" → "MacBook Pro (14-inch)"; "Mac Studio (2023)" stays.
+    nonisolated static func shortModel(_ model: String) -> String {
+        guard let open = model.firstIndex(of: "("), let close = model.lastIndex(of: ")"), open < close else { return model }
+        let parts = model[model.index(after: open)..<close].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count > 1, let first = parts.first, !first.isEmpty else { return model }
+        return "\(model[..<open])(\(first))"
+    }
     /// Whether sessions fit the computer's display to this device, for a computer running
     /// `platform` (what the session heard, else what was saved).
     func fitsDisplay(on platform: HostPlatform) -> Bool {
@@ -157,7 +172,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -176,6 +191,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.commandSendsControl = commandSendsControl
         self.hostPublicKey = hostPublicKey
         self.privateAddress = privateAddress
+        self.model = model
     }
 }
 

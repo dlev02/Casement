@@ -3,14 +3,14 @@ import Network
 import Observation
 import VantageCore
 
-enum HostAvailability: Equatable, Sendable {
+enum HostAvailability: Hashable, Sendable {
     case checking, ready, online, pairingRequired, needsPermission, unavailable, incompatible, identityChanged
     var label: String {
         switch self {
         case .checking: "Checking…"
         case .ready: "Available"
         case .online: "Online"
-        case .pairingRequired: "Pair to connect"
+        case .pairingRequired: "Needs pairing"
         case .needsPermission: "Mac permission needed"
         case .unavailable: "Unavailable"
         case .incompatible: "Update needed"
@@ -25,13 +25,14 @@ enum HostAvailability: Equatable, Sendable {
     }
 
     /// The host's availability, plus the platform its challenge named (nil when it never got that
-    /// far, or from an older host, which is a Mac). Checks the local network first when the
+    /// far, or from an older host, which is a Mac) and the model it reported once this device
+    /// signed in (nil from a PC or an older host). Checks the local network first when the
     /// computer is advertising there, since that's where a connection would go.
     static func probe(_ device: SavedDevice, identity: DeviceIdentity,
-                      timeout: Duration = .seconds(5)) async -> (availability: HostAvailability, platform: HostPlatform?) {
+                      timeout: Duration = .seconds(5)) async -> (availability: HostAvailability, platform: HostPlatform?, model: String?) {
         guard !Task.isCancelled,
               let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
-              let port = NWEndpoint.Port(rawValue: address.port) else { return (.unavailable, nil) }
+              let port = NWEndpoint.Port(rawValue: address.port) else { return (.unavailable, nil, nil) }
         var saved = device
         saved.host = address.host
         let routes = HostRoute.candidates(for: saved, port: port)
@@ -39,10 +40,10 @@ enum HostAvailability: Equatable, Sendable {
             let result = await probe(route, device: device, identity: identity, timeout: min(timeout, route.connectTimeout))
             // Only a computer that checked out locally counts; anything odd there (an imposter on the
             // network, a refusal) is settled over the saved address instead.
-            if [.ready, .online, .needsPermission].contains(result.availability) { return (result.availability, result.platform) }
+            if [.ready, .online, .needsPermission].contains(result.availability) { return (result.availability, result.platform, result.model) }
         }
         let result = await probe(routes[routes.count - 1], device: device, identity: identity, timeout: timeout)
-        return (result.availability, result.platform)
+        return (result.availability, result.platform, result.model)
     }
 
     /// Why one route didn't check out, finer than `HostAvailability` (Test on save says which).
@@ -68,7 +69,8 @@ enum HostAvailability: Equatable, Sendable {
     /// long the TCP connection took to open (one round trip, nil when it never opened), and why it
     /// didn't check out.
     static func probe(_ route: HostRoute, device: SavedDevice, identity: DeviceIdentity,
-                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?, failure: Failure?) {
+                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?, failure: Failure?,
+                                                   model: String?) {
         let channel = MessageChannel(connection: NWConnection(to: route.endpoint, using: VantageNetwork.tcpParameters()))
         let timer = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
@@ -76,6 +78,7 @@ enum HostAvailability: Equatable, Sendable {
         }
         defer { timer.cancel() }
         var platform: HostPlatform?
+        var model: String?
         var connectTime: Duration?
         var failure: Failure?
         let status: HostAvailability = await withTaskCancellationHandler {
@@ -142,6 +145,7 @@ enum HostAvailability: Equatable, Sendable {
                 case .denied: return .needsPermission
                 case .versionMismatch: return .incompatible
                 case .ok:
+                    model = result.hostModel
                     guard let readiness = result.readiness else { return .online }
                     return readiness.screenRecordingGranted && readiness.accessibilityGranted ? .ready : .needsPermission
                 default: return .unavailable
@@ -149,7 +153,7 @@ enum HostAvailability: Equatable, Sendable {
             } catch { return .unavailable }
         } onCancel: { Task { await channel.close() } }
         await channel.close()
-        return (status, platform, connectTime, failure)
+        return (status, platform, connectTime, failure, model)
     }
 }
 
@@ -158,29 +162,41 @@ enum HostAvailability: Equatable, Sendable {
     /// The platform each device's host last said it runs; absent until a probe reaches the
     /// challenge, and for older hosts (Macs).
     private(set) var platforms: [UUID: HostPlatform] = [:]
+    /// What each computer said it is (`AuthResult.hostModel`), once a check signed in.
+    private(set) var models: [UUID: String] = [:]
     private var generation = UUID()
     private let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+
+    /// Computers whose status is from an earlier round of checks (the list was away, or a check
+    /// started again), shown dimmed until their new check comes back rather than as a spinner.
+    private(set) var stale: Set<UUID> = []
 
     func monitor(_ devices: [SavedDevice]) async {
         let id = UUID()
         generation = id
-        statuses = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, .checking) })
-        defer { if generation == id { statuses = [:] } }
+        let ids = Set(devices.map(\.id))
+        var kept = statuses.filter { ids.contains($0.key) && $0.value != .checking }
+        stale = Set(kept.keys)
+        for device in devices where kept[device.id] == nil { kept[device.id] = .checking }
+        statuses = kept
+        defer { if generation == id { stale = Set(statuses.keys) } }
         while !Task.isCancelled {
             for start in stride(from: 0, to: devices.count, by: 4) {
                 guard !Task.isCancelled else { return }
                 let batch = Array(devices[start..<min(start + 4, devices.count)])
-                await withTaskGroup(of: (UUID, HostAvailability, HostPlatform?).self) { group in
+                await withTaskGroup(of: (UUID, HostAvailability, HostPlatform?, String?).self) { group in
                     for device in batch {
                         group.addTask { [identity] in
                             let result = await HostAvailabilityProbe.probe(device, identity: identity)
-                            return (device.id, result.availability, result.platform)
+                            return (device.id, result.availability, result.platform, result.model)
                         }
                     }
-                    for await (deviceID, status, platform) in group {
+                    for await (deviceID, status, platform, model) in group {
                         guard !Task.isCancelled, generation == id else { return }
                         statuses[deviceID] = status
+                        stale.remove(deviceID)
                         if let platform { platforms[deviceID] = platform }
+                        if let model, models[deviceID] != model { models[deviceID] = model }
                     }
                 }
             }

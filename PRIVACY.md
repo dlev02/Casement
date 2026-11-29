@@ -14,7 +14,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 
 **In the Casement app:**
 
-- The computers you've added: their names, addresses (including any private address you add), and your settings for each.
+- The computers you've added: their names, addresses (including any private address you add), the model each computer reports about itself (such as "MacBook Pro (14-inch, Nov 2023)", read on that computer from its own system, with no network lookup), and your settings for each.
 - Your preferences, such as appearance, controls, and keyboard options.
 - In the Keychain: this device's identity key, used to prove to your computers that it's really this device. If you choose to add them, it also holds your Tailscale API token or OAuth client, and the account name and password for each Mac you saved one for.
 - The last 30 dictations you sent, so you can copy or send one again. They stay on that device, are never synced or backed up, and are deleted when you turn off **Save Dictation History** in Settings › Controls.
