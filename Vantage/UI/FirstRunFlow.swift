@@ -49,9 +49,11 @@ struct FirstRunFlow: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            #if !os(macOS)
+            #if os(iOS)
             // The stack paints its own background; in a card it must be the card's.
             .containerBackground(usesCard ? AnyShapeStyle(cardBackground) : AnyShapeStyle(.background), for: .navigation)
+            #endif
+            #if !os(macOS)
             .toolbar(firstRun.phase == .setup ? .visible : .hidden, for: .navigationBar)
             #endif
         }

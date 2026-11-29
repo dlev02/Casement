@@ -58,6 +58,8 @@ struct ReportProblemScreen: View {
         .navigationTitle("Report a Problem")
         #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
+        #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
         #endif
         .task {
