@@ -168,6 +168,7 @@ final class HostController {
             Task { @MainActor in HostNotifications.shared.pairedThroughAccount(name) }
         }
         accountPairing.start(name: computerName)
+        LogFile.shared.keepOut([computerName], from: "this Mac")
         #if DEBUG
         if let fingerprint = HostOptions.shared.removeDeviceAtLaunch { trust.revoke(fingerprint: fingerprint) }
         #endif
@@ -570,9 +571,11 @@ final class HostController {
                                   onStreaming: { [weak self] session, name, model, key in
                                       Task { @MainActor in
                                           guard let self else { return }
-                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key, reach: reach))
+                                          let route = RouteName.of(reach, peerHost: peerHost)
+                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key,
+                                                                                       reach: reach, route: route))
                                           self.status = .connected(clientCount: self.connectedDevices.count)
-                                          self.trust.recordConnection(fingerprint: key, reach: reach)
+                                          self.trust.recordConnection(fingerprint: key, route: route)
                                       }
                                   },
                                   onAuthenticated: { [weak self] session in
@@ -976,6 +979,8 @@ struct ConnectedDevice: Identifiable {
     let fingerprint: String
     /// Tailscale or the local network (loopback for a DEBUG test client).
     let reach: PeerReach
+    /// How it reached this Mac, in the device's words (Tailscale, Local Network, Private Address).
+    let route: RouteName
     var id: ObjectIdentifier { ObjectIdentifier(session) }
 
     var symbol: String { DeviceSymbol.for(model: model, name: name) }
@@ -987,9 +992,11 @@ nonisolated enum DeviceSymbol {
     static func `for`(model: String?, name: String) -> String {
         if let model, !model.isEmpty {
             if model.hasPrefix("iPhone") { return "iphone" }
+            if model.hasPrefix("iPad") { return "ipad.landscape" }
             if model.hasPrefix("Mac") { return "laptopcomputer" }
             if model.hasPrefix("RealityDevice") { return "vision.pro" }
-            return "ipad.landscape"
+            // Anything else ("arm64", which a simulator from before 2026-11-29 reported) says
+            // nothing: the name decides.
         }
         // A name says "Drew's iPad Pro" or "Files Mac iPad": the most specific word wins.
         for (word, symbol) in [("iPad", "ipad.landscape"), ("iPhone", "iphone"), ("Vision", "vision.pro"),

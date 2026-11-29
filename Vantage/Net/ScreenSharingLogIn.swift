@@ -64,7 +64,7 @@ final class ScreenSharingLogIn {
         task?.cancel()
         task = Task { [weak self] in
             if !confirmed {
-                switch await PasswordConfirmation.confirm("Log in to \(device.name)") {
+                switch await PasswordConfirmation.confirm("Type your password at \(device.name)'s login window") {
                 case .confirmed: break
                 case .cancelled: return
                 case .failed(let message):

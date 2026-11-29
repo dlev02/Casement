@@ -224,7 +224,8 @@ struct AgentApprovalCard: View {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return onAllow(true) }
-        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Always allow \(agent?.name ?? "this agent")")) == true {
+        let reason = "Always allow \(agent?.name ?? "this agent")"
+        if (try? await OwnSystemPrompt.during({ try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) })) == true {
             onAllow(true)
         }
     }

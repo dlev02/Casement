@@ -38,7 +38,7 @@ final class KeepAwake {
 
     init(options: HostOptions = .shared) {
         let synthetic = options.syntheticCapture || options.allowsSelfCurtain
-        defaults = synthetic ? UserDefaults(suiteName: "com.benjaminlevinson.vantage.synthetic")! : .standard
+        defaults = synthetic ? options.testDefaults : .standard
         mayAssert = !synthetic || options.keepAwakeForTesting
         isOn = defaults.bool(forKey: Self.defaultsKey) || options.keepAwakeForTesting
         apply()

@@ -62,7 +62,7 @@ final class FileArrivals {
                 DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"),
                                                              object: url.path(percentEncoded: false))
             } else {
-                log.info("synthetic host saved a received file at \(url.path(percentEncoded: false), privacy: .public)")
+                log.info("synthetic host saved a received file at \(url.path(percentEncoded: false), privacy: .private)")
             }
         case .sent:
             if actsOnArrivals { HostNotifications.shared.sent(transfer.name, to: transfer.deviceName, destination: transfer.destination) }

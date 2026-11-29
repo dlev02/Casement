@@ -142,14 +142,18 @@ struct DeviceInfoSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(spacing: 10) {
                 ForEach(items) { item in
+                    // Words only: beside a symbol they broke inside the word ("Track-pad", "Senc").
                     Button(action: item.action) {
-                        Label(item.title, systemImage: item.symbol).frame(maxWidth: .infinity)
+                        Text(item.title)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
                     .accessibilityIdentifier(item.identifier)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
         } else {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(items) { item in
@@ -257,8 +261,8 @@ struct DeviceInfoSheet: View {
     private var routeLabel: String { history == nil ? "Route" : "Last Route" }
 
     private func routeText(_ device: SavedDevice) -> String {
-        if let local = history?.lastRouteWasLocal { return local ? "Local or VPN" : "Tailscale" }
-        return "None Yet"
+        guard let route = history?.route else { return "None Yet" }
+        return ConnectionHistory.Route.testHostName(device.host) ?? route.name
     }
 
     /// The last connection went over the local network; otherwise the saved address, which is
@@ -274,7 +278,7 @@ struct DeviceInfoSheet: View {
         let how: String? = switch history?.pairedBy {
         case .appleAccount?: "Through your Apple Account"
         case .link?: "With a pairing link"
-        case .code?: "With a code"
+        case .code?: "With a pairing code"
         case nil: nil
         }
         if let date = history?.pairedAt ?? history?.firstConnected {

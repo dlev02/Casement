@@ -4,11 +4,17 @@ import VantageCore
 
 /// What a session's connecting screen offers when a Mac doesn't answer: after `notAnsweringAfter`
 /// of trying, if the Mac's own Screen Sharing answers (port 5900, at its Tailscale or home
-/// address), the Mac is probably sitting at its login window after a restart, where Casement Host
+/// address), the Mac may be sitting at its login window after a restart, where Casement Host
 /// isn't running yet. Then the screen offers Log In (a password and account name are saved) or
-/// Save Password…. Never for a PC. Nothing is typed without the person's tap and Face ID: Screen
-/// Sharing also reaches a Mac that's logged in with Casement Host quit, where the keys would land
-/// in whatever app is in front.
+/// Save Password…. Never for a PC. Nothing is typed without the person's tap and Face ID.
+///
+/// Screen Sharing answers just the same on a Mac that's logged in with Casement Host quit, crashed
+/// or restarting for an update, where a typed password would land in whatever app is in front. The
+/// one signal the device has is Casement Host itself: it runs only inside a logged-in session, so
+/// if this session reached it within `loggedInEvidence`, the Mac was logged in moments ago and
+/// nothing is offered. A restart to the login window takes longer than that, so the offer still
+/// comes for one. (Screen Sharing's handshake before signing in looked no help: a logged-in Mac
+/// offers security types 30, 33, 36 and 35, and the login window's list hasn't been seen.)
 @MainActor @Observable
 final class LogInOffer {
     enum Offer: Equatable { case logIn, savePassword }
@@ -17,21 +23,42 @@ final class LogInOffer {
     static let notAnsweringAfter: Duration = .seconds(4)
     /// How often Screen Sharing is asked again while the Mac stays silent and it didn't answer.
     static let recheckEvery: Duration = .seconds(10)
+    /// How long after this session last reached Casement Host the Mac counts as logged in.
+    nonisolated static let loggedInEvidence: Duration = .seconds(90)
     @ObservationIgnored private var check: Task<Void, Never>?
+    /// When this session last had Casement Host on the line (connected, or just lost).
+    @ObservationIgnored private var hostLastSeen: ContinuousClock.Instant?
+    @ObservationIgnored private var wasConnected = false
+    private let log = Log(.login)
+
+    /// Whether to offer logging in, given how long ago Casement Host last answered this session.
+    nonisolated static func offers(hostSeenAgo: Duration?) -> Bool {
+        guard let hostSeenAgo else { return true }
+        return hostSeenAgo >= loggedInEvidence
+    }
 
     /// The connection's state changed. `device` and `platform` are read when the check runs.
     func connectionChanged(_ state: ClientSession.State, device: @escaping @MainActor () -> SavedDevice,
                            platform: @escaping @MainActor () -> HostPlatform) {
+        if state == .connected || wasConnected { hostLastSeen = .now }
+        wasConnected = state == .connected
         switch state {
         case .connecting, .reconnecting:
             guard check == nil else { return }
             check = Task { [weak self] in
                 do { try await Task.sleep(for: Self.notAnsweringAfter) } catch { return }
+                var saidWhy = false
                 while !Task.isCancelled {
                     guard platform() != .windows else { return }
                     let computer = device()
-                    if await ScreenSharingReachability.answers(computer) {
+                    let seenAgo = self?.hostLastSeen.map { ContinuousClock.now - $0 }
+                    if !Self.offers(hostSeenAgo: seenAgo) {
+                        // Logged in moments ago: Casement Host quit or is restarting, not the login window.
+                        if !saidWhy { self?.log.info("not offering Log In: Casement Host answered \(Int(seenAgo?.components.seconds ?? 0)) s ago") }
+                        saidWhy = true
+                    } else if await ScreenSharingReachability.answers(computer) {
                         guard !Task.isCancelled else { return }
+                        self?.log.info("Screen Sharing answers and Casement Host doesn't: offering Log In")
                         self?.offer = Self.offer(for: computer)
                         return
                     }

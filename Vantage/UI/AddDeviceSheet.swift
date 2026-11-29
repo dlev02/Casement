@@ -76,7 +76,8 @@ struct AddDeviceSheet: View {
                     privateAddressStatus
                     TextField("Port", text: $port)
                         #if canImport(UIKit)
-                        .keyboardType(.numberPad)
+                        .keyboardType(UIKeyboardType.digits)
+                        .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
                         .labeledRow("Port")
                         #endif
@@ -235,7 +236,7 @@ struct AddDeviceSheet: View {
             Section("Identity") {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Verified from the pairing code")
+                        Text("Verified from the pairing link")
                         Text(DeviceIdentity.fingerprint(of: link.hostPublicKey))
                             .font(.footnote.monospaced())
                             .foregroundStyle(.secondary)
@@ -251,7 +252,7 @@ struct AddDeviceSheet: View {
                 #if os(iOS)
                 if PairingCodeScanner.isAvailable {
                     Button { scanning = true } label: {
-                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                        Label("Scan Pairing QR Code", systemImage: "qrcode.viewfinder")
                     }
                     .accessibilityIdentifier("addComputer.scan")
                 }

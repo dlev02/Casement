@@ -228,7 +228,7 @@ struct HostMenuView: View {
                 ConnectedDeviceRow(device: device, stats: stats, sampled: controller.sessionStatsSampled,
                                    onSendFile: channel.map { channel in { controller.chooseFilesToSend(to: channel) } },
                                    onDisconnect: { controller.disconnect(device) })
-                LiveSessionDetails(reach: device.reach, stats: stats)
+                LiveSessionDetails(route: device.route, stats: stats)
             }
             let clients = controller.trustedClients
             Button { showsPairedDevices.toggle() } label: {

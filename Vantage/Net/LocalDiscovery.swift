@@ -303,7 +303,7 @@ extension HostRoute.Refusal {
         case .publicAddress:
             "That address is on the internet. Casement Host only accepts Tailscale, your home network, or your own VPN."
         case .needsPairing:
-            "Pair this device with \(deviceName) over Tailscale, or scan the pairing code Casement Host shows on \(host.the)."
+            "Pair this device with \(deviceName) over Tailscale, or scan the pairing QR code Casement Host shows on \(host.the)."
         }
     }
 }

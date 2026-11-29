@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VantageCore
 
-/// Settings › Help › Report a Problem: what happened in the person's words, what the report
+/// Settings › Report a Problem: what happened in the person's words, what the report
 /// holds (each part listed, the whole file one tap away), and two ways out: Share Report (one
 /// text file, through the share sheet) and Open an Issue (the bug form, prefilled with versions;
 /// the person attaches the file). Nothing is sent by Casement itself.

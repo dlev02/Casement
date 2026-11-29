@@ -126,6 +126,12 @@ already or the live pairing link) and the app with `-VantageLoopbackIsPrivate 1`
 no key from the network). `--print-pairing-link` makes the host print each pairing link to its own
 standard output (with `--pairing-code`, made at launch and never expiring); open it on the simulator
 with agent-device `open <bundle> "<link>"` or `simctl openurl`, then accept "Open in Casement?". A
+synthetic host always uses made-up names ("Studio", `studio.tail1234.ts.net`, as `--demo-names`) and
+lists only 127.0.0.1 as its own address, so its link, Settings and screenshots carry nothing of this
+Mac's; it keeps paired devices, the pairing pause and its settings in a defaults suite of its own port
+(`com.benjaminlevinson.vantage.synthetic.<port>`), so hosts in other worktrees don't overwrite or pause
+each other (before 2026-11-29 they shared one suite, and a host started during another's pause never
+showed a code). A
 private address of `127.0.0.1:<port>` is allowed in DEBUG. Don't test with the Mac's LAN or Tailscale
 address from the simulator: Little Snitch holds new processes' non-loopback traffic (the host logs
 the connection and then "said nothing in time") and puts an alert on Drew's screen. Client debug
@@ -157,6 +163,16 @@ and that it's the frontmost app before any key: on 2026-11-29 a Little Snitch al
 1490) from another test had opened over the test window, the clicks landed on it, the first click
 made it key, and the keys that followed went to it. Virtual HID input is exactly what Little Snitch
 accepts, so a click there can answer it. Keep runs to a few seconds; type only harmless letters.
+
+## Face ID in the simulator
+
+App Lock can be walked for real: `xcrun simctl spawn <sim> notifyutil -s com.apple.BiometricKit.enrollmentChanged 1`
+then `… notifyutil -p com.apple.BiometricKit.enrollmentChanged` enrolls Face ID, and
+`… notifyutil -p com.apple.BiometricKit_Sim.pearl.match` (or `.nomatch`) answers a prompt that's up.
+Turn the lock on without Settings with `xcrun simctl spawn <sim> defaults write me.drewlevinson.casement
+vantage.requireBiometrics -bool YES` and `vantage.appLockDelay -int 0` (Immediately). Leave with
+agent-device `home` and come back with `simctl launch`; `app-switcher` opens the switcher from inside
+the app. Unenroll with `notifyutil -s com.apple.BiometricKit.enrollmentChanged 0` and the same `-p`.
 
 ## A pretend external display
 

@@ -96,7 +96,7 @@ struct ConnectionFactRows: View {
                     row("Codec", value: stream.codec == .hevc ? "HEVC" : "H.264")
                 }
                 row("Frame Rate", value: facts.details.map { "\(Int($0.framesPerSecond.rounded())) fps" })
-                row("Bitrate", value: facts.details.map { String(format: "%.1f Mbps", $0.megabitsPerSecond) })
+                row("Bit Rate", value: facts.details.map { String(format: "%.1f Mbps", $0.megabitsPerSecond) })
                 row("Dropped Frames", value: facts.details.map { "\($0.droppedFrames)" })
                 row("Quality", value: facts.quality.label)
             }

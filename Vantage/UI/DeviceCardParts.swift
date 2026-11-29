@@ -142,7 +142,10 @@ struct DeviceKindLine: View {
 
     var body: some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
+            if device.isNamedForItsKind {
+                // "MacBook Pro" named "MacBook Pro": the name says it, so only what needs doing.
+                if let words { Text(words).foregroundStyle(status?.tint ?? .secondary).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1) }
+            } else if dynamicTypeSize.isAccessibilitySize {
                 line(device.kindName, wraps: true)
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -179,10 +182,21 @@ struct DeviceKindLine: View {
     }
 }
 
+extension SavedDevice {
+    /// The name is what the computer is ("MacBook Pro", "Mac mini (M4)", "PC"), so the card's
+    /// second line would only repeat it.
+    var isNamedForItsKind: Bool {
+        let name = self.name.trimmingCharacters(in: .whitespaces)
+        let kind = kindName
+        let family = kind.range(of: " (").map { String(kind[..<$0.lowerBound]) } ?? kind
+        return name.caseInsensitiveCompare(kind) == .orderedSame || name.caseInsensitiveCompare(family) == .orderedSame
+    }
+}
+
 enum DeviceAccessibility {
     /// "My Mac, Mac Studio (2023), Available, over Tailscale": the name and state, never the address.
     static func label(_ device: SavedDevice, status: HostAvailability?) -> String {
-        var parts = [device.name, device.kindName]
+        var parts = device.isNamedForItsKind ? [device.name] : [device.name, device.kindName]
         if let status, status != .checking { parts.append(status.actionWords ?? status.label) }
         if let route = ConnectionHistory.lastRoute(for: device.id) { parts.append(route.spoken) }
         return parts.joined(separator: ", ")

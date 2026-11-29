@@ -70,12 +70,20 @@ _Avoid_: sign-in, login, linking
 Pairing without a code between a Mac and a device signed in to the same Apple Account: Casement Host for Mac keeps a secret in iCloud Keychain (Settings › Devices › Pair My Devices Automatically) and the device proves it, as with a pairing link. The interface says "Through your Apple Account". Code: `AccountPairing`, `AccountPairingGate`, `AccountPairingKeychain`, `PairingMethod.appleAccount`.
 
 **Pairing code**:
-The six-digit code Casement Host shows while pairing, accepted over Tailscale only. It runs out after ten minutes and is used up by one pairing. In the interface the QR code beside it is also "the pairing code".
-_Avoid_: PIN, password
+The six-digit code Casement Host shows while pairing, accepted over Tailscale only. It runs out after ten minutes and is used up by one pairing. Only the six digits: the QR code beside it is the **pairing QR code** (Add Computer → Scan Pairing QR Code), and what it holds is the pairing link.
+_Avoid_: PIN, password, "pairing code" for the QR code
 
 **Pairing link**:
 The `vantage://pair?…` link Casement Host for Mac shows as a QR code beside the six-digit code (and behind Copy Link): the computer's key, which the device pins before it connects, and a one-time secret the device proves over the handshake. Works off Tailscale; ten minutes, one pairing, burned by one wrong proof. Code: `PairingLink`, `PairingLinks`, `Hello.pairingLink`, `Authenticate.pairingProof`.
 _Avoid_: invite, token, magic link
+
+**Route**:
+How a device reached a computer, named the same everywhere it shows (cards' glyph and VoiceOver, Info, Check Connection, the session panel and its connection details, Casement Host's menu and Paired Devices): **Tailscale**; **Local Network**, on the home network or a cable (found over Bonjour on the device; an address on one of the Mac's own Wi-Fi or Ethernet networks to Casement Host); **Private Address**, any other address outside Tailscale (a VPN, a saved non-Tailscale address). A test host on loopback reads **This Mac**, in DEBUG builds only. Code: `ConnectionHistory.Route` (Casement), `RouteName` (Casement Host).
+_Avoid_: Local or VPN, Saved Address, LAN, direct
+
+**Needs pairing**:
+What a card, Info and Check Connection say about a computer that answers but hasn't paired this device.
+_Avoid_: Pair to connect, unpaired
 
 **Host identity**:
 The key a computer proves it holds on every connection, remembered from the first one. A different key shows as "Identity changed" until the person chooses Forget Identity.
