@@ -9,6 +9,9 @@ struct SettingsScreen: View {
                 NavigationLink { AppearanceSettings() } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
                 #endif
                 NavigationLink { ControlSettings() } label: { Label("Controls", systemImage: "keyboard") }
+                #if os(iOS)
+                NavigationLink { ExternalDisplaySettings() } label: { Label("External Display", systemImage: "display") }
+                #endif
             }
             Section {
                 NavigationLink { ConnectionSettings() } label: { Label("Connection", systemImage: "network") }
@@ -736,9 +739,13 @@ extension HelpScreen {
     #else
     private static let touchEntries: [FAQEntry] = [
                 FAQEntry("Trackpad or Direct Touch?",
-                         "Trackpad moves the Mac's pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch in the control strip or in Settings → Controls."),
+                         "Trackpad moves the Mac's pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch in the control strip or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
                 FAQEntry("How do I right-click or middle-click?",
-                         "Two-finger tap is a right-click and three-finger tap is a middle-click. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
+                         "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
+                FAQEntry("Can I use a monitor or TV?",
+                         "Yes. During a session, plug this device into a display or choose a TV in Screen Mirroring: the computer fills the display at its own shape and size (with Virtual Display on for a Mac), and this device becomes its trackpad and keyboard. Unplug it and the picture comes back. A hardware keyboard types and hides the on-screen keys; on iPad a mouse moves the computer's pointer. Turn it off in Settings → External Display. An iPad that extends its desktop with Stage Manager doesn't need this: drag the session's window onto the display."),
+                FAQEntry("Can I use a mouse with my iPhone?",
+                         "Yes, through AssistiveTouch. Settings → Controls → Mouse → Set Up a Mouse on iPhone walks through the four switches, and lists what each button does in a session."),
                 FAQEntry("What do three-finger swipes do?",
                          "In Trackpad mode they work as on a Mac's own trackpad: swipe three fingers left or right to move between Spaces, up for Mission Control, and down for the front app's windows. On a PC the same swipes move between desktops, open Task View, and show the desktop. They also work on the trackpad half of an iPhone folded like a laptop. Turn them off in Settings → Controls → Three-Finger Swipes."),
     ]

@@ -104,3 +104,19 @@ never hands those out. quit the synthetic host afterward, or launch it with `--e
 flags (`-VantageSeedSamples 1`, `-VantageSeedHost`, `-VantageAutoConnect`, `-VantagePairingCode`)
 are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a shell function shadows
 `log` in Drew's profile).
+
+## A pretend external display
+
+The iPhone and iPad simulators have one (`xcrun simctl io <sim> enumerate` lists it as TVOut,
+`external-0`), driven from the shell: `xcrun simctl io <sim> screenConfig --display=external-0
+power on` plugs it in, `… power off` unplugs it, `… geometry 1920x1080` sets its mode, and
+`xcrun simctl io <sim> screenshot --display=external-0 out.png` captures it. With it plugged in, a
+screen session shows the computer there and the deck on the device (`ExternalDisplay` in
+[client.md](client.md)); the app's `display` log category says when the scene connects and the
+picture moves. To see the refit, the saved computer needs Virtual Display on (a Mac's default is
+off), and the synthetic host never refits mid-session (it reports no display management), so the
+display has to be plugged in before the session's first request reaches it, e.g. by reconnecting.
+Two automation gotchas: while the display's scene is connected, XCTest-driven taps (XCUITest,
+`agent-device press`) never reach the device's screen, though real touches and AXe's HID taps
+(`axe tap -x … -y … --udid …`) do; and the simulator's Settings has no Touch › AssistiveTouch or
+Trackpad & Mouse page, so iPhone mouse setup can't be walked through there.

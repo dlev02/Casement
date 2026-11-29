@@ -40,6 +40,9 @@ struct RemoteSessionScreen: View {
 struct RemoteSessionLayout: View {
     @Bindable var model: ScreenSessionModel
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.closeSessionCover) private var closeSessionCover
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(DeviceStore.self) private var store
 
@@ -51,7 +54,18 @@ struct RemoteSessionLayout: View {
     /// An iPhone Duo set up like a laptop: the picture above the fold, keyboard and trackpad below.
     @State private var foldedLikeALaptop: TabletopLayout?
     @AppStorage(TabletopDeckMode.enabledKey) private var tabletopEnabled = true
-    private var tabletop: TabletopLayout? { tabletopEnabled ? foldedLikeALaptop : nil }
+    private var tabletop: TabletopLayout? { tabletopEnabled && externalScreen == nil ? foldedLikeALaptop : nil }
+    #if os(iOS)
+    /// A display connected by cable or AirPlay: the picture moves there, fitted to its shape, and
+    /// this device becomes the trackpad and keyboard (`ExternalDisplay`).
+    private let externalDisplay = ExternalDisplay.shared
+    @AppStorage(ExternalDisplay.enabledKey) private var usesExternalDisplay = true
+    private var externalScreen: ExternalDisplay.Screen? {
+        usesExternalDisplay && !model.isInputOnly ? externalDisplay.screen : nil
+    }
+    #else
+    private var externalScreen: (size: CGSize, scale: CGFloat)? { nil }
+    #endif
     @Environment(\.displayScale) private var displayScale
     /// The strip's collapsed state and corner: seeded from the defaults and written back on
     /// change, not `@AppStorage`. UI tests and screenshot launches pin these keys in the
@@ -97,9 +111,14 @@ struct RemoteSessionLayout: View {
     var host: HostNoun { model.host }
     /// What the host fits its picture to: the screen, or the half above the fold in tabletop (so a
     /// virtual display takes that shape and fills it).
-    private var viewportSize: CGSize? { tabletop?.picture.size ?? screenSize }
+    private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? screenSize }
     private var measuredViewport: Viewport? {
-        viewportSize.map { Viewport(widthPoints: Double($0.width), heightPoints: Double($0.height), scale: Double(displayScale)) }
+        #if os(iOS)
+        let scale = externalScreen?.scale ?? displayScale
+        #else
+        let scale = displayScale
+        #endif
+        return viewportSize.map { Viewport(widthPoints: Double($0.width), heightPoints: Double($0.height), scale: Double(scale)) }
     }
     #if os(visionOS)
     /// The Mac display's width over its height (16:10 until the host says which display).
@@ -124,7 +143,7 @@ struct RemoteSessionLayout: View {
             #endif
 
             #if os(iOS)
-            if model.isInputOnly {
+            if model.isInputOnly || externalScreen != nil {
                 if model.isConnected { inputOnlyDeck }
             } else if model.isConnected {
                 RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
@@ -243,7 +262,8 @@ struct RemoteSessionLayout: View {
                 tabletopDeck(tabletop)
             }
             #endif
-            if model.isConnected && tabletop == nil && !model.isInputOnly && (!model.areControlsHidden || model.dictation.isActive) {
+            if model.isConnected && tabletop == nil && !model.isInputOnly && externalScreen == nil
+                && (!model.areControlsHidden || model.dictation.isActive) {
                 floatingControls
             }
             #endif
@@ -303,6 +323,9 @@ struct RemoteSessionLayout: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         #endif
+        #if os(iOS)
+        .modifier(SessionOnExternalDisplay(model: model, isExternal: externalScreen != nil))
+        #endif
         // The picture fills the whole screen, under the safe area, so the viewport the host
         // fits to is that size too (an iPhone Duo's side bar and camera make the insets uneven).
         .onGeometryChange(for: EdgeInsets.self) { proxy in
@@ -331,7 +354,14 @@ struct RemoteSessionLayout: View {
         .onChange(of: toolbarCollapsed) { _, value in UserDefaults.standard.set(value, forKey: "vantage.toolbarCollapsed") }
         .onChange(of: toolbarDock) { _, value in UserDefaults.standard.set(value.rawValue, forKey: "vantage.toolbarDock") }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
-        .onChange(of: model.isEnded) { _, ended in if ended { dismiss() } }
+        .onChange(of: model.isEnded) { _, ended in
+            if ended {
+                dismiss()
+                #if os(iOS)
+                closeSessionCover()
+                #endif
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             #if !os(macOS)
             if phase == .background {
@@ -654,14 +684,16 @@ struct RemoteSessionLayout: View {
     #endif
 
     #if os(iOS)
-    /// Trackpad & Keyboard: the deck a folded iPhone Duo puts on the desk, filling the screen,
-    /// with dictation's panel over it. A hardware keyboard types on the computer too.
+    /// Trackpad & Keyboard, or the picture on a connected display: the deck a folded iPhone Duo
+    /// puts on the desk, filling the screen, with dictation's panel over it. A hardware keyboard
+    /// types on the computer too.
     private var inputOnlyDeck: some View {
         VStack(spacing: 12) {
             dictationPanel
                 .frame(maxWidth: 520)
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform, takesHardwareKeyboard: true,
+                         fillsScreen: true, modeKey: model.isInputOnly ? TabletopDeckMode.defaultsKey : ExternalDisplay.deckKey,
                          onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) {
                 if !model.areControlsHidden { controlStrip }
             }
