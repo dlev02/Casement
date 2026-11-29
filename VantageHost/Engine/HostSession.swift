@@ -319,6 +319,13 @@ actor HostSession {
             case .keyEvent(let event):
                 pacer?.noteInput()
                 if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
+                #if DEBUG
+                // A synthetic host has no injector: say what arrived, so a test can check the keys
+                // a device sent (its shortcuts and app keys).
+                if injector == nil {
+                    log.info("synthetic key \(String(format: "0x%02X", event.keyCode), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) modifiers \(event.modifiers.rawValue, privacy: .public)")
+                }
+                #endif
             case .stylusEvent(let event):
                 pacer?.noteInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
