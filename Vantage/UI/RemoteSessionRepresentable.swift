@@ -17,6 +17,8 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var onPencilAction: (PencilAction) -> Void = { _ in }
     /// The host takes Pencil pressure and tilt (`HostCapabilities.stylus`).
     var stylus = false
+    /// Where the picture goes and what the keyboard leaves in sight.
+    var pictureLayout = PictureLayout()
 
     func makeUIViewController(context: Context) -> RemoteSessionViewController {
         RemoteSessionViewController(input: input, video: video)
@@ -30,6 +32,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.pencilDoubleTapAction = pencilDoubleTap
         view.onPencilAction = onPencilAction
         view.stylusEnabled = stylus
+        view.pictureLayout = pictureLayout
     }
 }
 

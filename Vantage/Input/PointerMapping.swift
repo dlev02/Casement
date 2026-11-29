@@ -14,6 +14,20 @@ nonisolated struct PointerMapping: Equatable, Sendable {
     var displaySize: CGSize
     /// The session view the picture is fitted into, in points.
     var viewSize: CGSize
+    /// The part of the view the picture is fitted into (`PictureLayout.area`); nil is all of it.
+    var area: CGRect?
+    /// The picture sits at the top of `area` rather than in its middle (an iPhone held upright).
+    var alignsTop = false
+    /// How far the picture is moved up to keep the pointer in view above the keyboard (≤ 0).
+    var panY: CGFloat = 0
+
+    init(displaySize: CGSize, viewSize: CGSize, area: CGRect? = nil, alignsTop: Bool = false, panY: CGFloat = 0) {
+        self.displaySize = displaySize
+        self.viewSize = viewSize
+        self.area = area
+        self.alignsTop = alignsTop
+        self.panY = panY
+    }
 
     /// View points from the picture's edge within which a position counts as on the edge.
     static let edgeSnap: CGFloat = 2
@@ -23,7 +37,15 @@ nonisolated struct PointerMapping: Equatable, Sendable {
     static let cornerSnap: CGFloat = 16
 
     /// Where the picture is drawn in the view.
-    var videoRect: CGRect { Geometry.aspectFit(displaySize, in: viewSize) }
+    var videoRect: CGRect {
+        guard let area, area.width > 0, area.height > 0 else {
+            return Geometry.aspectFit(displaySize, in: viewSize).offsetBy(dx: 0, dy: panY)
+        }
+        var rect = Geometry.aspectFit(displaySize, in: area.size)
+        rect.origin.x += area.minX
+        rect.origin.y = (alignsTop ? area.minY : area.minY + rect.minY) + panY
+        return rect
+    }
 
     /// The Mac display point for `viewPoint`, or nil before the view has a size.
     func displayPoint(forViewPoint viewPoint: CGPoint) -> CGPoint? {
@@ -58,5 +80,33 @@ nonisolated struct PointerMapping: Equatable, Sendable {
         if offset <= snap { return 0 }
         if offset >= length - snap { return last }
         return min(max(offset / length * extent, 0), last)
+    }
+}
+
+/// Where the session's picture goes in its view, decided by the layout: the area it's fitted into
+/// (an upright iPhone keeps it under the camera, clear of the controls below), and what stays in
+/// sight while the keyboard is up (`visible`). When the picture is taller than that, it slides up
+/// just enough to keep the pointer in view (`PicturePan`); the host is never asked to refit.
+nonisolated struct PictureLayout: Equatable, Sendable {
+    var area: CGRect?
+    var alignsTop = false
+    /// The part of the view the keyboard and the controls leave uncovered; nil while nothing covers it.
+    var visible: CGRect?
+}
+
+/// Keeps the pointer in sight when the keyboard covers part of the picture: the picture moves up
+/// only as far as it must, never past its own bottom edge, and comes back down once there's room.
+nonisolated enum PicturePan {
+    /// The pan for a picture drawn at `picture` (unpanned) with the pointer at `pointerY` (view
+    /// points, unpanned), given what's `visible` and the pan now (so small moves don't jiggle it).
+    static func offset(picture: CGRect, pointerY: CGFloat, visible: CGRect?, current: CGFloat) -> CGFloat {
+        guard let visible, picture.height > 0, picture.maxY > visible.maxY + 0.5 else { return 0 }
+        let lowest = min(0, visible.maxY - picture.maxY)
+        let margin = min(64, visible.height / 3)
+        var pan = min(0, max(lowest, current))
+        let y = pointerY + pan
+        if y > visible.maxY - margin { pan = visible.maxY - margin - pointerY }
+        if y < visible.minY + margin { pan = visible.minY + margin - pointerY }
+        return min(0, max(lowest, pan))
     }
 }
