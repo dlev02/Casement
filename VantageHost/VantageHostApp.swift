@@ -41,6 +41,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         HostNotifications.shared.install()
         ParakeetModel.shared.start() // Warms the built-in engine only if the user turned it on.
         HostUpdater.shared.start(controller: controller)
+        if HostOptions.shared.allowPairingAgainAtLaunch { controller.allowPairingAgain() }
         if HostOptions.shared.fixedPairingCode != nil {
             controller.generatePairingCode()
         }

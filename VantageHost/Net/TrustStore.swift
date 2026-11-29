@@ -14,6 +14,10 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         var addedAt: Date
         /// The device's hardware model when it paired ("iPad16,6"); nil for older pairings.
         var model: String?
+        /// When a screen session from it last signed in; nil until it does (older pairings too).
+        var lastConnectedAt: Date?
+        /// How it reached this Mac then: "tailnet", "localNetwork" or "loopback" (`PeerReach`).
+        var lastRoute: String?
         var id: String { fingerprint }
         /// What it is, for an icon: from the model, else guessed from the name.
         var symbol: String { DeviceSymbol.for(model: model, name: name) }
@@ -31,6 +35,12 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     private var loadedClients: [TrustedClient]?
     /// The code on show, with its ten-minute and five-miss rules (`PairingCodes`, VantageCore).
     private var codes = PairingCodes(fixedCode: HostOptions.shared.fixedPairingCode)
+    /// The pause and lock across codes (`PairingLockout`), beside the paired devices for the same
+    /// reason they are in the Keychain: a program that could reset it in defaults could guess on.
+    /// Nil until first read.
+    private var loadedLockout: PairingLockout?
+    private let lockoutKey = "vantage.pairingLockout"
+    private let lockoutAccount = "pairing-lockout"
 
     /// A code shown on the Mac stops working after ten minutes (`PairingCodes.lifetime`).
     static let pairingLifetime: TimeInterval = TimeInterval(PairingCodes.lifetime.components.seconds)
@@ -38,6 +48,9 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     var onChange: (@Sendable () -> Void)?
     /// Called when a code stops being valid (used, expired, or burned by wrong guesses).
     var onPairingCodeCleared: (@Sendable () -> Void)?
+    /// Called when pairing pauses, locks or opens again; `started` when a wrong code just paused
+    /// or locked it (the moment to tell someone at the Mac).
+    var onPairingLockoutChanged: (@Sendable (_ state: PairingLockout.State, _ started: Bool) -> Void)?
 
     func isTrusted(_ publicKey: Data) -> Bool {
         let fingerprint = DeviceIdentity.fingerprint(of: publicKey)
@@ -73,6 +86,21 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         onChange?()
     }
 
+    /// A screen session from this device signed in: when, and how it reached this Mac (Settings ›
+    /// Devices). One Keychain write per connection.
+    func recordConnection(fingerprint: String, reach: PeerReach) {
+        lock.lock(); defer { lock.unlock() }
+        guard var clients = loadClientsLocked(), let index = clients.firstIndex(where: { $0.fingerprint == fingerprint }) else { return }
+        clients[index].lastConnectedAt = Date()
+        clients[index].lastRoute = switch reach {
+        case .tailnet: "tailnet"
+        case .localNetwork: "localNetwork"
+        case .loopback: "loopback"
+        }
+        save(clients)
+        onChange?()
+    }
+
     /// Swaps a generic "iPad" for the device's tailnet name; a name someone chose stays.
     func adoptTailnetName(_ name: String, fingerprint: String) {
         guard let current = self.name(ofFingerprint: fingerprint), Self.isGenericName(current) else { return }
@@ -94,18 +122,48 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
 
     // MARK: Pairing
 
-    /// Generates a fresh six-digit pairing code the user reads off the Mac.
+    /// Generates a fresh six-digit pairing code the user reads off the Mac; nil while pairing is
+    /// paused or locked.
     @discardableResult
-    func newPairingCode() -> String {
+    func newPairingCode() -> String? {
         lock.lock(); defer { lock.unlock() }
+        guard loadLockoutLocked().state(at: Date()) == .open else { return nil }
         return codes.issue(now: .now)
     }
 
     func consumePairingCode(_ code: String) -> PairingCheck {
         lock.lock(); defer { lock.unlock() }
-        let (result, cleared) = codes.check(code, now: .now)
-        if cleared { onPairingCodeCleared?() }
-        return result
+        var lockout = loadLockoutLocked()
+        let wallClock = Date()
+        let verdict = lockout.check(code, codes: &codes, now: .now, wallClock: wallClock)
+        if verdict.changed { saveLockoutLocked(lockout) }
+        if verdict.codeCleared { onPairingCodeCleared?() }
+        switch verdict.result {
+        case .paused, .locked:
+            log.error("pairing refused: \(String(describing: verdict.result), privacy: .public) after \(lockout.missesSincePairing, privacy: .public) wrong codes")
+        case .incorrect:
+            log.info("wrong pairing code (\(lockout.missesSincePairing, privacy: .public) since the last pairing)")
+        default: break
+        }
+        if verdict.startedPauseOrLock || (verdict.result == .accepted && verdict.changed) {
+            onPairingLockoutChanged?(lockout.state(at: wallClock), verdict.startedPauseOrLock)
+        }
+        return verdict.result
+    }
+
+    /// Whether a code can be shown now: open, paused until a time, or locked.
+    func pairingLockoutState() -> PairingLockout.State {
+        lock.lock(); defer { lock.unlock() }
+        return loadLockoutLocked().state(at: Date())
+    }
+
+    /// Allow Pairing Again (menu or Settings › Devices), by someone at the Mac: the pause or lock
+    /// ends and the count starts over. It holds for this run even if it can't be saved.
+    func allowPairingAgain() {
+        lock.lock(); defer { lock.unlock() }
+        saveLockoutLocked(PairingLockout())
+        log.info("pairing allowed again from this Mac")
+        onPairingLockoutChanged?(.open, false)
     }
 
     /// Withdraws the code shown on the Mac (Done, or its ten minutes ran out).
@@ -144,6 +202,47 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         loadedClients = clients
         if save(clients) { defaults.removeObject(forKey: key) }
         return clients
+    }
+
+    /// The lockout as last read or written. A Keychain item that can't be read (something else
+    /// overwrote it, which leaves it unreadable) fails closed: pairing is locked until someone at
+    /// the Mac allows it again. Paired devices are unaffected.
+    private func loadLockoutLocked() -> PairingLockout {
+        if let loadedLockout { return loadedLockout }
+        var lockout = PairingLockout()
+        if let keychain {
+            do {
+                if let stored = try keychain.data(for: lockoutAccount) {
+                    lockout = (try? JSONDecoder().decode(PairingLockout.self, from: stored)) ?? .lockedUntilAllowed
+                }
+            } catch {
+                // Not remembered, so the next look tries the Keychain again.
+                log.error("couldn't read the pairing lockout from the Keychain: \(String(describing: error), privacy: .public); pairing stays locked")
+                return .lockedUntilAllowed
+            }
+        } else if let stored = defaults.data(forKey: lockoutKey) {
+            lockout = (try? JSONDecoder().decode(PairingLockout.self, from: stored)) ?? .lockedUntilAllowed
+        }
+        loadedLockout = lockout
+        return lockout
+    }
+
+    private func saveLockoutLocked(_ lockout: PairingLockout) {
+        loadedLockout = lockout
+        guard let data = try? JSONEncoder().encode(lockout) else { return }
+        guard let keychain else {
+            defaults.set(data, forKey: lockoutKey)
+            return
+        }
+        do {
+            try keychain.set(data, for: lockoutAccount)
+        } catch {
+            // Delete and write again, for an item something else overwrote and left unreadable.
+            try? keychain.remove(lockoutAccount)
+            do { try keychain.set(data, for: lockoutAccount) } catch {
+                log.error("couldn't save the pairing lockout to the Keychain: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     private func decode(_ data: Data?) -> [TrustedClient] {

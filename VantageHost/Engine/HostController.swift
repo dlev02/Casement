@@ -36,6 +36,8 @@ final class HostController {
     /// Notifications, the on-screen notice, Finder, and Dock progress for files as they move.
     private let arrivals = FileArrivals()
     let loginItem = LoginItem()
+    /// Settings › General › Keep This Mac Awake, for as long as the app runs.
+    let keepAwake = KeepAwake()
     private var displayObservers: [any NSObjectProtocol] = []
 
     private(set) var status: Status = .idle
@@ -61,6 +63,15 @@ final class HostController {
     private var trustLoaded = false
     /// Who is watching right now: screen sessions that got past authentication, oldest first.
     private(set) var connectedDevices: [ConnectedDevice] = []
+    /// Each connected device's live numbers, by `ConnectedDevice.id`; filled only while the menu
+    /// is open (`followSessionStats`), empty otherwise.
+    private(set) var sessionStats: [ObjectIdentifier: HostSessionStats] = [:]
+    /// `sessionStats` has been sampled at least once since the menu opened.
+    private(set) var sessionStatsSampled = false
+    /// Whether a pairing code can be shown: open, paused after wrong codes, or locked until
+    /// someone here chooses Allow Pairing Again (`PairingLockout`, kept by `TrustStore`).
+    private(set) var pairingLockout: PairingLockout.State = .open
+    private var pairingPauseTask: Task<Void, Never>?
     /// When a device last went away (a screen, a files-only session, a file channel), for the
     /// updater's quiet period: availability checks don't count.
     private(set) var lastConnectionEndedAt: Date?
@@ -72,7 +83,8 @@ final class HostController {
     let computerName = readComputerName()
 
     private static func readComputerName() -> String {
-        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
+        if HostOptions.shared.demoNames { return "Studio" }
+        return (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
     }
 
     /// The composition root: a synthetic host (`--synthetic-capture`) gets a pretend display,
@@ -122,12 +134,16 @@ final class HostController {
         trust.onPairingCodeCleared = { [weak self] in
             Task { @MainActor in self?.pairingCodeCleared() }
         }
+        trust.onPairingLockoutChanged = { [weak self] state, started in
+            Task { @MainActor in self?.pairingLockoutChanged(state, started: started) }
+        }
         arrivals.isViewedRemotely = { [weak self] in self?.hasConnectedClients ?? false }
         arrivals.onCancel = { [weak self] id in self?.cancelTransfer(id) }
         refreshTrusted()
         refreshPermissions()
         refreshTailscale()
         refreshReadiness()
+        pairingLockoutChanged(trust.pairingLockoutState(), started: false)
     }
 
     private static func loadIdentity() -> DeviceIdentity {
@@ -199,6 +215,7 @@ final class HostController {
     }
 
     func stop() {
+        keepAwake.release()
         listener.stop()
         sessions.removeAll()
         fileSessions.removeAll()
@@ -249,9 +266,14 @@ final class HostController {
         done.runModal()
     }
 
-    /// Shows a fresh code, replacing any old one, and hides it when its ten minutes are up.
+    /// Shows a fresh code, replacing any old one, and hides it when its ten minutes are up. While
+    /// pairing is paused or locked there's no code, and the menu says why.
     func generatePairingCode() {
-        pairingCode = trust.newPairingCode()
+        guard let code = trust.newPairingCode() else {
+            pairingLockoutChanged(trust.pairingLockoutState(), started: false)
+            return
+        }
+        pairingCode = code
         pairingExpiryTask?.cancel()
         guard HostOptions.shared.fixedPairingCode == nil else {
             pairingCodeExpiresAt = nil
@@ -278,6 +300,31 @@ final class HostController {
         pairingCodeExpiresAt = nil
         pairingExpiryTask?.cancel()
         pairingExpiryTask = nil
+    }
+
+    /// Allow Pairing Again (menu, Settings › Devices): someone at this Mac ends a pause or lock.
+    func allowPairingAgain() {
+        trust.allowPairingAgain()
+    }
+
+    private func pairingLockoutChanged(_ state: PairingLockout.State, started: Bool) {
+        pairingLockout = state
+        pairingPauseTask?.cancel()
+        pairingPauseTask = nil
+        switch state {
+        case .open:
+            break
+        case .paused(let until):
+            if started { HostNotifications.shared.pairingPaused(until: until) }
+            // The menu offers a code again by itself once the pause is over.
+            pairingPauseTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow) + 0.5)) } catch { return }
+                guard let self else { return }
+                self.pairingLockoutChanged(self.trust.pairingLockoutState(), started: false)
+            }
+        case .locked:
+            if started { HostNotifications.shared.pairingLocked() }
+        }
     }
 
     /// Opens the Tailscale app (whichever flavour is installed), for when it isn't running.
@@ -322,6 +369,26 @@ final class HostController {
         for session in sessions + fileSessions { Task { await session.endIfClient(fingerprint) } }
         // A file channel can outlive its session, so it doesn't end with one: close it here.
         for channel in fileChannels where channel.clientKey == fingerprint { Task { await channel.engine.close() } }
+    }
+
+    /// Disconnect on a connected device's row: the session ends and the device is told.
+    func disconnect(_ device: ConnectedDevice) {
+        Task { await device.session.endFromThisMac() }
+    }
+
+    /// The menu's live numbers, once a second for as long as the calling view's task runs (the
+    /// menu, while it's open); nothing is sampled when it's closed.
+    func followSessionStats() async {
+        defer { sessionStats = [:]; sessionStatsSampled = false }
+        while !Task.isCancelled {
+            var stats: [ObjectIdentifier: HostSessionStats] = [:]
+            for device in connectedDevices {
+                if let sample = await device.session.liveStats() { stats[device.id] = sample }
+            }
+            if stats != sessionStats { sessionStats = stats }
+            if !sessionStatsSampled { sessionStatsSampled = true }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
     }
 
     func openTailscaleAdmin() {
@@ -382,8 +449,9 @@ final class HostController {
                                   onStreaming: { [weak self] session, name, model, key in
                                       Task { @MainActor in
                                           guard let self else { return }
-                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key))
+                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key, reach: reach))
                                           self.status = .connected(clientCount: self.connectedDevices.count)
+                                          self.trust.recordConnection(fingerprint: key, reach: reach)
                                       }
                                   },
                                   onAuthenticated: { [weak self] session in
@@ -717,7 +785,8 @@ final class HostController {
             let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
             await MainActor.run {
                 self.tailscaleRunning = running
-                self.tailscaleSelfName = name.hasSuffix(".") ? String(name.dropLast()) : name
+                self.tailscaleSelfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
+                    : name.hasSuffix(".") ? String(name.dropLast()) : name
             }
         }
     }
@@ -750,6 +819,8 @@ struct ConnectedDevice: Identifiable {
     let model: String
     /// Its key's fingerprint, matching `TrustStore.TrustedClient.fingerprint`.
     let fingerprint: String
+    /// Tailscale or the local network (loopback for a DEBUG test client).
+    let reach: PeerReach
     var id: ObjectIdentifier { ObjectIdentifier(session) }
 
     var symbol: String { DeviceSymbol.for(model: model, name: name) }

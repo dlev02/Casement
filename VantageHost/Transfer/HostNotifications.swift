@@ -67,6 +67,28 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
              body: sending ? "\(device): \(reason)" : reason, category: nil, userInfo: [:])
     }
 
+    /// Wrong pairing codes paused pairing (`PairingLockout`). A synthetic host only logs it: asking
+    /// for notification permission would put a prompt on the screen of whoever runs the test.
+    func pairingPaused(until: Date) {
+        let time = until.formatted(date: .omitted, time: .shortened)
+        pairingNotice(title: "Pairing Paused",
+                      body: "Someone entered three wrong pairing codes. Pairing works again at \(time); paired devices connect as usual.")
+    }
+
+    /// Wrong pairing codes locked pairing until someone here allows it again.
+    func pairingLocked() {
+        pairingNotice(title: "Pairing Locked",
+                      body: "Too many wrong pairing codes. To pair a device, choose Allow Pairing Again in Casement Host. Paired devices connect as usual.")
+    }
+
+    private func pairingNotice(title: String, body: String) {
+        guard !HostOptions.shared.syntheticCapture else {
+            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "trust").info("notification (synthetic, not posted): \(title, privacy: .public)")
+            return
+        }
+        post(title: title, body: body, category: nil, userInfo: [:])
+    }
+
     /// Whether a banner would be seen while an iPad is watching this Mac's screen.
     func bannersShowWhileShared() async -> Bool {
         await delivery() == .banners

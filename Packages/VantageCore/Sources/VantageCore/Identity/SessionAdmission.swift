@@ -15,6 +15,110 @@ public enum PairingCheck: Sendable, Equatable {
     case incorrect
     /// No code is on show, or it ran out (ten minutes, or five wrong guesses).
     case unavailable
+    /// Too many wrong codes in a row: no code is accepted until then (`PairingLockout`).
+    case paused(until: Date)
+    /// Too many wrong codes since the last pairing: nothing pairs until someone at the computer
+    /// allows it again (`PairingLockout`).
+    case locked
+}
+
+/// Pairing's guard across codes: after `pauseAfter` wrong codes in a row nothing pairs for
+/// `pauseLength`, and after `lockAfter` wrong codes with no pairing in between nothing pairs until
+/// someone at the computer allows it again. A pairing clears the count. Paired devices are never
+/// affected. Codable so the host keeps it across launches (somewhere another program can't
+/// quietly reset it); dated by the wall clock for the same reason. Pure: the caller keeps it
+/// under the lock that guards `PairingCodes`, passes the clocks, and saves it when `check` says.
+public struct PairingLockout: Codable, Sendable, Equatable {
+    public static let pauseAfter = 3
+    public static let pauseLength: TimeInterval = 5 * 60
+    public static let lockAfter = 10
+
+    public enum State: Sendable, Equatable {
+        case open
+        case paused(until: Date)
+        case locked
+    }
+
+    /// Wrong codes since the last pause ended or the last pairing.
+    public private(set) var missesInARow = 0
+    /// Wrong codes since the last pairing (or Allow Pairing Again).
+    public private(set) var missesSincePairing = 0
+    public private(set) var pausedUntil: Date?
+    public private(set) var isLocked = false
+
+    public init() {}
+
+    /// Locked until allowed again: what a host takes a saved lockout it can't read for, so
+    /// tampering with it fails closed.
+    public static var lockedUntilAllowed: PairingLockout {
+        var lockout = PairingLockout()
+        lockout.isLocked = true
+        lockout.missesSincePairing = lockAfter
+        return lockout
+    }
+
+    public func state(at now: Date) -> State {
+        if isLocked { return .locked }
+        // A clock set back can't stretch a pause past its length.
+        if let pausedUntil, now < pausedUntil { return .paused(until: min(pausedUntil, now.addingTimeInterval(Self.pauseLength))) }
+        return .open
+    }
+
+    /// What one typed code did.
+    public struct Verdict: Sendable, Equatable {
+        public var result: PairingCheck
+        /// The code on show was used, expired, burned or withdrawn by this check.
+        public var codeCleared: Bool
+        /// The lockout changed and should be saved.
+        public var changed: Bool
+        /// This check paused or locked pairing (the moment to tell someone at the computer).
+        public var startedPauseOrLock: Bool
+    }
+
+    /// Judges a code the device typed: refused outright while paused or locked; otherwise checked
+    /// against the code on show, a miss counted (and the code withdrawn when it pauses or locks
+    /// pairing), a pairing clearing the count. A check with no code on show (or one that ran out)
+    /// isn't a guess at anything and counts for nothing.
+    public mutating func check(_ code: String, codes: inout PairingCodes, now: ContinuousClock.Instant, wallClock: Date) -> Verdict {
+        switch state(at: wallClock) {
+        case .locked: return Verdict(result: .locked, codeCleared: false, changed: false, startedPauseOrLock: false)
+        case .paused(let until): return Verdict(result: .paused(until: until), codeCleared: false, changed: false, startedPauseOrLock: false)
+        case .open: break
+        }
+        if pausedUntil != nil { pausedUntil = nil } // a pause that has ended
+        let (result, cleared) = codes.check(code, now: now)
+        switch result {
+        case .accepted:
+            let changed = missesSincePairing > 0 || missesInARow > 0
+            self = PairingLockout()
+            return Verdict(result: .accepted, codeCleared: cleared, changed: changed, startedPauseOrLock: false)
+        case .incorrect:
+            missesInARow += 1
+            missesSincePairing += 1
+            if missesSincePairing >= Self.lockAfter {
+                isLocked = true
+                missesInARow = 0
+                let withdrawn = codes.cancel()
+                return Verdict(result: .locked, codeCleared: cleared || withdrawn, changed: true, startedPauseOrLock: true)
+            }
+            if missesInARow >= Self.pauseAfter {
+                let until = wallClock.addingTimeInterval(Self.pauseLength)
+                pausedUntil = until
+                missesInARow = 0
+                let withdrawn = codes.cancel()
+                return Verdict(result: .paused(until: until), codeCleared: cleared || withdrawn, changed: true, startedPauseOrLock: true)
+            }
+            return Verdict(result: .incorrect, codeCleared: cleared, changed: true, startedPauseOrLock: false)
+        default:
+            return Verdict(result: result, codeCleared: cleared, changed: false, startedPauseOrLock: false)
+        }
+    }
+
+    /// Someone at the computer chose Allow Pairing Again: the pause or lock ends and the count
+    /// starts over.
+    public mutating func allowAgain() {
+        self = PairingLockout()
+    }
 }
 
 /// The six-digit code a computer shows while pairing: made on demand, good for ten minutes and
@@ -167,7 +271,7 @@ public enum SessionAdmission {
         public let sessionKeys: SessionKeys?
 
         /// Checks the signature and, for an unpaired device, the pairing code.
-        public func finish(_ auth: Authenticate, pairing: any PairingAuthority) -> Outcome {
+        public func finish(_ auth: Authenticate, pairing: any PairingAuthority, now: Date = Date()) -> Outcome {
             let signatureValid = if let clientNonce {
                 AuthTranscript.verifyClient(signature: auth.signature, clientNonce: clientNonce, hostNonce: hostNonce, hostPublicKey: hostPublicKey,
                                             clientPublicKey: hello.clientPublicKey, purpose: AuthPurpose(hello: hello), keyShares: keyShares)
@@ -190,6 +294,18 @@ public enum SessionAdmission {
                 case .unavailable:
                     return .refused(AuthResult(status: .badPairingCode,
                                                message: "That pairing code has expired. On the Mac, choose Show Pairing Code and enter the new one."), delay: .seconds(1))
+                // `denied` with a message: the device shows it with Retry rather than asking for
+                // another code (`badPairingCode` would put the code prompt straight back).
+                case .paused(let until):
+                    // Up to the next minute, less a second's slack for the moment the check took.
+                    let minutes = max(1, Int(((until.timeIntervalSince(now) - 1) / 60).rounded(.up)))
+                    return .refused(AuthResult(status: .denied, message: minutes == 1
+                        ? "Too many wrong pairing codes. Pairing with the Mac is paused; try again in a minute."
+                        : "Too many wrong pairing codes. Pairing with the Mac is paused; try again in \(minutes) minutes."), delay: .seconds(1))
+                case .locked:
+                    return .refused(AuthResult(status: .denied,
+                                               message: "Too many wrong pairing codes. On the Mac, choose Allow Pairing Again in Casement Host, then show a new code."),
+                                    delay: .seconds(1))
                 }
             }
             if kind == .filesOnly, hello.features?.fileTransfer != true {

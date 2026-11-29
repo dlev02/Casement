@@ -9,14 +9,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   name, one status line with the state word coloured (Ready / Connected to ⟨name⟩ / Offline /
   Can't accept connections; Connected only once a screen session has signed in, via
   `HostSession`'s `onStreaming` → `HostController.connectedDevices`, so availability checks never
-  flash it). Pair a Device (help/VoiceOver say Show Pairing Code, the name the iPad's prompt and
+  flash it; the line is `HostStatusSummary`, which Settings › General's header shows too). Pair a Device (help/VoiceOver say Show Pairing Code, the name the iPad's prompt and
   the Windows host use) is a full-width `.glass` button under the hero until something has paired,
   then the last row of Devices; the pairing panel opens in its place and carries the tailnet name
   with Copy (an iPad without a Tailscale key can't list the tailnet, so it adds the Mac by name)
   above the code. Then a Needs Attention section only when something does (permissions, Tailscale, a failed
-  listener; the row's action is a small glass capsule, `RowAction`), Devices (a "Paired with
-  ⟨name⟩" row for 8 s, connected devices, and Paired Devices, which opens in place
-  (`menu.showsPairedDevices`): `PairedDeviceRow`s, connected first then newest, at most 5, then
+  listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
+  a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
+  Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
+  its frames a second and bit rate, under the pointer Send File (when its file channel is up) and
+  Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: Tailscale or
+  Local network, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
+  quality in the device's words (Fluid, Balanced, Sharp Text); and Paired Devices, which opens in place
+  (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
+  `PairedDeviceRow`s, connected first then newest, at most 5, then
   "Show All N in Settings…"; Remove appears under the pointer and asks again in place with a red
   Remove), Files (`HostFilesSection`: Send File to ⟨iPad⟩…, Received Files, transfers), and a
   footer with the version and two round glass buttons: Settings (⌘,) and More (Restart Safely…,
@@ -28,8 +34,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   are guessed from the name. **Pairing**: the button turns into a panel with the digits, a live countdown
   (`pairingCodeExpiresAt`), New Code and Done; Done withdraws the code
   (`TrustStore.cancelPairingCode`) and the controller clears it when its 10 minutes end, so the
-  menu never shows a dead code. Screenshots: `--open-menu` (on glass, since the real item often
-  hides behind the notch), `--appearance light|dark`.
+  menu never shows a dead code. While wrong codes have paused or locked pairing the button is dimmed
+  and says until when ("Available again at 12:03 AM", "Locked"; `HostController.pairingLockout`,
+  rescheduled to reopen by itself when a pause ends). **Live numbers** come from
+  `HostSession.liveStats()` (`HostSessionStats`: the display, codec and quality streaming now, the
+  `PeerReach`, and frames and bytes sent since the last call, from `VideoPacer.framesSent`/`bytesSent`),
+  sampled once a second by `HostController.followSessionStats`, which only the menu's `.task` runs:
+  nothing is sampled while it's closed. The first second says "Measuring…", a still screen "Screen
+  still", and "No picture right now" while nothing streams (display asleep, capture restarting). Checked with a throwaway loopback client streaming from a synthetic host: the menu read
+  60 fps · 2.7 Mbit/s while the client counted 2391 frames and 13.6 MB in 40 s. Screenshots:
+  `--open-menu` (on glass, since the real item often hides behind the notch), `--appearance light|dark`,
+  `--demo-names` (this Mac is "Studio" on `studio.tail1234.ts.net`, so a frame is publishable), and
+  `--allow-pairing-again` presses Allow Pairing Again at launch for lockout walk-throughs. Never toggle
+  a setting in a Debug host's window to get a shot: it has the release bundle id, so `@AppStorage`
+  (`menu.showsPairedDevices`, Install Updates Automatically) and Start at Login write the real host's
+  choices. Unverified: hovering a connected row (Disconnect, Send File) and the Devices info popover
+  were built but not clicked, and the notifications for a pause or lock were only logged (a synthetic
+  host doesn't post them).
 - **Host setup window** (`HostSetup`/`SetupView` in `UI/SetupWindow.swift`): one compact window,
   six numbered steps that turn into green checks (Screen Recording, Accessibility, Start at Login,
   notifications, Tailscale, Pair a Device with the pairing panel inline) and a progress bar. It
@@ -74,7 +95,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host `--allow-self-curtain` (real capture and input, throwaway identity, no Keychain) lets a
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
-- **Host Settings** (`HostSettingsView` and its tabs): one convention, System Settings'. Each tab is
+- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation;
+  `--open-settings` takes their names, and `reboot` still opens Restart through
+  `HostSettingsNavigation.tag(for:)`). **General** opens with a header (the app icon, Casement Host, the
+  version and the menu's status line), then Start at Login and Keep This Mac Awake, Updates (Install
+  Updates Automatically, then the state row from `UpdateRow` with its button), This Mac, Local network
+  connections and Permissions: what a Mac user looks for first comes first, after Drew looked for Start
+  at Login and automatic updates and didn't find them (Start at Login used to sit under Reboot).
+  **Devices**: each paired device with its symbol, "Paired Nov 3 · Tailscale, 2 hr. ago"
+  (`TrustedClient.lastConnectedAt`/`lastRoute`, written once per screen session by
+  `TrustStore.recordConnection`; older pairings show only the paired date until they connect), an info
+  button whose popover has the dates, the route, the key's fingerprint (selectable) and Rename…, and
+  Remove…, which asks first; while pairing is paused or locked a section on top says so with Allow
+  Pairing Again. **Restart** holds only restart matters: the restart guard, Restart Safely, and Before
+  login (FileVault, Remote Login, Screen Sharing). One convention throughout, System Settings'. Each tab is
   its own view, and bodies never ask another process anything: `SMAppService.status` read while
   drawing was over half of every tab switch, so `LoginItem` keeps a copy and refreshes it off the
   main thread; `ParakeetModel` checks the disk when its state changes. A row
@@ -85,6 +119,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Login/Screen Sharing say On or offer Turn On…). Removing a paired device asks first.
   General → Local network connections (off by default) restarts the listener with or without the
   Bonjour advertisement; sessions already open carry on (Local network in [connection.md](connection.md)).
+- **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
+  `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
+  display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
+  named "Casement Host: Keep This Mac Awake", taken when it turns on (or at launch with it on),
+  released when it turns off and on quit (`HostController.stop`). The display still sleeps; closing
+  the lid still sleeps the Mac unless it's on power with an external display (macOS's rule, the
+  section's footer). A synthetic host keeps the setting in its own defaults suite and never takes the
+  assertion unless DEBUG `--keep-awake` (on without writing the setting). Checked with `pmset -g
+  assertions` on a synthetic host with `--keep-awake`: the assertion is listed while it runs and gone
+  after it quits.
 - **Virtual HID probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a CoreHID virtual
   touchscreen and gamepad at launch and logs `created` or `refused`; nothing feeds them yet. It is
   the check that `com.apple.developer.hid.virtual.device` reached the profile. Plan and the
@@ -123,18 +167,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 
 ## Reboot, lock screen, and login window (what is and isn't possible)
 
-- **Reboot**: enable "Start Casement Host at login" (Settings → Reboot). After login the host relaunches
+- **Reboot**: enable Start at Login (Settings → General). After login the host relaunches
   and the client reconnects on its own (it retries for ~10 minutes and again when foregrounded).
 - **Restart guard**: `RestartGuard` (host) inspects the quit Apple event's `kAEQuitReason`; while a
   device is connected, a restart/shutdown/logout (including Software Update's) gets a confirmation
   alert and `.terminateCancel` aborts it. `sudo reboot` and panics can't be caught. Toggle in host
-  Settings → Reboot. The Windows host can only hold a restart on Windows' own
+  Settings → Restart. The Windows host can only hold a restart on Windows' own
   restart screen (see Restart guard in [windows-host.md](windows-host.md)); a forced one goes ahead.
 - **FileVault** is on for this Mac and auto-login is off, so a cold boot waits at the pre-boot unlock
   screen. Tailscale (the standalone System Extension variant here) only starts after login; nothing
   user-space can pass pre-boot. macOS 26+ can unlock over SSH (`man apple_ssh_and_filevault`), which
   from afar needs a Tailscale subnet router on the home LAN. `fdesetup authrestart` works here for
-  planned restarts: **Restart Safely** (`SafeRestart`, host menu / Settings → Reboot / a button in
+  planned restarts: **Restart Safely** (`SafeRestart`, host menu / Settings → Restart / a button in
   the restart guard) prompts for the password, runs `fdesetup authrestart -delayminutes -1
   -inputplist` via `do shell script … with administrator privileges` (plist fed through a FIFO in
   a 0700 temp dir, never argv or disk), then asks loginwindow for a normal restart with a

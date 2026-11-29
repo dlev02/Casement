@@ -50,6 +50,9 @@ actor HostSession {
     /// From captured frames to wire frames: two encodes in flight, the latest frame wins, idle
     /// suppression, keyframes on demand, the adaptive rate and bitrate. One per capture.
     private var pacer: VideoPacer?
+    /// What is streaming now and the last sample of the pacer's counters, for `liveStats`.
+    private var streamFacts: (display: DisplayInfo, codec: VideoCodec, quality: QualityPreset)?
+    private var statsSample: (frames: UInt64, bytes: UInt64, at: ContinuousClock.Instant)?
     /// Video the pacer sent that the network stack hasn't taken yet, for the current capture.
     private var videoBacklog: SendBacklog?
     /// Wakes the pacer when the encode in flight reaches its deadline (`VideoPacer.outstanding`),
@@ -468,6 +471,7 @@ actor HostSession {
         startClipboard()
 
         try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
+        streamFacts = (chosen, codec, select.quality)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary"), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
     }
@@ -778,6 +782,7 @@ actor HostSession {
                 requestKeyframe()
             case .applyQuality(let preset):
                 if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }
+                streamFacts?.quality = preset
                 watchSharpen()
                 log.info("quality \(preset.rawValue, privacy: .public)")
             case .note(let text):
@@ -922,6 +927,32 @@ actor HostSession {
         guard clientKey == key, state != .closed else { return }
         try? await channel.send(.disconnect(DisconnectMessage(reason: "This device was removed from the Mac.")))
         await teardown()
+    }
+
+    /// Disconnect in the menu: tell the device and end the session.
+    func endFromThisMac() async {
+        guard state != .closed else { return }
+        try? await channel.send(.disconnect(DisconnectMessage(reason: "Disconnected from the Mac.")))
+        await teardown()
+    }
+
+    /// What the menu shows while it's open (`HostController.followSessionStats`, once a second):
+    /// the display, codec and quality streaming now, how the device reaches this Mac, and the
+    /// frames and bits a second sent since the last call (nil on the first call or after a
+    /// capture restart, which starts the pacer's counts over). Nil while nothing streams.
+    func liveStats() -> HostSessionStats? {
+        guard state == .streaming, let facts = streamFacts, let pacer else { statsSample = nil; return nil }
+        let sample = (frames: pacer.framesSent, bytes: pacer.bytesSent, at: now)
+        defer { statsSample = sample }
+        var rates: (fps: Double, kbps: Double)?
+        if let last = statsSample, sample.frames >= last.frames, sample.bytes >= last.bytes {
+            let seconds = (sample.at - last.at) / .seconds(1)
+            if seconds > 0.2 {
+                rates = (Double(sample.frames - last.frames) / seconds, Double(sample.bytes - last.bytes) * 8 / 1000 / seconds)
+            }
+        }
+        return HostSessionStats(display: facts.display, codec: facts.codec, quality: facts.quality, reach: reach,
+                                framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: pacer.bitrateKbps)
     }
 
     private func teardown() async {

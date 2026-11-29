@@ -6,7 +6,15 @@ import VantageCore
 @Observable
 final class HostSettingsNavigation {
     static let shared = HostSettingsNavigation()
-    var tab = HostOptions.shared.openSettingsTab ?? "general"
+    var tab = HostSettingsNavigation.tag(for: HostOptions.shared.openSettingsTab ?? "general")
+
+    /// A tab's tag from a name, including names tabs used to have (`--open-settings reboot`).
+    static func tag(for name: String) -> String {
+        switch name {
+        case "reboot": "restart"
+        default: name
+        }
+    }
 }
 
 struct HostSettingsView: View {
@@ -24,9 +32,9 @@ struct HostSettingsView: View {
             FilesSettingsTab()
                 .tabItem { Label("Files", systemImage: "arrow.down.doc") }
                 .tag("files")
-            RebootSettingsTab(controller: controller)
-                .tabItem { Label("Reboot", systemImage: "power.circle") }
-                .tag("reboot")
+            RestartSettingsTab(controller: controller)
+                .tabItem { Label("Restart", systemImage: "restart.circle") }
+                .tag("restart")
             DictationSettingsTab(parakeet: ParakeetModel.shared)
                 .tabItem { Label("Dictation", systemImage: "waveform") }
                 .tag("dictation")
@@ -40,7 +48,9 @@ struct HostSettingsView: View {
 // on the trailing edge, and a button names what it will do in the current state.
 //
 
-private struct RebootSettingsTab: View {
+/// What happens around a restart: the guard while a device is connected, Restart Safely, and
+/// what this Mac can do before anyone logs in. Start at Login lives in General.
+private struct RestartSettingsTab: View {
     @Bindable var controller: HostController
     @AppStorage(RestartGuard.defaultsKey) private var confirmRestart = true
 
@@ -62,20 +72,6 @@ private struct RebootSettingsTab: View {
                 Footer(controller.canRestartSafely
                        ? "Casement Host asks first and can cancel the restart. Restart Safely unlocks FileVault by itself for one restart, so the Mac comes back at the login window; it's also offered when you restart while connected."
                        : "Casement Host asks first and can cancel the restart.")
-            }
-            Section {
-                Toggle("Start Casement Host at login", isOn: Binding(
-                    get: { controller.loginItem.isEnabled },
-                    set: { controller.loginItem.setEnabled($0) }))
-                if controller.loginItem.requiresApproval {
-                    LabeledContent("Waiting for your approval") {
-                        Button("Open Login Items…") { controller.loginItem.openLoginItemsSettings() }
-                    }
-                }
-            } header: {
-                Text("After a restart")
-            } footer: {
-                Footer("Once you log in, Casement Host opens and your devices reconnect by themselves.")
             }
             Section {
                 if let report = controller.readiness {
@@ -139,6 +135,27 @@ private struct GeneralSettingsTab: View {
 
     var body: some View {
         Form {
+            Section {
+                SettingsHeader(controller: controller)
+            }
+            Section {
+                Toggle(isOn: Binding(get: { controller.loginItem.isEnabled }, set: { controller.loginItem.setEnabled($0) })) {
+                    Text("Start at Login")
+                    Text("Your devices reconnect after the Mac restarts")
+                }
+                if controller.loginItem.requiresApproval {
+                    LabeledContent("Waiting for your approval") {
+                        Button("Open Login Items…") { controller.loginItem.openLoginItemsSettings() }
+                    }
+                }
+                Toggle(isOn: Binding(get: { controller.keepAwake.isOn }, set: { controller.keepAwake.isOn = $0 })) {
+                    Text("Keep This Mac Awake")
+                    Text("So your devices can reach it any time")
+                }
+            } footer: {
+                Footer("With Keep This Mac Awake on, the display can still sleep, and closing the lid still puts the Mac to sleep unless it's on power with an external display.")
+            }
+            UpdatesSection(updater: HostUpdater.shared)
             Section("This Mac") {
                 LabeledContent("Name on your tailnet") {
                     Text(controller.tailscaleSelfName.isEmpty ? "—" : controller.tailscaleSelfName)
@@ -182,7 +199,6 @@ private struct GeneralSettingsTab: View {
                     Footer(HostPermission.staleEntryHelp)
                 }
             }
-            UpdatesSection(updater: HostUpdater.shared)
         }
         .formStyle(.grouped)
         .task {
@@ -214,6 +230,24 @@ private struct DevicesSettingsTab: View {
 
     var body: some View {
         Form {
+            if controller.pairingLockout != .open {
+                Section {
+                    LabeledContent {
+                        Button("Allow Pairing Again") { controller.allowPairingAgain() }
+                    } label: {
+                        switch controller.pairingLockout {
+                        case .paused(let until):
+                            Text("Pairing paused")
+                            Text("Opens again at \(Text(until, style: .time))")
+                        default:
+                            Text("Pairing locked")
+                            Text("After too many wrong codes")
+                        }
+                    }
+                } footer: {
+                    Footer("Three wrong pairing codes in a row pause pairing for five minutes; ten with no pairing in between lock it until you allow it again. Paired devices connect as usual.")
+                }
+            }
             Section {
                 if controller.trustedClients.isEmpty {
                     ContentUnavailableView("No Paired Devices", systemImage: "ipad.and.iphone",
@@ -221,23 +255,9 @@ private struct DevicesSettingsTab: View {
                 } else {
                     let connected = Set(controller.connectedDevices.map(\.fingerprint))
                     ForEach(controller.trustedClients.sorted { $0.addedAt > $1.addedAt }) { client in
-                        LabeledContent {
-                            HStack(spacing: 12) {
-                                if connected.contains(client.id) { ConnectedBadge() }
-                                Button("Rename…") { newName = client.name; renaming = client }
-                                Button("Remove…") { removing = client }
-                            }
-                        } label: {
-                            Label {
-                                Text(client.name)
-                                Text("Paired \(client.addedAt, format: .relative(presentation: .named))")
-                            } icon: {
-                                // One width for every glyph, so the names line up.
-                                Image(systemName: client.symbol)
-                                    .frame(width: 22)
-                            }
-                        }
-                        .help("Key \(client.fingerprint)")
+                        PairedDeviceSettingsRow(client: client, isConnected: connected.contains(client.id),
+                                                onRename: { newName = client.name; renaming = client },
+                                                onRemove: { removing = client })
                     }
                 }
             } header: {
@@ -260,6 +280,150 @@ private struct DevicesSettingsTab: View {
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// One paired device in Settings › Devices: what it is, when it paired and last connected and
+/// how; details (its key among them) behind the info button; Remove asks first.
+private struct PairedDeviceSettingsRow: View {
+    let client: TrustStore.TrustedClient
+    let isConnected: Bool
+    let onRename: () -> Void
+    let onRemove: () -> Void
+    @State private var showingDetails = false
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 10) {
+                if isConnected { ConnectedBadge() }
+                Button { showingDetails = true } label: {
+                    Image(systemName: "info.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Details and key")
+                .accessibilityLabel("Details for \(client.name)")
+                .popover(isPresented: $showingDetails, arrowEdge: .trailing) {
+                    PairedDeviceDetails(client: client, onRename: { showingDetails = false; onRename() })
+                }
+                Button("Remove…", action: onRemove)
+            }
+        } label: {
+            Label {
+                Text(client.name)
+                Text(PairedDeviceText.summary(client))
+            } icon: {
+                // One width for every glyph, so the names line up.
+                Image(systemName: client.symbol)
+                    .frame(width: 22)
+            }
+        }
+        .contextMenu {
+            Button("Rename…", action: onRename)
+            Button("Remove…", role: .destructive, action: onRemove)
+        }
+    }
+}
+
+/// The info popover: when the device paired and last connected, how, and its key.
+private struct PairedDeviceDetails: View {
+    let client: TrustStore.TrustedClient
+    let onRename: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: client.symbol)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30)
+                    .accessibilityHidden(true)
+                Text(client.name)
+                    .font(.headline)
+                Spacer(minLength: 12)
+                Button("Rename…", action: onRename)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Paired").foregroundStyle(.secondary)
+                    Text(client.addedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                GridRow {
+                    Text("Last connected").foregroundStyle(.secondary)
+                    Text(client.lastConnectedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not since this was recorded"))
+                }
+                if let route = PairedDeviceText.route(client) {
+                    GridRow {
+                        Text("Connects over").foregroundStyle(.secondary)
+                        Text(route)
+                    }
+                }
+                GridRow(alignment: .firstTextBaseline) {
+                    Text("Key").foregroundStyle(.secondary)
+                    Text(client.fingerprint)
+                        .font(.callout.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+}
+
+/// How Settings › Devices words a paired device.
+enum PairedDeviceText {
+    /// "Paired Nov 3 · Tailscale, 2 hr. ago": when it paired, then how and when it last connected.
+    static func summary(_ client: TrustStore.TrustedClient) -> String {
+        let paired = String(localized: "Paired \(client.addedAt.formatted(.dateTime.month(.abbreviated).day()))")
+        guard let last = client.lastConnectedAt else { return paired }
+        // Under a minute reads "now" (a connection recorded a moment after this draws would say "in 0 sec.").
+        let when = Date.now.timeIntervalSince(last) < 60 ? String(localized: "now")
+            : last.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        if let route = route(client) { return String(localized: "\(paired) · \(route), \(when)") }
+        return String(localized: "\(paired) · Connected \(when)")
+    }
+
+    static func route(_ client: TrustStore.TrustedClient) -> String? {
+        switch client.lastRoute {
+        case "tailnet": String(localized: "Tailscale")
+        case "localNetwork": String(localized: "Local network")
+        case "loopback": String(localized: "This Mac")
+        default: nil
+        }
+    }
+}
+
+/// The top of Settings › General: the app, its version, and where it stands, in the words the
+/// menu's hero uses.
+private struct SettingsHeader: View {
+    let controller: HostController
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Casement Host")
+                        .font(.title3.weight(.semibold))
+                    Text(HostUpdater.currentVersion)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                HostStatusSummary(controller: controller).line
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

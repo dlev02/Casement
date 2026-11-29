@@ -25,7 +25,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 
 **In Casement Host:**
 
-- The identity keys of devices you've paired, so they can reconnect without a new code.
+- The identity keys of devices you've paired, so they can reconnect without a new code. On a Mac, also when each one paired and last connected and whether it came over Tailscale or the local network (shown in Settings › Devices), and a count of wrong pairing codes, which pauses or locks pairing after too many.
 - Your host settings.
 - Files you send to the computer, saved to Downloads or the folder you choose.
 - On a PC with **Control administrator prompts and apps** on: Casement Host Service's key (proving the service to Casement Host) and its logs, in `C:\ProgramData\Casement Host Service`, readable only by Windows and administrators. Turning the setting off deletes them.

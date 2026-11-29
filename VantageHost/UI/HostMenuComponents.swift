@@ -1,4 +1,5 @@
 import SwiftUI
+import VantageCore
 
 // The menu speaks System Settings' language: a hero at the top (the device, its name, one line
 // of status), one prominent button, then inset grouped sections whose rows carry a coloured
@@ -240,5 +241,211 @@ struct PairedDeviceRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(isConnected ? "Connected" : "")
         .accessibilityAction(named: "Remove", onRemove)
+    }
+}
+
+/// Where Casement Host stands, in one line with the state word coloured ("Ready for
+/// connections"): the menu's hero and the header of Settings › General say it the same way.
+@MainActor
+struct HostStatusSummary {
+    enum Readiness { case ready, connected, offline, off, error }
+
+    let controller: HostController
+
+    var readiness: Readiness {
+        switch controller.status {
+        case .error: .error
+        case .idle: .off
+        // A session counts once it has signed in, so an availability check never flashes it.
+        case .listening, .connected:
+            !controller.connectedDevices.isEmpty ? .connected : controller.tailscaleRunning ? .ready : .offline
+        }
+    }
+
+    var tint: Color {
+        switch readiness {
+        case .ready: .green
+        case .connected: .accentColor
+        case .offline: .orange
+        case .off: .secondary
+        case .error: .red
+        }
+    }
+
+    var line: Text {
+        let tint = tint
+        return switch readiness {
+        case .ready: Text("\(Text("Ready").foregroundStyle(tint)) for connections")
+        case .connected:
+            controller.connectedDevices.count == 1
+                ? Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices[0].name)")
+                : Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices.count) devices")
+        case .offline: Text("\(Text("Offline").foregroundStyle(tint)) until Tailscale is running")
+        case .off: Text("Not accepting connections")
+        case .error: Text("\(Text("Can't accept connections").foregroundStyle(tint))")
+        }
+    }
+}
+
+/// A connected device in the menu's Devices section: what it is, its live frame and bit rates
+/// (while the menu is open), and under the pointer Send File and Disconnect, which asks once
+/// more in place (a red Disconnect) like Remove on a paired device.
+struct ConnectedDeviceRow: View {
+    let device: ConnectedDevice
+    let stats: HostSessionStats?
+    /// Whether `stats` has been looked for yet (nil before then isn't "no picture").
+    let sampled: Bool
+    /// Send File to this device, when it has a file channel.
+    let onSendFile: (() -> Void)?
+    let onDisconnect: () -> Void
+    @State private var hovering = false
+    @State private var confirming = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SettingsIcon(symbol: device.symbol, color: .accentColor)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(sampled ? LiveSessionText.rates(stats) : String(localized: "Measuring…"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            if confirming {
+                Button("Disconnect", role: .destructive, action: onDisconnect)
+                    .buttonStyle(.glassProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                    .help("End \(device.name)'s session now")
+            } else if hovering {
+                HStack(spacing: 6) {
+                    if let onSendFile {
+                        Button(action: onSendFile) {
+                            Image(systemName: "arrow.up.doc")
+                        }
+                        .help("Send File to \(device.name)…")
+                    }
+                    Button { confirming = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .help("Disconnect \(device.name)")
+                }
+                .font(.body)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+            } else {
+                ConnectedBadge()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: MenuMetrics.rowHeight)
+        .contentShape(.rect)
+        .onHover { inside in
+            hovering = inside
+            if !inside { confirming = false }
+        }
+        .contextMenu {
+            if let onSendFile { Button("Send File to \(device.name)…", action: onSendFile) }
+            Button("Disconnect \(device.name)", role: .destructive, action: onDisconnect)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("Connected")
+        .accessibilityAction(named: "Disconnect", onDisconnect)
+    }
+}
+
+/// The facts of a live session under its device's row: how the device reaches this Mac, the
+/// display it sees, and the video. Lined up with the row titles above.
+struct LiveSessionDetails: View {
+    let reach: PeerReach
+    let stats: HostSessionStats?
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+            GridRow {
+                label("Connection")
+                Label {
+                    Text(LiveSessionText.route(reach))
+                } icon: {
+                    Image(systemName: "lock.fill").font(.caption2)
+                }
+                .labelStyle(.titleAndIcon)
+                .help("End-to-end encrypted")
+            }
+            if let stats {
+                GridRow {
+                    label("Display")
+                    Text(LiveSessionText.display(stats.display))
+                }
+                GridRow {
+                    label("Video")
+                    Text(LiveSessionText.video(stats))
+                }
+            }
+        }
+        .font(.caption)
+        .monospacedDigit()
+        .padding(.leading, 10 + MenuMetrics.iconSize + 10)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.leading)
+    }
+}
+
+/// The words and numbers of a live session, shared by the menu's rows.
+enum LiveSessionText {
+    /// "60 fps · 12.4 Mbit/s"; "Screen still" when nothing moved; "Measuring…" before two samples;
+    /// "No picture right now" while nothing streams (the display asleep, capture restarting).
+    static func rates(_ stats: HostSessionStats?) -> String {
+        guard let stats else { return String(localized: "No picture right now") }
+        guard let fps = stats.framesPerSecond, let kbps = stats.kilobitsPerSecond else { return String(localized: "Measuring…") }
+        if fps < 0.5 { return String(localized: "Screen still") }
+        return "\(Int(fps.rounded())) fps · \(bitRate(kbps))"
+    }
+
+    static func bitRate(_ kbps: Double) -> String {
+        kbps >= 1000 ? "\((kbps / 1000).formatted(.number.precision(.fractionLength(1)))) Mbit/s" : "\(Int(kbps.rounded())) kbit/s"
+    }
+
+    /// Both routes are encrypted: Tailscale by WireGuard, the local network by Casement.
+    static func route(_ reach: PeerReach) -> String {
+        switch reach {
+        case .tailnet: String(localized: "Tailscale · Encrypted")
+        case .localNetwork: String(localized: "Local network · Encrypted")
+        case .loopback: String(localized: "This Mac · Encrypted")
+        }
+    }
+
+    /// "2732 × 2048 · Fitted" for a display made for the device, else its size and name.
+    static func display(_ display: DisplayInfo) -> String {
+        let size = "\(display.pixelWidth) × \(display.pixelHeight)"
+        if display.isVirtual { return String(localized: "\(size) · Fitted") }
+        return display.name.isEmpty ? size : "\(size) · \(display.name)"
+    }
+
+    static func video(_ stats: HostSessionStats) -> String {
+        let codec = stats.codec == .hevc ? "HEVC" : "H.264"
+        return "\(codec) · \(quality(stats.quality))"
+    }
+
+    /// The device's names for the quality presets (Casement's control strip says the same).
+    static func quality(_ preset: QualityPreset) -> String {
+        switch preset {
+        case .motion: String(localized: "Fluid")
+        case .auto: String(localized: "Balanced")
+        case .text: String(localized: "Sharp Text")
+        case .maximum: String(localized: "Maximum")
+        }
     }
 }

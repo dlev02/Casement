@@ -85,6 +85,8 @@ nonisolated struct VideoPacer {
     /// The parameter sets in the last `videoConfig` sent: what the device's decoder is set up for.
     private var sentParameterSets: [Data]?
     private(set) var framesSent: UInt64 = 0
+    /// Bytes of video sent, for the menu's bit rate.
+    private(set) var bytesSent: UInt64 = 0
     /// The frame rate the encoder was last told; it and the capture hear only changes.
     private var currentFPS: Int
 
@@ -170,6 +172,7 @@ nonisolated struct VideoPacer {
             }
             send(.videoFrame(output.frame))
             framesSent &+= 1
+            bytesSent &+= UInt64(output.frame.data.count)
         case .skipped:
             // Rate control left it out; the device still has every frame the encoder refers to.
             // A keyframe asked for is still owed, and a change is sent again (the screen may stay

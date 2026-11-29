@@ -48,7 +48,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   messages, does the whois and the display wake, and sets itself up as what it was admitted as.
   Every message is built exactly as before: `GoldenVectorTests` and the interop suite hold it to
   that. Tests: `SessionAdmissionTests` (a code that ran out), with `HostListenerTests` for pairing,
-  burning, probes, version mismatches, purpose binding and files-only over loopback.
+  burning, probes, version mismatches, purpose binding and files-only over loopback. **Differs from the
+  Mac**: Casement Host for Mac also pauses pairing for 5 minutes after 3 wrong codes in a row and
+  locks it after 10 until Allow Pairing Again (`PairingLockout`, Auth in
+  [connection.md](connection.md)); the PC keeps only the per-code rules for now. Porting it means a
+  store the user's other programs can't reset (DPAPI beside the trusted keys), the `denied` answers'
+  wording, and a tray and Settings state with Allow Pairing Again.
 - **Capture lifecycle** (`Host/CaptureSupervisor`, the Mac's rules in `HostSession`): one module
   keeps a picture coming for a screen session. Events go in (`DeviceAsked`, `Started`,
   `StartFailed`, `CaptureStopped`, `FrameArrived`, `StatusChanged`, `SleepAsked`/`WakeAsked`,

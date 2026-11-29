@@ -34,6 +34,12 @@ import VantageCore
 ///   General → Local Network Connections does, without writing that setting.
 /// - `--platform windows|macos`: the platform the host tells clients it runs (`HostPlatform`), so
 ///   the client can be tried against a pretend Windows PC. Any other value is sent as given.
+/// - `--keep-awake`: Keep This Mac Awake is on and holds its assertion, even on a synthetic host
+///   (which otherwise never takes it), without writing the setting (`pmset -g assertions` checks).
+/// - `--demo-names`: the menu and Settings call this Mac "Studio" on `studio.tail1234.ts.net`
+///   instead of its real names (publishable screenshots).
+/// - `--allow-pairing-again`: press Allow Pairing Again at launch (`HostController.allowPairingAgain`,
+///   what the menu's and Settings' buttons call), for lockout walk-throughs without a click.
 ///
 /// Updates (none of this exists in a release build, and a Debug or synthetic host doesn't update
 /// at all without a feed). Sparkle reads its public key only from Info.plist, so a test key is a
@@ -100,6 +106,12 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let updateRestartWhenReady: Bool
     /// The Updates state to show, with no updater running (DEBUG only).
     let previewUpdate: String?
+    /// Hold Keep This Mac Awake's assertion whatever the setting says (DEBUG only).
+    let keepAwakeForTesting: Bool
+    /// Press Allow Pairing Again at launch (DEBUG only).
+    let allowPairingAgainAtLaunch: Bool
+    /// Show made-up names for this Mac (DEBUG only).
+    let demoNames: Bool
 
     private init() {
         #if DEBUG
@@ -190,6 +202,9 @@ nonisolated final class HostOptions: @unchecked Sendable {
         } else {
             previewUpdate = nil
         }
+        keepAwakeForTesting = args.contains("--keep-awake")
+        allowPairingAgainAtLaunch = args.contains("--allow-pairing-again")
+        demoNames = args.contains("--demo-names")
         #else
         syntheticCapture = false
         localNetwork = false
@@ -217,6 +232,9 @@ nonisolated final class HostOptions: @unchecked Sendable {
         updateCheckNow = false
         updateRestartWhenReady = false
         previewUpdate = nil
+        keepAwakeForTesting = false
+        allowPairingAgainAtLaunch = false
+        demoNames = false
         #endif
     }
 }
