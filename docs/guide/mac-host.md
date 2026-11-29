@@ -129,6 +129,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   assertion unless DEBUG `--keep-awake` (on without writing the setting). Checked with `pmset -g
   assertions` on a synthetic host with `--keep-awake`: the assertion is listed while it runs and gone
   after it quits.
+- **Siri** (`HostCommand.openSiri`): opens Siri's launcher app; see Siri in [connection.md](connection.md).
 - **Running apps** (`System/RunningApps.swift`, for the Apps rail): one list per Mac, kept only while
   a session is subscribed, of `.regular` apps (Dock icons) less the host itself: the front app, then
   most recently activated, seeded from the on-screen window order (`CGWindowListCopyWindowInfo`

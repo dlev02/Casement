@@ -88,7 +88,7 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 13 | viewportChanged | JSON | C→H | force a keyframe; current clients never send it |
 | 20 | qualityFeedback | JSON | C→H | handle (4 Hz) |
 | 21 | requestKeyframe | **empty payload** | C→H | handle; don't JSON-parse it |
-| 22 | streamStats | JSON | H→C | don't send (the Mac never does; the client ignores it) |
+| 22 | streamStats | JSON | H→C | sent whenever the bitrate moves (2026-11-29, both hosts); clients before that ignore it |
 | 30 | clipboard | JSON | both | handle and send |
 | 40 | hostCommand | JSON | C→H | handle |
 | 50 | ping | JSON | C→H | answer with pong |
@@ -175,7 +175,8 @@ message. The host must **never send** a kind the client didn't opt into.
   `"versionMismatch"`
 - `HostInputPath`: `"native"`, `"screenSharingBridge"` (Windows always sends `"native"`)
 - `HostCommand`: `"lockScreen"`, `"sleepDisplay"`, `"wakeDisplay"`, `"releaseAllInput"`,
-  `"refreshDisplays"`, `"restoreDisplays"`
+  `"refreshDisplays"`, `"restoreDisplays"`, `"openSiri"` (only to a host whose capabilities say
+  `siri`; Windows never advertises it and ignores it)
 - `KeyModifiers` bits: capsLock `1<<0`, shift `1<<1`, control `1<<2`, option `1<<3` (Alt), command
   `1<<4` (Win), function `1<<5` (Fn; no Windows equivalent)
 
@@ -256,7 +257,9 @@ message. The host must **never send** a kind the client didn't opt into.
 - `windowSeconds` Double (0.25)
 
 **StreamStats (22)**: `captureFPS` Double, `encodeMillis` Double, `bitrateKbps` Int,
-`targetBitrateKbps` Int, `framesSent` UInt64, `framesSkipped` UInt64
+`targetBitrateKbps` Int, `framesSent` UInt64, `framesSkipped` UInt64. Sent on each bitrate change:
+`bitrateKbps` the current target, `targetBitrateKbps` the stream's start (its `streamConfig`),
+`captureFPS` the current rate, `encodeMillis` and `framesSkipped` 0.
 
 **Clipboard (30)**
 - `text?` String
@@ -778,6 +781,7 @@ Windows mapping:
 | releaseAllInput | release all | release all |
 | refreshDisplays | send `displayList` | same |
 | restoreDisplays | disconnect the virtual display | put back the display mode this session fitted (§7.2) |
+| openSiri | open `/System/Applications/Siri.app` (Siri's launcher) | not advertised; ignored |
 
 Synthetic mode on the Mac ignores commands except sleep/wake with the pretend display. While any
 session is active the Mac prevents idle display sleep. On Windows, hold

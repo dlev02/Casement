@@ -28,6 +28,9 @@ import VantageCore
 ///   pattern, and its pretend display takes the picture's size at 2x (README screenshots).
 /// - `--synthetic-refresh 120`: a synthetic host's pretend display refreshes that many times a
 ///   second instead of 60, so a stream can run above 60 fps without a real display.
+/// - `--synthetic-fits-display`: a synthetic host offers to fit its pretend display to the device
+///   (`canManageVirtualDisplay`), as a Mac with BetterDisplay does, so Virtual Display and Display
+///   Size can be tried without one.
 /// - `--virtual-hid`: try to create a virtual touchscreen and gamepad (`VirtualHIDProbe`) and log
 ///   whether the build's entitlement allows it.
 /// - `--local-network`: take local-network connections and advertise over Bonjour, as Settings →
@@ -100,6 +103,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let syntheticImage: String?
     /// The pretend display's refresh rate (`--synthetic-refresh`, DEBUG only; 60 otherwise).
     let syntheticRefresh: Double
+    /// `--synthetic-fits-display` (DEBUG only).
+    let syntheticFitsDisplay: Bool
     /// The appcast to update from instead of the release feed (DEBUG only).
     let updateFeed: String?
     /// Skip the updater's waits (DEBUG only).
@@ -197,6 +202,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         } else {
             syntheticRefresh = 60
         }
+        syntheticFitsDisplay = args.contains("--synthetic-fits-display")
         if let index = args.firstIndex(of: "--update-feed"), index + 1 < args.count {
             updateFeed = args[index + 1]
         } else {
@@ -241,6 +247,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         platform = .macOS
         syntheticImage = nil
         syntheticRefresh = 60
+        syntheticFitsDisplay = false
         updateFeed = nil
         updateSoon = false
         updateCheckNow = false

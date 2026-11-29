@@ -52,6 +52,8 @@ actor HostSession {
     private var pacer: VideoPacer?
     /// What is streaming now and the last sample of the pacer's counters, for `liveStats`.
     private var streamFacts: (display: DisplayInfo, codec: VideoCodec, quality: QualityPreset)?
+    /// The bitrate this stream started at (its `streamConfig`), what `streamStats` is measured against.
+    private var streamStartBitrateKbps = 0
     private var statsSample: (frames: UInt64, bytes: UInt64, at: ContinuousClock.Instant)?
     /// Video the pacer sent that the network stack hasn't taken yet, for the current capture.
     private var videoBacklog: SendBacklog?
@@ -204,7 +206,7 @@ actor HostSession {
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
-                                                       appsAndWindows: env.apps != nil && env.windows != nil)
+                                                       appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil)
 
         switch kind {
         case .availabilityCheck:
@@ -332,7 +334,9 @@ actor HostSession {
                 let waiting = videoBacklog?.takePeak() ?? 0
                 let backlogged = waiting >= SendBacklog.fullAt
                 if backlogged { log.info("send backlog: \(waiting) video frames waiting for the network") }
+                let before = pacer?.bitrateKbps
                 pacer?.apply(feedback: feedback, backlogged: backlogged)
+                reportBitrate(since: before)
             case .requestKeyframe:
                 requestKeyframe()
             case .hostCommand(let command):
@@ -554,6 +558,7 @@ actor HostSession {
 
         startClipboard()
 
+        streamStartBitrateKbps = adaptive.bitrateKbps
         try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
         streamFacts = (chosen, codec, select.quality)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary"), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
@@ -594,6 +599,17 @@ actor HostSession {
         pacer?.encoderReported(outcome, now: now)
         watchStall()
         watchSharpen()
+    }
+
+    /// Tells the device the stream's bitrate whenever it moves (the connection lost frames, or a
+    /// quality change moved its floor), measured against what the stream started at, so the
+    /// device can say honestly when the picture is held back for the connection. Devices before
+    /// this ignore the kind, which they have always decoded.
+    private func reportBitrate(since before: Int?) {
+        guard let pacer, let before, pacer.bitrateKbps != before, streamStartBitrateKbps > 0 else { return }
+        channel.sendDetached(.streamStats(StreamStats(captureFPS: Double(pacer.frameRate), encodeMillis: 0,
+                                                      bitrateKbps: pacer.bitrateKbps, targetBitrateKbps: streamStartBitrateKbps,
+                                                      framesSent: pacer.framesSent, framesSkipped: 0)))
     }
 
     private func requestKeyframe() {
@@ -720,6 +736,10 @@ actor HostSession {
             }
         case .restoreDisplays:
             await env.screen.restoreDisplays()
+        case .openSiri:
+            guard let openSiri = env.openSiri else { return } // never advertised, so never sent
+            log.info("open Siri")
+            openSiri()
         }
     }
 
@@ -900,7 +920,9 @@ actor HostSession {
             case .requestKeyframe:
                 requestKeyframe()
             case .applyQuality(let preset):
+                let before = pacer?.bitrateKbps
                 if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }
+                reportBitrate(since: before)
                 streamFacts?.quality = preset
                 watchSharpen()
                 log.info("quality \(preset.rawValue, privacy: .public)")

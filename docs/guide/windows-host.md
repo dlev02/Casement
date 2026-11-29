@@ -466,7 +466,7 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 55 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 58 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs`. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
@@ -485,6 +485,9 @@ device reattaches). The unchanged `LiveHostFilesTests` and `SessionUITests` (hos
 `--display-asleep`, `…_UNAVAILABLE_HOST` with `--capture-fails-for 6`) also run against it; the
 Mac-audio UI test runs against it with either `--platform` (the toggle reads "PC Audio" for a PC;
 unchecked on the Mac so far). Use ports ≥ 47860 and never 47820.
+**Stream stats and Siri** (2026-11-29): `VideoPipeline.BitrateChanged` posts `StreamStats` (kind 22)
+whenever the bitrate moves (see Quality in [connection.md](connection.md)); `HostCommand.OpenSiri`
+is in the codec and vectors (`hostCommandOpenSiri`, `authResultSiri`), never advertised, and ignored.
 **Stream pause** (`StreamPause`, kind 66, 2026-11-29): in the codec and the golden vectors
 (`streamPause`, `authResultStreamPause`) only. The PC never advertises `HostCapabilities.streamPause`,
 so a device leaving for a moment keeps the connection and drops what the PC still sends, then asks

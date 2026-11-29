@@ -28,7 +28,30 @@ nonisolated enum MacHostEnvironment {
                         dictation: MacDictation(), peers: TailscalePeers(),
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
-                        naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist())
+                        naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
+                        openSiri: { Task { @MainActor in openSiri() } })
+    }
+
+    /// Siri's launcher app (`com.apple.siri.launcher`, a background app): opening it starts Siri
+    /// listening, as the Siri key or the menu bar's Siri item does, whatever keyboard shortcut is
+    /// set (or none). With Siri turned off, macOS itself offers to turn it on.
+    nonisolated static let siriLauncher = URL(fileURLWithPath: "/System/Applications/Siri.app")
+
+    @MainActor private static func openSiri() {
+        let started = ContinuousClock.now
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: siriLauncher, configuration: configuration) { _, error in
+            let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "session")
+            let elapsed = ContinuousClock.now - started
+            let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            if let error {
+                log.error("open Siri: \(error.localizedDescription, privacy: .public) after \(millis) ms")
+            } else {
+                log.info("open Siri: started after \(millis) ms")
+            }
+        }
     }
 
     /// System Settings → Trackpad/Mouse → Natural Scrolling, a global default that's absent while

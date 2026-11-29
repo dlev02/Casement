@@ -56,6 +56,8 @@ nonisolated struct HostEnvironment: Sendable {
     var apps: (any HostApps)? = nil
     /// Fill Windows and text-field focus; nil when `apps` is nil.
     var windows: (any HostWindowAssist)? = nil
+    /// Starts Siri on this computer (`HostCommand.openSiri`); nil advertises no `siri`.
+    var openSiri: (@Sendable () -> Void)? = nil
 }
 
 /// Displays and the frames captured from them.
