@@ -1,7 +1,7 @@
 import SwiftUI
 import VantageCore
 
-/// Adds or edits a device by MagicDNS name or Tailscale IP, and optionally the private address
+/// Adds or edits a computer by its Tailscale name or IP, and optionally the private address
 /// where it answers on the person's own VPN or home network (tested on Save).
 ///
 /// A PC (known once its host has answered) gets "⌘ Acts as Ctrl" instead of the Mac-only
@@ -69,7 +69,7 @@ struct AddDeviceSheet: View {
                         .labeledRow("Name")
                         #endif
                     // Two addresses now, so each row says which it is, as Wi-Fi's manual IP rows do.
-                    addressField("Tailscale Address", text: $host, prompt: "MagicDNS name or IP")
+                    addressField("Tailscale Address", text: $host, prompt: "Name or IP")
                     addressField("Private Address", text: $privateAddress, prompt: "Optional")
                         .accessibilityIdentifier("editComputer.privateAddress")
                         .onChange(of: privateAddress) { addressTest = .idle }
@@ -87,8 +87,12 @@ struct AddDeviceSheet: View {
                         .accessibilityIdentifier("editComputer.connectAtLaunch")
                 }
 
-                // The picture.
+                // What Casement shows of the computer, and how.
                 Section {
+                    DisplayFitPicture(isOn: useVirtualDisplay, host: hostNoun)
+                        .listRowSeparator(.hidden)
+                    Toggle(isPC ? "Fit Display" : "Virtual Display", isOn: $useVirtualDisplay)
+                        .accessibilityIdentifier("editComputer.fitDisplay")
                     Picker("Quality", selection: $quality) {
                         ForEach(QualityPreset.offered, id: \.self) { preset in
                             Text(preset.label).tag(preset)
@@ -100,27 +104,30 @@ struct AddDeviceSheet: View {
                             Text("H.264").tag(VideoCodec.h264)
                         }
                     }
-                    Toggle(isPC ? "Fit the PC's display to this screen" : "Virtual Display", isOn: $useVirtualDisplay)
                 } header: {
-                    Text("Picture")
+                    Text("Display")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
+                        Text(isPC
+                             ? "The PC's display goes back to how it was when you leave."
+                             : "Virtual Display needs BetterDisplay on the Mac. Off shows the Mac's main display, which connects fastest.")
                         Text(quality.summary)
-                        if isPC {
-                            Text("Casement Host matches the PC's display mode and scale to this screen while you're connected and puts them back afterwards.")
-                        } else {
-                            Text(codec == .hevc
-                                 ? "HEVC looks better at the same bandwidth. Switch to H.264 if video from \(name.isEmpty ? hostNoun.the : name) ever fails to decode."
-                                 : "H.264 decodes everywhere. HEVC looks better at the same bandwidth.")
-                            Text("Virtual Display asks the Mac for a BetterDisplay virtual screen that matches this device. Off streams the Mac's main display, which connects fastest.")
+                        if !isPC, codec == .h264 {
+                            Text("HEVC looks sharper on the same connection; use H.264 only if the screen doesn't show.")
                         }
                     }
                 }
 
                 // What happens on the computer while connected.
                 Section {
+                    AudioPicture(isOn: playAudio, host: hostNoun)
+                        .listRowSeparator(.hidden)
                     Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
+                        .accessibilityIdentifier("editComputer.playAudio")
+                    CurtainPicture(isOn: curtain, host: hostNoun)
+                        .listRowSeparator(.hidden)
                     Toggle("Curtain", isOn: $curtain)
+                        .accessibilityIdentifier("editComputer.curtain")
                     #if os(iOS)
                     if !isPC {
                         Toggle("Fill Windows", isOn: $fillWindows)
@@ -131,8 +138,8 @@ struct AddDeviceSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(isPC
-                             ? "Curtain blacks out the PC's own screen and ignores its keyboard and mouse while you're connected. Pressing Windows-L at the PC locks it and lifts the curtain."
-                             : "Curtain blacks out the Mac's own screen and ignores its keyboard and mouse while you're connected. A minute after you leave, the Mac locks and the curtain lifts.")
+                             ? "Curtain stays up until you turn it off, or someone presses Windows-L at the PC."
+                             : "A minute after you leave, the Mac locks and Curtain lifts; ⌃⌥⌘L at the Mac does it at once.")
                         #if os(iOS)
                         if !isPC {
                             Text("Fill Windows makes each window you switch to fill the Mac's screen, and puts it back when you leave.")
@@ -159,8 +166,8 @@ struct AddDeviceSheet: View {
                 } footer: {
                     if isPC {
                         Text(commandSendsControl
-                             ? "Your keyboard's ⌘ presses Ctrl on the PC and Control presses the Windows key, so ⌘C, ⌘V and ⌘Z work as they do on a Mac. The Ctrl, Alt and Win buttons in the control strip always send those keys."
-                             : "Keys go to the PC as they are: ⌘ is the Windows key and Control is Ctrl. The Ctrl, Alt and Win buttons in the control strip always send those keys.")
+                             ? "⌘ presses Ctrl and Control presses the Windows key, so ⌘C and ⌘V work as on a Mac."
+                             : "⌘ is the Windows key and Control is Ctrl.")
                     }
                 }
 
@@ -175,7 +182,7 @@ struct AddDeviceSheet: View {
                             Button("Forget Identity", role: .destructive) { forgetsIdentity = true }
                         }
                     } footer: {
-                        Text("Casement remembers \(hostNoun.thePossessive) identity from the first connection and refuses to sign in to a host that doesn't match. Forget it only after reinstalling Casement Host on \(hostNoun.the).")
+                        Text("Checked on every connection. Forget it only after reinstalling Casement Host on \(hostNoun.the).")
                     }
                 }
             }
@@ -336,6 +343,8 @@ struct AddDeviceSheet: View {
     /// The saved account and password, which only a Mac uses (through its Screen Sharing).
     @ViewBuilder private var macSignInSection: some View {
         Section {
+            SignInPicture()
+                .listRowSeparator(.hidden)
             TextField("Account Name", text: $username)
                 .textContentType(.username)
                 #if canImport(UIKit)
@@ -344,16 +353,18 @@ struct AddDeviceSheet: View {
                 .autocorrectionDisabled()
             PasswordField(title: "Mac Password", text: $password,
                           revealReason: !password.isEmpty && password == savedPassword ? "Show the password for \(name)" : nil)
-            TextField("Home Network Address (optional)", text: $homeAddress)
+            TextField("Home Network Address", text: $homeAddress, prompt: Text("Optional"))
                 #if canImport(UIKit)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.numbersAndPunctuation)
+                .multilineTextAlignment(.trailing)
+                .labeledRow("Home Network Address")
                 #endif
                 .autocorrectionDisabled()
         } header: {
             Text("Mac Sign-In")
         } footer: {
-            Text("Optional, kept in this device's Keychain. The key button types the password and Return. Where macOS blocks typing (password fields, the lock screen), Casement types it through the Mac's Screen Sharing instead, so turn that on for this account. The home network address, like 192.168.1.20, lets Log In reach the Mac at its login window after a restart, through a Tailscale subnet router.")
+            Text("Kept in \(LocalDevice.this)'s Keychain. At the lock screen and in password fields, Type Password goes through the Mac's Screen Sharing, so turn that on for this account. A home network address (like 192.168.1.20) lets Log In reach the Mac at its login window after a restart, through a Tailscale subnet router.")
         }
     }
 
@@ -473,7 +484,7 @@ private extension View {
     /// A form row with `title` leading and this field trailing (on the Mac, the grouped form labels
     /// a titled field itself).
     func labeledRow(_ title: LocalizedStringKey) -> some View {
-        LabeledContent { self } label: { Text(title) }
+        LabeledContent { self } label: { Text(title).layoutPriority(1) }
     }
 }
 #endif

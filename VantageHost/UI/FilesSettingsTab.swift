@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Settings → Files: what happens when a file arrives from the iPad, where it's saved, and how the
-/// Mac shows it while an iPad is watching (macOS hides banners then).
+/// Settings → Files: what happens when a file arrives from a device, where it's saved, and how the
+/// Mac shows it while a device is connected (macOS hides banners then).
 struct FilesSettingsTab: View {
     @AppStorage(FileArrivalSettings.Key.notify) private var notify = FileArrivalSettings().notify
     @AppStorage(FileArrivalSettings.Key.action) private var action = FileArrivalSettings().action
@@ -33,10 +33,7 @@ struct FilesSettingsTab: View {
 
     private var arrivalSection: some View {
         Section {
-            Toggle(isOn: $notify) {
-                Text("Show a notification")
-                Text("“Received Report.pdf”, with Show in Finder")
-            }
+            Toggle("Show a Notification", isOn: $notify)
             if notify, delivery == .off {
                 HStack {
                     Label("Notifications for Casement Host are off in System Settings.", systemImage: "bell.slash")
@@ -52,7 +49,7 @@ struct FilesSettingsTab: View {
             }
             .pickerStyle(.radioGroup)
         } header: {
-            Text("When files arrive")
+            Text("When Files Arrive")
         } footer: {
             Footer(actionFooter)
         }
@@ -61,11 +58,11 @@ struct FilesSettingsTab: View {
     private var actionFooter: String {
         switch action {
         case .nothing:
-            "Files are saved quietly. They stay in the menu bar's Files list for a minute."
+            "Files are saved quietly, and stay in the menu's Files list for a minute."
         case .showInFinder:
             "Files that arrive together are selected in one Finder window."
         case .open:
-            "Documents, pictures, movies, music and PDFs open in their usual app. Anything else, like apps, scripts, installers, disk images and archives, is never opened automatically; it's shown in Finder instead, as are more than five files at once."
+            "Documents, pictures, movies, music and PDFs open in their usual app. Apps, scripts, installers, disk images, archives, and more than five files at once are shown in Finder instead."
         }
     }
 
@@ -73,7 +70,7 @@ struct FilesSettingsTab: View {
 
     private var folderSection: some View {
         Section {
-            Picker("Save files to", selection: folderChoice) {
+            Picker("Receive Folder", selection: folderChoice) {
                 Label { Text(Self.name(of: HostFileStore.downloads)) } icon: { FolderIcon(url: HostFileStore.downloads) }
                     .tag(FolderChoice.downloads)
                 if let chosen = chosenFolder {
@@ -91,7 +88,7 @@ struct FilesSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } footer: {
-            Footer("Applies from the next connection. Received files are marked as downloaded, so macOS checks apps and scripts before they first open.")
+            Footer("Applies from the next connection. Files are marked as downloaded, so macOS checks apps and scripts before they first open.")
         }
     }
 
@@ -118,7 +115,7 @@ struct FilesSettingsTab: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Choose where files from your iPad are saved."
+        panel.message = "Choose where files from your devices are saved."
         panel.directoryURL = chosenFolder ?? HostFileStore.downloads
         let apply: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
@@ -136,24 +133,24 @@ struct FilesSettingsTab: View {
         FileManager.default.displayName(atPath: url.path(percentEncoded: false))
     }
 
-    // MARK: While an iPad is watching
+    // MARK: While a device is connected
 
     private var watchingSection: some View {
         Section {
             Toggle(isOn: $showOnScreen) {
-                Text("Show new files on the Mac's screen")
+                Text("Show New Files on Screen")
                 Text("A small notice at the top right, with Show in Finder")
             }
-            LabeledContent("Notification banners") {
+            LabeledContent("Notification Banners") {
                 HStack(spacing: 10) {
                     deliveryLabel
                     deliveryButton
                 }
             }
         } header: {
-            Text("While an iPad is watching")
+            Text("While a Device Is Connected")
         } footer: {
-            Footer("macOS hides banners while the screen is shared, and an iPad watching counts as sharing. To see them anyway, turn on “Allow notifications when mirroring or sharing the display”.")
+            Footer("macOS hides banners while the screen is shared, and a connected device counts. To see them anyway, turn on “Allow notifications when mirroring or sharing the display”.")
         }
     }
 
@@ -188,7 +185,7 @@ struct FilesSettingsTab: View {
         case .hiddenWhileSharing:
             Label("Hidden", systemImage: "eye.slash")
                 .foregroundStyle(.secondary)
-                .help("macOS holds banners while an iPad is watching; they wait in Notification Center.")
+                .help("macOS holds banners while a device is connected; they wait in Notification Center.")
         case .off:
             Label("Off", systemImage: "bell.slash")
                 .foregroundStyle(.orange)

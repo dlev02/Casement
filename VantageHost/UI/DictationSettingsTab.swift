@@ -28,7 +28,7 @@ struct DictationSettingsTab: View {
                 Footer(choiceFooter)
             }
 
-            Section("Engines on this Mac") {
+            Section("Engines on This Mac") {
                 LabeledContent("MacWhisper") { engineBadge(.macWhisper, missing: "Not installed") }
                 LabeledContent("Parakeet") { engineBadge(.parakeet, missing: parakeet.isEnabled ? "Not ready" : "Off") }
                 LabeledContent("Apple Speech") { engineBadge(.apple, missing: "Unavailable") }
@@ -42,9 +42,9 @@ struct DictationSettingsTab: View {
                 }
                 LabeledContent("Model") { modelRow }
             } header: {
-                Text("Built-in transcription")
+                Text("Built-In Transcription")
             } footer: {
-                Footer("NVIDIA's Parakeet v3 model, running on this Mac's Neural Engine. Nothing is downloaded or sent anywhere while it's off.")
+                Footer("Parakeet v3 runs on this Mac's Neural Engine. Nothing is downloaded while it's off.")
             }
         }
         .formStyle(.grouped)
@@ -72,12 +72,12 @@ struct DictationSettingsTab: View {
     }
 
     private var choiceFooter: String {
-        var text = "Automatic picks the best engine this Mac has: MacWhisper when it's installed, then Parakeet, then Apple Speech. If an engine can't finish a recording, the next one takes over."
+        var text = "Automatic uses MacWhisper when it's installed, then Parakeet, then Apple Speech. If one can't finish a recording, the next takes over."
         if let preferredEngine, let engines, !engines.contains(preferredEngine), let name = name(of: preferredEngine) {
             text = "\(name) isn't available on this Mac right now, so the next engine takes over. " + text
         }
         if inUse == .apple {
-            text += " With only Apple Speech, the iPad transcribes by itself: it has the same model."
+            text += " With only Apple Speech, your device transcribes by itself: it has the same model."
         }
         return text
     }

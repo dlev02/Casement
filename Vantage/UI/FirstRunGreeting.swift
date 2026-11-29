@@ -92,6 +92,8 @@ extension Color {
     nonisolated static let casementFrame = Color.dynamic(light: (0.384, 0.204, 0.435), dark: (0.702, 0.573, 0.808))
     /// The mark's pane.
     nonisolated static let casementPane = Color.dynamic(light: (0.604, 0.463, 0.729), dark: (0.820, 0.710, 0.922))
+    /// The icon's ground behind the mark (`brand/generate-icons.py`: #F3EDF5, #17121D).
+    nonisolated static let casementIconBackground = Color.dynamic(light: (0.953, 0.929, 0.961), dark: (0.090, 0.071, 0.114))
 
     nonisolated static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
         #if os(macOS)

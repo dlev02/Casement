@@ -251,7 +251,7 @@ nonisolated struct ArrivalSummary: Equatable, Sendable {
 
     var sender: String {
         switch devices.count {
-        case 0: "your iPad"
+        case 0: "your device"
         case 1: devices[0]
         default: ListFormatter.localizedString(byJoining: devices)
         }

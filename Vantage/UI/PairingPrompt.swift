@@ -21,8 +21,7 @@ struct PairingPrompt: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "key.horizontal.fill").font(.largeTitle).foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            PairingPicture(host: host).frame(maxWidth: 260).accessibilityHidden(true) // the line below says it
             VStack(spacing: 6) {
                 Text(computerName.map { "Pair with \($0)" } ?? "Enter Pairing Code")
                     .font(.headline)

@@ -94,7 +94,7 @@ struct TailscaleDevicesSheet: View {
                 }
                 if macs.isEmpty {
                     Section {
-                        Text("No Macs or PCs on this tailnet yet.").foregroundStyle(.secondary)
+                        Text("No Macs or PCs on your Tailscale network yet.").foregroundStyle(.secondary)
                     } header: {
                         Text("Macs and PCs")
                     }
@@ -242,7 +242,7 @@ struct TailscaleDevicesSheet: View {
     /// The long form, for VoiceOver.
     private func probeText(_ status: HostAvailability, device: TailscaleDevice) -> String {
         switch status {
-        case .ready: "Casement Host is ready"
+        case .ready: "Ready"
         case .online: "Casement Host is running"
         case .pairingRequired: "Casement Host is running, pair to connect"
         case .needsPermission: device.platform == .windows ? "Casement Host needs permissions" : "Casement Host needs Mac permissions"
@@ -261,7 +261,7 @@ struct TailscaleDevicesSheet: View {
 
     private func unsupportedReason(_ platform: TailscaleDevice.Platform) -> String {
         switch platform {
-        case .linux: "Linux hosting isn't available"
+        case .linux: "Linux isn't supported"
         case .iOS, .android: "Can't be controlled remotely"
         case .mac, .windows: ""
         case .other: "Not supported"

@@ -21,10 +21,13 @@ struct TouchSettingsSections: View {
                       accessibilityDescription: "Your finger moves the pointer from wherever it is, like a laptop's trackpad."),
             ])
             .accessibilityIdentifier("settings.touchMode")
+            .settingsAnchor("Touch")
             Toggle("Direct Touch with a Mouse or Trackpad", isOn: $directWithPointer)
                 .accessibilityIdentifier("settings.directTouchWithPointer")
+                .settingsAnchor("Direct Touch with a Mouse or Trackpad")
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
+                .settingsAnchor("Three-Finger Swipes")
         } header: {
             Text("Touch")
         } footer: {
@@ -39,6 +42,7 @@ struct TouchSettingsSections: View {
                       accessibilityDescription: "Holding a finger still opens the menu for what's under the pointer."),
             ])
             .accessibilityIdentifier("settings.touchAndHold")
+            .settingsAnchor("Touch and Hold")
         } header: {
             Text("Touch and Hold")
         }
@@ -48,13 +52,16 @@ struct TouchSettingsSections: View {
                         value: Binding(get: { sensitivity }, set: { sensitivity = ($0 * 10).rounded() / 10 }), range: 0.5...3,
                         spokenValue: "\(sensitivity.formatted(.number.precision(.fractionLength(1)))) times")
                 .accessibilityIdentifier("settings.trackingSpeed")
+                .settingsAnchor("Tracking Speed")
             SpeedSlider(title: "Scrolling Speed",
                         value: Binding(get: { ScrollSpeed.sliderValue(for: scrollSpeed) },
                                        set: { scrollSpeed = ScrollSpeed.speed(forSliderValue: $0) }),
                         range: ScrollSpeed.sliderRange,
                         spokenValue: "\(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
                 .accessibilityIdentifier("settings.scrollingSpeed")
+                .settingsAnchor("Scrolling Speed")
             NavigationLink { NaturalScrollingSettings() } label: { Text("Natural Scrolling") }
+                .settingsAnchor("Natural Scrolling")
         } header: {
             Text("Trackpad")
         }
@@ -109,6 +116,7 @@ struct ExternalDisplaySettings: View {
             Section {
                 Toggle("Show the Computer on a Connected Display", isOn: $showsComputer)
                     .accessibilityIdentifier("settings.externalDisplay")
+                    .settingsAnchor("Show the Computer on a Connected Display")
                 Picker("This \(LocalDevice.noun) Shows", selection: $deck) {
                     ForEach(TabletopDeckMode.allCases) { mode in
                         Label(mode.label, systemImage: mode.symbol).tag(mode)
@@ -116,9 +124,10 @@ struct ExternalDisplaySettings: View {
                 }
                 .disabled(!showsComputer)
             } footer: {
-                Text("Plug this \(LocalDevice.noun) into a display, or choose a TV in Screen Mirroring, during a session. The computer fills the display at its own shape and size, and this \(LocalDevice.noun) becomes its trackpad and keyboard. A Bluetooth mouse and keyboard work too.")
+                Text("During a session, plug this \(LocalDevice.noun) into a display or choose a TV in Screen Mirroring. The computer fills the display at its own shape, and this \(LocalDevice.noun) becomes its trackpad and keyboard.")
             }
         }
+        .settingsSearchLanding()
         .navigationTitle("External Display")
     }
 }

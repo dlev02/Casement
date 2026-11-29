@@ -23,7 +23,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   through `FileDropDelegate`), `.contextMenu(forSelectionType:primaryAction:)` so double-click and
   Return connect. Detail `MacDeviceDetail`: Connect (`.borderedProminent`, default action), Send
   Files…, Transfers…, Edit…, Log In… (with Screen Sharing; the tooltip and VoiceOver say so) as
-  `.bordered` buttons of the same large size, Play Mac/PC Audio, Fit Display / Virtual Display, Quality, what's saved. Selection is
+  `.bordered` buttons of the same large size, Play Mac/PC Audio, Fit Display / Virtual Display, Curtain (`macDetail.curtain`, `DeviceStore.setCurtain`, 2026-11-29), Quality, what's saved; empty, it says only "Select a Computer". Selection is
   `@SceneStorage`. Availability checks run while the list is open (none at all, not "Checking…",
   while Settings › Connection turns them off). `DeviceActions` (in `DeviceListScreen.swift`) holds
   every sheet, picker, and confirmation the list can raise, shared by the iOS list and the Mac
@@ -49,7 +49,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
 - **Menu bar** (`MacCommands`): File › Add Mac… ⌘N, Add from Tailscale… ⇧⌘N, Connect to ⟨Mac⟩ ⌘O,
   Send Files…; Session (Send Keyboard Shortcuts to Mac ⌃⌥⌘K, View Only, Mac Audio ⌃⌥⌘A, Curtain ⌃⌥⌘B,
   Fit Display / Virtual Display, Quality ▸, Connection ⌃⌥⌘I, Dictate
-  ⌃⌥⌘D (Stop Dictating / Resume Dictating by state), Dictation History…, Send File… ⌃⌥⌘U, Transfers… ⌃⌥⌘T, Send Clipboard ⌃⌥⌘V, Type Password ⌃⌥⌘P, Mac ▸
+  ⌃⌥⌘D (Stop Dictating / Resume Dictating by state), Dictation History…, Send Files… ⌃⌥⌘U, Transfers… ⌃⌥⌘T, Send Clipboard ⌃⌥⌘V, Type Password ⌃⌥⌘P, Mac ▸
   Spotlight/Mission Control/Application Windows/Show Desktop/App Switcher (⌘Tab)/Sleep Display/Lock
   (PC ▸ Start/Search/Task View/Switch Apps/Show Desktop/Task Manager/… for a PC)
   Screen/Wake Display, Customize Control Strip…, Disconnect ⌃⌥⌘W); View adds Hide/Show Control Strip ⌃⌥⌘C,
@@ -73,7 +73,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   16:9 by a permanent top bar. `SessionWindowShape`
   provides Actual Size and Full Screen. Title = the Mac's name, subtitle "W × H · View Only".
   Toolbar: View Only, Send Keyboard Shortcuts, a Mac menu (the shortcuts including App Switcher
-  ⌘Tab, Sleep Display, Lock Mac), Send File, Disconnect (`session.toolbar.disconnect`). The layout
+  ⌘Tab, Sleep Display, Lock Mac), Send Files, Disconnect (`session.toolbar.disconnect`). The layout
   publishes its `ScreenSessionModel` and `SessionWindowShape` as focused scene values. It suspends
   on `NSWorkspace.willSleep` and retries on `didWake`, never on scene background.
 - **Input** (`RemoteInteractionNSView`): hosts `video.displayLayer` (flipped, layer-backed,
@@ -92,7 +92,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
 - **Keyboard** (`KeyboardCapture`; pure `KeyTranslator`, `KeyCapturePolicy`): a local `NSEvent`
   monitor sees keys before the menu bar. It acts only when the session window is key, the session
   view has focus and input is on; a text field keeps its typing, and host-stamped events are
-  swallowed. Policy: with Send keyboard shortcuts on (`MacKeyboardSettings.captureShortcutsKey`,
+  swallowed. Policy: with Send Keyboard Shortcuts on (`MacKeyboardSettings.captureShortcutsKey`,
   the default) everything goes to the Mac except ⌃⌥⌘ chords; off, ⌘Q, ⌘W, ⌘H, ⌥⌘H, ⌘M, ⌘,,
   ⌘`/⇧⌘` and ⌃⌘F stay local, judged on the keys as pressed before any swap. `KeyTranslator`
   sends modifiers as keys of their own, left or right from the device bits; each Caps Lock change
@@ -133,11 +133,13 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   the client (`AudioCapture.clientBundleIDs`: `me.drewlevinson.casement`, and the old
   `com.benjaminlevinson.vantage`) out of video capture for a loopback peer. Test:
   `InjectedEventMarkerTests`.
-- **Settings** (`MacSettingsView`, ⌘,): tabs General (appearance), Controls, Connection, Privacy &
+- **Settings** (`MacSettingsView`, ⌘,): tabs General (a header with the icon and whether this Mac syncs
+  with iCloud, `MacSyncHeader`, then appearance), Controls, Dictation (`DictationSettings`, the same page as the
+  iPad's, 2026-11-29), Connection, Privacy &
   Security (`hand.raised`), each a grouped form in its own `NavigationStack`; the last tab is remembered
   (`vantage.mac.settingsTab`, also an argument-domain flag for screenshots). Each tab sizes the
-  window to its content (`SettingsPage`, 160–620 pt, longer tabs scroll), as Apple's apps do. The
-  device list's gear button opens the same four pages as a sheet over the list
+  window to its content (`MacSettingsPage`, 160–620 pt, longer tabs scroll), as Apple's apps do. The
+  device list's gear button opens the same five pages as a sheet over the list
   (`MacSettingsSheet`, 2026-11-22: Drew wanted Settings to come up over the window rather than
   as a separate one): a segmented control picks the page, because a Mac `TabView` outside a
   Settings scene puts its tabs in the window's toolbar and a sheet has none; Done or Esc closes
@@ -149,8 +151,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   build installed on an Apple silicon Mac ("Designed for iPad", runs from a `Wrapper/` bundle) is
   an iOS app and still shows the iPad screens; `#if os(macOS)` never reaches it. Controls on the Mac:
   Keyboard (`vantage.mac.captureShortcuts`, default on; `vantage.mac.swapCommandControl`, default
-  off; `MacKeyboardSettings` has the keys), Dictation (with this Mac's Parakeet and the
-  dictation history), Control Strip; no touch, trackpad,
+  off; `MacKeyboardSettings` has the keys; the switch is "Send Keyboard Shortcuts"), Control Strip (Dictation has its own tab); no touch, trackpad,
   on-screen keyboard, Pencil, or haptics. Privacy & Security says "Require Touch ID", "Require Touch
   ID to Type Passwords" and has the iCloud sync switch (2026-11-22; see iCloud sync in
   [client.md](client.md): a copy without the data protection Keychain keeps secrets on the Mac and
@@ -164,7 +165,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   note, pairing prompt, connection overlay) use `.onCard`/`.onCardProminent` (`PlatformGlass.swift`:
   bordered on the Mac and visionOS, glass on iOS), never glass on glass. The same goes for
   buttons in a window's own content (2026-11-22, Drew: "a little too much liquid glass"): the
-  detail pane's row, the empty list's Add buttons, an empty Transfers sheet's Send File…, Try
+  detail pane's row, the empty list's Add buttons, an empty Transfers sheet’s Send Files…, Try
   Again in the Tailscale sheet and the lock's Unlock are standard bordered push buttons on the
   Mac, one prominent per screen. Glass stays on what floats over the picture (the control
   strip, notices, the dictation panel) and on the system's own toolbar and sidebar. On the Mac the strip's

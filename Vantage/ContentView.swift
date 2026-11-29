@@ -235,6 +235,22 @@ struct DebugScreenView: View {
         case .controlStripMac: MacControlStripEditor(deviceID: store.devices.first?.id ?? UUID())
         case .controlStripPC: MacControlStripEditor(deviceID: firstPC?.id ?? UUID())
         case .editPC: AddDeviceSheet(existing: firstPC)
+        case .editMac: AddDeviceSheet(existing: store.devices.first { $0.platform != .windows })
+        case .pairing, .pairingPC:
+            PairingPrompt(host: screen == .pairingPC ? .pc : .mac) { _ in }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.black)
+                .environment(\.colorScheme, .dark)
+        case .appearance: AppearanceSettings()
+        case .connection: ConnectionSettings()
+        case .dictation: DictationSettings()
+        case .externalDisplay:
+            #if os(iOS)
+            ExternalDisplaySettings()
+            #else
+            EmptyView()
+            #endif
         }
     }
 

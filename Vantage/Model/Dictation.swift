@@ -1,7 +1,7 @@
 import Foundation
 import VantageCore
 
-/// Where dictated speech is turned into text (Settings → Controls). Which engine the Mac uses is
+/// Where dictated speech is turned into text (Settings → Dictation). Which engine the Mac uses is
 /// the Mac's choice (Casement Host → Settings → Dictation), so the client only picks a side.
 /// A saved "parakeet" from before that falls back to `.mac`, which still reaches Parakeet when the
 /// Mac puts it first.
@@ -25,7 +25,7 @@ nonisolated enum DictationEnginePreference: String, CaseIterable, Identifiable {
 nonisolated enum DictationRoute: Equatable {
     /// This device (iPad, or the Mac the client runs on), with Apple's speech model.
     case iPad
-    /// This device, with the Parakeet model it downloaded (Settings → Controls → Dictation).
+    /// This device, with the Parakeet model it downloaded (Settings → Dictation).
     case onDeviceParakeet
     /// Stream audio to the host, which transcribes it with this engine.
     case mac(DictationEngineID)

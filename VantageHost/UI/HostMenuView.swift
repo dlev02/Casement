@@ -141,7 +141,7 @@ struct HostMenuView: View {
                 .buttonStyle(.glass)
                 .controlSize(.large)
                 .disabled(controller.pairingLockout != .open)
-                .help("Show Pairing Code: a one-time code to enter in Casement on a new iPad, iPhone, or Mac")
+                .help("Show Pairing Code: a one-time code to enter in Casement on a new device")
                 .accessibilityHint("Shows a one-time code to enter in Casement")
                 if let blocked = pairingBlockedLine {
                     blocked
@@ -283,7 +283,7 @@ struct HostMenuView: View {
                     }
                 }
                 .disabled(controller.pairingLockout != .open)
-                .help("Show Pairing Code: a one-time code to enter in Casement on a new iPad, iPhone, or Mac")
+                .help("Show Pairing Code: a one-time code to enter in Casement on a new device")
                 .accessibilityHint("Shows a one-time code to enter in Casement")
             }
         }
@@ -405,7 +405,7 @@ private struct AddressChip: View {
         .padding(.trailing, 6)
         .padding(.vertical, 3)
         .background(.quinary, in: .capsule)
-        .help("This Mac's name on your tailnet")
+        .help("This Mac's Tailscale name")
     }
 }
 
@@ -432,7 +432,7 @@ private struct CopyButton: View {
         .buttonStyle(.borderless)
         .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
         .help("Copy")
-        .accessibilityLabel(copied ? "Copied" : "Copy tailnet name")
+        .accessibilityLabel(copied ? "Copied" : "Copy Tailscale name")
     }
 }
 

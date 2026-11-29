@@ -470,7 +470,7 @@ struct RemoteSessionLayout: View {
             Button("Disconnect", role: .destructive) { model.end() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(device.name)'s Casement Host stops transfers when the screen closes. They'll pick up where they stopped next time you connect.")
+            Text("Transfers pause until you connect again. Update Casement Host on \(device.name) to keep them going after you leave.")
         }
         #if os(iOS)
         // On iPhone and iPad the session asks about files opened in Casement, naming its

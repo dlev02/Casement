@@ -187,6 +187,7 @@ struct LogsPrivacySection: View {
             }
             .disabled(cleared)
             .accessibilityIdentifier("settings.clearLogs")
+            .settingsAnchor("Clear Logs")
         } header: {
             Text("Logs")
         } footer: {

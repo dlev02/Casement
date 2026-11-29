@@ -64,7 +64,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .showDesktop: "Show Desktop"
         case .typePassword: "Type Password"
         case .sendClipboard: "Send Clipboard"
-        case .sendFile: "Send File"
+        case .sendFile: "Send Files"
         case .macAudio: "Mac Audio"
         case .curtain: "Curtain"
         case .dictate: "Dictate"
@@ -147,7 +147,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case (.curtain, nil): return "Blacks out the computer's own screen while you work"
         case (.curtain, _): return "Blacks out \(host)'s own screen while you work"
         case (.sendClipboard, _): return "Sends your clipboard to \(host)"
-        case (.sendFile, _): return "Sends a file from \(LocalDevice.this) to \(host)"
+        case (.sendFile, _): return "Sends files from \(LocalDevice.this) to \(host)"
         default: return macDetail
         }
     }
@@ -172,7 +172,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .showDesktop: "F11"
         case .typePassword: "Types the saved password"
         case .sendClipboard: "Sends your clipboard to the Mac"
-        case .sendFile: "Sends a file from \(LocalDevice.this) to the Mac"
+        case .sendFile: "Sends files from \(LocalDevice.this) to the Mac"
         case .macAudio: "Hear the Mac's sound on \(LocalDevice.this)"
         case .curtain: "Blacks out the Mac's own screen while you work"
         case .dictate: "Hold to talk, or \(LocalDevice.tap) to start and stop"

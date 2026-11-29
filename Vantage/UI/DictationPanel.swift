@@ -42,7 +42,7 @@ struct DictationPanel: View {
             topLine
             words
             if isTypingBlocked, canSend {
-                Label("A secure field on \(host.the) is blocking typing. Copy the text instead.", systemImage: "key.fill")
+                Label("A password field on \(host.the) is blocking typing. Copy the text instead.", systemImage: "key.fill")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

@@ -1,7 +1,9 @@
 # Casement icon
 
 The mark is a C-shaped casement frame with one pane swung open. Casement uses plum and lavender;
-Casement Host uses slate and adds an inset screen. The extra shape keeps the Host distinct in
+Casement Host uses slate and adds an inset screen. Casement's controls take the plum too: its
+`AccentColor` is #7B4A93 (light) and #9E78C6 (dark), between the icon's frame and pane and checked
+for contrast (6.5:1 on white, 4.8:1 on dark grey). Casement Host keeps the system accent. The extra shape keeps the Host distinct in
 clear, tinted, and monochrome appearances too.
 
 The shipping icons are Icon Composer documents, so iOS, iPadOS and macOS 26 render Liquid Glass and the

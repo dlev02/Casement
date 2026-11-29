@@ -3,6 +3,8 @@ import SwiftUI
 
 /// Small animated pictures that show what a choice in Settings → Controls does, in place of a
 /// paragraph: a phone whose screen is the computer's, with a finger and the computer's pointer.
+/// The other explanatory pictures (Curtain, displays, sound, pairing) are in `ExplanatoryPictures.swift`
+/// and share its drawing pieces.
 /// Drawn in one `Canvas` per picture on a `TimelineView` that runs at 30 fps only while the row is
 /// on screen and the app is active; Reduce Motion shows one still frame that tells the same story.
 enum ControlPicture: Hashable {
@@ -151,29 +153,16 @@ private struct PictureRenderer {
 
     // MARK: Frame and desktop
 
+    /// The phone and the desktop come from the shared kit (`ExplanatoryPictures.swift`), so every
+    /// picture in the app is drawn from the same pieces.
+    private var ink: PictureInk { PictureInk(dark: dark) }
+
     private func drawPhone(in context: inout GraphicsContext) {
-        let body = Path(roundedRect: phone, cornerRadius: 13, style: .continuous)
-        context.fill(body, with: .color(dark ? Color(white: 0.16) : Color(white: 0.12)))
-        context.stroke(body, with: .color(.primary.opacity(0.25)), lineWidth: 1)
+        ink.phone(phone, in: &context)
     }
 
     private func drawDesktop(in context: inout GraphicsContext) {
-        context.fill(Path(screen), with: .linearGradient(
-            Gradient(colors: [Color.accentColor.opacity(0.55), Color.accentColor.opacity(0.22)]),
-            startPoint: CGPoint(x: screen.minX, y: screen.minY), endPoint: CGPoint(x: screen.maxX, y: screen.maxY)))
-        // The computer's menu bar and one window.
-        context.fill(Path(CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: 5)), with: .color(.white.opacity(0.55)))
-        let window = rect(x: 0.14, y: 0.13, width: 0.62, height: 0.3)
-        context.fill(Path(roundedRect: window, cornerRadius: 2.5), with: .color(.white.opacity(0.92)))
-        for (index, color) in [Color.red, .yellow, .green].enumerated() {
-            let dot = CGRect(x: window.minX + 3 + CGFloat(index) * 4, y: window.minY + 2.5, width: 2.4, height: 2.4)
-            context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.85)))
-        }
-        for line in 0..<3 {
-            let width = window.width * [0.7, 0.55, 0.62][line]
-            context.fill(Path(CGRect(x: window.minX + 3, y: window.minY + 9 + CGFloat(line) * 5, width: width - 6, height: 1.5)),
-                         with: .color(.black.opacity(0.18)))
-        }
+        ink.desktop(screen, in: &context)
     }
 
     // MARK: Pictures
@@ -259,27 +248,11 @@ private struct PictureRenderer {
 
     /// The computer's arrow, tip at `unit`.
     private func drawPointer(at unit: CGPoint, in context: inout GraphicsContext) {
-        let tip = point(unit)
-        var arrow = Path()
-        arrow.move(to: tip)
-        arrow.addLine(to: CGPoint(x: tip.x, y: tip.y + 10))
-        arrow.addLine(to: CGPoint(x: tip.x + 2.6, y: tip.y + 7.6))
-        arrow.addLine(to: CGPoint(x: tip.x + 4.6, y: tip.y + 11.6))
-        arrow.addLine(to: CGPoint(x: tip.x + 6, y: tip.y + 10.9))
-        arrow.addLine(to: CGPoint(x: tip.x + 4, y: tip.y + 7))
-        arrow.addLine(to: CGPoint(x: tip.x + 7.4, y: tip.y + 7))
-        arrow.closeSubpath()
-        context.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-        context.fill(arrow, with: .color(.black))
+        ink.pointer(at: point(unit), in: &context)
     }
 
     private func drawFinger(at unit: CGPoint, opacity: Double, pressed: Bool, in context: inout GraphicsContext) {
-        guard opacity > 0 else { return }
-        let radius: CGFloat = pressed ? 7 : 8
-        let center = point(unit)
-        let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-        context.fill(circle, with: .color(.white.opacity(0.55 * opacity)))
-        context.stroke(circle, with: .color(.white.opacity(0.9 * opacity)), lineWidth: 1)
+        ink.finger(at: point(unit), opacity: opacity, radius: pressed ? 7 : 8, in: &context)
     }
 
     private func drawRipple(at unit: CGPoint, progress: Double, in context: inout GraphicsContext) {

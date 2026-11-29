@@ -29,10 +29,10 @@ struct TransfersView: View {
                 ContentUnavailableView {
                     Label("No Transfers Yet", systemImage: "arrow.up.arrow.down")
                 } description: {
-                    Text("Files you send to \(macName) or receive from it show up here. Use Send File, or drop files onto \(host.the).")
+                    Text("Send files to \(macName), or drop them onto its screen.")
                 } actions: {
                     if canSend {
-                        Button("Send File…") { showImporter = true }
+                        Button("Send Files…") { showImporter = true }
                             .buttonStyle(.onCardProminent)
                     }
                 }
@@ -78,7 +78,7 @@ struct TransfersView: View {
             if canSend, !files.transfers.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showImporter = true } label: {
-                        Label("Send File…", systemImage: StripItem.sendFile.symbol)
+                        Label("Send Files…", systemImage: StripItem.sendFile.symbol)
                     }
                     .accessibilityIdentifier("transfers.sendFile")
                 }
@@ -255,7 +255,7 @@ private struct TransferRow: View {
         case .done:
             if transfer.direction == .receiving { return "Received · \(total)" }
             if let saved = transfer.savedName, saved != transfer.name { return "Sent · saved on \(macName) as \(saved)" }
-            return "Sent to \(macName)'s Downloads · \(total)"
+            return "Sent to \(macName) · \(total)"
         case .failed(let reason):
             return reason
         case .cancelled:
@@ -358,7 +358,7 @@ enum ReceivedFiles {
     static let location = "in your Downloads folder"
     #else
     static let browser = "Files"
-    static let location = "in Files, under On My iPad › Casement › Received"
+    static let location = "in Files, under On My \(LocalDevice.noun) › Casement › Received"
     #endif
 
     /// Opens Files at the folder holding `url` (On My iPad › Vantage › Received).

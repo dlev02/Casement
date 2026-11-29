@@ -17,14 +17,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
   a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
-  its frames a second and bit rate, under the pointer Send File (when its file channel is up) and
+  its frames a second and bit rate, under the pointer Send Files (when its file channel is up) and
   Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: Tailscale or
   Local or VPN, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
   quality in the device's words (Fluid, Balanced, Sharp Text); and Paired Devices, which opens in place
   (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
   `PairedDeviceRow`s, connected first then newest, at most 5, then
   "Show All N in Settings…"; Remove appears under the pointer and asks again in place with a red
-  Remove), Files (`HostFilesSection`: Send File to ⟨iPad⟩…, Received Files, transfers), Agents
+  Remove), Files (`HostFilesSection`: Send Files to ⟨device⟩…, Received Files, transfers), Agents
   (`HostAgentsSection`, only while Let Agents Use This Mac is on: approvals with Deny/Allow, then one
   row with what agents are doing, Pause/Resume and unread reports; [agents.md](agents.md)), and a
   footer with the version and two round glass buttons: Settings (⌘,) and More (Restart Safely…,
@@ -50,7 +50,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `--allow-pairing-again` presses Allow Pairing Again at launch for lockout walk-throughs. Never toggle
   a setting in a Debug host's window to get a shot: it has the release bundle id, so `@AppStorage`
   (`menu.showsPairedDevices`, Install Updates Automatically) and Start at Login write the real host's
-  choices. Unverified: hovering a connected row (Disconnect, Send File) and the Devices info popover
+  choices. Unverified: hovering a connected row (Disconnect, Send Files) and the Devices info popover
   were built but not clicked, and the notifications for a pause or lock were only logged (a synthetic
   host doesn't post them).
 - **Host setup window** (`HostSetup`/`SetupView` in `UI/SetupWindow.swift`): one compact window,
@@ -123,7 +123,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   button whose popover has the dates, the route, the key's fingerprint (selectable) and Rename…, and
   Remove…, which asks first; while pairing is paused or locked a section on top says so with Allow
   Pairing Again. **Restart** holds only restart matters: the restart guard, Restart Safely, and Before
-  login (FileVault, Remote Login, Screen Sharing). One convention throughout, System Settings'. Each tab is
+  login (FileVault, Remote Login, Screen Sharing). One convention throughout, System Settings', with one
+  capitalisation (2026-11-29): row labels, toggles and section headers in title case (Tailscale Name, Ask Before
+  Restarting, While a Device Is Connected, Receive Folder), the line under a row, values and footers in sentence
+  case; and no text names an iPad where any device is meant. Each tab is
   its own view, and bodies never ask another process anything: `SMAppService.status` read while
   drawing was over half of every tab switch, so `LoginItem` keeps a copy and refreshes it off the
   main thread; `ParakeetModel` checks the disk when its state changes. A row

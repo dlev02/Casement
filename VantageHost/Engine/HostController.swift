@@ -780,7 +780,7 @@ final class HostController {
         ResumeFolders.shared.set(nil, for: id)
     }
 
-    /// "Send File to ⟨iPad⟩…": an open panel, then the queue.
+    /// "Send Files to ⟨device⟩…": an open panel, then the queue.
     func chooseFilesToSend(to fileChannel: HostFileChannel) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

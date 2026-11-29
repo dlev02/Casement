@@ -162,7 +162,7 @@ struct SetupGuide: View {
             return "Your private network to the computer. Sign in with the same account on both."
         case .computer:
             if let computer { return computer.name }
-            return "Pick it from your tailnet, or type its name."
+            return "Pick it from your Tailscale devices, or type its name."
         case .connect:
             return connectDetail
         }

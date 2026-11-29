@@ -14,7 +14,7 @@ import VantageCore
 /// the same model Casement Host offers.
 ///
 /// Optional and off until asked for. Nothing is downloaded, loaded or sent anywhere until the
-/// person chooses Download in Settings → Controls → Dictation; that fetches the model once from
+/// person chooses Download in Settings → Dictation; that fetches the model once from
 /// Hugging Face into Application Support (left out of backups), and Remove deletes it. The model
 /// is loaded when a dictation starts and let go two minutes after the last one, so it costs no
 /// memory the rest of the time.
