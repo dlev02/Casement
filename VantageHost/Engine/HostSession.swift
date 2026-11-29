@@ -469,7 +469,7 @@ actor HostSession {
     private func handleWindowOptions(_ options: WindowOptions) async {
         guard let windows = env.windows else { return }
         usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
-        log.info("window options: fill \(String(describing: options.fillWindows), privacy: .public) text focus \(String(describing: options.reportTextFocus), privacy: .public)")
+        log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
         let channel = self.channel
         await windows.set(options, for: ObjectIdentifier(self)) { focused in
             channel.sendDetached(.textFocus(TextFocus(isTextField: focused)))

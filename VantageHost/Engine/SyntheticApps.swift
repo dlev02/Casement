@@ -184,7 +184,7 @@ actor SyntheticWindowAssist: HostWindowAssist {
     }
 
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) {
-        log.info("window options: fill \(String(describing: options.fillWindows), privacy: .public), text focus \(String(describing: options.reportTextFocus), privacy: .public)")
+        log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public), text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
         switch options.reportTextFocus {
         case true?: listeners[holder] = onTextFocus
         case false?: listeners[holder] = nil
