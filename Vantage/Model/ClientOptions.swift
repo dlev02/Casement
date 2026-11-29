@@ -121,6 +121,10 @@ enum ClientOptions {
     /// that long after connecting, so the host lowers the picture as it would on a bad link and the
     /// session panel's status line can be seen saying so, then clearing.
     static var reportLossSeconds: Int? { value(for: "-VantageReportLoss").flatMap(Int.init) }
+    /// `-VantageDropFirstKeyframe 1`: the first keyframe never reaches the decoder, which then draws
+    /// the frames after it on blank grey as one that lost its reference picture would, so the
+    /// picture's own repair (`PictureCheck`) can be watched.
+    static var dropsFirstKeyframe: Bool { value(for: "-VantageDropFirstKeyframe") == "1" }
     /// `-VantageSkipPasswordConfirmation 1` types saved passwords without asking for Face ID
     /// (simulators and UI tests, which can't answer the prompt).
     /// `-VantageHostStatus locked` (or `secure`) shows every status the host sends as a lock screen

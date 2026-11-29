@@ -79,6 +79,9 @@ whole encode → transport → decode → display path runs without Screen Recor
 `--synthetic-fits-display` (DEBUG) has a synthetic host offer to fit its pretend display to the
 device (Virtual Display and Display Size). The client's `-VantageReportLoss <seconds>` reports lost
 frames for that long after connecting, so the host lowers the picture and the session panel says so.
+`-VantageDropFirstKeyframe 1` keeps the first keyframe from the decoder, which then draws on blank
+grey as one that lost its reference picture does: the device log says "the picture is 95% blank
+grey… asking for a keyframe" within a second and the picture is whole again (`PictureCheck`).
 `--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
 (`SyntheticApps`, drawn icons, under the real apps' bundle ids so App Keys shows their built-in keys)
 change which is in front that often while a device watches the Apps rail or App Keys, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused

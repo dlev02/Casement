@@ -338,6 +338,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   plugged in costs one refit at the start, and the change goes through `viewportChanged` like a
   rotation. A host that can't fit (a Mac without Virtual Display, the synthetic host) keeps its
   display and the external picture letterboxes; unplugging sends the device's viewport back.
+- **A picture gone grey** (client, 2026-11-29): the stream has no periodic keyframes, so a decoder
+  that loses its reference picture without reporting a failure would draw only the changes on flat
+  mid-grey until the session was closed (seen once, in the simulator, on the first session of a new
+  install while the microphone prompt was up; a stalled decode queue, a 12 s frozen app, the
+  prompt itself, a silent `flush()` and the layer leaving the screen for a second each failed to
+  bring it back, so the cause is not known). `VideoStreamController` therefore looks at the picture
+  on screen (`displayedPixelBuffer`) 250 ms after a frame, at most every 2 s and only while frames
+  arrive, and `PictureCheck` asks for a keyframe when a quarter or more of a 32 × 32 grid of points
+  is that exact grey (luma and both chroma at 128), again at each look until a keyframe comes. A
+  screen that really is that grey gets one keyframe and is then left alone until the picture
+  changes. The two failure notifications that already flushed and asked now say so in the log.
 - **The first picture** (client): with Fit Display on, `ClientSession.isAwaitingFittedStream` holds
   from the connection's fitted `selectDisplay` until the host's `streamConfig` answers it; the
   overlay says "Fitting display…" and `pictureCover` keeps the picture black. A viewport change

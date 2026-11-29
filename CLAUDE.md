@@ -78,7 +78,8 @@ Swift 6, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, `SWIFT_APPROACHABLE_CONCUR
   the listener); see Host environment and Capture lifecycle in `docs/guide/connection.md`.
 - **Client pipeline**: `ClientSession` (handshake, reconnect with backoff) → `VideoStreamController`
   (`AVSampleBufferDisplayLayer.sampleBufferRenderer`, `DisplayImmediately`, flush + keyframe request
-  on decode failure). `RemoteInteractionView` captures touch/trackpad/mouse/hardware-keyboard and
+  on decode failure, and a keyframe request when the picture on screen is a decoder's blank grey:
+  `PictureCheck`). `RemoteInteractionView` captures touch/trackpad/mouse/hardware-keyboard and
   forwards through `InputController`. `ScreenSessionModel` owns one screen session's collaborators,
   choices and actions (see `docs/guide/client.md`). SwiftUI shell: `DeviceListScreen`, `RemoteSessionScreen`,
   `ControlStrip`, Liquid Glass throughout.
