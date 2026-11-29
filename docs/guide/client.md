@@ -503,7 +503,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   whatever is under the strip, the keys sitting at the foot of their space. **App Keys on the deck**
   (2026-11-29): the row opens under the deck's strip (`deckStrip`): here, with a display connected
   and in tabletop; before, the item lit up and nothing showed. Trackpad & Keyboard's session panel
-  leaves out Audio, Touch and Curtain rather than dimming them.
+  leaves out Audio, Touch and Curtain rather than dimming them. On a Mac it knows no front app, so App Keys holds only your shortcuts for every app, and the item stays off the strip while there are none (`appKeysHaveNothing`; it was a row with only +); a PC's keeps it, since + makes an Every App shortcut there.
 - **Session cover** (`SessionCover.swift`, 2026-11-29): on iPhone and iPad the screen session and
   Trackpad & Keyboard are presented from UIKit (`.sessionCover(item:)` →
   `SessionHostingController`), not SwiftUI's `fullScreenCover`, because pointer lock is decided by

@@ -321,6 +321,7 @@ final class ScreenSessionModel {
         var unavailable = StripItem.unavailable(on: hostPlatform)
         if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
         if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
     }
 
@@ -330,8 +331,16 @@ final class ScreenSessionModel {
         var unavailable = StripItem.unavailable(on: hostPlatform)
         if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
         if !isSiriAvailable { unavailable.insert(.siri) }
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         let known = Set(shortcutLibrary.shortcuts.map(\.id))
         return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+    }
+
+    /// Trackpad & Keyboard on a Mac knows no front app, so App Keys could hold only your shortcuts
+    /// for every app; with none it was a row with only +, so the item stays off the strip until
+    /// there's one. A PC's App Keys works without a front app (+ makes an Every App shortcut).
+    var appKeysHaveNothing: Bool {
+        isInputOnly && hostPlatform != .windows && appKeys.isEmpty
     }
 
     /// Your own shortcuts (shared by every session; edits in Settings show up here at once).
