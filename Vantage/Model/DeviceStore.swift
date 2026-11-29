@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import Observation
 import SwiftUI
 import VantageCore
@@ -25,13 +28,23 @@ final class DeviceStore {
         didSet { defaults.set(isGridLayout, forKey: "vantage.grid") }
     }
     var searchText: String = ""
+
+    private static var gridByDefault: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad && !ProcessInfo.processInfo.isiOSAppOnMac
+        #else
+        false
+        #endif
+    }
     /// Macs removed here, so a copy syncing back from iCloud doesn't resurrect them.
     private var tombstones: [UUID: Date] = [:]
     private let tombstonesKey = "vantage.deletedDevices"
     let cloud = CloudSync.shared
 
     init() {
-        isGridLayout = defaults.bool(forKey: "vantage.grid")
+        // An iPad starts on the grid, which uses its width; a phone on the list. Either way the
+        // person's own choice, once made, wins.
+        isGridLayout = defaults.object(forKey: "vantage.grid") as? Bool ?? Self.gridByDefault
         if let raw = defaults.string(forKey: "vantage.sort"), let sort = DeviceSort(rawValue: raw) {
             self.sort = sort
         }
@@ -124,6 +137,7 @@ final class DeviceStore {
     var sortedDevices: [SavedDevice] {
         let filtered = searchText.isEmpty ? devices : devices.filter {
             $0.name.localizedCaseInsensitiveContains(searchText) || $0.host.localizedCaseInsensitiveContains(searchText)
+                || $0.kindName.localizedCaseInsensitiveContains(searchText)
         }
         switch sort {
         case .name: return filtered.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }

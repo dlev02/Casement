@@ -1076,6 +1076,15 @@ final class ScreenSessionModel {
         })
     }
 
+    /// How the open connection reached the computer, as the list's glyph names it.
+    private var connectionRoute: ConnectionHistory.Route {
+        switch session.route?.kind {
+        case .bonjour: .localNetwork
+        case .privateAddress: .privateAddress
+        case .saved, nil: session.isOffTailnet == true ? .privateAddress : .tailscale
+        }
+    }
+
     private func connectionStateChanged(_ state: ClientSession.State) {
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS })
@@ -1083,7 +1092,7 @@ final class ScreenSessionModel {
             sentWindowOptions = nil
             sendWindowOptions()
             store.markConnected(device)
-            ConnectionHistory.recordConnection(for: device.id, local: session.isOffTailnet == true)
+            ConnectionHistory.recordConnection(for: device.id, route: connectionRoute)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
             if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }

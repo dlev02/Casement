@@ -18,7 +18,9 @@ struct LastScreenThumbnail<Badges: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let image = picture
-        Color.accentColor.opacity(0.14)
+        // No picture yet: a quiet frame with the platform's glyph, so the card describes the
+        // computer rather than looking unfinished (a tinted frame read as an empty placeholder).
+        Rectangle().fill(.fill.tertiary)
             .aspectRatio(Self.aspectRatio, contentMode: .fit)
             .overlay {
                 if let image {
@@ -26,7 +28,7 @@ struct LastScreenThumbnail<Badges: View>: View {
                 } else {
                     Image(systemName: osSymbol(device.os))
                         .font(.system(size: glyphSize, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.secondary)
                         .transition(.opacity)
                 }
             }
@@ -68,39 +70,3 @@ extension LastScreenThumbnail where Badges == EmptyView {
     }
 }
 
-/// The badges over a card's picture: the platform and when it was last used, white over a soft
-/// dim at the top so they read on any screen, light or dark. Over the glyph only the time shows,
-/// as it did before pictures.
-struct LastScreenCardBadges: View {
-    let device: SavedDevice
-    let showsPicture: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                if showsPicture {
-                    Image(systemName: osSymbol(device.os))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(.black.opacity(0.32), in: .circle)
-                }
-                Spacer(minLength: 8)
-                if let last = device.lastConnected {
-                    Text(lastConnectedText(last))
-                        .font(.caption.weight(showsPicture ? .semibold : .regular))
-                        .foregroundStyle(showsPicture ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                        .shadow(color: .black.opacity(showsPicture ? 0.35 : 0), radius: 2, y: 1)
-                }
-            }
-            .padding(10)
-            .background {
-                if showsPicture {
-                    LinearGradient(colors: [.black.opacity(0.42), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .padding(.bottom, -18)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-    }
-}
