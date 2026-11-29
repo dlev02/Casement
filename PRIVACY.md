@@ -27,7 +27,8 @@ Casement stores the following on your devices to work. None of it is sent to the
 
 **In Casement Host:**
 
-- The identity keys of devices you've paired, so they can reconnect without a new code. On a Mac, also when each one paired and last connected and whether it came over Tailscale or a local or VPN connection (shown in Settings › Devices), and a count of wrong pairing codes, which pauses or locks pairing after too many.
+- The identity keys of devices you've paired, so they can reconnect without a new code. On a Mac, also when and how each one paired (a code, a pairing link or your Apple Account) and last connected and whether it came over Tailscale or a local or VPN connection (shown in Settings › Devices), a count of wrong pairing codes, which pauses or locks pairing after too many, and the keys of devices you removed, so they can't pair themselves again through your Apple Account.
+- On a Mac with **Pair My Devices Automatically** on (Settings › Devices; Casement Host from GitHub only): a random pairing secret, with the Mac's public key and name, in your iCloud Keychain. It's end-to-end encrypted by Apple, syncs only to devices signed in to your Apple Account, and only Casement and Casement Host can read it; Casement on those devices uses it to pair without a code. Turning the setting off deletes it everywhere.
 - Your host settings.
 - Files you send to the computer, saved to Downloads or the folder you choose.
 - A short log of what Casement Host did, at most 512 KB, and any crash reports MetricKit hands it, in `~/Library/Logs/Casement Host` on a Mac, readable only by you. **Clear Logs** in Casement Host's Settings › Help deletes them.

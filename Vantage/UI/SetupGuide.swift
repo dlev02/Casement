@@ -29,6 +29,8 @@ struct SetupGuide: View {
 
     @State private var memory = SetupMemory.load()
     @State private var availability: HostAvailability?
+    /// The computer needs pairing and this device holds its Apple Account pairing secret: Connect pairs it.
+    @State private var pairsThroughAccount = false
     /// Computers saved when setup opened: one that appears after is the one being set up.
     @State private var knownComputers: Set<UUID>?
     @State private var tailscaleInstalled = TailscaleReachability.isAppInstalled
@@ -175,6 +177,7 @@ struct SetupGuide: View {
         case .incompatible: return "Casement Host on \(computer.name) needs an update."
         case .identityChanged: return "\(computer.name) answered with a different identity. Check it in Edit Computer."
         case .unavailable: return "\(computer.name) isn't answering yet. Check that Casement Host and Tailscale are running on it."
+        case .pairingRequired where pairsThroughAccount: return "\(computer.name) pairs through your Apple Account."
         default: return "On \(computer.name), \(host.pairingInstruction) Then connect and enter the code."
         }
     }
@@ -315,6 +318,7 @@ struct SetupGuide: View {
             let result = await HostAvailabilityProbe.probe(computer, identity: identity, timeout: .seconds(4))
             guard !Task.isCancelled else { return }
             availability = result.availability
+            pairsThroughAccount = result.pairsThroughAccount
             if let platform = result.platform { store.recordPlatforms([computer.id: platform]) }
             let settled = [.ready, .online, .pairingRequired].contains(result.availability)
             do { try await Task.sleep(for: .seconds(settled ? 10 : 3)) } catch { return }

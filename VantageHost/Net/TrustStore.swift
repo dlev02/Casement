@@ -18,6 +18,8 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         var lastConnectedAt: Date?
         /// How it reached this Mac then: "tailnet", "localNetwork" or "loopback" (`PeerReach`).
         var lastRoute: String?
+        /// How it paired: a code, a pairing link or the Apple Account; nil for pairings before this was kept.
+        var pairedBy: PairingMethod?
         var id: String { fingerprint }
         /// What it is, for an icon: from the model, else guessed from the name.
         var symbol: String { DeviceSymbol.for(model: model, name: name) }
@@ -44,6 +46,17 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     private var loadedLockout: PairingLockout?
     private let lockoutKey = "vantage.pairingLockout"
     private let lockoutAccount = "pairing-lockout"
+    /// Apple Account pairing's live secret and the devices removed from this Mac
+    /// (`AccountPairingGate`). The removed list is kept beside the paired one, in the Keychain, so
+    /// a removal sticks across launches: a removed device still holds the secret. Nil until the
+    /// removed list is first read; while it can't be, nothing pairs through the Apple Account.
+    private var accountGate: AccountPairingGate?
+    private var accountSecret: AccountPairingSecret?
+    /// The stored removed list didn't decode (something else overwrote it): nothing pairs through
+    /// the Apple Account until someone here removes a device or pairs one by hand, which writes it afresh.
+    private var removedListUnreadable = false
+    private let removedKey = "vantage.removedClients"
+    private let removedAccount = "removed-clients"
 
     /// A code shown on the Mac stops working after ten minutes (`PairingCodes.lifetime`).
     static let pairingLifetime: TimeInterval = TimeInterval(PairingCodes.lifetime.components.seconds)
@@ -54,6 +67,8 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     /// Called when pairing pauses, locks or opens again; `started` when a wrong code just paused
     /// or locked it (the moment to tell someone at the Mac).
     var onPairingLockoutChanged: (@Sendable (_ state: PairingLockout.State, _ started: Bool) -> Void)?
+    /// Called with a device's name each time one pairs through the Apple Account (a notification on the Mac).
+    var onPairedThroughAccount: (@Sendable (_ name: String) -> Void)?
 
     func isTrusted(_ publicKey: Data) -> Bool {
         let fingerprint = DeviceIdentity.fingerprint(of: publicKey)
@@ -61,12 +76,23 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     }
 
     func trust(_ publicKey: Data, name: String, model: String? = nil) {
+        trust(publicKey, name: name, model: model, method: .code)
+    }
+
+    func trust(_ publicKey: Data, name: String, model: String?, method: PairingMethod) {
         lock.lock(); defer { lock.unlock() }
         guard var clients = loadClientsLocked() else { return }
         let fingerprint = DeviceIdentity.fingerprint(of: publicKey)
         guard !clients.contains(where: { $0.fingerprint == fingerprint }) else { return }
-        clients.append(TrustedClient(fingerprint: fingerprint, name: name, addedAt: Date(), model: model))
+        clients.append(TrustedClient(fingerprint: fingerprint, name: name, addedAt: Date(), model: model, pairedBy: method))
         save(clients)
+        if method == .appleAccount {
+            log.info("paired a device through the Apple Account")
+            onPairedThroughAccount?(name)
+        } else if var gate = loadGateLocked(), gate.devicePairedByHand(fingerprint) || removedListUnreadable {
+            // Paired by hand again after a removal: the Apple Account may pair it again later.
+            saveGateLocked(gate)
+        }
         onChange?()
     }
 
@@ -115,6 +141,8 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         guard var clients = loadClientsLocked() else { return }
         clients.removeAll { $0.fingerprint == fingerprint }
         save(clients)
+        // It may still hold the Apple Account pairing secret: remember it so it can't pair itself again.
+        if var gate = loadGateLocked(), gate.deviceRemoved(fingerprint) || removedListUnreadable { saveGateLocked(gate) }
         onChange?()
     }
 
@@ -141,12 +169,100 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         return links.current
     }
 
+    /// The pairing link on show, or (off Tailscale) the Apple Account pairing secret a device names.
     func pairingLinkStatus(id: Data) -> PairingCheck {
         lock.lock(); defer { lock.unlock() }
         switch loadLockoutLocked().state(at: Date()) {
         case .paused(let until): return .paused(until: until)
         case .locked: return .locked
-        case .open: return links.status(of: id, now: .now)
+        case .open:
+            let link = links.status(of: id, now: .now)
+            if link == .accepted { return link }
+            return loadGateLocked()?.status(of: id) ?? .unavailable
+        }
+    }
+
+    // MARK: Apple Account pairing
+
+    /// The live secret (`AccountPairingHost` sets it as the setting and the Keychain allow), nil when off.
+    func setAccountPairingSecret(_ secret: AccountPairingSecret?) {
+        lock.lock(); defer { lock.unlock() }
+        accountSecret = secret
+        if accountGate != nil { accountGate?.setSecret(secret) }
+    }
+
+    /// A device's Apple Account pairing proof (`AccountPairingGate.check`). Never logs the secret,
+    /// its id or the proof.
+    func consumeAccountPairingProof(_ proof: Data, clientPublicKey: Data, clientBytes: Data) -> PairingCheck {
+        lock.lock(); defer { lock.unlock() }
+        guard let gate = loadGateLocked(), !removedListUnreadable else { return .unavailable }
+        var lockout = loadLockoutLocked()
+        let wallClock = Date()
+        let verdict = gate.check(proof: proof, clientPublicKey: clientPublicKey, clientBytes: clientBytes, lockout: &lockout, wallClock: wallClock)
+        if verdict.lockoutChanged { saveLockoutLocked(lockout) }
+        switch verdict.reason {
+        case .paired:
+            if verdict.lockoutChanged { onPairingLockoutChanged?(.open, false) }
+        case .wrongProof:
+            if verdict.startedPauseOrLock {
+                // Nothing stays on show once pairing pauses or locks.
+                links.cancel()
+                if codes.cancel() { onPairingCodeCleared?() }
+                onPairingLockoutChanged?(lockout.state(at: wallClock), true)
+            }
+            log.error("a wrong Apple Account pairing proof (\(lockout.missesSincePairing, privacy: .public) wrong since the last pairing)")
+        case .removedDevice:
+            log.info("refused Apple Account pairing for a device removed from this Mac; it can pair again with a code or link")
+        case .notLive:
+            log.info("an Apple Account pairing proof for a secret this Mac doesn't have (turned off, or replaced); asked for the code")
+        case .pausedOrLocked:
+            break
+        }
+        return verdict.result
+    }
+
+    /// The removed list and the live secret; nil while the list can't be read from the Keychain.
+    private func loadGateLocked() -> AccountPairingGate? {
+        if let accountGate { return accountGate }
+        var removed: [String] = []
+        if let keychain {
+            do {
+                if let stored = try keychain.data(for: removedAccount) {
+                    if let list = try? JSONDecoder().decode([String].self, from: stored) {
+                        removed = list
+                    } else {
+                        // Overwritten by something else: fail closed until it's written afresh.
+                        log.error("the removed-devices list in the Keychain can't be read; Apple Account pairing is off until a device is removed or paired by hand")
+                        removedListUnreadable = true
+                    }
+                }
+            } catch {
+                log.error("couldn't read the removed devices from the Keychain: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        } else if let stored = defaults.data(forKey: removedKey) {
+            removed = (try? JSONDecoder().decode([String].self, from: stored)) ?? []
+        }
+        let gate = AccountPairingGate(secret: accountSecret, removed: removed)
+        accountGate = gate
+        return gate
+    }
+
+    private func saveGateLocked(_ gate: AccountPairingGate) {
+        accountGate = gate
+        removedListUnreadable = false
+        guard let data = try? JSONEncoder().encode(gate.removed) else { return }
+        guard let keychain else {
+            defaults.set(data, forKey: removedKey)
+            return
+        }
+        do {
+            try keychain.set(data, for: removedAccount)
+        } catch {
+            try? keychain.remove(removedAccount)
+            do { try keychain.set(data, for: removedAccount) } catch {
+                log.error("couldn't save the removed devices to the Keychain: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 

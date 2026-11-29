@@ -1,17 +1,19 @@
 #!/bin/zsh
 # Guards Casement Host's provisioning profile, the one thing that can stop every installed host
-# from launching: a restricted entitlement (com.apple.developer.hid.virtual.device) signed without
-# a matching profile makes macOS kill the app at launch, and through the updater that build would
-# reach every copy with no way for a later update to follow.
+# from launching: a restricted entitlement (com.apple.developer.hid.virtual.device, or
+# keychain-access-groups for Apple Account pairing) signed without a matching profile makes macOS
+# kill the app at launch, and through the updater that build would reach every copy with no way
+# for a later update to follow.
 #
 #   scripts/check-host-profile.sh profile <profile> [identity SHA-1]
 #       Before signing: the file is a provisioning profile for team 7BVMD7TA97's
 #       me.drewlevinson.casement.host, a Developer ID one (every Mac, no device list), carrying
-#       the virtual HID entitlement, for the certificate that signs (when given), and not
-#       expiring within a year.
+#       the virtual HID entitlement and a Keychain group covering the shared one, for the
+#       certificate that signs (when given), and not expiring within a year.
 #   scripts/check-host-profile.sh app <Casement Host.app> <profile>
 #       After signing: the app embeds exactly that profile, its signature claims the virtual HID
-#       entitlement, and every entitlement it claims that a profile must grant, the profile grants.
+#       entitlement and the shared Keychain group, and every entitlement it claims that a profile
+#       must grant, the profile grants.
 #   scripts/check-host-profile.sh plain <Casement Host.app>
 #       A host signed without a profile claims no entitlement that needs one and embeds none.
 set -euo pipefail
@@ -21,6 +23,8 @@ die() { print -u2 "check-host-profile: $*"; exit 1; }
 team=7BVMD7TA97
 bundle=me.drewlevinson.casement.host
 hid=com.apple.developer.hid.virtual.device
+# Apple Account pairing's group, shared with the Casement app.
+shared_group=$team.me.drewlevinson.casement.shared
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
@@ -41,9 +45,9 @@ case "$mode" in
     profile="${2:-}"
     [[ -n "$profile" ]] || die "usage: check-host-profile.sh profile <profile> [identity SHA-1]"
     decode "$profile"
-    python3 -I - "$scratch/profile.plist" "$team" "$bundle" "$hid" "${3:-}" "$profile" <<'PY' || exit 1
+    python3 -I - "$scratch/profile.plist" "$team" "$bundle" "$hid" "${3:-}" "$profile" "$shared_group" <<'PY' || exit 1
 import datetime, hashlib, plistlib, sys
-path, team, bundle, hid, identity, name = sys.argv[1:7]
+path, team, bundle, hid, identity, name, shared_group = sys.argv[1:8]
 def fail(message):
     print(f"check-host-profile: {name}: {message}", file=sys.stderr)
     sys.exit(1)
@@ -66,13 +70,16 @@ if p.get("ProvisionedDevices") or not p.get("ProvisionsAllDevices"):
     fail("is a development profile (it lists devices); a release needs a Developer ID profile")
 if ents.get(hid) is not True:
     fail(f"doesn't grant {hid}: tick HID Virtual Device on the App ID, then make the profile again")
+groups = ents.get("keychain-access-groups") or []
+if not any(g == shared_group or (g.endswith("*") and shared_group.startswith(g[:-1])) for g in groups if isinstance(g, str)):
+    fail(f"doesn't grant the Keychain group {shared_group} (it grants {', '.join(groups) or 'none'})")
 if identity:
     certs = {hashlib.sha1(der).hexdigest().upper() for der in p.get("DeveloperCertificates", [])}
     if identity.upper() not in certs:
         fail(f"wasn't made for the certificate that signs ({identity}); make it again with that Developer ID certificate")
 if expires - now < datetime.timedelta(days=365):
     fail(f"expires on {expires:%Y-%m-%d}, within a year: installed hosts stop launching when it does, so make a new one first")
-print(f"check-host-profile: {name}: {p.get('Name')} ({p.get('UUID')}), {team}.{bundle}, Developer ID, grants {hid}, expires {expires:%Y-%m-%d}")
+print(f"check-host-profile: {name}: {p.get('Name')} ({p.get('UUID')}), {team}.{bundle}, Developer ID, grants {hid} and {shared_group}, expires {expires:%Y-%m-%d}")
 PY
     ;;
   app)
@@ -83,9 +90,9 @@ PY
     cmp -s "$embedded" "$profile" || die "$app embeds a different profile than $profile"
     decode "$embedded"
     entitlements "$app"
-    python3 -I - "$scratch/profile.plist" "$scratch/entitlements.plist" "$hid" "$app" <<'PY' || exit 1
+    python3 -I - "$scratch/profile.plist" "$scratch/entitlements.plist" "$hid" "$app" "$shared_group" <<'PY' || exit 1
 import plistlib, sys
-profile_path, ents_path, hid, app = sys.argv[1:5]
+profile_path, ents_path, hid, app, shared_group = sys.argv[1:6]
 def fail(message):
     print(f"check-host-profile: {app}: {message}", file=sys.stderr)
     sys.exit(1)
@@ -94,6 +101,8 @@ data = open(ents_path, "rb").read()
 claimed = plistlib.loads(data) if data.strip() else {}
 if claimed.get(hid) is not True:
     fail(f"its signature doesn't claim {hid}")
+if shared_group not in (claimed.get("keychain-access-groups") or []):
+    fail(f"its signature doesn't claim the Keychain group {shared_group}")
 # What a profile has to grant: everything outside the unrestricted com.apple.security.* keys.
 for key, value in claimed.items():
     if key.startswith("com.apple.security."):
@@ -111,7 +120,7 @@ for key, value in claimed.items():
                 fail(f"claims {key} = {v}, which the profile doesn't grant")
     elif allowed != value:
         fail(f"claims {key} = {value}, the profile grants {allowed}")
-print(f"check-host-profile: {app}: the signature and the embedded profile agree, {hid} included")
+print(f"check-host-profile: {app}: the signature and the embedded profile agree, {hid} and {shared_group} included")
 PY
     ;;
   plain)

@@ -7,9 +7,10 @@
 #   scripts/make-mac-release.sh --throwaway 0.0.1   a test run: any version, tracked changes allowed
 #   scripts/make-mac-release.sh --hid-profile <file> 1.9
 #       with the Developer ID provisioning profile that grants the virtual HID entitlement
-#       (com.apple.developer.hid.virtual.device): the app embeds it and claims the entitlement, so
-#       clicks and keys reach Little Snitch, Raycast and secure fields. CASEMENT_HOST_PROFILE works
-#       too. Without a profile the release is built exactly as before, with no such entitlement.
+#       (com.apple.developer.hid.virtual.device) and the shared Keychain group: the app embeds it
+#       and claims both, so clicks and keys reach Little Snitch, Raycast and secure fields, and
+#       devices on the same Apple Account pair without a code. CASEMENT_HOST_PROFILE works too.
+#       Without a profile the release is built exactly as before, with neither entitlement.
 #   --stop-before-notarizing   build, sign and check, then stop (no notarization credentials needed)
 #
 # Set the version in the pbxproj first (its own commit). Needs, on this Mac:
@@ -116,7 +117,7 @@ xcodebuild -exportArchive -archivePath "$out/Host.xcarchive" -exportPath "$out/e
 app="$out/export/Casement Host.app"
 
 if [[ -n "$profile" ]]; then
-  step "Adding the virtual HID entitlement and its profile"
+  step "Adding the virtual HID and shared Keychain entitlements and their profile"
   # The export signed everything inside out; only the app itself is signed again, with the
   # profile embedded and the entitlement added to what it already claims.
   cp "$profile" "$app/Contents/embedded.provisionprofile"
@@ -127,6 +128,11 @@ if [[ -n "$profile" ]]; then
     /usr/libexec/PlistBuddy -c "Delete :$key" "$entitlements" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Add :$key bool true" "$entitlements"
   done
+  # Apple Account pairing's shared Keychain group, which only a profile can grant (as
+  # VantageHost-VirtualHID.entitlements lists it).
+  /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$entitlements" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" \
+    -c "Add :keychain-access-groups:0 string $team.me.drewlevinson.casement.shared" "$entitlements"
   /usr/libexec/PlistBuddy -c "Delete :com.apple.application-identifier" -c "Delete :com.apple.developer.team-identifier" "$entitlements" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $team.me.drewlevinson.casement.host" \
     -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"

@@ -21,6 +21,8 @@ final class HostController {
     private let log = Log(.controller)
     private let identity: DeviceIdentity
     let trust = TrustStore()
+    /// Settings › Devices › Pair My Devices Automatically (Apple Account pairing).
+    let accountPairing: AccountPairingHost
     /// The real Mac or the synthetic stand-ins, chosen once here and handed to every session.
     let environment: HostEnvironment
     private let listener = TailscaleListener(port: HostOptions.shared.port)
@@ -152,6 +154,7 @@ final class HostController {
         self.agents = agents
         self.environment = Self.makeEnvironment(hostName: Self.readComputerName(), agents: agents)
         agents.attach(makeInputSink: environment.makeInputSink)
+        self.accountPairing = AccountPairingHost(trust: trust, hostKey: identity.publicKeyData)
         trust.onChange = { [weak self] in
             Task { @MainActor in self?.refreshTrusted() }
         }
@@ -161,6 +164,13 @@ final class HostController {
         trust.onPairingLockoutChanged = { [weak self] state, started in
             Task { @MainActor in self?.pairingLockoutChanged(state, started: started) }
         }
+        trust.onPairedThroughAccount = { name in
+            Task { @MainActor in HostNotifications.shared.pairedThroughAccount(name) }
+        }
+        accountPairing.start(name: computerName)
+        #if DEBUG
+        if let fingerprint = HostOptions.shared.removeDeviceAtLaunch { trust.revoke(fingerprint: fingerprint) }
+        #endif
         arrivals.isViewedRemotely = { [weak self] in self?.hasConnectedClients ?? false }
         arrivals.onCancel = { [weak self] id in self?.cancelTransfer(id) }
         refreshTrusted()

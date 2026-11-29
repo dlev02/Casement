@@ -82,6 +82,13 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
                       body: "Too many wrong pairing codes. To pair a device, choose Allow Pairing Again in Casement Host. Paired devices connect as usual.")
     }
 
+    /// A device paired itself through the Apple Account: someone at the Mac hears of every one,
+    /// since nobody typed a code here.
+    func pairedThroughAccount(_ device: String) {
+        pairingNotice(title: "\(device) Paired",
+                      body: "Through your Apple Account. If it isn't yours, remove it in Casement Host Settings › Devices.")
+    }
+
     private func pairingNotice(title: String, body: String) {
         guard !HostOptions.shared.syntheticCapture else {
             Log(.trust).info("notification (synthetic, not posted): \(title, privacy: .public)")

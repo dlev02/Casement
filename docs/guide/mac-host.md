@@ -140,7 +140,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Tailscale route (tailnet name chip and the six digits); New Code and Done replace or withdraw both.
   The link (`HostController.pairingLink`) carries the tailnet name once Tailscale answers and, while
   Local and VPN Connections is on, up to three of This Mac's Addresses. Checked by screenshot only
-  (`--open-menu`); scanning it with a real iPhone camera needs hands.
+  (`--open-menu`); scanning it with a real iPhone camera needs hands. Devices → **Pair My Devices
+  Automatically** (`AccountPairingHost`, 2026-11-29; on by default, shown only when the signature
+  carries the shared Keychain group, so an unprofiled host says nothing) with one line naming whose
+  devices; each device that pairs this way posts "<device> Paired" ("Through your Apple Account…",
+  `HostNotifications.pairedThroughAccount`), and the list says how each paired ("Paired Nov 29
+  through your Apple Account", the details popover's Paired row). Apple Account pairing in
+  [connection.md](connection.md). Seen in a synthetic host's Settings opened by `--open-settings
+  devices` (`2026-11-28-apple-account-pairing-host-settings-*.png` in release-shots); the switch
+  itself has only been flipped in tests.
 - **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
   `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
   display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion

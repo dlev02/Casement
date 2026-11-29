@@ -4,6 +4,10 @@
 <dict>
 	<key>com.apple.developer.hid.virtual.device</key>
 	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>7BVMD7TA97.me.drewlevinson.casement.shared</string>
+	</array>
 	<key>com.apple.security.app-sandbox</key>
 	<false/>
 	<key>com.apple.security.automation.apple-events</key>

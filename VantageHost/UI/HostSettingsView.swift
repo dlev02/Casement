@@ -258,6 +258,16 @@ private struct DevicesSettingsTab: View {
                     Footer("Three wrong pairing codes in a row pause pairing for five minutes; ten with no pairing in between lock it until you allow it again. Paired devices connect as usual.")
                 }
             }
+            if controller.accountPairing.isAvailable {
+                Section {
+                    Toggle(isOn: Binding(get: { controller.accountPairing.isOn },
+                                         set: { controller.accountPairing.set($0, name: controller.computerName) })) {
+                        Text("Pair My Devices Automatically")
+                        Text("Your iPhone, iPad, Mac and Vision Pro signed in to this Mac's Apple Account, with iCloud Keychain on")
+                    }
+                    .accessibilityIdentifier("settings.accountPairing")
+                }
+            }
             Section {
                 if controller.trustedClients.isEmpty {
                     ContentUnavailableView("No Paired Devices", systemImage: "ipad.and.iphone",
@@ -353,9 +363,12 @@ private struct PairedDeviceDetails: View {
                 Button("Rename…", action: onRename)
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
+                GridRow(alignment: .firstTextBaseline) {
                     Text("Paired").foregroundStyle(.secondary)
-                    Text(client.addedAt.formatted(date: .abbreviated, time: .shortened))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(client.addedAt.formatted(date: .abbreviated, time: .shortened))
+                        if let method = PairedDeviceText.method(client) { Text(method) }
+                    }
                 }
                 GridRow {
                     Text("Last connected").foregroundStyle(.secondary)
@@ -386,13 +399,29 @@ private struct PairedDeviceDetails: View {
 enum PairedDeviceText {
     /// "Paired Nov 3 · Tailscale, 2 hr. ago": when it paired, then how and when it last connected.
     static func summary(_ client: TrustStore.TrustedClient) -> String {
-        let paired = String(localized: "Paired \(client.addedAt.formatted(.dateTime.month(.abbreviated).day()))")
+        let date = client.addedAt.formatted(.dateTime.month(.abbreviated).day())
+        let paired = switch client.pairedBy {
+        case .appleAccount?: String(localized: "Paired \(date) through your Apple Account")
+        case .link?: String(localized: "Paired \(date) with a pairing link")
+        case .code?: String(localized: "Paired \(date) with a code")
+        case nil: String(localized: "Paired \(date)")
+        }
         guard let last = client.lastConnectedAt else { return paired }
         // Under a minute reads "now" (a connection recorded a moment after this draws would say "in 0 sec.").
         let when = Date.now.timeIntervalSince(last) < 60 ? String(localized: "now")
             : last.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
         if let route = route(client) { return String(localized: "\(paired) · \(route), \(when)") }
         return String(localized: "\(paired) · Connected \(when)")
+    }
+
+    /// How it paired, for the details; nil for pairings from before this was kept.
+    static func method(_ client: TrustStore.TrustedClient) -> String? {
+        switch client.pairedBy {
+        case .appleAccount?: String(localized: "Through your Apple Account")
+        case .link?: String(localized: "With a pairing link")
+        case .code?: String(localized: "With a code")
+        case nil: nil
+        }
     }
 
     static func route(_ client: TrustStore.TrustedClient) -> String? {

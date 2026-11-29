@@ -1,4 +1,5 @@
 import Foundation
+import VantageCore
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -91,17 +92,24 @@ enum ConnectionHistory {
         var lastConnected: Date?
         /// The last connection went over the local network rather than Tailscale.
         var lastRouteWasLocal: Bool?
+        /// How this device last paired with the computer, and when; nil for pairings before this was kept.
+        var pairedBy: PairingMethod?
+        var pairedAt: Date?
     }
 
     static let defaultsKey = "vantage.connectionHistory"
 
     static func entry(for id: UUID, defaults: UserDefaults = .standard) -> Entry? { load(defaults)[id.uuidString] }
 
-    static func recordConnection(for id: UUID, local: Bool, defaults: UserDefaults = .standard) {
+    static func recordConnection(for id: UUID, local: Bool, pairedBy: PairingMethod? = nil, defaults: UserDefaults = .standard) {
         var all = load(defaults)
         var entry = all[id.uuidString] ?? Entry()
         let now = Date()
         if entry.firstConnected == nil { entry.firstConnected = now }
+        if let pairedBy {
+            entry.pairedBy = pairedBy
+            entry.pairedAt = now
+        }
         entry.lastConnected = now
         entry.lastRouteWasLocal = local
         all[id.uuidString] = entry

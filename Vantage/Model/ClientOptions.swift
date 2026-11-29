@@ -124,6 +124,13 @@ enum ClientOptions {
     /// test against a synthetic host started with `--loopback-as-private` runs them.
     static var loopbackIsPrivate: Bool { value(for: "-VantageLoopbackIsPrivate") == "1" }
 
+    #if DEBUG
+    /// `-VantageAccountPairingItem <token>`: the Apple Account pairing item a synthetic host printed
+    /// (`--account-pairing --print-account-pairing`), read in place of iCloud Keychain, so a
+    /// simulator pairs without a code over loopback (`AccountPairingItems`).
+    static var accountPairingItem: AccountPairingSecret? { value(for: "-VantageAccountPairingItem").flatMap(AccountPairingSecret.init(debugToken:)) }
+    #endif
+
     static var seedSampleDevices: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-VantageSeedSamples")
