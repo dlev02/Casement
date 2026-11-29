@@ -117,7 +117,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Bonjour service first when its fingerprint matches the saved `hostPublicKey` (so a renamed or
   readdressed Mac is found), then its private address, then the saved address. Any failure on an
   earlier route (gone, refused, can't prove the key, `HostIdentityCheck.Failure.unencrypted`) falls
-  through to the next at once (Bonjour gets 4 s, a private address 3 s). What a route may do is
+  through to the next at once (a computer proving another identity on one route ends the session as identity changed if no later route gets through; below) (Bonjour gets 4 s, a private address 3 s). What a route may do is
   decided once it's open, from where it really goes (`HostRoute.pathReach`: the remote and local
   addresses, with the same own-Tailscale-address rule as the host) and its kind
   (`HostRoute.rules(on:)`): only the saved address on a Tailscale path (or loopback in DEBUG) may
@@ -210,6 +210,30 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   2026-11-29 a reconnection compared against the copy taken before the key was learned (none) and
   accepted whatever key answered next. The identity-changed card leads with Scan Pairing QR Code
   (with a camera) and Forget Identity… (confirmed; forgets the key and tries again), not Try Again.
+  **Forget Identity's retry is a first connection** (2026-11-29): a session's Try Again and the
+  card's retry connect with the computer as opened but the identity on record now
+  (`ScreenSessionModel.deviceToConnect`); before, they carried the key the session opened with, so
+  Forget then retry met the same refusal (only closing the card and tapping the computer again
+  worked). A key learned or replaced in the session is recorded when it connects, so it holds for a
+  retry too, and `ClientSession`'s own reconnections still pin theirs. What happens next, as the
+  confirmation now says: over Tailscale the next connection learns the identity it finds; off
+  Tailscale nothing does (no trust on first use there; the private address is a route only once a
+  key is on record), so a computer saved at a home-network or VPN address needs Tailscale or its
+  pairing QR code ("Casement trusts a new identity only over Tailscale or from the Mac's pairing QR
+  code…"), and one added from a link says its private address waits until then
+  (`ConnectingCard.savedOnTailscale`: a `.ts.net` name, a Tailscale address, a one-word MagicDNS
+  name, or loopback unless `-VantageLoopbackIsPrivate`). Test:
+  `ScreenSessionModelTests.forgettingTheIdentityLetsTheRetryConnect` (a plain retry still refuses).
+  **An identity failure on any route is the computer's** (2026-11-29): a route whose computer
+  proves another key (`hostIdentityChanged`) still lets the later routes be tried (a private
+  address may now reach another machine while Tailscale reaches the right one), but if none gets
+  through, the session ends refused as identity changed, with that card, instead of "closed the
+  connection before it was ready" and 40 retries (a computer added from a link after a reinstall,
+  whose Tailscale name didn't answer, never showed the card). Test:
+  `ClientSessionTests.anIdentityChangeAtThePrivateAddressIsRefusedAsSuch`. Checked on the iPhone
+  simulator against synthetic hosts restarted under new homes: the link-added computer shows the
+  identity-changed card at once; Forget on a computer saved at 127.0.0.1 reconnected as a first
+  connection and recorded the new key.
   An older Mac host off Tailscale refuses the hello ("Update Casement Host on
   the Mac to pair this way."); one over Tailscale, and the Windows host, ignore both fields and ask
   for the code. Tests: `SessionAdmissionTests` (pairs once off Tailscale, a wrong proof burns and
