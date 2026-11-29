@@ -40,7 +40,7 @@ nonisolated enum MacHostEnvironment {
 
 /// ScreenCaptureKit's displays, with a virtual display fitted to the viewport when asked for.
 nonisolated struct MacScreen: HostScreen {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "session")
+    private static let log = Log(.session)
 
     var canRestartByDisplayID: Bool { true }
     var canManageVirtualDisplay: Bool { VirtualDisplayManager().isAvailable }

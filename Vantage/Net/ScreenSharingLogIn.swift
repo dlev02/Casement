@@ -52,7 +52,7 @@ final class ScreenSharingLogIn {
     static let pollInterval: Duration = .seconds(2)
 
     private var task: Task<Void, Never>?
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "login")
+    private let log = Log(.login)
     @ObservationIgnored private lazy var identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
 
     func progress(for id: UUID) -> Progress? { progress?.deviceID == id ? progress : nil }

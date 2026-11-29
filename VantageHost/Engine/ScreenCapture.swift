@@ -10,7 +10,7 @@ import os
 nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Frame = CapturedFrame
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "capture")
+    private let log = Log(.capture)
     private let sampleQueue = DispatchQueue(label: "vantage.capture", qos: .userInteractive)
     private var stream: SCStream?
     private let displayID: CGDirectDisplayID

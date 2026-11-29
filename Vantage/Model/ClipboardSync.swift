@@ -9,7 +9,7 @@ import os
 /// user action (Send Clipboard); writing is silent.
 @MainActor
 enum ClipboardSync {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "clipboard")
+    private static let log = Log(.clipboard)
     /// The pasteboard's change count after the last write from the computer or read for sending.
     private static var lastChangeCount = -1
 
@@ -145,7 +145,7 @@ final class PasteboardSync {
     static let maxImageBytes = 24 * 1024 * 1024
 
     let pasteboard: NSPasteboard
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "clipboard")
+    private let log = Log(.clipboard)
     /// The last payload applied here or read for sending.
     private(set) var lastSynced: ClipboardPayload?
     /// The pasteboard's change count right after that write or read.

@@ -48,7 +48,7 @@ final class ConnectionCheck {
     private(set) var isRunning = false
     /// Tailscale isn't up on this device, as the check started.
     private(set) var tailscaleIsOff = false
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "session")
+    private let log = Log(.session)
 
     nonisolated static let screenSharingPort: UInt16 = 5900
 

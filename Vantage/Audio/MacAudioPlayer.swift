@@ -35,7 +35,7 @@ final class MacAudioPlayer {
 
     private(set) var status: Status = .off
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "audio")
+    private let log = Log(.audio)
     @ObservationIgnored private let pipeline = MacAudioPipeline()
     @ObservationIgnored private let setup = AudioOutputSetup()
     @ObservationIgnored private var engine: AVAudioEngine?

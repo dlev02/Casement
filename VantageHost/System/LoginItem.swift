@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import os
+import VantageCore
 
 /// Registers Vantage Host as a login item so it relaunches after a reboot (once the user logs in).
 /// This is the realistic "works after the Mac reboots" path for a FileVault Mac: the host comes
@@ -9,7 +10,7 @@ import os
 @MainActor
 @Observable
 final class LoginItem {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "loginitem")
+    private let log = Log(.loginItem)
     private let service = SMAppService.mainApp
     /// `SMAppService.status` is a round trip to another process, far too slow to read while a view
     /// draws: Settings' Reboot toggle reads it many times per update, and that was more than half

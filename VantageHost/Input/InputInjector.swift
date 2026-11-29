@@ -13,7 +13,7 @@ import os
 /// flags, and pressed keys so it can release everything on disconnect (no stuck ⌘). Requires the
 /// Post Event / Accessibility permission; the app must be unsandboxed.
 nonisolated final class InputInjector: @unchecked Sendable {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
+    private let log = Log(.input)
     private let queue = DispatchQueue(label: "vantage.input", qos: .userInteractive)
     private let source = CGEventSource(stateID: .combinedSessionState)
     private let tap: CGEventTapLocation = .cgSessionEventTap

@@ -7,6 +7,7 @@ import os
 #if canImport(UIKit)
 import UIKit
 #endif
+import VantageCore
 
 /// Parakeet on this device: NVIDIA's Parakeet TDT 0.6B v3 on Core ML through FluidAudio, so a
 /// dictation that stays here (to a PC, or to a Mac without MacWhisper or its own Parakeet) gets
@@ -39,7 +40,7 @@ final class OnDeviceParakeet {
     /// Measured on disk after a v3 download: 491.5 MB.
     static let approximateDownloadSize = Measurement(value: 490, unit: UnitInformationStorage.megabytes)
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
 
     private(set) var state: State
     /// Use it for dictation on this device (only matters once it's installed).

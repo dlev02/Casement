@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import os
+import VantageCore
 
 /// `--log-input-events` (DEBUG): a listen-only session event tap that logs the key and modifier
 /// events reaching the session — the host's own injected events and the Mac's real keyboard
@@ -9,7 +10,7 @@ import os
 /// "tap"). Keys typed on the Mac's own keyboard that produce text are logged without their key
 /// code, so this never records what someone types. Needs the Accessibility grant the host has.
 nonisolated enum InputEventLog {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
+    private static let log = Log(.input)
     nonisolated(unsafe) private static var started = false
 
     static func startIfRequested() {

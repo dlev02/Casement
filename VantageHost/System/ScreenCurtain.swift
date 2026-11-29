@@ -32,7 +32,7 @@ final class ScreenCurtain {
     /// Capture filters need rebuilding: the curtain's windows came or went.
     var onWindowsChanged: () -> Void = {}
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain")
+    private let log = Log(.curtain)
     private var holders: [Holder: @Sendable (CurtainStatus) -> Void] = [:]
     private var windows: [NSWindow] = []
     private var blocker: InputBlocker?
@@ -221,7 +221,7 @@ nonisolated private final class InputBlocker: @unchecked Sendable {
     /// The process that posted each event seen so far, by pid: whether it's macOS's own Screen
     /// Sharing. Only the tap's thread touches it.
     private var screenSharingByPID: [pid_t: Bool] = [:]
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain")
+    private let log = Log(.curtain)
 
     /// Keys from macOS's Screen Sharing (screensharingd and its agents, under
     /// `/System/Library/CoreServices/RemoteManagement`, which System Integrity Protection guards):
@@ -293,7 +293,7 @@ nonisolated enum CurtainGuard {
             try process.run()
             return process
         } catch {
-            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain").error("couldn't start the guard: \(error.localizedDescription, privacy: .public)")
+            Log(.curtain).error("couldn't start the guard: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

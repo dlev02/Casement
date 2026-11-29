@@ -66,7 +66,7 @@ final class DictationController {
         case send(pressReturn: Bool)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
 
     private(set) var phase: Phase = .idle
     private(set) var route: DictationRoute = .iPad

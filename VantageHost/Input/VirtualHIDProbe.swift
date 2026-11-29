@@ -2,6 +2,7 @@
 import CoreHID
 import Foundation
 import os
+import VantageCore
 
 /// DEBUG `--virtual-hid`: tries to create the two virtual HID devices native touch and game
 /// controllers would need (a five-finger touchscreen and a gamepad) and logs whether macOS
@@ -10,7 +11,7 @@ import os
 /// check that the entitlement took once it's in the provisioning profile. Nothing is sent to the
 /// devices and nothing in a session uses them yet; see docs/research/virtual-hid.md for the plan.
 nonisolated enum VirtualHIDProbe {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "virtualhid")
+    private static let log = Log(.virtualHID)
     /// Kept so the devices stay registered for the life of the process (a test can look for them
     /// in System Information or `hidutil list`).
     nonisolated(unsafe) private static var devices: [HIDVirtualDevice] = []

@@ -12,7 +12,7 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     /// The layer's renderer, looked up once on the main actor. The renderer itself is built for
     /// feeding from a background queue; the layer (main-actor isolated on visionOS) is not.
     private let renderer: AVSampleBufferVideoRenderer
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "video")
+    private let log = Log(.video)
     private var formatDescription: CMFormatDescription?
     private var currentConfig: VideoConfig?
     private let queue = DispatchQueue(label: "vantage.decode", qos: .userInteractive)
@@ -102,11 +102,14 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     }
 
     private func applyConfig(_ config: VideoConfig) {
+        let changed = currentConfig.map { ($0.codec, $0.width, $0.height) != (config.codec, config.width, config.height) } ?? true
         currentConfig = config
         awaitingConfig = false
         formatDescription = Self.makeFormatDescription(config)
         if formatDescription == nil {
-            log.error("failed to build format description")
+            log.error("couldn't build a format description for the \(config.codec.rawValue, privacy: .public) stream (\(config.width)x\(config.height))")
+        } else if changed {
+            log.info("video: \(config.codec.rawValue, privacy: .public) \(config.width)x\(config.height)")
         }
     }
 
@@ -132,6 +135,7 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
 
         let start = DispatchTime.now().uptimeNanoseconds
         if renderer.status == .failed {
+            log.error("decoder failed: \(self.renderer.error.map { "\($0)" } ?? "no error given", privacy: .public); flushing and asking for a keyframe")
             renderer.flush()
             onNeedsKeyframe?()
         }

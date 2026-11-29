@@ -6,6 +6,7 @@ import ImageIO
 import Observation
 import UniformTypeIdentifiers
 import os
+import VantageCore
 
 /// Each computer's last screen: a small picture of what it showed when this device last saw it,
 /// for its card and row in the computer list (Settings → Privacy & Security → Show Last Screen).
@@ -39,7 +40,7 @@ final class LastScreenStore {
     @ObservationIgnored private var cache: [UUID: CGImage] = [:]
     @ObservationIgnored private var loading: Set<UUID> = []
     @ObservationIgnored private var missing: Set<UUID> = []
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "lastScreen")
+    private let log = Log(.lastScreen)
 
     init(directory: URL = LastScreenStore.defaultDirectory, defaults: UserDefaults = .standard) {
         self.directory = directory

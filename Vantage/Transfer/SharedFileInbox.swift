@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import VantageCore
 
 /// Files handed to Vantage by other apps ("Open in Vantage" / the share sheet's app row). Nothing
 /// is sent until the person says so: a request to open a file can come from any app or from the
@@ -19,7 +20,7 @@ final class SharedFileInbox {
     private(set) var pending: [URL] = []
     /// Folders no shared file ever comes from (`isOfferable`). Tests point it elsewhere.
     var privateFolders: [URL] = SharedFileInbox.defaultPrivateFolders
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
 
     /// Takes a file another app opened in Vantage. Copies it out (the original may be another
     /// app's, open in place, or a copy iOS left in `Documents/Inbox`, which is then removed so it

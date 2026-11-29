@@ -18,7 +18,7 @@ import os
 final class CloudSync {
     static let shared = CloudSync()
 
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "sync")
+    private static let log = Log(.sync)
     private static let enabledKey = "vantage.iCloudSync"
     private static let devicesKey = "devices"
     private static let tombstonesKey = "deletedDevices"

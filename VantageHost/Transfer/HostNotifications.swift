@@ -3,6 +3,7 @@ import Foundation
 import QuickLookThumbnailing
 import UserNotifications
 import os
+import VantageCore
 
 /// File transfer notifications on the Mac: "Received Report.pdf" (one per batch, with a preview
 /// and Show in Finder), and the outcome of files sent to the iPad. Asks for permission the first
@@ -36,7 +37,7 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Notifications posted before batches carried one path.
     private nonisolated static let legacyPathKey = "path"
     private static let threadIdentifier = "vantage.files"
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "files")
+    private let log = Log(.files)
     private var didSetUp = false
 
     /// Installs the delegate so a click on a notification works even after a relaunch.
@@ -83,7 +84,7 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func pairingNotice(title: String, body: String) {
         guard !HostOptions.shared.syntheticCapture else {
-            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "trust").info("notification (synthetic, not posted): \(title, privacy: .public)")
+            Log(.trust).info("notification (synthetic, not posted): \(title, privacy: .public)")
             return
         }
         post(title: title, body: body, category: nil, userInfo: [:])

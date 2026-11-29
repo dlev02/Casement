@@ -16,7 +16,7 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
         var platform: HostPlatform
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "listener")
+    private let log = Log(.listener)
     private let port: UInt16
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "vantage.listener")

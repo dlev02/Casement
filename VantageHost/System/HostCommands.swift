@@ -1,10 +1,11 @@
 import CoreGraphics
 import Foundation
 import os
+import VantageCore
 
 /// Executes privileged host commands (lock screen, display sleep/wake).
 nonisolated enum HostCommandRunner {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "commands")
+    private static let log = Log(.commands)
 
     /// Locks the Mac immediately via the private but stable login.framework entry point.
     static func lockScreen() {
