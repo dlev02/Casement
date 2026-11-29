@@ -198,6 +198,17 @@ and that it's the frontmost app before any key: on 2026-11-29 a Little Snitch al
 made it key, and the keys that followed went to it. Virtual HID input is exactly what Little Snitch
 accepts, so a click there can answer it. Keep runs to a few seconds; type only harmless letters.
 
+**The software keyboard and real key presses in the simulator** (2026-11-29): a simulator that has
+seen a hardware keyboard (any `xcui key` press counts) keeps the software keyboard minimised, so the
+session's keyboard and key row look down while the catcher holds first responder. Bring it back
+with `xcrun simctl spawn <sim> defaults write com.apple.keyboard.preferences
+AutomaticMinimizationEnabled -bool false` and `… HardwareKeyboardLastSeen -bool false`, then relaunch
+the app; put both back to `true` afterwards. `xcui key <HID usage> --udid <sim>` presses a key the way
+a hardware keyboard does (`--duration <s>` holds it: `xcui key 227 --duration 6` holds ⌘ through a
+pairing link), and the synthetic host's `synthetic key` lines show what arrived. A host started
+with `--pairing-code` pairs once by code or link; start another (or delete its suite) for the next
+device.
+
 ## Face ID in the simulator
 
 App Lock can be walked for real: `xcrun simctl spawn <sim> notifyutil -s com.apple.BiometricKit.enrollmentChanged 1`
