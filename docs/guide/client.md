@@ -241,7 +241,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   then the date; a pairing from before that was kept shows only the date); without it, Paired says
   what the availability check shows. Set Up a Computer's last step says "<computer> pairs through
   your Apple Account." instead of asking for the code when the probe's `pairsThroughAccount` is set
-  (Apple Account pairing in [connection.md](connection.md)). Loopback test hosts read as Local or VPN there (DEBUG only). A saved private address
+  (Apple Account pairing in [connection.md](connection.md)). A loopback test host reads This Mac there, in the session panel and in Check Connection (DEBUG only; `ConnectionHistory.Route.testHostName`). Route names are one set everywhere: Tailscale, Local Network, Private Address (Route in `GLOSSARY.md`). A saved private address
   is listed under Address. **Check Connection**
   (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
   time the TCP connection took to open (one round trip): the local route when Local Network is on

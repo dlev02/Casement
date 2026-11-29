@@ -225,7 +225,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   removed → `.unavailable`; right → paired (`PairingMethod.appleAccount`), the count cleared, a
   notification on the Mac ("<device> Paired", synthetic hosts only log it). Not used up by a pairing.
   `.unavailable`/wrong answer the device with what an unpaired device meets anyway: `pairingRequired`
-  over Tailscale (the code prompt), `denied` "Scan the pairing code…" off it. **Removal sticks**:
+  over Tailscale (the code prompt), `denied` "Scan the pairing QR code…" off it. **Removal sticks**:
   `TrustStore.revoke` adds the fingerprint to a removed list (Keychain account `removed-clients`,
   synthetic hosts `vantage.removedClients`, at most 256), cleared when that device pairs again with a
   code or link; a list that won't decode blocks Apple Account pairing until the next removal or hand

@@ -18,8 +18,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
   its frames a second and bit rate, under the pointer Send Files (when its file channel is up) and
-  Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: Tailscale or
-  Local or VPN, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
+  Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: the route in
+  the device's words (`RouteName`: Tailscale; Local Network when the device's address is on one of
+  this Mac's Wi-Fi or Ethernet subnets; Private Address otherwise, a VPN; This Mac for a DEBUG
+  loopback test), each "Encrypted"; bit rate in Mbps or kbps as the device writes it; the display's pixel size and "Fitted" for a virtual one, codec and
   quality in the device's words (Fluid, Balanced, Sharp Text); and Paired Devices, which opens in place
   (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
   `PairedDeviceRow`s, connected first then newest, at most 5, then
