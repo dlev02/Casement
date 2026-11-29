@@ -42,10 +42,14 @@ Implementation details live in the project guide; this file holds the judgement 
   - One prominent action per screen.
   - A shape that changes morphs (one `glassEffectID`) rather than swapping.
   - visionOS has no Liquid Glass: use `platformGlass(in:)` and `rowButtonStyle(in:)`.
-- **Colour.** System semantic colours and the system accent; colour carries meaning (green ready,
-  orange needs attention, red destructive). The brand palette (plum and lavender for Casement, slate
-  for Casement Host) belongs to the icons and store art, per `brand/README.md`. A new hard-coded
-  colour needs a reason in the diff.
+- **Colour.** System semantic colours and the app's accent (`AccentColor`: plum in Casement, from
+  the icon; Casement Host keeps the system's); colour carries meaning (green ready, orange needs
+  attention, red destructive), and switches stay green. Beyond the accent, the brand palette belongs
+  to the icons, store art and the welcome's mark, per `brand/README.md`. A new hard-coded colour
+  needs a reason in the diff.
+- **Shapes.** Cards 20 pt corners, glass panels 24–28, icon tiles about 24 % of their size, buttons
+  capsules. Explanatory pictures come from `PictureInk` (`ExplanatoryPictures.swift`), never a new
+  drawing style.
 - **Type and size.** Dynamic Type text styles. Layouts hold at accessibility sizes: rows wrap rather
   than truncate.
 - **Every platform the view reaches.** A change to a shared view is judged on each platform it
@@ -68,6 +72,9 @@ Implementation details live in the project guide; this file holds the judgement 
   - Haptics name a moment from `Haptic` (latch, snap, success…) and never play for pointer motion,
     scrolling, typing or plain taps.
 - **Settings** (Casement Host on Mac and Windows, and Casement's own):
+  - row labels, toggles and section headers in title case ("Start at Login", "While a Device Is
+    Connected"); the line beneath a row, values and footers in sentence case;
+  - a new row in Casement's Settings gets a search entry (`SettingsSearchItem.all`) and an anchor;
   - a row says what it is, with at most one short line beneath it;
   - anything longer goes in the section footer;
   - values and buttons sit on the trailing edge;
