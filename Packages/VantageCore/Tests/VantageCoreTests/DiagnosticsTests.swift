@@ -11,13 +11,13 @@ import Testing
         connecting to studio-mac.tail1234.ts.net (100.64.0.7) port 47820 from fd7a:115c:a1e0::5
         local route 192.168.1.20 and 10.0.0.3, loopback 127.0.0.1:47853, link fe80::1c2b:3d4e%en0
         bonjour Studios-Mac-mini.local. answered; Studio Mac paired with Someone's iPad on a Mac
-        mail you@your-pc.example.com; key tskey-api-k1234CNTRL-abcdef0123456789
+        mail you@your-pc.example.com; key tskey-api-made-up-for-this-test
         identity 3f9a1c0b7e2d4f6a8b9c0d1e2f3a4b5c6d7e8f90 and token Zm9vYmFyYmF6UXV4MTIzNDU2Nzg5MEFCQ0RFRkdI
         saved to /Users/someone/Downloads/Quarterly Report.pdf, pairing code 246810
         """
         let out = redactor.redact(text)
         for leak in ["tail1234", "100.64.0.7", "fd7a:115c", "192.168.1.20", "10.0.0.3", "127.0.0.1", "fe80::",
-                     "Studios-Mac-mini", "Studio Mac", "Someone's iPad", "you@", "k1234CNTRL", "3f9a1c0b",
+                     "Studios-Mac-mini", "Studio Mac", "Someone's iPad", "you@", "made-up-for-this-test", "3f9a1c0b",
                      "Zm9vYmFy", "/Users/someone", "246810"] {
             #expect(!out.contains(leak), "\(leak) survived: \(out)")
         }
