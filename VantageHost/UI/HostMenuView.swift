@@ -43,46 +43,14 @@ struct HostMenuView: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
         }
+        // Live numbers for connected devices, only while the menu is open.
+        .task { await controller.followSessionStats() }
     }
 
     // MARK: Hero
 
-    private enum Readiness { case ready, connected, offline, off, error }
-
-    private var readiness: Readiness {
-        switch controller.status {
-        case .error: .error
-        case .idle: .off
-        // A session counts once it has signed in, so an availability check never flashes it.
-        case .listening, .connected:
-            !controller.connectedDevices.isEmpty ? .connected : controller.tailscaleRunning ? .ready : .offline
-        }
-    }
-
-    private var statusTint: Color {
-        switch readiness {
-        case .ready: .green
-        case .connected: .accentColor
-        case .offline: .orange
-        case .off: .secondary
-        case .error: .red
-        }
-    }
-
-    /// "Ready for connections", with the state word in its colour.
-    private var statusLine: Text {
-        let tint = statusTint
-        return switch readiness {
-        case .ready: Text("\(Text("Ready").foregroundStyle(tint)) for connections")
-        case .connected:
-            controller.connectedDevices.count == 1
-                ? Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices[0].name)")
-                : Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices.count) devices")
-        case .offline: Text("\(Text("Offline").foregroundStyle(tint)) until Tailscale is running")
-        case .off: Text("Not accepting connections")
-        case .error: Text("\(Text("Can't accept connections").foregroundStyle(tint))")
-        }
-    }
+    private var summary: HostStatusSummary { HostStatusSummary(controller: controller) }
+    private var statusTint: Color { summary.tint }
 
     private var hero: some View {
         VStack(spacing: 8) {
@@ -92,7 +60,7 @@ struct HostMenuView: View {
                 Text(controller.computerName)
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
-                statusLine
+                summary.line
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -251,10 +219,12 @@ struct HostMenuView: View {
                     .accessibilityElement(children: .combine)
             }
             ForEach(controller.connectedDevices) { device in
-                SettingsRow(device.name, symbol: device.symbol, color: .accentColor) {
-                    ConnectedBadge()
-                }
-                .accessibilityElement(children: .combine)
+                let stats = controller.sessionStats[device.id]
+                let channel = HostFilesSection.sendTargets(controller).first { $0.clientKey == device.fingerprint }
+                ConnectedDeviceRow(device: device, stats: stats, sampled: controller.sessionStatsSampled,
+                                   onSendFile: channel.map { channel in { controller.chooseFilesToSend(to: channel) } },
+                                   onDisconnect: { controller.disconnect(device) })
+                LiveSessionDetails(reach: device.reach, stats: stats)
             }
             let clients = controller.trustedClients
             Button { showsPairedDevices.toggle() } label: {

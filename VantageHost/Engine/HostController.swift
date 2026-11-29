@@ -61,6 +61,11 @@ final class HostController {
     private var trustLoaded = false
     /// Who is watching right now: screen sessions that got past authentication, oldest first.
     private(set) var connectedDevices: [ConnectedDevice] = []
+    /// Each connected device's live numbers, by `ConnectedDevice.id`; filled only while the menu
+    /// is open (`followSessionStats`), empty otherwise.
+    private(set) var sessionStats: [ObjectIdentifier: HostSessionStats] = [:]
+    /// `sessionStats` has been sampled at least once since the menu opened.
+    private(set) var sessionStatsSampled = false
     /// Whether a pairing code can be shown: open, paused after wrong codes, or locked until
     /// someone here chooses Allow Pairing Again (`PairingLockout`, kept by `TrustStore`).
     private(set) var pairingLockout: PairingLockout.State = .open
@@ -76,7 +81,8 @@ final class HostController {
     let computerName = readComputerName()
 
     private static func readComputerName() -> String {
-        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
+        if HostOptions.shared.demoNames { return "Studio" }
+        return (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
     }
 
     /// The composition root: a synthetic host (`--synthetic-capture`) gets a pretend display,
@@ -362,6 +368,26 @@ final class HostController {
         for channel in fileChannels where channel.clientKey == fingerprint { Task { await channel.engine.close() } }
     }
 
+    /// Disconnect on a connected device's row: the session ends and the device is told.
+    func disconnect(_ device: ConnectedDevice) {
+        Task { await device.session.endFromThisMac() }
+    }
+
+    /// The menu's live numbers, once a second for as long as the calling view's task runs (the
+    /// menu, while it's open); nothing is sampled when it's closed.
+    func followSessionStats() async {
+        defer { sessionStats = [:]; sessionStatsSampled = false }
+        while !Task.isCancelled {
+            var stats: [ObjectIdentifier: HostSessionStats] = [:]
+            for device in connectedDevices {
+                if let sample = await device.session.liveStats() { stats[device.id] = sample }
+            }
+            if stats != sessionStats { sessionStats = stats }
+            if !sessionStatsSampled { sessionStatsSampled = true }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
     func openTailscaleAdmin() {
         NSWorkspace.shared.open(TailscaleCLI.adminConsoleURL)
     }
@@ -420,7 +446,7 @@ final class HostController {
                                   onStreaming: { [weak self] session, name, model, key in
                                       Task { @MainActor in
                                           guard let self else { return }
-                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key))
+                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key, reach: reach))
                                           self.status = .connected(clientCount: self.connectedDevices.count)
                                       }
                                   },
@@ -755,7 +781,8 @@ final class HostController {
             let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
             await MainActor.run {
                 self.tailscaleRunning = running
-                self.tailscaleSelfName = name.hasSuffix(".") ? String(name.dropLast()) : name
+                self.tailscaleSelfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
+                    : name.hasSuffix(".") ? String(name.dropLast()) : name
             }
         }
     }
@@ -788,6 +815,8 @@ struct ConnectedDevice: Identifiable {
     let model: String
     /// Its key's fingerprint, matching `TrustStore.TrustedClient.fingerprint`.
     let fingerprint: String
+    /// Tailscale or the local network (loopback for a DEBUG test client).
+    let reach: PeerReach
     var id: ObjectIdentifier { ObjectIdentifier(session) }
 
     var symbol: String { DeviceSymbol.for(model: model, name: name) }

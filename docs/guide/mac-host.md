@@ -9,14 +9,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   name, one status line with the state word coloured (Ready / Connected to ⟨name⟩ / Offline /
   Can't accept connections; Connected only once a screen session has signed in, via
   `HostSession`'s `onStreaming` → `HostController.connectedDevices`, so availability checks never
-  flash it). Pair a Device (help/VoiceOver say Show Pairing Code, the name the iPad's prompt and
+  flash it; the line is `HostStatusSummary`, which Settings › General's header shows too). Pair a Device (help/VoiceOver say Show Pairing Code, the name the iPad's prompt and
   the Windows host use) is a full-width `.glass` button under the hero until something has paired,
   then the last row of Devices; the pairing panel opens in its place and carries the tailnet name
   with Copy (an iPad without a Tailscale key can't list the tailnet, so it adds the Mac by name)
   above the code. Then a Needs Attention section only when something does (permissions, Tailscale, a failed
-  listener; the row's action is a small glass capsule, `RowAction`), Devices (a "Paired with
-  ⟨name⟩" row for 8 s, connected devices, and Paired Devices, which opens in place
-  (`menu.showsPairedDevices`): `PairedDeviceRow`s, connected first then newest, at most 5, then
+  listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
+  a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
+  Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
+  its frames a second and bit rate, under the pointer Send File (when its file channel is up) and
+  Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: Tailscale or
+  Local network, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
+  quality in the device's words (Fluid, Balanced, Sharp Text); and Paired Devices, which opens in place
+  (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
+  `PairedDeviceRow`s, connected first then newest, at most 5, then
   "Show All N in Settings…"; Remove appears under the pointer and asks again in place with a red
   Remove), Files (`HostFilesSection`: Send File to ⟨iPad⟩…, Received Files, transfers), and a
   footer with the version and two round glass buttons: Settings (⌘,) and More (Restart Safely…,
@@ -28,8 +34,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   are guessed from the name. **Pairing**: the button turns into a panel with the digits, a live countdown
   (`pairingCodeExpiresAt`), New Code and Done; Done withdraws the code
   (`TrustStore.cancelPairingCode`) and the controller clears it when its 10 minutes end, so the
-  menu never shows a dead code. Screenshots: `--open-menu` (on glass, since the real item often
-  hides behind the notch), `--appearance light|dark`.
+  menu never shows a dead code. While wrong codes have paused or locked pairing the button is dimmed
+  and says until when ("Available again at 12:03 AM", "Locked"; `HostController.pairingLockout`,
+  rescheduled to reopen by itself when a pause ends). **Live numbers** come from
+  `HostSession.liveStats()` (`HostSessionStats`: the display, codec and quality streaming now, the
+  `PeerReach`, and frames and bytes sent since the last call, from `VideoPacer.framesSent`/`bytesSent`),
+  sampled once a second by `HostController.followSessionStats`, which only the menu's `.task` runs:
+  nothing is sampled while it's closed. The first second says "Measuring…", a still screen "Screen
+  still", and "No picture right now" while nothing streams (display asleep, capture restarting). Checked with a throwaway loopback client streaming from a synthetic host: the menu read
+  60 fps · 2.7 Mbit/s while the client counted 2391 frames and 13.6 MB in 40 s. Screenshots:
+  `--open-menu` (on glass, since the real item often hides behind the notch), `--appearance light|dark`,
+  `--demo-names` (this Mac is "Studio" on `studio.tail1234.ts.net`, so a frame is publishable), and
+  `--allow-pairing-again` presses Allow Pairing Again at launch for lockout walk-throughs. Never toggle
+  a setting in a Debug host's window to get a shot: it has the release bundle id, so `@AppStorage`
+  (`menu.showsPairedDevices`, Install Updates Automatically) and Start at Login write the real host's
+  choices. Unverified: hovering a connected row (Disconnect, Send File) and the Devices info popover
+  were built but not clicked, and the notifications for a pause or lock were only logged (a synthetic
+  host doesn't post them).
 - **Host setup window** (`HostSetup`/`SetupView` in `UI/SetupWindow.swift`): one compact window,
   six numbered steps that turn into green checks (Screen Recording, Accessibility, Start at Login,
   notifications, Tailscale, Pair a Device with the pairing panel inline) and a progress bar. It
