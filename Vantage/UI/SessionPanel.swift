@@ -235,7 +235,7 @@ struct SessionPanel: View {
                 close()
             }
 
-            PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, tint: .red,
+            PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, showsState: false, tint: .red,
                         identifier: "session.panel.disconnect") {
                 close()
                 model.disconnect()
@@ -521,7 +521,8 @@ private struct PanelToggle: View {
     let symbol: String
     let isOn: Bool
     let unavailableReason: String?
-    /// False for a choice between two modes (Touch), whose name says which.
+    /// False for a choice between two modes (Touch), whose name says which, and for an action
+    /// (Disconnect), which VoiceOver read as a switch that was Off.
     var showsState = true
     var tint: Color?
     let identifier: String

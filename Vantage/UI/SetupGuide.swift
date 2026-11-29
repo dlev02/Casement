@@ -432,6 +432,10 @@ struct SetupStepBadge: View {
                     .foregroundStyle(.white)
                     .frame(width: Self.size, height: Self.size)
                     .background(Color.green.gradient, in: .circle)
+                    // A checkmark symbol reads as "Selected" wherever it surfaces (the badge's
+                    // hiding didn't reach it inside the step's combined element): it says Done.
+                    .accessibilityLabel("Done")
+                    .accessibilityRemoveTraits(.isSelected)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             case .waiting:
                 ProgressView()

@@ -194,6 +194,8 @@ struct SettingsHeaderRow: View {
             .padding(.vertical, 4)
         }
         .accessibilityElement(children: .combine)
+        // Said in words: the glyph in the line read as its name ("Casement, Iphone On this iPhone only").
+        .accessibilityLabel("Casement, \(syncLine)")
         .accessibilityHint("Opens Privacy & Security.")
         .accessibilityIdentifier("settings.header")
     }
