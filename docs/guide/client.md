@@ -81,6 +81,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
   sentence (`ConnectionCheck.summary`), and a row when Tailscale isn't up on this device. No new
   destinations: only the computer's own addresses.
+- **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
+  `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a
+  second and, if no widget, Siri, link or opened file filled `PendingConnection` and no
+  `-VantageAutoConnect` is set, puts the computer there, so it opens once App Lock clears, as Siri
+  does. Taken once per process, so a failed connection or a Disconnect never tries again;
+  choosing a computer replaces the last; removing it clears it. Checked on the iPhone simulator:
+  a plain relaunch opened the synthetic host's session.
+- **Edit Computer** groups its rows: Computer (name, address, port, Connect When Casement Opens),
+  Picture (quality, codec, Virtual Display or Fit Display), While Connected (sound, Curtain),
+  Controls (Natural Scrolling, ⌘ Acts as Ctrl on a PC, the control strip), Mac Sign-In, Identity.
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once

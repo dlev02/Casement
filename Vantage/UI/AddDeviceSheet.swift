@@ -37,11 +37,14 @@ struct AddDeviceSheet: View {
     /// Kept here and saved with the rest, so Cancel also discards a controls change.
     @State private var controlStrip: ControlStripLayout?
     @State private var validationError: String?
+    /// This device's Connect When Casement Opens choice (never synced), applied on save.
+    @State private var connectsAtLaunch = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Device") {
+                // What the computer is and how to reach it.
+                Section("Computer") {
                     TextField("Name", text: $name)
                     TextField("MagicDNS name or Tailscale IP", text: $host)
                         #if canImport(UIKit)
@@ -56,7 +59,11 @@ struct AddDeviceSheet: View {
                     if let validationError {
                         Text(validationError).foregroundStyle(.red)
                     }
+                    Toggle("Connect When Casement Opens", isOn: $connectsAtLaunch)
+                        .accessibilityIdentifier("editComputer.connectAtLaunch")
                 }
+
+                // The picture.
                 Section {
                     Picker("Quality", selection: $quality) {
                         ForEach(QualityPreset.offered, id: \.self) { preset in
@@ -69,25 +76,60 @@ struct AddDeviceSheet: View {
                             Text("H.264").tag(VideoCodec.h264)
                         }
                     }
-                    #if !os(macOS) // a Mac's own mouse and trackpad already scroll the way it's set up
-                    Toggle("Natural Scrolling", isOn: $naturalScroll)
-                    #endif
-                    NavigationLink {
-                        ControlStripEditor(macName: name.isEmpty ? "This \(hostNoun.name)" : name, platform: platform, layout: $controlStrip)
-                    } label: {
-                        LabeledContent("Controls", value: controlStrip == nil ? "Default" : "Custom")
-                    }
+                    Toggle(isPC ? "Fit the PC's display to this screen" : "Virtual Display", isOn: $useVirtualDisplay)
                 } header: {
-                    Text("Preferences")
+                    Text("Picture")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(quality.summary)
-                        if !isPC {
+                        if isPC {
+                            Text("Casement Host matches the PC's display mode and scale to this screen while you're connected and puts them back afterwards.")
+                        } else {
                             Text(codec == .hevc
                                  ? "HEVC looks better at the same bandwidth. Switch to H.264 if video from \(name.isEmpty ? hostNoun.the : name) ever fails to decode."
                                  : "H.264 decodes everywhere. HEVC looks better at the same bandwidth.")
+                            Text("Virtual Display asks the Mac for a BetterDisplay virtual screen that matches this device. Off streams the Mac's main display, which connects fastest.")
                         }
                     }
+                }
+
+                // What happens on the computer while connected.
+                Section {
+                    Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
+                    Toggle("Curtain", isOn: $curtain)
+                } header: {
+                    Text("While Connected")
+                } footer: {
+                    Text(isPC
+                         ? "Curtain blacks out the PC's own screen and ignores its keyboard and mouse while you're connected. Pressing Windows-L at the PC locks it and lifts the curtain."
+                         : "Curtain blacks out the Mac's own screen and ignores its keyboard and mouse while you're connected. A minute after you leave, the Mac locks and the curtain lifts.")
+                }
+
+                // How this device's input reaches the computer.
+                Section {
+                    #if !os(macOS) // a Mac's own mouse and trackpad already scroll the way it's set up
+                    Toggle("Natural Scrolling", isOn: $naturalScroll)
+                    #endif
+                    if isPC {
+                        Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
+                    }
+                    NavigationLink {
+                        ControlStripEditor(macName: name.isEmpty ? "This \(hostNoun.name)" : name, platform: platform, layout: $controlStrip)
+                    } label: {
+                        LabeledContent("Control Strip", value: controlStrip == nil ? "Default" : "Custom")
+                    }
+                } header: {
+                    Text("Controls")
+                } footer: {
+                    if isPC {
+                        Text(commandSendsControl
+                             ? "Your keyboard's ⌘ presses Ctrl on the PC and Control presses the Windows key, so ⌘C, ⌘V and ⌘Z work as they do on a Mac. The Ctrl, Alt and Win buttons in the control strip always send those keys."
+                             : "Keys go to the PC as they are: ⌘ is the Windows key and Control is Ctrl. The Ctrl, Alt and Win buttons in the control strip always send those keys.")
+                    }
+                }
+
+                if !isPC {
+                    macSignInSection
                 }
 
                 if let key = existing?.hostPublicKey {
@@ -99,38 +141,6 @@ struct AddDeviceSheet: View {
                     } footer: {
                         Text("Casement remembers \(hostNoun.thePossessive) identity from the first connection and refuses to sign in to a host that doesn't match. Forget it only after reinstalling Casement Host on \(hostNoun.the).")
                     }
-                }
-
-                Section {
-                    Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
-                }
-
-                Section {
-                    Toggle("Curtain", isOn: $curtain)
-                } footer: {
-                    Text(isPC
-                         ? "Blacks out the PC's own screen and ignores its keyboard and mouse while you're connected. Pressing Windows-L at the PC locks it and lifts the curtain."
-                         : "Blacks out the Mac's own screen and ignores its keyboard and mouse while you're connected. A minute after you leave, the Mac locks and the curtain lifts.")
-                }
-
-                if isPC {
-                    Section {
-                        Toggle("Fit the PC's display to this screen", isOn: $useVirtualDisplay)
-                    } footer: {
-                        Text("Casement Host matches the PC's display mode and scale to this screen while you're connected and puts them back afterwards.")
-                    }
-
-                    Section {
-                        Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
-                    } header: {
-                        Text("Keyboard")
-                    } footer: {
-                        Text(commandSendsControl
-                             ? "Your keyboard's ⌘ presses Ctrl on the PC and Control presses the Windows key, so ⌘C, ⌘V and ⌘Z work as they do on a Mac. The Ctrl, Alt and Win buttons in the control strip always send those keys."
-                             : "Keys go to the PC as they are: ⌘ is the Windows key and Control is Ctrl. The Ctrl, Alt and Win buttons in the control strip always send those keys.")
-                    }
-                } else {
-                    macSections
                 }
             }
             .navigationTitle(existing == nil ? "Add Computer" : "Edit Computer")
@@ -162,14 +172,8 @@ struct AddDeviceSheet: View {
     private var isPC: Bool { platform == .windows }
     private var hostNoun: HostNoun { HostNoun(platform) }
 
-    /// Settings only a Mac has: the virtual display and the saved password.
-    @ViewBuilder private var macSections: some View {
-        Section {
-            Toggle("Virtual Display", isOn: $useVirtualDisplay)
-        } footer: {
-            Text("Asks the Mac for a BetterDisplay virtual screen that matches this device. Off streams the Mac's main display, which connects fastest. Casement connects only over your Tailscale network.")
-        }
-
+    /// The saved account and password, which only a Mac uses (through its Screen Sharing).
+    @ViewBuilder private var macSignInSection: some View {
         Section {
             TextField("Account Name", text: $username)
                 .textContentType(.username)
@@ -194,6 +198,7 @@ struct AddDeviceSheet: View {
 
     private func populate() {
         guard let existing else { return }
+        connectsAtLaunch = ConnectAtLaunch.isChosen(existing.id)
         name = existing.name
         host = existing.host
         port = String(existing.port)
@@ -244,6 +249,9 @@ struct AddDeviceSheet: View {
             store.update(device)
         } else {
             device = store.add(device)
+        }
+        if connectsAtLaunch || existing.map({ ConnectAtLaunch.isChosen($0.id) }) == true {
+            ConnectAtLaunch.set(connectsAtLaunch, for: device.id)
         }
         if !isPC { // a PC's section is hidden, so nothing typed here to save or clear
             do {

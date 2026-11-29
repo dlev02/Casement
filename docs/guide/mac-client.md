@@ -29,6 +29,10 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   every sheet, picker, and confirmation the list can raise, shared by the iOS list and the Mac
   (`DeviceActions.shared`, so the menu bar reaches it from a session window); `DeviceMenu`,
   `AddDeviceMenu`, `DeviceSortPicker`, `DeviceListEmptyState`, `TailscaleBanner` are shared too.
+  The context menu's Get Info opens the shared Info sheet, the detail header shows the computer's
+  last screen once it has one, and Connect When Casement Opens asks `PendingConnection` once from
+  the list's `.task` ([client.md](client.md)). Built unsigned only so far: not yet looked at in a
+  signed Mac build.
 - **Routing** (`MacWindowRouter`): holds an `openWindow` from the first window root (the list
   hands it over in its `.task`, before the root's `onAppear`), so Siri/Shortcuts/Spotlight
   (`PendingConnection`), `vantage://` links, and files opened in Vantage reach a session even with

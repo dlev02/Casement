@@ -95,6 +95,8 @@ struct ContentView: View {
             debugScreen = ClientOptions.openScreen
             #endif
         }
+        // Edit Computer → Connect When Casement Opens, on a cold launch only.
+        .task { await ConnectAtLaunch.requestOnce() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:

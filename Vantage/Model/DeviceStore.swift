@@ -156,11 +156,12 @@ final class DeviceStore {
         save()
     }
 
-    /// What only this device kept about a computer that's gone: its last screen and its connection
-    /// history.
+    /// What only this device kept about a computer that's gone: its last screen, its connection
+    /// history, and Connect When Casement Opens.
     private func forgetOnThisDevice(_ id: UUID) {
         LastScreenStore.shared.remove(id)
         ConnectionHistory.remove(id)
+        ConnectAtLaunch.set(false, for: id)
     }
 
     func markConnected(_ device: SavedDevice) {

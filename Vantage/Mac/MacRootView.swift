@@ -47,6 +47,8 @@ struct MacRootView: View {
                 selectionID = device.id.uuidString
                 MacWindowRouter.shared.connect(to: device)
             }
+            // Edit Computer → Connect When Casement Opens, on a cold launch only.
+            Task { await ConnectAtLaunch.requestOnce() }
             #if DEBUG
             if ClientOptions.autoConnectHost == nil, let bytes = ClientOptions.takeSendTestFileBytes(),
                let device = store.devices.first {
