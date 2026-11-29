@@ -95,7 +95,11 @@ final class ConnectionCheck {
             plan.append(Step(kind: .privateAddress,
                              detail: privateAddress.port == device.port ? privateAddress.host : device.privateAddress))
         }
-        plan.append(Step(kind: savedRoute.looksPrivate ? .savedAddress : .tailscale,
+        // `-VantageDemoRoutes 1` checks a loopback test host as the Tailscale computer it stands for.
+        let savedKind: Step.Kind = savedRoute.looksPrivate && !ClientOptions.isDemoLoopback(address.host) ? .savedAddress : .tailscale
+        // `-VantageLogInFixture 1`: Screen Sharing answers everywhere, so port 5900 isn't tried.
+        let screenSharingAnswers = ClientOptions.logInFixture
+        plan.append(Step(kind: savedKind,
                          testHostName: ConnectionHistory.Route.testHostName(device.host)))
         if device.platform != .windows {
             plan.append(Step(kind: .screenSharing))
@@ -118,14 +122,16 @@ final class ConnectionCheck {
                     return (.privateAddress, Self.outcome(result.availability, time: result.connectTime, host: host))
                 }
             }
-            let savedKind: Step.Kind = savedRoute.looksPrivate ? .savedAddress : .tailscale
             group.addTask {
                 let result = await HostAvailabilityProbe.probe(savedRoute, device: device, identity: identity, timeout: .seconds(6))
                 return (savedKind, Self.outcome(result.availability, time: result.connectTime, host: host))
             }
             if device.platform != .windows {
                 let tailnetHost = address.host
-                group.addTask { (.screenSharing, await Self.openPort(host: tailnetHost)) }
+                group.addTask {
+                    if screenSharingAnswers { return (.screenSharing, .passed(.milliseconds(3))) }
+                    return (.screenSharing, await Self.openPort(host: tailnetHost))
+                }
                 if let home {
                     group.addTask { (.screenSharingHome, await Self.openPort(host: home)) }
                 }

@@ -53,7 +53,8 @@ import VantageCore
 /// - `--agents-desktop-log /path.jsonl`: a synthetic host's pretend desktop appends what agents did
 ///   to it (presses, values, clicks, keys, typing), one JSON object per line.
 /// - `--agents-demo`: a pretend agent works on the pretend desktop, asks one approval and files
-///   one report (device and Mac screenshots without a model).
+///   one report (device and Mac screenshots without a model); an idle Codex sits beside it, and
+///   Settings shows the default address (127.0.0.1:47810) whatever `--agents-port` says.
 /// - `--account-pairing`: Apple Account pairing is available and on, with its secret kept in memory
 ///   instead of iCloud Keychain (a synthetic or unprofiled host has none otherwise). Settings'
 ///   switch then changes it for this run only, writing nothing.
@@ -72,6 +73,11 @@ import VantageCore
 /// - `--demo-names`: the menu and Settings call this Mac "Studio" on `studio.tail1234.ts.net`
 ///   instead of its real names (publishable screenshots). Always on for a synthetic host, whose
 ///   local addresses are only 127.0.0.1 (`LocalAddresses`), so its pairing link carries nothing real.
+/// - `--demo-routes`: a device on loopback is named as on Tailscale wherever a route shows (the
+///   menu's live session, Settings › Devices), instead of "This Mac" (update-log pictures).
+/// - `--show-pairing-code`: press Pair a Device at launch, so the menu shows a fresh random code
+///   with its real ten-minute countdown, QR code and Copy Link (update-log pictures; a fixed
+///   `--pairing-code` shows "Test code" instead).
 /// - `--allow-pairing-again`: press Allow Pairing Again at launch (`HostController.allowPairingAgain`,
 ///   what the menu's and Settings' buttons call), for lockout walk-throughs without a click.
 ///
@@ -167,6 +173,10 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let keepAwakeForTesting: Bool
     /// Press Allow Pairing Again at launch (DEBUG only).
     let allowPairingAgainAtLaunch: Bool
+    /// Press Pair a Device at launch (DEBUG only).
+    let showPairingCodeAtLaunch: Bool
+    /// Name a loopback device's route as Tailscale (DEBUG only).
+    let demoRoutes: Bool
     /// Show made-up names for this Mac (DEBUG only).
     let demoNames: Bool
     /// Seconds between a synthetic host's front-app changes (DEBUG only).
@@ -300,6 +310,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
         }
         keepAwakeForTesting = args.contains("--keep-awake")
         allowPairingAgainAtLaunch = args.contains("--allow-pairing-again")
+        showPairingCodeAtLaunch = args.contains("--show-pairing-code")
+        demoRoutes = args.contains("--demo-routes")
         // A synthetic host never shows or sends this Mac's real names (its pairing link reached a
         // test device with them, and its screenshots get published).
         demoNames = args.contains("--demo-names") || syntheticCapture
@@ -360,6 +372,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
         previewUpdate = nil
         keepAwakeForTesting = false
         allowPairingAgainAtLaunch = false
+        showPairingCodeAtLaunch = false
+        demoRoutes = false
         demoNames = false
         syntheticAppCycleSeconds = nil
         syntheticTextFocus = false

@@ -36,7 +36,8 @@ enum ClientOptions {
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
     /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard
     /// were attached. A simulator reports the Mac's keyboard as attached, so without this the
-    /// keyboard for text fields can't be seen there.
+    /// keyboard for text fields can't be seen there; the deck (Trackpad & Keyboard, a connected
+    /// display) then shows its keys and mode switch too.
     static var ignoresHardwareKeyboard: Bool { value(for: "-VantageIgnoreHardwareKeyboard") == "1" }
     /// `-VantageReadOnlyDevices 1`: the device list (from defaults, or an argument-domain
     /// `-vantage.savedDevices`) changes in memory only and is never written back, so screenshots
@@ -135,6 +136,34 @@ enum ClientOptions {
     /// or VPN address (encryption required, no six-digit code, no key learned from the network), so a
     /// test against a synthetic host started with `--loopback-as-private` runs them.
     static var loopbackIsPrivate: Bool { value(for: "-VantageLoopbackIsPrivate") == "1" }
+
+    /// `-VantageDemoRoutes 1`: a test host on loopback is named by its route (Tailscale) wherever a
+    /// route shows, instead of "This Mac", so update-log pictures read as a real computer's.
+    nonisolated static var demoRoutes: Bool {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-VantageDemoRoutes"), index + 1 < args.count else { return false }
+        return args[index + 1] == "1"
+        #else
+        return false
+        #endif
+    }
+    /// `-VantageDemoICloud 1`: Settings' header says "Synced with iCloud", as on a device signed in
+    /// to iCloud (a simulator isn't); nothing else changes.
+    static var demoICloud: Bool { value(for: "-VantageDemoICloud") == "1" }
+    /// A DEBUG test host on loopback that `-VantageDemoRoutes 1` names as a Tailscale computer.
+    nonisolated static func isDemoLoopback(_ host: String) -> Bool {
+        demoRoutes && ["127.0.0.1", "::1", "localhost"].contains(host)
+    }
+    /// An address as the connection figures show it: with `-VantageDemoRoutes 1`, a loopback test
+    /// host's reads as a made-up Tailscale address.
+    static func shownAddress(_ address: String?) -> String? {
+        guard let address, isDemoLoopback(address) else { return address }
+        return "100.64.0.10"
+    }
+    /// `-VantageAddressTestFixture <ms>`: Edit Computer's Private Address test answers "Reached in
+    /// <ms> ms" without going to the network, and stays on it instead of saving (pictures).
+    static var addressTestFixtureMillis: Int? { value(for: "-VantageAddressTestFixture").flatMap(Int.init) }
 
     #if DEBUG
     /// `-VantageAccountPairingItem <token>`: the Apple Account pairing item a synthetic host printed

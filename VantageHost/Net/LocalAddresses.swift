@@ -92,7 +92,8 @@ nonisolated enum RouteName: String, Sendable {
         case .tailscale: String(localized: "Tailscale")
         case .localNetwork: String(localized: "Local Network")
         case .privateAddress: String(localized: "Private Address")
-        case .thisMac: String(localized: "This Mac")
+        // `--demo-routes` (DEBUG): a loopback test device reads as one on Tailscale (pictures).
+        case .thisMac: HostOptions.shared.demoRoutes ? String(localized: "Tailscale") : String(localized: "This Mac")
         }
     }
 }

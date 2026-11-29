@@ -52,7 +52,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         HostUpdater.shared.start(controller: controller)
         HostDiagnostics.runLaunchRequests(controller: controller)
         if HostOptions.shared.allowPairingAgainAtLaunch { controller.allowPairingAgain() }
-        if HostOptions.shared.fixedPairingCode != nil {
+        if HostOptions.shared.fixedPairingCode != nil || HostOptions.shared.showPairingCodeAtLaunch {
             controller.generatePairingCode()
         }
         // A permission turned off later brings the setup window back to put it right.

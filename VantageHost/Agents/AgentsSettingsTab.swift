@@ -20,7 +20,7 @@ struct AgentsSettingsTab: View {
                 if agents.isEnabled {
                     LabeledContent("Address") {
                         HStack(spacing: 6) {
-                            Text(agents.address)
+                            Text(agents.shownAddress)
                                 .font(.callout.monospaced())
                                 .textSelection(.enabled)
                             CopyTextButton(text: agents.endpointURL, label: "Copy address")

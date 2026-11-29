@@ -200,7 +200,12 @@ struct SettingsHeaderRow: View {
 
     private var syncs: Bool { store.cloud.isEnabled && store.cloud.deviceListAvailability == .available }
 
-    private var syncLine: String { Self.syncLine(store.cloud) }
+    private var syncLine: String {
+        // `-VantageDemoICloud 1`: the header reads as on a device signed in to iCloud, which a
+        // simulator can't be (update-log pictures).
+        if ClientOptions.demoICloud { return String(localized: "Synced with iCloud") }
+        return Self.syncLine(store.cloud)
+    }
 
     /// "Synced with iCloud", or why not.
     static func syncLine(_ cloud: CloudSync) -> String {
@@ -213,6 +218,7 @@ struct SettingsHeaderRow: View {
     }
 
     private var syncSymbol: String {
+        if ClientOptions.demoICloud { return "icloud.fill" }
         guard store.cloud.isEnabled else { return LocalDevice.symbol }
         return syncs ? "icloud.fill" : "exclamationmark.icloud"
     }

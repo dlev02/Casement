@@ -539,6 +539,13 @@ struct AddDeviceSheet: View {
             addressTest = .testing
             probed.port = address.port
             Task {
+                #if DEBUG
+                if let millis = ClientOptions.addressTestFixtureMillis {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    addressTest = .reached(.milliseconds(millis))
+                    return
+                }
+                #endif
                 let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
                 let result = await PrivateAddressTest.run(privateText, for: probed, identity: identity)
                 guard addressTest == .testing, privateAddress.trimmingCharacters(in: .whitespacesAndNewlines) == privateText else { return }
