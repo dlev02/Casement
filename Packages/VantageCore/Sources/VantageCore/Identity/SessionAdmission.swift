@@ -8,6 +8,18 @@ public protocol PairingAuthority: AnyObject, Sendable {
     func consumePairingCode(_ code: String) -> PairingCheck
     /// Records a device that just paired.
     func trust(_ publicKey: Data, name: String, model: String?)
+    /// Whether `id` names the pairing link on show: `.accepted` when it's live, `.unavailable`
+    /// when not (none, another, run out), `.paused`/`.locked` while wrong answers keep pairing shut.
+    func pairingLinkStatus(id: Data) -> PairingCheck
+    /// Checks a device's proof for the link `id` over `clientBytes`: an accepted proof uses the
+    /// link (and the code beside it) up; a wrong one burns the link and counts as a wrong code.
+    func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck
+}
+
+public extension PairingAuthority {
+    /// A host without pairing links (older stores, test doubles).
+    func pairingLinkStatus(id: Data) -> PairingCheck { .unavailable }
+    func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck { .unavailable }
 }
 
 public enum PairingCheck: Sendable, Equatable {
@@ -89,29 +101,44 @@ public struct PairingLockout: Codable, Sendable, Equatable {
         let (result, cleared) = codes.check(code, now: now)
         switch result {
         case .accepted:
-            let changed = missesSincePairing > 0 || missesInARow > 0
-            self = PairingLockout()
+            let changed = recordPairing()
             return Verdict(result: .accepted, codeCleared: cleared, changed: changed, startedPauseOrLock: false)
         case .incorrect:
-            missesInARow += 1
-            missesSincePairing += 1
-            if missesSincePairing >= Self.lockAfter {
-                isLocked = true
-                missesInARow = 0
-                let withdrawn = codes.cancel()
-                return Verdict(result: .locked, codeCleared: cleared || withdrawn, changed: true, startedPauseOrLock: true)
-            }
-            if missesInARow >= Self.pauseAfter {
-                let until = wallClock.addingTimeInterval(Self.pauseLength)
-                pausedUntil = until
-                missesInARow = 0
-                let withdrawn = codes.cancel()
-                return Verdict(result: .paused(until: until), codeCleared: cleared || withdrawn, changed: true, startedPauseOrLock: true)
-            }
-            return Verdict(result: .incorrect, codeCleared: cleared, changed: true, startedPauseOrLock: false)
+            let result = recordMiss(wallClock: wallClock)
+            let withdrawn = result == .incorrect ? false : codes.cancel()
+            return Verdict(result: result, codeCleared: cleared || withdrawn, changed: true, startedPauseOrLock: result != .incorrect)
         default:
             return Verdict(result: result, codeCleared: cleared, changed: false, startedPauseOrLock: false)
         }
+    }
+
+    /// Counts one wrong answer (a wrong code, or a wrong pairing-link proof): `.incorrect`, or
+    /// `.paused`/`.locked` when it shut pairing, in which case the caller withdraws what's on show.
+    public mutating func recordMiss(wallClock: Date) -> PairingCheck {
+        if case .paused(let until) = state(at: wallClock) { return .paused(until: until) }
+        if isLocked { return .locked }
+        if pausedUntil != nil { pausedUntil = nil } // a pause that has ended
+        missesInARow += 1
+        missesSincePairing += 1
+        if missesSincePairing >= Self.lockAfter {
+            isLocked = true
+            missesInARow = 0
+            return .locked
+        }
+        if missesInARow >= Self.pauseAfter {
+            let until = wallClock.addingTimeInterval(Self.pauseLength)
+            pausedUntil = until
+            missesInARow = 0
+            return .paused(until: until)
+        }
+        return .incorrect
+    }
+
+    /// A device paired (by code or link): the count starts over. True when that changed anything.
+    public mutating func recordPairing() -> Bool {
+        let changed = self != PairingLockout()
+        self = PairingLockout()
+        return changed
     }
 
     /// Someone at the computer chose Allow Pairing Again: the pause or lock ends and the count
@@ -276,6 +303,8 @@ public enum SessionAdmission {
         /// The keys that seal everything after the challenge, for `MessageChannel.send(_:thenEncryptWith:)`;
         /// nil for a connection inside Tailscale.
         public let sessionKeys: SessionKeys?
+        /// Where the connection came from: off Tailscale an unpaired device pairs only with the link.
+        let peer: PeerReach
 
         /// Checks the signature and, for an unpaired device, the pairing code.
         public func finish(_ auth: Authenticate, pairing: any PairingAuthority, now: Date = Date()) -> Outcome {
@@ -287,7 +316,32 @@ public enum SessionAdmission {
             }
             guard signatureValid else { return .refused(AuthResult(status: .badSignature), delay: .zero) }
             var newlyPaired = false
-            if !isPaired {
+            if !isPaired, let proof = auth.pairingProof, let linkID = hello.pairingLink, let clientNonce {
+                // The link's proof is over exactly what the device signed.
+                let clientBytes = AuthTranscript.clientBytes(clientNonce: clientNonce, hostNonce: hostNonce, hostPublicKey: hostPublicKey,
+                                                             clientPublicKey: hello.clientPublicKey, purpose: AuthPurpose(hello: hello),
+                                                             keyShares: keyShares)
+                switch pairing.consumePairingProof(proof, linkID: linkID, clientBytes: clientBytes) {
+                case .accepted:
+                    pairing.trust(hello.clientPublicKey, name: hello.clientName, model: hello.deviceModel)
+                    newlyPaired = true
+                case .incorrect:
+                    // `denied`, not `badPairingCode`: there's no code to type again; the link is gone.
+                    return .refused(AuthResult(status: .denied, message: "That pairing code didn't work. Show a new one on the Mac."), delay: .seconds(1))
+                case .unavailable:
+                    return .refused(AuthResult(status: .denied, message: "That pairing code has expired. Show a new one on the Mac."), delay: .seconds(1))
+                case .paused(let until):
+                    return .refused(SessionAdmission.pausedResult(until: until, now: now), delay: .seconds(1))
+                case .locked:
+                    return .refused(SessionAdmission.lockedResult, delay: .seconds(1))
+                }
+            } else if !isPaired, peer == .privateNetwork {
+                // Off Tailscale the six-digit code is refused without being checked, so it neither
+                // burns the code on show nor counts toward the lockout: twenty bits can't survive a
+                // device in the middle there.
+                return .refused(AuthResult(status: .denied, message: "Scan the pairing code on the Mac again, or pair over Tailscale."),
+                                delay: .zero)
+            } else if !isPaired {
                 guard let code = auth.pairingCode else {
                     return .refused(AuthResult(status: .pairingRequired, message: "Enter the pairing code shown on the Mac"), delay: .zero)
                 }
@@ -304,15 +358,9 @@ public enum SessionAdmission {
                 // `denied` with a message: the device shows it with Retry rather than asking for
                 // another code (`badPairingCode` would put the code prompt straight back).
                 case .paused(let until):
-                    // Up to the next minute, less a second's slack for the moment the check took.
-                    let minutes = max(1, Int(((until.timeIntervalSince(now) - 1) / 60).rounded(.up)))
-                    return .refused(AuthResult(status: .denied, message: minutes == 1
-                        ? "Too many wrong pairing codes. Pairing with the Mac is paused; try again in a minute."
-                        : "Too many wrong pairing codes. Pairing with the Mac is paused; try again in \(minutes) minutes."), delay: .seconds(1))
+                    return .refused(SessionAdmission.pausedResult(until: until, now: now), delay: .seconds(1))
                 case .locked:
-                    return .refused(AuthResult(status: .denied,
-                                               message: "Too many wrong pairing codes. On the Mac, choose Allow Pairing Again in Casement Host, then show a new code."),
-                                    delay: .seconds(1))
+                    return .refused(SessionAdmission.lockedResult, delay: .seconds(1))
                 }
             }
             if kind == .filesOnly, hello.features?.fileTransfer != true {
@@ -322,18 +370,33 @@ public enum SessionAdmission {
         }
     }
 
+    // `denied` with a message: the device shows it with Retry rather than asking for another code
+    // (`badPairingCode` would put the code prompt straight back).
+    static func pausedResult(until: Date, now: Date) -> AuthResult {
+        // Up to the next minute, less a second's slack for the moment the check took.
+        let minutes = max(1, Int(((until.timeIntervalSince(now) - 1) / 60).rounded(.up)))
+        return AuthResult(status: .denied, message: minutes == 1
+            ? "Too many wrong pairing codes. Pairing with the Mac is paused; try again in a minute."
+            : "Too many wrong pairing codes. Pairing with the Mac is paused; try again in \(minutes) minutes.")
+    }
+
+    static let lockedResult = AuthResult(status: .denied,
+                                         message: "Too many wrong pairing codes. On the Mac, choose Allow Pairing Again in Casement Host, then show a new code.")
+
     /// Answers a `hello`: a refusal for the wrong protocol version, else the challenge (signed
     /// over the device's nonce when it sent one) and what to remember until the device answers.
     /// `peerTailnetName` is looked up only for a screen session (it costs a subprocess).
     ///
-    /// `peer` is where the connection came from. Outside Tailscale (`PeerReach.localNetwork`)
+    /// `peer` is where the connection came from. Outside Tailscale (`PeerReach.privateNetwork`)
     /// nothing else protects the stream, so the device must offer a key share, the challenge
-    /// answers it and everything after is sealed, and pairing is refused: a first pairing there
-    /// could be answered by a device in the middle (the device has no key to compare yet), so it
-    /// happens over Tailscale and only an already-paired device may connect locally.
+    /// answers it and everything after is sealed, and the six-digit code is refused: a first
+    /// pairing there could be answered by a device in the middle (the device has no key to compare
+    /// yet). Only a device already paired, or one naming the live pairing link (`linkStatus`, the
+    /// trust store's answer for `Hello.pairingLink`), gets a challenge; the link carried the host's
+    /// key to the device, which proves it saw the link's secret in `authenticate`.
     public static func begin(hello: Hello, identity: DeviceIdentity, hostName: String, hostVersion: String = "1.0", platform: HostPlatform?,
-                             isPaired: Bool, peer: PeerReach = .tailnet, peerTailnetName: () -> String? = { nil },
-                             nonce: Data = AuthTranscript.randomNonce()) throws -> Begin {
+                             isPaired: Bool, peer: PeerReach = .tailnet, linkStatus: PairingCheck = .unavailable,
+                             peerTailnetName: () -> String? = { nil }, nonce: Data = AuthTranscript.randomNonce(), now: Date = Date()) throws -> Begin {
         guard hello.protocolVersion == VantageProtocol.version else {
             return .refused(AuthResult(status: .versionMismatch, message: "Protocol \(VantageProtocol.version) required"))
         }
@@ -349,13 +412,20 @@ public enum SessionAdmission {
         // A share is answered only off the tailnet: inside it WireGuard already seals the stream.
         let clientShare = hello.clientKeyShare.flatMap { $0.count == SessionCrypto.shareLength ? $0 : nil }
         let hostShare = peer.encryptsWhenOffered && clientNonce != nil ? clientShare.map { _ in SessionKeyShare() } : nil
-        if peer == .localNetwork {
+        if peer == .privateNetwork {
             guard hostShare != nil else {
                 return .refused(AuthResult(status: .denied, message: "Update Casement on this device to connect over the local network."))
             }
-            guard isPaired else {
-                return .refused(AuthResult(status: .denied,
-                                           message: "Pair this device over Tailscale first. After that it can connect over the local network."))
+            if !isPaired {
+                switch linkStatus {
+                case .accepted: break
+                case .paused(let until): return .refused(pausedResult(until: until, now: now))
+                case .locked: return .refused(lockedResult)
+                default:
+                    return .refused(AuthResult(status: .denied, message: hello.pairingLink == nil
+                        ? "Pair this device over Tailscale, or scan the pairing code on the Mac."
+                        : "That pairing code has expired. Show a new one on the Mac."))
+                }
             }
         }
         let keyShares = clientShare.flatMap { client in hostShare.map { AuthTranscript.KeyShares(client: client, host: $0.publicShare) } }
@@ -375,7 +445,7 @@ public enum SessionAdmission {
                                   peerTailnetName: kind == .screen || kind == .inputOnly ? peerTailnetName() : nil, hostPlatform: platform,
                                   hostSignature: hostSignature, hostKeyShare: keyShares?.host)
         return .challenged(challenge, Pending(hello: hello, kind: kind, isPaired: isPaired, hostPublicKey: identity.publicKeyData,
-                                              hostNonce: nonce, clientNonce: clientNonce, keyShares: keyShares, sessionKeys: sessionKeys))
+                                              hostNonce: nonce, clientNonce: clientNonce, keyShares: keyShares, sessionKeys: sessionKeys, peer: peer))
     }
 
     /// The result an admitted availability check receives before the connection ends.

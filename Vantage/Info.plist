@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- Merged into the generated Info.plist. vantage://connect/<device-id> opens a session;
+	     vantage://pair?… is the pairing link Casement Host shows as a QR code;
 	     widgets and Shortcuts use it. -->
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -81,6 +82,8 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Casement uses the camera to read the pairing code on your computer's screen.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Casement uses the microphone when you dictate text to your computer.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

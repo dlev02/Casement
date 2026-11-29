@@ -105,7 +105,18 @@ first 3 for a second host) rather than a fixed number: on 2026-11-22 a fixed 478
 taken by another worktree's PC host, and the Mac host that lost the race only logged "Address
 already in use" every 3 s. The fixed ports in the recipes here (47821, 47822, 47862) are the
 defaults for one checkout at a time; 47821–47829 is also the PC's firewall range, so the script
-never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself. Client debug
+never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself.
+**Outside-Tailscale rules over loopback** (2026-11-29): by default a DEBUG client treats a computer
+saved at 127.0.0.1 like a Tailscale one (code pairing, key learned) and a DEBUG host answers its key
+share. To run the rules a VPN or home-network peer meets, start the host with
+`--loopback-as-private` (loopback becomes `PeerReach.privateNetwork`: key share required, paired
+already or the live pairing link) and the app with `-VantageLoopbackIsPrivate 1` (no six-digit code,
+no key from the network). `--print-pairing-link` makes the host print each pairing link to its own
+standard output (with `--pairing-code`, made at launch and never expiring); open it on the simulator
+with agent-device `open <bundle> "<link>"` or `simctl openurl`, then accept "Open in Casement?". A
+private address of `127.0.0.1:<port>` is allowed in DEBUG. Don't test with the Mac's LAN or Tailscale
+address from the simulator: Little Snitch holds new processes' non-loopback traffic (the host logs
+the connection and then "said nothing in time") and puts an alert on Drew's screen. Client debug
 flags (`-VantageSeedSamples 1`, `-VantageSeedHost`, `-VantageAutoConnect`, `-VantagePairingCode`)
 are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a shell function shadows
 `log` in Drew's profile), or a run's own log file: a synthetic host writes

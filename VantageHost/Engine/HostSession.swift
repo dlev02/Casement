@@ -19,7 +19,7 @@ import os
 /// keyboard: input, typed text, dictation and the clipboard, and never a display list, capture,
 /// video, audio or curtain.
 ///
-/// A connection from outside the tailnet (`PeerReach.localNetwork`) is sealed from the challenge
+/// A connection from outside the tailnet (`PeerReach.privateNetwork`) is sealed from the challenge
 /// on (`SessionCrypto`), and so is its file channel.
 actor HostSession {
     enum State: Equatable { case handshaking, streaming, filesOnly, closed }
@@ -170,6 +170,7 @@ actor HostSession {
     private func handshake(_ hello: Hello) async throws -> Bool {
         let begin = try SessionAdmission.begin(hello: hello, identity: identity, hostName: env.hostName, platform: env.platform,
                                                isPaired: trust.isTrusted(hello.clientPublicKey), peer: reach,
+                                               linkStatus: hello.pairingLink.map { trust.pairingLinkStatus(id: $0) } ?? .unavailable,
                                                peerTailnetName: { reach == .tailnet ? env.peers?.userName(ofPeer: peerDescription) : nil })
         guard case .challenged(let challenge, let pending) = begin else {
             if case .refused(let result) = begin {
@@ -196,6 +197,8 @@ actor HostSession {
         case .admitted(let admitted, _):
             kind = admitted
         }
+        // Signed in: full-size frames from here (clipboard, files).
+        await channel.liftFrameLimit()
         if kind != .availabilityCheck { nameFromTailnet(DeviceIdentity.fingerprint(of: hello.clientPublicKey)) }
         // Dictation kinds are new, so they're advertised only to a client that said it knows them.
         if kind == .screen || kind == .inputOnly, hello.features?.dictation == true, let dictation = env.dictation {

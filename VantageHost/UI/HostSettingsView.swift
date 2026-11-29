@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import VantageCore
 
@@ -178,8 +179,11 @@ private struct GeneralSettingsTab: View {
             }
             Section {
                 Toggle(isOn: $controller.localNetworkEnabled) {
-                    Text("Local network connections")
-                    Text("Paired devices on this network or a cable, encrypted by Casement")
+                    Text("Local and VPN Connections")
+                    Text("Paired devices on this network, a cable or your own VPN, encrypted by Casement")
+                }
+                if controller.localNetworkEnabled {
+                    ThisMacsAddresses()
                 }
             }
             Section {
@@ -391,9 +395,47 @@ enum PairedDeviceText {
     static func route(_ client: TrustStore.TrustedClient) -> String? {
         switch client.lastRoute {
         case "tailnet": String(localized: "Tailscale")
-        case "localNetwork": String(localized: "Local network")
+        case "localNetwork": String(localized: "Local or VPN")
         case "loopback": String(localized: "This Mac")
         default: nil
+        }
+    }
+}
+
+/// Settings › General, under Local and VPN Connections: the addresses a device can save as this
+/// Mac's private address, each with Copy. Read when shown and when the network changes.
+private struct ThisMacsAddresses: View {
+    @State private var addresses: [LocalAddresses.Entry] = []
+    @State private var copied: String?
+
+    var body: some View {
+        LabeledContent("This Mac's Addresses") {
+            if addresses.isEmpty { Text("None") }
+        }
+        .task {
+            for await _ in NWPathMonitor() {
+                addresses = await LocalAddresses.current()
+            }
+        }
+        ForEach(addresses) { entry in
+            LabeledContent(entry.kind) {
+                HStack(spacing: 8) {
+                    Text(entry.address)
+                        .monospacedDigit()
+                        .textSelection(.enabled)
+                    Button(copied == entry.address ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.address, forType: .string)
+                        copied = entry.address
+                    }
+                    .accessibilityLabel(copied == entry.address ? "Copied" : "Copy \(entry.address)")
+                }
+            }
+        }
+        .task(id: copied) {
+            guard copied != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = nil
         }
     }
 }

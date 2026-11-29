@@ -153,6 +153,11 @@ public sealed record Hello : IMessage
     /// local-network mode). This host takes tailnet peers only and never answers it.
     /// </summary>
     [JsonPropertyName("clientKeyShare")] public byte[]? ClientKeyShare { get; init; }
+    /// <summary>
+    /// The id of the pairing link the device scanned or pasted (8 bytes, the Mac host's pairing
+    /// QR code). This host shows no link and ignores it, so the device falls back to the code.
+    /// </summary>
+    [JsonPropertyName("pairingLink")] public byte[]? PairingLink { get; init; }
 }
 
 public sealed record Challenge : IMessage
@@ -190,6 +195,11 @@ public sealed record Authenticate : IMessage
     /// </summary>
     [JsonPropertyName("signature")] public required byte[] Signature { get; init; }
     [JsonPropertyName("pairingCode")] public string? PairingCode { get; init; }
+    /// <summary>
+    /// The device's proof that it saw the pairing link named in its hello (<see cref="Auth.PairingLinkProof"/>,
+    /// 32 bytes). This host shows no link and ignores it.
+    /// </summary>
+    [JsonPropertyName("pairingProof")] public byte[]? PairingProof { get; init; }
 }
 
 public sealed record HostCapabilities

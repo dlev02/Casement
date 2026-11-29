@@ -42,7 +42,7 @@ struct DeviceInfoSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(item: $editing) { device in AddDeviceSheet(existing: device).appLockCurtain() }
-            .task(id: store.devices.first { $0.id == deviceID }.map { "\($0.host):\($0.port)" }) { await refreshStatus() }
+            .task(id: store.devices.first { $0.id == deviceID }.map { "\($0.host):\($0.port) \($0.privateAddress ?? "")" }) { await refreshStatus() }
         }
         #if os(macOS)
         .frame(minWidth: 460, idealWidth: 500, minHeight: 560, idealHeight: 680)
@@ -72,12 +72,16 @@ struct DeviceInfoSheet: View {
             Section {
                 LabeledContent("Address", value: address(of: device))
                     .textSelection(.enabled)
+                if let privateAddress = device.privateAddress, !privateAddress.isEmpty {
+                    LabeledContent("Private Address", value: privateAddress)
+                        .textSelection(.enabled)
+                }
                 LabeledContent(routeLabel, value: routeText(device))
                 LabeledContent("Paired", value: pairedText(device))
                 LabeledContent("Encryption") {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("End to End")
-                        Text(usesLocalNetwork(device) ? "Casement's own, on the local network" : "WireGuard, inside Tailscale")
+                        Text(usesLocalNetwork(device) ? "Casement's own, outside Tailscale" : "WireGuard, inside Tailscale")
                             .font(.footnote)
                     }
                 }
@@ -115,6 +119,10 @@ struct DeviceInfoSheet: View {
                 }
                 .disabled(check.isRunning)
                 .accessibilityIdentifier("info.checkConnection")
+            } header: {
+                if let network = check.network, !check.steps.isEmpty {
+                    Text("Checked on \(network)")
+                }
             } footer: {
                 if let summary = check.summary {
                     Text(summary)
@@ -140,7 +148,7 @@ struct DeviceInfoSheet: View {
     private var routeLabel: String { history == nil ? "Route" : "Last Route" }
 
     private func routeText(_ device: SavedDevice) -> String {
-        if let local = history?.lastRouteWasLocal { return local ? "Local Network" : "Tailscale" }
+        if let local = history?.lastRouteWasLocal { return local ? "Local or VPN" : "Tailscale" }
         return "None Yet"
     }
 
@@ -225,6 +233,7 @@ private struct CheckStepRow: View {
             icon.frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title)
+                if let detail = step.detail { Text(detail).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 8)

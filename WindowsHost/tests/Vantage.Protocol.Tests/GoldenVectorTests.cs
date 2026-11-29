@@ -69,6 +69,13 @@ public class GoldenVectorTests
             HostPlatform = "macos", HostSignature = Signature64, HostKeyShare = Token,
         }),
         ("authenticate", new Authenticate { Signature = Signature64, PairingCode = "024680" }),
+        ("helloPairingLink", new Hello
+        {
+            ProtocolVersion = 2, ClientName = "iPhone", DeviceModel = "iPhone18,1", AppVersion = "1.0", ClientPublicKey = Key32,
+            SupportedCodecs = [VideoCodec.Hevc, VideoCodec.H264], MaxDecodeWidth = 4096, MaxDecodeHeight = 2304,
+            ClientNonce = Token, ClientKeyShare = Key32, PairingLink = [.. Token.Take(8)],
+        }),
+        ("authenticatePairingProof", new Authenticate { Signature = Signature64, PairingProof = Token }),
         ("authResultInputOnly", new AuthResult
         {
             Status = AuthStatus.Ok,
@@ -284,5 +291,16 @@ public class GoldenVectorTests
                     break;
             }
         }
+    }
+
+    /// <summary>The pairing link's proof, as the Swift side computes it (<c>SessionAdmissionTests.thePairingProofMatchesItsVector</c>).</summary>
+    [Fact]
+    public void PairingProofMatchesSwift()
+    {
+        byte[] secret = [.. Enumerable.Range(0, 32).Select(i => (byte)i)];
+        byte[] id = [.. Enumerable.Range(0, 8).Select(i => (byte)(0xA0 + i))];
+        byte[] clientBytes = [.. Encoding.UTF8.GetBytes("vantage-auth-v2"), .. Enumerable.Repeat((byte)1, 129)];
+        Assert.Equal("b095c07a0d76c67c9c248a9b26eeec79bfea7bbece2995d458d048f5b7f6c531",
+                     Convert.ToHexStringLower(Vantage.Protocol.Auth.PairingLinkProof.Compute(secret, id, clientBytes)));
     }
 }

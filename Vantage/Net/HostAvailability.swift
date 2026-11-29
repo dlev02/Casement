@@ -45,10 +45,30 @@ enum HostAvailability: Equatable, Sendable {
         return (result.availability, result.platform)
     }
 
-    /// One route on its own (Check Connection): the availability, the platform, and how long the
-    /// TCP connection took to open (one round trip), nil when it never opened.
+    /// Why one route didn't check out, finer than `HostAvailability` (Test on save says which).
+    enum Failure: Equatable, Sendable {
+        /// The TCP connection never opened in time (a VPN that's off, a wrong address).
+        case noAnswer
+        /// Nothing listens there: the connection was refused.
+        case refused
+        /// The connection opened and was closed before a challenge: Casement Host closes a peer it
+        /// doesn't take (Local and VPN Connections off) without a word.
+        case closedEarly
+        /// Something answered, but not the computer this device paired with.
+        case notThisComputer
+        /// The address resolved to a public one; nothing was sent.
+        case publicAddress
+        /// The computer didn't answer the key share: its Casement Host predates encrypted connections.
+        case unencrypted
+        /// Casement Host refused, saying why.
+        case refusedWithMessage(String)
+    }
+
+    /// One route on its own (Check Connection, Test on save): the availability, the platform, how
+    /// long the TCP connection took to open (one round trip, nil when it never opened), and why it
+    /// didn't check out.
     static func probe(_ route: HostRoute, device: SavedDevice, identity: DeviceIdentity,
-                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?) {
+                      timeout: Duration) async -> (availability: HostAvailability, platform: HostPlatform?, connectTime: Duration?, failure: Failure?) {
         let channel = MessageChannel(connection: NWConnection(to: route.endpoint, using: VantageNetwork.tcpParameters()))
         let timer = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
@@ -57,18 +77,44 @@ enum HostAvailability: Equatable, Sendable {
         defer { timer.cancel() }
         var platform: HostPlatform?
         var connectTime: Duration?
+        var failure: Failure?
         let status: HostAvailability = await withTaskCancellationHandler {
             do {
                 let started = ContinuousClock.now
-                try await channel.start()
+                do {
+                    try await channel.start()
+                } catch {
+                    failure = "\(error)".localizedCaseInsensitiveContains("refused") ? .refused : .noAnswer
+                    return .unavailable
+                }
                 connectTime = ContinuousClock.now - started
-                let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
-                                               requiresEncryption: route.isLocal)
+                // Nothing goes to a public address, and off Tailscale a computer this device has no
+                // key for isn't contacted at all: it needs pairing first.
+                guard let rules = try? route.rules(on: HostRoute.pathReach(of: channel)) else {
+                    failure = .publicAddress
+                    return .unavailable
+                }
+                if device.hostPublicKey == nil, !rules.mayLearnKey { return .pairingRequired }
+                let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
+                                               requiresEncryption: rules.requiresEncryption)
                 try await channel.send(.hello(exchange.prepare(Hello(clientName: "Casement availability", deviceModel: "client", appVersion: "1.0",
                     clientPublicKey: identity.publicKeyData, supportedCodecs: [.hevc, .h264], maxDecodeWidth: 0,
                     maxDecodeHeight: 0, viewport: nil, isReadinessProbe: true))))
-                guard let response = try await channel.receive() else { return .unavailable }
-                if case .authResult(let result) = response, result.status == .versionMismatch { return .incompatible }
+                let response: Message?
+                do { response = try await channel.receive() } catch {
+                    failure = .closedEarly
+                    return .unavailable
+                }
+                guard let response else {
+                    failure = .closedEarly
+                    return .unavailable
+                }
+                if case .authResult(let result) = response {
+                    if result.status == .versionMismatch { return .incompatible }
+                    failure = result.message.map(Failure.refusedWithMessage) ?? .closedEarly
+                    // Off Tailscale a computer turns away a device it hasn't paired before any challenge.
+                    return result.status == .denied ? .pairingRequired : .unavailable
+                }
                 guard case .challenge(let challenge) = response else { return .unavailable }
                 platform = challenge.hostPlatform
                 // This runs in the background, so it signs nothing for a host that can't prove it's
@@ -78,8 +124,13 @@ enum HostAvailability: Equatable, Sendable {
                 } catch HostIdentityCheck.Failure.unsigned {
                     return .incompatible
                 } catch HostIdentityCheck.Failure.changed {
+                    failure = .notThisComputer
                     return .identityChanged
+                } catch HostIdentityCheck.Failure.unencrypted {
+                    failure = .unencrypted
+                    return .incompatible
                 } catch {
+                    failure = .notThisComputer
                     return .unavailable
                 }
                 let signature = try identity.sign(exchange.transcript(for: challenge, purpose: .probe))
@@ -98,7 +149,7 @@ enum HostAvailability: Equatable, Sendable {
             } catch { return .unavailable }
         } onCancel: { Task { await channel.close() } }
         await channel.close()
-        return (status, platform, connectTime)
+        return (status, platform, connectTime, failure)
     }
 }
 

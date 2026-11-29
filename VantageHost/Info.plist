@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Advertised only while Settings → General → Local network connections is on. -->
+	<!-- Advertised only while Settings → General → Local and VPN Connections is on. -->
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_casement._tcp</string>

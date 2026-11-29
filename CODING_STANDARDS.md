@@ -113,15 +113,20 @@ Implementation details live in the project guide; this file holds the judgement 
 
 ## Security and privacy
 
-- **Tailscale only** (ADR-0001). The listener accepts only tailnet ranges (loopback in DEBUG). No new
-  listener, port, relay or discovery.
+- **Tailscale, or the person's own network** (ADR-0001). A peer is Tailscale only when it reached the
+  computer's own Tailscale address (`PeerReach.classify`); private, link-local and unique-local peers
+  only with Local and VPN Connections on, always sealed by Casement; never a public address
+  (loopback in DEBUG). A device learns a key or sends the six-digit code only over Tailscale
+  (`HostRoute.Rules`). No new listener, port, relay or discovery.
 - **Authentication.**
   - Transcripts change only by a new version that older peers still negotiate.
   - The host proves its key before the client signs anything or sends a pairing code.
   - A signature is bound to its purpose (screen, probe, files).
-  - The pairing code expires, and burns after five misses.
+  - The pairing code expires, and burns after five misses; a pairing link expires, works once, and
+    burns on one wrong proof.
 - **Secrets** live in the Keychain (when-unlocked), never in defaults, logs, URLs, command-line
-  arguments or temp files. Transcripts, clipboard contents and passwords log only as `.private`.
+  arguments or temp files. The one exception is the pairing link (`vantage://pair?…`), whose
+  one-time secret is meant to travel by QR code or Copy Link and lives only in memory on both ends. Transcripts, clipboard contents and passwords log only as `.private`.
 - **The clipboard.** The Mac client reads it only on the person's action. What a password manager
   marks private never leaves the computer.
 - **Input.** Every held key and button is released on every way a session ends.

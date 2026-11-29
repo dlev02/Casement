@@ -3,12 +3,15 @@ import Network
 import VantageCore
 import os
 
-/// Accepts inbound Casement sessions: always from peers inside Tailscale's CGNAT/ULA ranges, and,
-/// while Local Network Connections is on, from private and link-local addresses too (the home
-/// network, a cable), which it then advertises over Bonjour as `_casement._tcp` with this Mac's
-/// key fingerprint so a device finds it whatever its name or address. Binds on all interfaces and
-/// validates the peer address at accept time (defence in depth even though ACLs should already
-/// restrict the port to the tailnet). What a local peer may do is `SessionAdmission`'s to decide.
+/// Accepts inbound Casement sessions: from peers in Tailscale's CGNAT/ULA ranges, and, while Local
+/// and VPN Connections is on, from private, link-local and unique-local addresses too (the home
+/// network, a cable, the person's own VPN), which it then advertises over Bonjour as
+/// `_casement._tcp` with this Mac's key fingerprint so a device finds it whatever its name or
+/// address. Binds on all interfaces and filters the peer address at accept time; a public address
+/// is closed before a byte is read. Whether a peer in Tailscale's range really came through
+/// Tailscale is known only once the connection has started (the address it arrived at), so the
+/// controller decides that (`PeerReach.classify`); what a private peer may do is
+/// `SessionAdmission`'s to decide.
 nonisolated final class TailscaleListener: @unchecked Sendable {
     /// What the Bonjour advertisement says, while local connections are on.
     struct LocalAdvertisement: Equatable {
@@ -22,7 +25,7 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
     private let queue = DispatchQueue(label: "vantage.listener")
     /// Set before `start`; nil keeps the listener on the tailnet only.
     var localAdvertisement: LocalAdvertisement?
-    var onAccept: ((NWConnection, PeerReach) -> Void)?
+    var onAccept: ((NWConnection) -> Void)?
     var onStateChange: ((NWListener.State) -> Void)?
 
     init(port: UInt16 = VantageProtocol.defaultPort) {
@@ -49,7 +52,7 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
-        log.info("listening on port \(self.port)\(acceptsLocal ? " (tailnet and local network)" : "", privacy: .public)")
+        log.info("listening on port \(self.port)\(acceptsLocal ? " (tailnet, local and VPN)" : "", privacy: .public)")
     }
 
     func stop() {
@@ -60,28 +63,23 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
     private func evaluate(_ connection: NWConnection, acceptsLocal: Bool) {
         // For an inbound connection, `endpoint` is the remote peer and is known before start.
         log.info("inbound connection from \(String(describing: connection.endpoint), privacy: .public)")
-        guard let reach = Self.reach(of: connection.endpoint, acceptsLocal: acceptsLocal) else {
-            log.error("rejecting connection from outside the tailnet: \(String(describing: connection.endpoint), privacy: .public)")
+        guard Self.mayAccept(connection.endpoint, acceptsLocal: acceptsLocal) else {
+            log.error("rejecting connection from \(String(describing: connection.endpoint), privacy: .public): not Tailscale\(acceptsLocal ? " or a private address" : "", privacy: .public)")
             connection.cancel()
             return
         }
-        log.info("accepting \(String(describing: reach), privacy: .public) connection")
-        onAccept?(connection, reach)
+        onAccept?(connection)
     }
 
-    static func reach(of endpoint: NWEndpoint, acceptsLocal: Bool) -> PeerReach? {
-        guard case let .hostPort(host, _) = endpoint, let reach = PeerReach.classify(host) else { return nil }
-        switch reach {
-        case .tailnet: return .tailnet
-        case .localNetwork: return acceptsLocal ? .localNetwork : nil
-        case .loopback:
-            #if DEBUG
-            return .loopback
-            #else
-            // Release builds never take loopback: a local process must not be able to reach the
-            // pairing prompt that way.
-            return nil
-            #endif
-        }
+    static func mayAccept(_ endpoint: NWEndpoint, acceptsLocal: Bool) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return false }
+        #if DEBUG
+        let acceptsLoopback = true
+        #else
+        // Release builds never take loopback: a local process must not be able to reach the
+        // pairing prompt that way.
+        let acceptsLoopback = false
+        #endif
+        return PeerReach.mayAccept(remote: host, acceptsPrivate: acceptsLocal, acceptsLoopback: acceptsLoopback)
     }
 }

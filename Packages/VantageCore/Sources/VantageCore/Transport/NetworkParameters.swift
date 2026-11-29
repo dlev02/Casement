@@ -3,11 +3,14 @@ import Network
 
 /// Where a host's peer reaches it from, which decides what the connection needs.
 public enum PeerReach: Sendable, Equatable {
-    /// Inside Tailscale: WireGuard already encrypts and authenticates the stream.
+    /// Inside Tailscale: the connection arrived at this computer's own Tailscale address, so
+    /// WireGuard already encrypts and authenticates the stream.
     case tailnet
-    /// The home network or a cable: Casement encrypts the stream itself, and only devices that
-    /// already paired (over Tailscale) may connect.
-    case localNetwork
+    /// Anything else the host takes: the home network, a cable, the person's own VPN, or an
+    /// address in Tailscale's range that didn't arrive through Tailscale (a carrier network or
+    /// another VPN using 100.64.0.0/10). Casement encrypts the stream itself, and only a device
+    /// that already paired, or that brings the pairing link on show, may sign in.
+    case privateNetwork
     /// The same computer (Debug builds only): encrypted when the device offers it, so tests can
     /// run both kinds of connection over loopback.
     case loopback
@@ -15,12 +18,30 @@ public enum PeerReach: Sendable, Equatable {
     /// The challenge answers a device's key share.
     public var encryptsWhenOffered: Bool { self != .tailnet }
 
-    /// Which kind of peer `host` is, or nil for one no host accepts (a public address).
-    public static func classify(_ host: NWEndpoint.Host) -> PeerReach? {
-        if VantageNetwork.isTailscaleAddress(host) { return .tailnet }
-        if VantageNetwork.isLoopback(host) { return .loopback }
-        if VantageNetwork.isLocalNetworkAddress(host) { return .localNetwork }
+    /// Which kind of peer a connection from `remote` is, given the address it arrived at on this
+    /// computer (`local`) and this computer's own Tailscale addresses
+    /// (`VantageNetwork.localTailscaleAddressBytes()`); nil for one no host accepts (a public
+    /// address). Tailscale's ranges are only a hint: 100.64.0.0/10 is also carrier-grade NAT's
+    /// shared space and other VPNs' default, so a peer counts as Tailscale only when the
+    /// connection reached one of this computer's own Tailscale addresses.
+    public static func classify(remote: NWEndpoint.Host, local: NWEndpoint.Host?, ownTailscaleAddresses: Set<Data>) -> PeerReach? {
+        if VantageNetwork.isLoopback(remote) { return .loopback }
+        if VantageNetwork.isTailscaleIP(remote) {
+            if let local, let bytes = VantageNetwork.addressBytes(of: local), ownTailscaleAddresses.contains(bytes) { return .tailnet }
+            return .privateNetwork
+        }
+        if VantageNetwork.isLocalNetworkAddress(remote) { return .privateNetwork }
         return nil
+    }
+
+    /// Whether a host could take a connection from `remote` at all, before it knows the address
+    /// the connection arrived at: Tailscale's ranges (decided by `classify` once it starts), private
+    /// addresses while `acceptsPrivate`, loopback while `acceptsLoopback`. Anything else is closed
+    /// before a byte is read.
+    public static func mayAccept(remote: NWEndpoint.Host, acceptsPrivate: Bool, acceptsLoopback: Bool) -> Bool {
+        if VantageNetwork.isLoopback(remote) { return acceptsLoopback }
+        if VantageNetwork.isTailscaleIP(remote) { return true }
+        return acceptsPrivate && VantageNetwork.isLocalNetworkAddress(remote)
     }
 }
 
@@ -92,6 +113,38 @@ public enum VantageNetwork {
         @unknown default:
             return false
         }
+    }
+
+    /// An IP address (not a name) in Tailscale's ranges.
+    public static func isTailscaleIP(_ host: NWEndpoint.Host) -> Bool {
+        switch host {
+        case .ipv4(let address): return isTailscaleIPv4(address)
+        case .ipv6(let address): return address.asIPv4.map(isTailscaleIPv4) ?? isTailscaleIPv6(address)
+        case .name(let name, _):
+            if let v4 = IPv4Address(name) { return isTailscaleIPv4(v4) }
+            if let v6 = IPv6Address(name) { return v6.asIPv4.map(isTailscaleIPv4) ?? isTailscaleIPv6(v6) }
+            return false
+        @unknown default: return false
+        }
+    }
+
+    /// An IP address's bytes for comparing addresses: 4 for IPv4 (an IPv4-mapped IPv6 address
+    /// too), 16 for IPv6 without its zone; nil for a name.
+    public static func addressBytes(of host: NWEndpoint.Host) -> Data? {
+        switch host {
+        case .ipv4(let address): return address.rawValue
+        case .ipv6(let address): return address.asIPv4?.rawValue ?? address.rawValue
+        case .name(let name, _):
+            if let v4 = IPv4Address(name) { return v4.rawValue }
+            if let v6 = IPv6Address(name) { return v6.asIPv4?.rawValue ?? v6.rawValue }
+            return nil
+        @unknown default: return nil
+        }
+    }
+
+    /// This computer's own addresses in Tailscale's ranges, as `addressBytes` gives them.
+    public static func localTailscaleAddressBytes() -> Set<Data> {
+        Set(localTailscaleAddresses().compactMap { addressBytes(of: NWEndpoint.Host($0)) })
     }
 
     // MARK: Local network

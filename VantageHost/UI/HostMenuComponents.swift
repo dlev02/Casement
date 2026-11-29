@@ -422,7 +422,7 @@ enum LiveSessionText {
     static func route(_ reach: PeerReach) -> String {
         switch reach {
         case .tailnet: String(localized: "Tailscale · Encrypted")
-        case .localNetwork: String(localized: "Local network · Encrypted")
+        case .privateNetwork: String(localized: "Local or VPN · Encrypted")
         case .loopback: String(localized: "This Mac · Encrypted")
         }
     }

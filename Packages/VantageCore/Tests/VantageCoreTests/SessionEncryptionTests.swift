@@ -53,7 +53,7 @@ import Testing
         guard case .hello(let received)? = try await host.receive() else { throw ClientHandshakeTestError.unexpected }
         guard case .challenged(let challenge, let pending) = try SessionAdmission.begin(hello: received, identity: hostIdentity, hostName: "Studio",
                                                                                         platform: .macOS, isPaired: trust.isTrusted(received.clientPublicKey),
-                                                                                        peer: .localNetwork) else {
+                                                                                        peer: .privateNetwork) else {
             throw ClientHandshakeTestError.unexpected
         }
         let hostKeys = try #require(pending.sessionKeys)
@@ -131,7 +131,7 @@ import Testing
         let clientIdentity = DeviceIdentity(), hostIdentity = DeviceIdentity()
         let handshake = ClientHandshake(clientPublicKey: clientIdentity.publicKeyData, offersEncryption: true, requiresEncryption: true)
         guard case .challenged(var challenge, _) = try SessionAdmission.begin(hello: handshake.prepare(Self.hello(clientIdentity)), identity: hostIdentity,
-                                                                              hostName: "Studio", platform: .macOS, isPaired: true, peer: .localNetwork) else {
+                                                                              hostName: "Studio", platform: .macOS, isPaired: true, peer: .privateNetwork) else {
             Issue.record("refused"); return
         }
         challenge.hostKeyShare = SessionKeyShare().publicShare
@@ -147,7 +147,7 @@ import Testing
         let plain = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: clientIdentity.publicKeyData,
                           supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil, clientNonce: AuthTranscript.randomNonce())
         guard case .refused(let unencrypted) = try SessionAdmission.begin(hello: plain, identity: hostIdentity, hostName: "Studio", platform: .macOS,
-                                                                         isPaired: true, peer: .localNetwork) else {
+                                                                         isPaired: true, peer: .privateNetwork) else {
             Issue.record("a plaintext local connection was challenged"); return
         }
         #expect(unencrypted.status == .denied)
@@ -155,7 +155,7 @@ import Testing
         let offering = ClientHandshake(clientPublicKey: clientIdentity.publicKeyData, offersEncryption: true, requiresEncryption: true)
             .prepare(Self.hello(clientIdentity))
         guard case .refused(let unpaired) = try SessionAdmission.begin(hello: offering, identity: hostIdentity, hostName: "Studio", platform: .macOS,
-                                                                      isPaired: false, peer: .localNetwork) else {
+                                                                      isPaired: false, peer: .privateNetwork) else {
             Issue.record("an unpaired local device was offered pairing"); return
         }
         #expect(unpaired.status == .denied)

@@ -19,7 +19,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
   its frames a second and bit rate, under the pointer Send File (when its file channel is up) and
   Disconnect, which asks again in place and sends `disconnect`, then `LiveSessionDetails`: Tailscale or
-  Local network, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
+  Local or VPN, both "Encrypted", the display's pixel size and "Fitted" for a virtual one, codec and
   quality in the device's words (Fluid, Balanced, Sharp Text); and Paired Devices, which opens in place
   (`menu.showsPairedDevices`, collapsed until opened, and the choice is remembered):
   `PairedDeviceRow`s, connected first then newest, at most 5, then
@@ -110,8 +110,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `--open-settings` takes their names, and `reboot` still opens Restart through
   `HostSettingsNavigation.tag(for:)`). **General** opens with a header (the app icon, Casement Host, the
   version and the menu's status line), then Start at Login and Keep This Mac Awake, Updates (Install
-  Updates Automatically, then the state row from `UpdateRow` with its button), This Mac, Local network
-  connections and Permissions: what a Mac user looks for first comes first, after Drew looked for Start
+  Updates Automatically, then the state row from `UpdateRow` with its button), This Mac, Local and VPN
+  Connections (with This Mac's Addresses, each with Copy, while it's on: `LocalAddresses`, private
+  IPv4 on Wi-Fi, Ethernet and VPN interfaces, re-read when the network changes) and Permissions: what a Mac user looks for first comes first, after Drew looked for Start
   at Login and automatic updates and didn't find them (Start at Login used to sit under Reboot).
   **Devices**: each paired device with its symbol, "Paired Nov 3 · Tailscale, 2 hr. ago"
   (`TrustedClient.lastConnectedAt`/`lastRoute`, written once per screen session by
@@ -128,8 +129,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the trailing edge, and a button names what it does in the current state (Allow…, Turn On…,
   Show Them…, Settings…; Screen Recording/Accessibility say Allowed or offer Allow…; Remote
   Login/Screen Sharing say On or offer Turn On…). Removing a paired device asks first.
-  General → Local network connections (off by default) restarts the listener with or without the
-  Bonjour advertisement; sessions already open carry on (Local network in [connection.md](connection.md)).
+  General → Local and VPN Connections (off by default; defaults key still `vantage.localNetwork`)
+  restarts the listener with or without the Bonjour advertisement; sessions already open carry on
+  (Local network in [connection.md](connection.md)). **Pair a Device** (`PairingCodePanel`, menu and
+  setup window) shows the pairing link as a QR code (`PairingQRCode`, Core Image, white quiet zone in
+  both appearances) with "Scan with the Camera on your iPhone or iPad." and Copy Link, then the
+  Tailscale route (tailnet name chip and the six digits); New Code and Done replace or withdraw both.
+  The link (`HostController.pairingLink`) carries the tailnet name once Tailscale answers and, while
+  Local and VPN Connections is on, up to three of This Mac's Addresses. Checked by screenshot only
+  (`--open-menu`); scanning it with a real iPhone camera needs hands.
 - **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
   `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
   display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion

@@ -195,6 +195,11 @@ message. The host must **never send** a kind the client didn't opt into.
 - `clientNonce?` base64, 32 random bytes from a CSPRNG. The host signs it back in
   `challenge.hostSignature`, and the client binds it into its own signature (§7.1). Absent from
   clients that predate host authentication, which sign the older transcript.
+- `clientKeyShare?` base64, 32-byte X25519 share, sent off Tailscale (the Mac's Local and VPN
+  Connections). The Windows host never answers it.
+- `pairingLink?` base64, 8 bytes: the id of the pairing link the device scanned or pasted (the Mac
+  host's QR code, 2026-11-29). The Windows host shows no link and ignores it; the device then falls
+  back to the six-digit code over Tailscale.
 
 **Challenge (2, H→C)**
 - `hostName` String; the Mac uses its computer name. On Windows use the DNS hostname, case preserved.
@@ -209,7 +214,11 @@ message. The host must **never send** a kind the client didn't opt into.
 
 **Authenticate (3, C→H)**
 - `signature` base64, 64 bytes (over the client transcript, §7.1)
-- `pairingCode?` String: six digits, sent only when `isPaired == false`
+- `pairingCode?` String: six digits, sent only when `isPaired == false` and the connection is over Tailscale
+- `pairingProof?` base64, 32 bytes: instead of a code, `HMAC-SHA256(HKDF-SHA256(ikm: link secret,
+  salt: link id, info: "casement-pair-link-v1"), "casement-pair-proof-v1" ‖ client transcript)`
+  (`PairingLinkProof.Compute`; vector in `GoldenVectorTests.PairingProofMatchesSwift`). Ignored by
+  the Windows host.
 
 **AuthResult (4, H→C)**
 - `status` AuthStatus

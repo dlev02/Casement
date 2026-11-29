@@ -41,16 +41,31 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   devices never meet it (they present no code). A check with no code on show counts for nothing. The
   device hears `denied` with "Too many wrong pairing codes…" and how long, or what to do on the Mac:
   `denied` rather than `badPairingCode`, so the client shows the message with Retry instead of
-  putting the code prompt straight back (it shows its own fixed "Incorrect pairing code" wording for
-  any `badPairingCode`, the expired answer included, and an availability check still reads such a
-  device as needing pairing). `TrustStore` keeps the count in the Keychain (account
+  putting the code prompt straight back (for a `badPairingCode` the prompt shows the host's own
+  message, so an expired code reads as expired, not wrong; its fixed wording is only for a host that
+  sends none; an availability check still reads such a device as needing pairing). `TrustStore` keeps the count in the Keychain (account
   `pairing-lockout`, wall-clock dated, so it survives a relaunch and a pause can't be stretched by a
   clock set back) for the reason the paired devices are there, a synthetic host in its defaults suite;
   one that can't be read counts as locked (fail closed), and Allow Pairing Again holds for the run
   even if it can't be saved. Pausing and locking post a notification on the Mac (a synthetic host only
   logs it). **The Windows host keeps only the per-code rules this round** (five misses, a second
-  each); bringing `PairingLockout` there needs its own store under DPAPI. The listener
-  rejects any peer outside Tailscale's CGNAT/ULA ranges; loopback is accepted only in DEBUG builds.
+  each); bringing `PairingLockout` there needs its own store under DPAPI. A peer counts as
+  Tailscale only when the connection reached this computer's own Tailscale address
+  (`PeerReach.classify(remote:local:ownTailscaleAddresses:)`, Mac; `PeerPolicy.IsAllowed(remote,
+  local, …)`, Windows): 100.64.0.0/10 is also carrier-grade NAT's shared space and other VPNs'
+  default, and the listener binds every interface, so a neighbour on a CGNAT network, another VPN, or
+  a spoofed source with Tailscale quit used to count as the tailnet (no Casement encryption, code
+  guesses allowed). The Mac's listener only filters by address before start (`PeerReach.mayAccept`:
+  Tailscale's range, private ones while Local and VPN Connections is on); `HostController.accept`
+  classifies once the connection has started (`MessageChannel.localEndpoint`) and closes a private
+  peer before reading a byte when the setting is off. Windows has no private mode, so anything not
+  at its own Tailscale address is refused. Loopback is accepted only in DEBUG builds. **Before
+  sign-in** (both hosts, `GreetingGate`): at most 16 connections may wait for their first message,
+  2 from one address (loopback counts only toward the total), 5 s each (`helloLimit`,
+  `HostListenerOptions.HelloTimeout`); the Mac also refuses any frame over 64 KB until the device
+  signs in or its file channel's token checks out (`MessageChannel(frameLimit:)`,
+  `liftFrameLimit()`; Windows still buffers up to 32 MB there). Checked against a synthetic host:
+  20 sockets at once leave 16 open, all closed after 5 s, a 1 MB header closes the connection.
   Revoking a device (`HostController.revoke`) also ends whatever it has open: each of its sessions
   sends `disconnect` ("This device was removed from the Mac.") and tears down
   (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. Teardown closes the
@@ -67,15 +82,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   overrides what it sends, to try the client against a pretend PC.
 - **Local network** ([ADR-0001](../adr/0001-tailscale-only.md); `SessionCrypto`, `PeerReach`,
   `TailscaleListener`, `LocalDiscovery`/`HostRoute`): with Casement Host → Settings → General →
-  Local network connections on (`HostController.localNetworkEnabled`, defaults
+  Local and VPN Connections on (`HostController.localNetworkEnabled`, defaults
   `vantage.localNetwork`; DEBUG `--local-network` without writing it) the listener also takes
   private and link-local peers (`VantageNetwork.isLocalNetworkAddress`: 10/8, 172.16/12,
   192.168/16, 169.254/16, fe80::/10, fc00::/7 minus Tailscale's ULA; never public addresses) and
   advertises `_casement._tcp` with TXT `fp` (the host key's `DeviceIdentity.fingerprint`), `pv`
-  (protocol version) and `os`. The listener tags each connection with its `PeerReach` (tailnet,
-  localNetwork, loopback in DEBUG) and `SessionAdmission.begin(peer:)` decides: a local peer must
-  offer `Hello.clientKeyShare` and already be paired (else `denied`, pairing happens over
-  Tailscale), and the challenge answers with `Challenge.hostKeyShare`; a tailnet peer's share is
+  (protocol version) and `os`. The controller tags each connection with its `PeerReach` (tailnet,
+  privateNetwork, loopback in DEBUG) and `SessionAdmission.begin(peer:)` decides: a private peer must
+  offer `Hello.clientKeyShare` and already be paired or name the live pairing link (else `denied`
+  before any challenge), and the challenge answers with `Challenge.hostKeyShare`; a tailnet peer's share is
   ignored (WireGuard already seals it; no double encryption), loopback's is answered so tests run
   the sealed path. Both signatures then cover both shares (`vantage-host-auth-v2`,
   `vantage-auth-v3` with the shares appended), and HKDF-SHA256 over the X25519 secret, salted with
@@ -90,16 +105,82 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Network (`LocalDiscovery.enabledKey`, off by default; browsing raises iOS's Local Network prompt)
   runs an `NWBrowser` while the app is in front; `HostRoute.candidates` puts a saved computer's
   Bonjour service first when its fingerprint matches the saved `hostPublicKey` (so a renamed or
-  readdressed Mac is found), then the saved address. Any failure on the local route (gone, refused,
-  can't prove the key, `HostIdentityCheck.Failure.unencrypted`) falls through to Tailscale at once
-  (local routes get 4 s). A saved address that is itself private (a LAN IP) also requires
-  encryption. The file channel goes to the session's resolved remote endpoint, since its token is
+  readdressed Mac is found), then its private address, then the saved address. Any failure on an
+  earlier route (gone, refused, can't prove the key, `HostIdentityCheck.Failure.unencrypted`) falls
+  through to the next at once (Bonjour gets 4 s, a private address 3 s). What a route may do is
+  decided once it's open, from where it really goes (`HostRoute.pathReach`: the remote and local
+  addresses, with the same own-Tailscale-address rule as the host) and its kind
+  (`HostRoute.rules(on:)`): only the saved address on a Tailscale path (or loopback in DEBUG) may
+  skip encryption, accept a key the device has never seen, or send the six-digit code; everything
+  else requires the host's key share and a key already on record (or from a pairing link). A public
+  address is refused before anything is sent ("That address is on the internet…"). A never-paired
+  computer saved at a LAN address or a home DNS name is therefore not contacted off Tailscale at all
+  (no trust on first use there): the session says to pair over Tailscale or scan the pairing code,
+  the availability check reads it as needing pairing. The file channel goes to the session's resolved remote endpoint, since its token is
   bound to the peer address. Tests: `SessionEncryptionTests` (VantageCore: sealed traffic both ways
   over loopback TCP, tamper, replay, downgrade, a swapped share, local refusals, file keys).
   Verified end to end against a built synthetic host over loopback (sealed handshake, video, a 3 MB
   file over the sealed file channel, an input-only session). Not yet checked on a real network:
   Bonjour advertising and browsing (and the Local Network prompts on both ends), a USB-C link, and
   a Windows host (which stays tailnet-only and ignores the share).
+- **Private address** (`SavedDevice.privateAddress`, `HostRoute.Kind.privateAddress`,
+  `PrivateAddressTest`, 2026-11-29): one optional address per saved computer (IP or name, optional
+  `:port`, else the computer's port) on the person's own VPN or home network, synced with the entry;
+  not `homeAddress`, which is Screen Sharing's at the login window. Tried only once a key is on
+  record, always sealed, against that key. Edit Computer refuses `.ts.net` names, Tailscale literals
+  and public IP literals (`ConnectionAddress.privateAddressProblem`), and Save tests a new one first:
+  the signed availability check on that route alone, 5 s, "Reached in N ms" then saves; a failure
+  stays with a reason (`HostAvailabilityProbe.Failure`: no answer → "Is your VPN on?", refused,
+  closed before a challenge → "Turn on Local and VPN Connections…", another key, public, an older
+  host) and Save Anyway; no key yet shows "Pair first" and saves untested. Routes race only their TCP
+  connects (`HostRoute.connectFirst`): the next starts when the one before hasn't connected in
+  750 ms or failed, the first to connect gets the handshake, the rest are closed, so a VPN that's off
+  doesn't cost its whole timeout and the host never sees two sign-ins. A Tailscale saved address is
+  left out when this device has no Tailscale address and an earlier route exists. Check Connection
+  (Info) adds a Private Address row with its address and time, names the network the check ran on
+  ("Checked on Wi-Fi", `NWPathMonitor`), and its summary says "Reachable at its private address",
+  "…over Tailscale and at its private address" or "…but not at its private address. Turn on your
+  VPN…". Known gap: a VPN handing out global IPv6 addresses is refused as public; use its IPv4 or ULA
+  address. Checked on the simulator against a synthetic host over loopback: an unrouted 10.8.0.2
+  fails with "No answer at 10.8.0.2. Is your VPN on?" and Save Anyway, 127.0.0.1 is "Reached in
+  2 ms", a session connects through it with the Tailscale address dead, and Check Connection shows
+  the row. **Needs a real network**: a real VPN (WireGuard/ZeroTier) both ways, a VPN switched off
+  (timeout vs refusal, the 750 ms stagger), iOS's Local Network prompt for a VPN address, and the
+  CGNAT/NetBird cases of the Tailscale rule; non-loopback tests from this Mac stall behind Little
+  Snitch (the host sees the TCP connection and never the hello).
+- **Pairing link** (`PairingLink`, `PairingLinks` in VantageCore; `Hello.pairingLink`,
+  `Authenticate.pairingProof`; `PairingLinkInbox`, `PairingCodeScanner`, 2026-11-29): Pair a Device
+  on the Mac issues a link beside the code (`TrustStore.newPairingCode`), shown as a QR code and
+  behind Copy Link: `vantage://pair?v=1&k=<host key>&i=<8-byte id>&s=<32-byte secret>&n=&os=&p=&t=&a=`
+  (base64url). The device pins `k` before connecting and never sends `s`: its hello names `i`, and
+  `authenticate` carries `HMAC-SHA256(HKDF-SHA256(ikm: s, salt: i, info: "casement-pair-link-v1"),
+  "casement-pair-proof-v1" ‖ clientBytes)` over exactly what it signs. `SessionAdmission.begin` gives
+  an unpaired private peer a challenge only for the live link (`PairingAuthority.pairingLinkStatus`,
+  paused/locked answered like codes); `Pending.finish` checks the proof (right: trusted, link and
+  code used up, lockout cleared; wrong: link burned, a miss for `PairingLockout`, 1 s, `denied`
+  "That pairing code didn't work. Show a new one on the Mac."), and refuses a six-digit code off
+  Tailscale without checking it (it neither burns nor counts). Over Tailscale the link pairs too (v2
+  transcript). Ten minutes, one pairing, cleared with the code (Done, New Code, expiry, pause/lock);
+  a DEBUG fixed code's link never expires. Device: `vantage://pair` from the Camera
+  (`ContentView`/`MacRootView.onOpenURL` → `PairingLinkInbox.opened` → Add Computer filled in,
+  "Verified from the pairing code", Pair), or in Add Computer Scan Pairing Code (VisionKit, iPhone
+  and iPad with a camera only; the in-app path can't be intercepted by another app claiming
+  `vantage://`) or the Pairing Link row's Paste button (all platforms; Universal Clipboard for Mac
+  and Vision Pro). Pair saves the computer with the link's key (or updates the one saved under it;
+  one saved at that address under another key keeps it and shows Identity changed), keeps the link
+  in memory for that computer and opens it; `ClientSession.handshake` sends the proof unless the
+  person typed a code. An older Mac host off Tailscale refuses the hello ("Update Casement Host on
+  the Mac to pair this way."); one over Tailscale, and the Windows host, ignore both fields and ask
+  for the code. Tests: `SessionAdmissionTests` (pairs once off Tailscale, a wrong proof burns and
+  counts, the code refused unchecked off Tailscale, an unknown link gets no challenge, a replayed
+  proof fails, a link over Tailscale, the proof vector, which an independent Python HKDF/HMAC
+  reproduces), golden vectors `helloPairingLink`, `authenticatePairingProof`, and
+  `PairingProofMatchesSwift` (C#). Checked on the simulator over loopback with `--loopback-as-private`
+  / `-VantageLoopbackIsPrivate 1` (`simctl openurl` of the link from `--print-pairing-link`): a
+  tampered secret is refused and burns the link, the real link then reads expired, a fresh one pairs
+  ("paired a device with the pairing link", sealed). **Needs hands**: scanning the QR with a real
+  iPhone's Camera app and with Scan Pairing Code (the simulator has no camera), Copy Link → Paste on a
+  Mac and a Vision Pro.
 - **Virtual display**: `VirtualDisplayManager` provisions a BetterDisplay virtual display sized to
   the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays get
   the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen; behind a protocol so

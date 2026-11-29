@@ -56,6 +56,9 @@ final class HostController {
     private(set) var pairingCode: String?
     /// When `pairingCode` stops working; nil for a fixed DEBUG code, which never expires.
     private(set) var pairingCodeExpiresAt: Date?
+    /// The pairing link shown beside the code as a QR code (and behind Copy Link): this Mac's key
+    /// and a one-time secret, so a device can pair without Tailscale.
+    private(set) var pairingLink: PairingLink?
     private var pairingExpiryTask: Task<Void, Never>?
     /// A device that paired a moment ago, for a short "Paired with ⟨name⟩" in the menu.
     private(set) var recentlyPaired: String?
@@ -126,6 +129,12 @@ final class HostController {
     /// to do so; past this many at once, new ones are turned away rather than buffered.
     private var pendingHandshakes: Set<ObjectIdentifier> = []
     static let maxPendingHandshakes = 8
+    /// Connections accepted that haven't said what they are yet, capped in total and per address.
+    private var greeting = GreetingGate()
+    /// How long a new connection has to send its first message.
+    static let helloLimit: Duration = .seconds(5)
+    /// The largest frame a connection may send before it has signed in (a hello is well under 4 KB).
+    static let preAuthFrameLimit: UInt32 = 64 * 1024
 
     init() {
         self.identity = Self.loadIdentity()
@@ -177,8 +186,8 @@ final class HostController {
                 Task { await session.curtainWindowsChanged() }
             }
         }
-        listener.onAccept = { [weak self] connection, reach in
-            Task { @MainActor in self?.accept(connection, reach: reach) }
+        listener.onAccept = { [weak self] connection in
+            Task { @MainActor in self?.accept(connection) }
         }
         listener.onStateChange = { [weak self] state in
             Task { @MainActor in self?.handleListenerState(state) }
@@ -199,9 +208,10 @@ final class HostController {
         }
     }
 
-    /// Settings → General → Local Network Connections: devices that already paired (over
-    /// Tailscale) may also connect over this Mac's local network or a cable, encrypted end to end
-    /// by Casement, and the Mac advertises itself there over Bonjour. Off by default.
+    /// Settings → General → Local and VPN Connections: devices that already paired (or bring the
+    /// pairing link on show) may also connect over this Mac's local network, a cable or the
+    /// person's own VPN, encrypted end to end by Casement, and the Mac advertises itself on the
+    /// local network over Bonjour. Off by default.
     var localNetworkEnabled: Bool = UserDefaults.standard.bool(forKey: HostController.localNetworkKey) {
         didSet {
             guard localNetworkEnabled != oldValue else { return }
@@ -280,6 +290,7 @@ final class HostController {
             return
         }
         pairingCode = code
+        updatePairingLink()
         pairingExpiryTask?.cancel()
         guard HostOptions.shared.fixedPairingCode == nil else {
             pairingCodeExpiresAt = nil
@@ -304,8 +315,36 @@ final class HostController {
         guard trust.currentPairingCode == nil else { return }
         pairingCode = nil
         pairingCodeExpiresAt = nil
+        pairingLink = nil
         pairingExpiryTask?.cancel()
         pairingExpiryTask = nil
+    }
+
+    /// Builds the link for the code on show: this Mac's key, name, port and tailnet name, and, while
+    /// Local and VPN Connections is on, its own private addresses (filled in a moment later).
+    private func updatePairingLink() {
+        guard let current = trust.currentPairingLink else {
+            pairingLink = nil
+            return
+        }
+        var link = PairingLink(hostPublicKey: identity.publicKeyData, id: current.id, secret: current.secret, name: computerName,
+                               platform: environment.platform, port: HostOptions.shared.port,
+                               tailnetName: tailscaleSelfName.isEmpty ? nil : tailscaleSelfName)
+        pairingLink = link
+        guard acceptsLocalNetwork else { return printForTest(link) }
+        Task {
+            link.privateAddresses = await LocalAddresses.current().prefix(3).map(\.address)
+            if pairingLink?.id == link.id { pairingLink = link }
+            printForTest(link)
+        }
+    }
+
+    /// DEBUG `--print-pairing-link`: the link on standard output, for a simulator test to open.
+    private func printForTest(_ link: PairingLink) {
+        #if DEBUG
+        guard HostOptions.shared.printPairingLink else { return }
+        FileHandle.standardOutput.write(Data((link.url.absoluteString + "\n").utf8))
+        #endif
     }
 
     /// Allow Pairing Again (menu, Settings › Devices): someone at this Mac ends a pause or lock.
@@ -403,21 +442,44 @@ final class HostController {
 
     /// Every connection starts by saying what it is: a `hello` opens a session; an
     /// `attachMedia` with a live token from the same address becomes that session's file channel.
-    /// Anything else, or silence for 15 s, is dropped.
-    private func accept(_ connection: NWConnection, reach: PeerReach) {
+    /// Anything else, or silence for 5 s (`helloLimit`), is dropped.
+    ///
+    /// Before reading anything, the connection is classified by the address it arrived at
+    /// (`PeerReach.classify`): a peer in Tailscale's range that didn't reach this Mac's own
+    /// Tailscale address is a private-network peer, refused unless Local and VPN Connections is on.
+    private func accept(_ connection: NWConnection) {
         let peer = Self.describe(connection.endpoint)
         let peerHost = Self.hostPart(connection.endpoint)
-        // Bounded so a file arriving faster than the disk takes it pushes back through TCP.
-        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64)
+        let acceptsPrivate = acceptsLocalNetwork
+        guard greeting.enter(peerHost) else {
+            log.error("refusing \(peer, privacy: .public): too many connections that haven't said hello (\(self.greeting.total, privacy: .public))")
+            connection.cancel()
+            return
+        }
+        // Bounded so a file arriving faster than the disk takes it pushes back through TCP; small
+        // frames only until it signs in.
+        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64,
+                                     frameLimit: Self.preAuthFrameLimit)
         Task {
+            var greeted = false
             let timeout = Task {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                do { try await Task.sleep(for: Self.helloLimit) } catch { return }
                 await channel.close()
             }
-            defer { timeout.cancel() }
+            defer {
+                timeout.cancel()
+                if !greeted { greeting.leave(peerHost) }
+            }
+            let reach: PeerReach
             let first: Message?
             do {
                 try await channel.start()
+                guard let classified = Self.reach(of: channel, acceptsPrivate: acceptsPrivate) else {
+                    log.error("rejecting \(peer, privacy: .public): it didn't arrive through Tailscale (at \(String(describing: channel.localEndpoint), privacy: .public)) and Local and VPN Connections is off")
+                    await channel.close()
+                    return
+                }
+                reach = classified
                 first = try await channel.receive()
             } catch {
                 log.error("connection from \(peer, privacy: .public) ended before it said anything")
@@ -425,8 +487,11 @@ final class HostController {
                 return
             }
             timeout.cancel()
+            greeted = true
+            greeting.leave(peerHost)
             switch first {
             case .hello(let hello):
+                log.info("\(String(describing: reach), privacy: .public) connection from \(peer, privacy: .public)")
                 startSession(hello: hello, channel: channel, peer: peer, peerHost: peerHost, reach: reach)
             case .attachMedia(let attach):
                 guard let session = attachTokens.claim(attach.sessionToken, peer: peerHost) else {
@@ -435,11 +500,36 @@ final class HostController {
                     return
                 }
                 log.info("file channel from \(peer, privacy: .public)")
+                await channel.liftFrameLimit()
                 await session.attachFileChannel(channel)
+            case nil:
+                log.error("connection from \(peer, privacy: .public) said nothing in time")
             default:
                 log.error("refusing a connection from \(peer, privacy: .public) that opened with \(String(describing: first?.kind), privacy: .public)")
                 await channel.close()
             }
+        }
+    }
+
+    /// What a started connection is (`PeerReach.classify` against this Mac's Tailscale addresses
+    /// right now), or nil when this Mac doesn't take it. DEBUG `--loopback-as-private` treats a
+    /// loopback peer as a private-network one, so a test runs the rules a VPN or home-network
+    /// peer meets.
+    nonisolated private static func reach(of channel: MessageChannel, acceptsPrivate: Bool) -> PeerReach? {
+        guard case let .hostPort(remote, _)? = channel.remoteEndpoint ?? Optional(channel.endpoint) else { return nil }
+        let local: NWEndpoint.Host? = if case let .hostPort(host, _)? = channel.localEndpoint { host } else { nil }
+        guard let reach = PeerReach.classify(remote: remote, local: local, ownTailscaleAddresses: VantageNetwork.localTailscaleAddressBytes()) else {
+            return nil
+        }
+        switch reach {
+        case .tailnet: return .tailnet
+        case .privateNetwork: return acceptsPrivate ? .privateNetwork : nil
+        case .loopback:
+            #if DEBUG
+            return HostOptions.shared.loopbackAsPrivate ? .privateNetwork : .loopback
+            #else
+            return nil
+            #endif
         }
     }
 
@@ -795,8 +885,12 @@ final class HostController {
             await MainActor.run {
                 if running != self.tailscaleRunning { Log(.tailscale).notice("Tailscale \(running ? "running" : "not running", privacy: .public)") }
                 self.tailscaleRunning = running
-                self.tailscaleSelfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
+                let selfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
                     : name.hasSuffix(".") ? String(name.dropLast()) : name
+                guard selfName != self.tailscaleSelfName else { return }
+                self.tailscaleSelfName = selfName
+                // A link made before Tailscale answered gets the name too.
+                if self.pairingLink != nil { self.updatePairingLink() }
             }
         }
     }
@@ -818,6 +912,32 @@ final class HostController {
             return "\(host):\(port)"
         }
         return String(describing: endpoint)
+    }
+}
+
+/// Caps connections that haven't said what they are yet: `maxTotal` at once and `maxPerSource`
+/// from one address (loopback, a DEBUG test client, only the total), so nobody who can reach the
+/// port holds sockets and buffers open before signing in. A slot is held from accept until the
+/// first message or `HostController.helloLimit`. The Windows host's `GreetingGate` has the same numbers.
+struct GreetingGate {
+    static let maxTotal = 16
+    static let maxPerSource = 2
+    private var bySource: [String: Int] = [:]
+    private(set) var total = 0
+
+    mutating func enter(_ source: String) -> Bool {
+        guard total < Self.maxTotal else { return false }
+        let current = bySource[source, default: 0]
+        if !VantageNetwork.isLoopback(NWEndpoint.Host(source)), current >= Self.maxPerSource { return false }
+        bySource[source] = current + 1
+        total += 1
+        return true
+    }
+
+    mutating func leave(_ source: String) {
+        guard let current = bySource[source] else { return }
+        bySource[source] = current > 1 ? current - 1 : nil
+        total -= 1
     }
 }
 
