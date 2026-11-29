@@ -21,9 +21,11 @@ extension ClipboardPayload {
         var payload = self
         var trimmed: Trimmed = []
         func fits(_ payload: ClipboardPayload) -> Bool {
-            // Base64 needs no encoding pass to measure; text's JSON escaping does.
-            // A control character escapes to six bytes ("\u0001"), so text counts six times.
-            let estimate = Self.base64Length(payload.imagePNG) + Self.base64Length(payload.rtf) + 64
+            // A worst-case bound that needs no encoding pass; past it, the encoded size decides.
+            // JSONEncoder writes base64's "/" as "\/", so base64 counts twice (an image of 0xFF
+            // bytes is all slashes), and a control character escapes to six bytes ("\u0001"), so
+            // text counts six times.
+            let estimate = 2 * (Self.base64Length(payload.imagePNG) + Self.base64Length(payload.rtf)) + 64
                 + 6 * (payload.text.map { $0.utf8.count } ?? 0)
             if estimate < limit { return true }
             return ((try? Message.clipboard(payload).encodedPayload().count) ?? .max) <= limit

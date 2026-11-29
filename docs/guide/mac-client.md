@@ -206,14 +206,18 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   `ClipboardPayload.fittingTheWire()` (VantageCore, `ClipboardFitTests`) before it's sent: one over
   `Frame.maxPayloadLength` (a 24 MB PNG is 32 MB of base64) made the receiver close the connection,
   and the host sent the same clipboard again as the next session started, so one big copy could
-  drop every reconnect; the image goes first, then the rich text. The host sends its clipboard once
+  drop every reconnect; the image goes first, then the rich text. Its no-encode bound counts base64
+twice, since `JSONEncoder` writes base64's `/` as `\/` (until 2026-11-29 it counted base64 at its
+plain length and let a 20 MB image of 0xFF bytes through as 53 MB of JSON; real PNGs near 24 MB
+could cross the limit the same way). The host sends its clipboard once
   per session (`sentInitialClipboard`), not on every capture restart (a wake, a refit, a quality
   change each overwrote what the person had copied on the device since). Each crossing logs its
   kinds and sizes, never content, under the `clipboard` category on both sides (`copied here`,
   `from the device`, `from the computer`, `send`, `paste-through`), so the next "paste didn't work"
   report says which way it failed. The host side is checked by `HostClipboardTests` only (a
   synthetic host has no clipboard); a real Mac host still needs a look. iPhone and iPad: Clipboard
-  in [client.md](client.md). The Windows host has the same frame limit and wasn't changed.
+  in [client.md](client.md). The Windows host follows the same rule: Clipboard size in
+[windows-host.md](windows-host.md).
 - **Audio and dictation**: the host's `AudioCapture` always leaves the client app
   (`AudioCapture.clientBundleIDs`, the new and the old bundle ID) out of the audio filter, so a Mac connected to itself doesn't
   echo. `MacAudioPlayer` on macOS has no audio session: the engine plays straight to the device,
