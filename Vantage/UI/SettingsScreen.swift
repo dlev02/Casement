@@ -841,6 +841,13 @@ struct HelpScreen: View {
 }
 
 extension HelpScreen {
+    /// Where the rest of a session's settings are: the session panel on iPhone and iPad, the
+    /// session menu on the Mac and Vision Pro (GLOSSARY.md).
+    #if os(iOS)
+    private static let sessionPlace = "session panel"
+    #else
+    private static let sessionPlace = "session menu"
+    #endif
     private static let dictationHistoryEntry = FAQEntry(
         "Can I get back something I dictated?",
         "Yes. The clock in the dictation panel, or Dictation History… in the \(sessionPlace), lists the last \(DictationHistory.limit) dictations you sent, each with Copy and Send. They're kept on \(LocalDevice.this) only and never synced. Turn off Save Dictation History in Settings → Controls to stop keeping them, which also deletes them.")
@@ -893,13 +900,6 @@ extension HelpScreen {
     private static let typePasswordGesture = "tap Type Password (the key) in the control strip"
     private static let receivedFilesPlace = "in the Files app, under On My iPad (or On My iPhone) › Casement › Received"
     private static let listMenuGesture = "long-press"
-    #endif
-    /// Where the rest of a session's settings are: the session panel on iPhone and iPad, the
-    /// session menu on the Mac and Vision Pro (GLOSSARY.md).
-    #if os(iOS)
-    private static let sessionPlace = "session panel"
-    #else
-    private static let sessionPlace = "session menu"
     #endif
     private static let sendFilesAnswer = "Use Send Files in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
     private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, come back to Casement after copying something in another app and a button by the control strip offers to send it (Send, or Paste to paste it on the computer too); it goes away by itself. Or use Send Clipboard in the control strip or the session panel. Casement only reads what you copied when you tap one of those. iOS asks before Casement reads another app's copy; to stop it asking, set Settings → Apps → Casement → Paste from Other Apps to Allow (Settings → Connection in Casement has a shortcut). Turn the offer off in Settings → Connection → Offer to Send What I Copy. Text, rich text, and images are supported; files go through Send Files instead."
