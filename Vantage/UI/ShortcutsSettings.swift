@@ -16,7 +16,8 @@ struct ShortcutsSettings: View {
     private let library = ShortcutLibrary.shared
     @State private var editing: ShortcutEditorRequest?
 
-    /// Writes chords the way the computers you have do: a PC's when every saved computer is a PC.
+    /// A new shortcut is written the way the computers you have do: a PC's when every saved
+    /// computer is a PC. Each saved one keeps the notation it was made in (`madeFor`).
     private var platform: HostPlatform {
         !store.devices.isEmpty && store.devices.allSatisfy { $0.platform == .windows } ? .windows : .macOS
     }
@@ -25,8 +26,10 @@ struct ShortcutsSettings: View {
         List {
             Section {
                 ForEach(library.shortcuts) { shortcut in
-                    Button { editing = ShortcutEditorRequest(kind: .edit(shortcut.id), platform: platform) } label: {
-                        ShortcutRow(shortcut: shortcut, platform: platform)
+                    // Each in the notation of the kind of computer it was made for.
+                    let written = shortcut.madeFor ?? platform
+                    Button { editing = ShortcutEditorRequest(kind: .edit(shortcut.id), platform: written) } label: {
+                        ShortcutRow(shortcut: shortcut, platform: written)
                     }
                     .tint(.primary)
                     .accessibilityIdentifier("shortcuts.row.\(shortcut.name)")
@@ -38,7 +41,7 @@ struct ShortcutsSettings: View {
                     }
                 }
                 Button {
-                    editing = ShortcutEditorRequest(kind: .new(CustomShortcut(name: "", keyCode: 0x03, modifiers: .shift)), platform: platform)
+                    editing = ShortcutEditorRequest(kind: .new(.blank(for: platform)), platform: platform)
                 } label: {
                     Label("Add Shortcut", systemImage: "plus")
                 }
@@ -133,7 +136,7 @@ struct ShortcutEditor: View {
         self.request = request
         switch request.kind {
         case .edit(let id):
-            _draft = State(initialValue: ShortcutLibrary.shared.shortcut(id) ?? CustomShortcut(name: "", keyCode: 0x03, modifiers: .shift))
+            _draft = State(initialValue: ShortcutLibrary.shared.shortcut(id) ?? .blank(for: request.platform))
         case .new(let shortcut):
             _draft = State(initialValue: shortcut)
         }
@@ -141,20 +144,30 @@ struct ShortcutEditor: View {
 
     private var isNew: Bool { if case .new = request.kind { true } else { false } }
     private var platform: HostPlatform? { request.platform }
-    private var chord: String { draft.notation(for: platform) }
+    private var isPC: Bool { platform == .windows }
+    /// The keys so far: empty until one is chosen (the modifiers alone before that).
+    private var chord: String {
+        guard draft.hasKey else {
+            return isPC ? ShortcutNotation.pcModifiers(draft.modifiers) : ShortcutNotation.macModifiers(draft.modifiers)
+        }
+        return draft.notation(for: platform)
+    }
 
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    ShortcutTile(symbol: draft.symbol, chord: chord)
+                    ShortcutTile(symbol: draft.symbol ?? (draft.hasKey ? nil : "keyboard"), chord: chord)
                         .scaleEffect(1.6)
                         .frame(height: 52)
-                    Text(chord)
-                        .font(.largeTitle.weight(.semibold).monospaced())
+                    Text(draft.hasKey || !chord.isEmpty ? chord : "No Keys")
+                        .font(draft.hasKey || !chord.isEmpty ? .largeTitle.weight(.semibold).monospaced() : .largeTitle.weight(.semibold))
+                        .foregroundStyle(draft.hasKey ? .primary : .tertiary)
                         .contentTransition(.numericText())
                         .animation(.snappy(duration: 0.2), value: chord)
-                        .accessibilityLabel(ShortcutNotation.spoken(keyCode: draft.keyCode, modifiers: draft.modifiers, platform: platform))
+                        .accessibilityLabel(draft.hasKey
+                            ? ShortcutNotation.spoken(keyCode: draft.keyCode, modifiers: draft.modifiers, platform: platform)
+                            : "No key chosen")
                         .accessibilityIdentifier("shortcutEditor.chord")
                     if hasKeyboard {
                         KeyRecorderButton(isRecording: $isRecording) { keyCode, modifiers in
@@ -171,6 +184,7 @@ struct ShortcutEditor: View {
             Section("Keys") {
                 ModifierToggles(modifiers: $draft.modifiers, platform: platform)
                 Picker("Key", selection: $draft.keyCode) {
+                    if !draft.hasKey { Text("None").tag(CustomShortcut.noKey) }
                     ForEach(ShortcutKey.Group.allCases, id: \.self) { group in
                         Section(group.label) {
                             ForEach(ShortcutKey.all.filter { $0.group == group }) { key in
@@ -183,19 +197,22 @@ struct ShortcutEditor: View {
             }
 
             Section {
-                TextField("Name", text: $draft.name, prompt: Text(chord))
+                TextField("Name", text: $draft.name, prompt: Text(draft.hasKey ? chord : "Name"))
                     .accessibilityIdentifier("shortcutEditor.name")
-                Picker("For", selection: scopeBinding) {
-                    Text("Every App").tag(String?.none)
-                    ForEach(appChoices) { app in
-                        Text(app.name).tag(Optional(app.bundleID))
+                // A PC lists no apps, so its shortcuts are for every app; no choice to offer.
+                if !isPC {
+                    Picker("For", selection: scopeBinding) {
+                        Text("Every App").tag(String?.none)
+                        ForEach(appChoices) { app in
+                            Text(app.name).tag(Optional(app.bundleID))
+                        }
                     }
+                    .accessibilityIdentifier("shortcutEditor.scope")
                 }
-                .accessibilityIdentifier("shortcutEditor.scope")
             }
 
             Section("Symbol") {
-                SymbolGrid(selection: $draft.symbol, chord: chord)
+                SymbolGrid(selection: $draft.symbol, chord: draft.hasKey ? chord : "", platform: platform)
             }
 
             if !isNew {
@@ -221,6 +238,7 @@ struct ShortcutEditor: View {
                     library.save(draft)
                     dismiss()
                 }
+                .disabled(!draft.hasKey)
                 .accessibilityIdentifier("shortcutEditor.save")
             }
         }
@@ -310,6 +328,12 @@ private struct ModifierToggles: View {
 private struct SymbolGrid: View {
     @Binding var selection: String?
     let chord: String
+    var platform: HostPlatform?
+
+    /// A PC has no ⌘ key, so its shortcuts aren't offered the ⌘ symbol.
+    private var symbols: [String] {
+        platform == .windows ? Self.symbols.filter { $0 != "command" } : Self.symbols
+    }
 
     static let symbols = [
         "command", "star", "bolt", "wand.and.stars", "arrow.clockwise", "arrow.uturn.backward",
@@ -321,7 +345,7 @@ private struct SymbolGrid: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
             cell(nil)
-            ForEach(Self.symbols, id: \.self) { cell($0) }
+            ForEach(symbols, id: \.self) { cell($0) }
         }
         .padding(.vertical, 4)
     }
@@ -332,6 +356,8 @@ private struct SymbolGrid: View {
             Group {
                 if let symbol {
                     Image(systemName: symbol).font(.title3)
+                } else if chord.isEmpty {
+                    Image(systemName: "keyboard").font(.title3) // no key chosen yet: the keys go here
                 } else {
                     Text(chord).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5)
                 }

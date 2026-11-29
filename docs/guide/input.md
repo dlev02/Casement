@@ -148,9 +148,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `shortcutsModified`), the later list winning. **Editor**: Record from a Keyboard (only while one is
   attached; `KeyRecorderView` reads `UIKey` presses through `HIDKeyMap`, or `NSEvent` on the Mac;
   modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
-  (letters, numbers, punctuation, arrows, navigation, F1–F20). Notation: ⌃⌥⇧⌘ then the key for a
-  Mac ("⇧⌘T"), Ctrl+Alt+Shift+Win+Key for a PC; Settings writes a PC's when every saved computer is
-  one. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
+  (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
+  (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
+  chosen; it used to start as ⇧F. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
+  Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
+  (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
+  writes each in that notation (one made in a PC session reads Ctrl+D there, though it still applies to
+  every computer and a Mac's App Keys show it as ⌃D); older shortcuts fall back to a PC's notation
+  when every saved computer is one. **In a PC session** the editor leaves out For (a PC lists no apps:
+  every shortcut there is for Every App) and the ⌘ symbol, and writes PC notation throughout. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
   ⌘L; Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack, Preview), matched by bundle id
   ignoring case. Tests: `CustomShortcutTests` (encoding, a newer build's list, notation, which keys
   show for which app, the browsers' real chords, the library, strip entries).

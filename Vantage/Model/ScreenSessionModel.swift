@@ -1015,15 +1015,25 @@ final class ScreenSessionModel {
         shortcutEditor = ShortcutEditorRequest(kind: .edit(id), platform: hostPlatform)
     }
 
+    /// A new shortcut for the app in front: a copy of `key`, or empty until a key is chosen. A PC
+    /// lists no apps, so one made there is for every app.
     func addShortcutForFrontApp(startingFrom key: AppKey? = nil) {
-        let scope: ShortcutScope = frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
-        let draft = CustomShortcut(name: key?.name ?? "", symbol: key?.symbol, keyCode: key?.keyCode ?? 0x03,
-                                   modifiers: key?.modifiers ?? [.shift], scope: scope)
+        let scope: ShortcutScope = hostPlatform == .windows ? .everyApp
+            : frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
+        var draft = CustomShortcut.blank(scope: scope, for: hostPlatform)
+        if let key {
+            draft.name = key.name
+            draft.symbol = key.symbol
+            draft.keyCode = key.keyCode
+            draft.modifiers = key.modifiers
+        }
         shortcutEditor = ShortcutEditorRequest(kind: .new(draft), platform: hostPlatform)
     }
 
     /// The Apps rail's way in from the session menu (for people who took Apps off the strip).
-    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly }
+    /// Never for a PC: the Apps rail and app keys are Mac ideas (the Windows host lists no apps; a
+    /// pretend PC that did put Safari's keys and "For: Safari" in a PC's App Keys).
+    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly && hostPlatform != .windows }
 
     /// Opens or closes the rail.
     func toggleAppsRail() {

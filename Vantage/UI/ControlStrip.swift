@@ -297,16 +297,17 @@ struct ControlStrip: View {
     }
 
     /// The front app's icon with ⌘ on its corner: opens the row of keys for that app. A PC (no
-    /// apps listed) shows the plain glyph, and the row holds only your shortcuts.
+    /// apps listed) shows a plain keyboard glyph with no ⌘, and the row holds only your shortcuts.
     private var appKeysButton: some View {
         Button { guarded(appKeys.onToggle) } label: {
-            AppKeysGlyph(apps: appKeys.apps, front: appKeys.frontApp)
+            AppKeysGlyph(apps: appKeys.apps, front: appKeys.frontApp, host: host)
         }
         .buttonStyle(StripButtonStyle(isActive: appKeys.isOpen))
         .help(StripItem.appKeys.label)
         .accessibilityLabel(StripItem.appKeys.label)
         .accessibilityValue([appKeys.frontApp?.name, appKeys.isOpen ? "Open" : nil].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityHint("Shows shortcuts for the app in front on \(noun.the), and your own.")
+        .accessibilityHint(host == .windows ? "Shows your own shortcuts."
+                           : "Shows shortcuts for the app in front on \(noun.the), and your own.")
         .accessibilityIdentifier("session.toolbar.appKeys")
     }
 
@@ -1051,9 +1052,14 @@ private enum StripSlot: Hashable {
 struct AppKeysGlyph: View {
     let apps: RemoteApps?
     let front: RunningApp?
+    var host: HostPlatform?
 
     var body: some View {
-        if let apps, let front {
+        glyph.accessibilityHidden(true) // the button names it; the badge read as "Command"
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if let apps, let front, host != .windows {
             AppIconImage(apps: apps, app: front, size: 24)
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "command")
@@ -1068,7 +1074,7 @@ struct AppKeysGlyph: View {
                 .transition(.opacity)
                 .id(front.bundleID ?? front.name)
         } else {
-            Image(systemName: StripItem.appKeys.symbol)
+            Image(systemName: StripItem.appKeys.symbol(for: host))
         }
     }
 }
