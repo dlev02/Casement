@@ -423,7 +423,17 @@ public enum SessionAdmission {
             : "Too many wrong pairing codes. Pairing with the Mac is paused; try again in \(minutes) minutes.")
     }
 
-    static let lockedResult = AuthResult(status: .denied,
+    /// The minutes `pausedResult` said pairing stays paused, read back from its words on the
+    /// device (the answer has no field for it); nil for any other message.
+    public static func pausedMinutes(in message: String) -> Int? {
+        guard message.hasPrefix("Too many wrong pairing codes. Pairing with the Mac is paused") else { return nil }
+        if message.hasSuffix("try again in a minute.") { return 1 }
+        let words = message.split(separator: " ")
+        guard let index = words.lastIndex(of: "minutes."), index > 0 else { return nil }
+        return Int(words[index - 1])
+    }
+
+    public static let lockedResult = AuthResult(status: .denied,
                                          message: "Too many wrong pairing codes. On the Mac, choose Allow Pairing Again in Casement Host, then show a new code.")
 
     /// Answers a `hello`: a refusal for the wrong protocol version, else the challenge (signed

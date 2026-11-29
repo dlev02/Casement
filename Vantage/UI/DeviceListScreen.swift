@@ -44,7 +44,7 @@ struct DeviceListScreen: View {
             .deviceActionPresentations(actions)
             .task {
                 if selectedDevice == nil, let host = ClientOptions.takeAutoConnectHost() {
-                    let device = store.devices.first { $0.host == host }
+                    let device = ClientOptions.savedDevice(host, in: store.devices)
                     #if os(iOS)
                     if ClientOptions.autoConnectInputOnly { actions.inputOnlyDevice = device } else { selectedDevice = device }
                     #else
@@ -469,6 +469,7 @@ struct DeviceListEmptyState: View {
                         Text("Set Up a Computer").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                    .prominentFill()
                     .controlSize(.large)
                     .accessibilityIdentifier("deviceList.setUp")
                     // Side by side where there's room; stacked on a narrow phone or large text.

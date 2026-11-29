@@ -121,8 +121,9 @@ final class DeviceStore {
     }
 
     private func applyLaunchOptions() {
-        if let host = ClientOptions.seedHost ?? ClientOptions.autoConnectHost, !devices.contains(where: { $0.host == host }) {
-            devices.append(SavedDevice(name: "My Mac", host: host))
+        if let text = ClientOptions.seedHost ?? ClientOptions.autoConnectHost, let seed = ClientOptions.seedDevice(text),
+           ClientOptions.savedDevice(text, in: devices) == nil {
+            devices.append(seed)
             save()
         }
         if ClientOptions.seedSampleDevices, devices.count < 3 {
@@ -293,6 +294,18 @@ final class DeviceStore {
         devices[index].hostPublicKey = key
         devices[index].updatedAt = Date()
         DeviceSecrets.fillIn(devices[index]) // the secrets also go under the key, which other devices share
+        save()
+    }
+
+    /// Writes a new identity over the saved one: the person chose to replace a changed identity
+    /// with a pairing link's, and a connection proved the computer holds the link's key and saw
+    /// its secret (`ClientSession.replacedHostKey`). Nothing else calls it.
+    func replaceHostKey(_ key: Data, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].hostPublicKey != key else { return }
+        let old = devices[index]
+        devices[index].hostPublicKey = key
+        devices[index].updatedAt = Date()
+        DeviceSecrets.moved(from: old, to: devices[index])
         save()
     }
 

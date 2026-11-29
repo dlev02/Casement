@@ -18,6 +18,8 @@ protocol ScreenSessionStore: AnyObject {
     /// What the computer said it is (`AuthResult.hostModel`).
     func recordModel(_ model: String, for id: UUID)
     func recordHostKey(_ key: Data, for id: UUID)
+    /// The person replaced a changed identity with a pairing link's, and the connection proved it.
+    func replaceHostKey(_ key: Data, for id: UUID)
     /// The computer's own Natural Scrolling setting, kept unless the person chose one.
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID)
     func setPlayMacAudio(_ on: Bool, for id: UUID)
@@ -32,6 +34,7 @@ extension ScreenSessionStore {
     func setFillWindows(_ on: Bool, for id: UUID) {}
     func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
     func recordModel(_ model: String, for id: UUID) {}
+    func replaceHostKey(_ key: Data, for id: UUID) {}
 }
 
 /// The session wants the software keyboard shown or hidden; `serial` makes each one new.
@@ -1347,7 +1350,11 @@ final class ScreenSessionModel {
             ConnectionHistory.recordConnection(for: device.id, route: connectionRoute, pairedBy: session.pairedBy)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
-            if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }
+            if let key = session.replacedHostKey {
+                store.replaceHostKey(key, for: device.id)
+            } else if let key = session.hostPublicKey {
+                store.recordHostKey(key, for: device.id)
+            }
             if let model = session.hostModel { store.recordModel(model, for: device.id) }
             if let natural = session.capabilities?.naturalScroll { store.adoptHostNaturalScroll(natural, for: device.id) }
             #if os(macOS)

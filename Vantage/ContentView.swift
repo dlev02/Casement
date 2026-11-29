@@ -167,9 +167,19 @@ struct ContentView: View {
     private func openRequestedConnection(_ id: UUID?) {
         guard let id, !lock.isLocked else { return }
         // Handled either way from here: a Mac that no longer exists (a stale widget or link) is
-        // dropped rather than left to fire later, and a session that's already open stays put.
+        // dropped rather than left to fire later, and a session that's already open stays put
+        // (unless it's to start over: its identity was just replaced from a pairing link).
         pending.requestedMacID = nil
-        guard let device = store.devices.first(where: { $0.id == id }), selectedDevice?.id != id else { return }
+        let restarts = pending.restartsOpenSession
+        pending.restartsOpenSession = false
+        guard let device = store.devices.first(where: { $0.id == id }) else { return }
+        #if os(iOS)
+        if VisibleSessionCover.deviceID == id {
+            if restarts { VisibleSessionCover.reopenForANewStart() }
+            return
+        }
+        #endif
+        guard selectedDevice?.id != id else { return }
         selectedDevice = device
         #if os(iOS)
         // Another computer's session (or Trackpad & Keyboard) is up: SwiftUI doesn't update this list
@@ -223,8 +233,19 @@ struct ContentView: View {
 struct DebugScreenView: View {
     let screen: DebugScreen
     @Environment(DeviceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        content
+            .toolbar {
+                // Screens that are pages in Settings have no Done of their own as a sheet.
+                if [.report, .help, .about, .controls, .security, .appearance, .connection, .dictation].contains(screen) {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         switch screen {
         case .settings: SettingsScreen()
         case .controls: ControlSettings()

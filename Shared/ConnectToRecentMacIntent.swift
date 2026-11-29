@@ -32,5 +32,8 @@ struct ConnectToRecentMacIntent: AppIntent {
 final class PendingConnection {
     static let shared = PendingConnection()
     var requestedMacID: UUID?
+    /// The request is for the computer whose session may already be on screen, and that session
+    /// should start over (a changed identity was just replaced from a pairing link).
+    var restartsOpenSession = false
     private init() {}
 }

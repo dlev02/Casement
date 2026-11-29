@@ -165,10 +165,29 @@ struct SessionCoverRoot<Content: View>: View {
 @MainActor
 enum VisibleSessionCover {
     fileprivate static var close: (() -> Void)?
+    fileprivate static var reopen: (() -> Void)?
     fileprivate static weak var owner: UIViewController?
+    /// The computer whose session is on screen (nil when none is): a pairing link's sheet says
+    /// whether pairing ends it.
+    fileprivate(set) static var deviceID: UUID?
+
+    static var isShowing: Bool { owner != nil }
 
     static func closeForAnotherChoice() {
         close?()
+    }
+
+    /// Starts the session on screen over, as a new one (a changed identity was just replaced).
+    static func reopenForANewStart() {
+        reopen?()
+    }
+
+    fileprivate static func clear(_ controller: UIViewController) {
+        guard owner === controller else { return }
+        close = nil
+        reopen = nil
+        owner = nil
+        deviceID = nil
     }
 }
 
@@ -225,11 +244,26 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
         /// The session ended itself (Disconnect): close the cover; `onDismissed` clears the item.
         func closeFromInside() {
             guard let (id, controller) = presented else { return }
+            VisibleSessionCover.clear(controller)
             presented = nil
             pending = nil
             clearItem?(id)
             if !controller.isBeingDismissed, controller.presentingViewController != nil { controller.dismiss(animated: true) }
         }
+
+        /// Closes the session on screen and presents it again from the start.
+        func reopen() {
+            guard let (id, controller) = presented else { return }
+            let root = controller.rootView
+            presented = nil
+            controller.onDismissed = nil
+            VisibleSessionCover.clear(controller)
+            controller.dismiss(animated: true) { [weak self] in
+                guard let self, let anchor = self.lastAnchor else { return }
+                self.present(root, id: id, from: anchor)
+            }
+        }
+        private weak var lastAnchor: UIViewController?
 
         func presentPending(from anchor: UIViewController) {
             guard let pending, presented == nil else { return }
@@ -246,6 +280,7 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
                 // Another computer was chosen, or the cover was closed from outside.
                 self.presented = nil
                 presented.controller.onDismissed = nil
+                VisibleSessionCover.clear(presented.controller)
                 presented.controller.dismiss(animated: root == nil) { [weak self, weak anchor] in
                     guard let self, let anchor, let root, let id else { return }
                     self.present(root, id: id, from: anchor)
@@ -260,8 +295,13 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
         }
 
         private func present(_ root: SessionCoverRoot<Content>, id: AnyHashable, from anchor: UIViewController) {
+            lastAnchor = anchor
             guard anchor.viewIfLoaded?.window != nil else {
                 pending = (root, id)
+                // Another session (Trackpad & Keyboard, or this list's own) is on screen and the
+                // list is under it: close that one now, and this shows as soon as the list is back.
+                // Never left waiting for a later Disconnect, which would open it by surprise.
+                if VisibleSessionCover.isShowing { VisibleSessionCover.closeForAnotherChoice() }
                 return
             }
             pending = nil
@@ -270,14 +310,16 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
             controller.offersExternalDisplay = offersExternalDisplay
             controller.scenePhase = scenePhase
             controller.onDismissed = { [weak self, weak controller] in
-                if VisibleSessionCover.owner === controller { VisibleSessionCover.close = nil; VisibleSessionCover.owner = nil }
+                if let controller { VisibleSessionCover.clear(controller) }
                 guard let self, let controller, self.presented?.controller === controller else { return }
                 self.presented = nil
                 self.clearItem?(id)
             }
             presented = (id, controller)
             VisibleSessionCover.owner = controller
+            VisibleSessionCover.deviceID = id.base as? UUID
             VisibleSessionCover.close = { [weak self] in self?.closeFromInside() }
+            VisibleSessionCover.reopen = { [weak self] in self?.reopen() }
             // From the top of whatever is already presented (a sheet left open in the list, say).
             var presenter = anchor.view.window?.rootViewController ?? anchor
             while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }

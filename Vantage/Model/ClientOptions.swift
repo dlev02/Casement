@@ -20,6 +20,18 @@ enum ClientOptions {
         return autoConnectHost
     }
     private static var autoConnectTaken = false
+
+    /// The computer a `-VantageSeedHost`/`-VantageAutoConnect` value names: `host` or `host:port`,
+    /// split as Add Computer splits it, so the port never ends up inside the saved address.
+    static func seedDevice(_ text: String) -> SavedDevice? {
+        (try? ConnectionAddress(host: text, port: String(VantageProtocol.defaultPort)))
+            .map { SavedDevice(name: "My Mac", host: $0.host, port: $0.port) }
+    }
+
+    /// The saved computer a debug flag's `host[:port]` names.
+    static func savedDevice(_ text: String, in devices: [SavedDevice]) -> SavedDevice? {
+        seedDevice(text).flatMap { seed in devices.first { DeviceMerge.hasSameAddress($0, seed) } }
+    }
     static var pairingCode: String? { value(for: "-VantagePairingCode") }
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
     /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard

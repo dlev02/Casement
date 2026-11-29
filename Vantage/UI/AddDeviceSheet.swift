@@ -20,6 +20,10 @@ struct AddDeviceSheet: View {
     /// The link this new computer pairs with: it carries the computer's key, pinned before Casement
     /// connects, and the one-time secret the connection proves it saw.
     @State private var link: PairingLink?
+    /// Which saved computer the link is for, decided once when it arrives (`PairingLinkMatch`).
+    @State private var linkMatch: PairingLinkMatch = .new
+    /// A known computer's link carries a private address it lacks: the person may add it.
+    @State private var addsPrivateAddress = false
     @State private var scanning = false
     @State private var linkProblem: String?
     @State private var name = ""
@@ -57,138 +61,16 @@ struct AddDeviceSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if existing == nil {
-                    pairingLinkSection
-                }
-                // What the computer is and how to reach it.
-                Section("Computer") {
-                    TextField("Name", text: $name, prompt: Text("Required"))
-                        #if canImport(UIKit)
-                        .multilineTextAlignment(.trailing)
-                        .labeledRow("Name")
-                        #endif
-                    // Two addresses now, so each row says which it is, as Wi-Fi's manual IP rows do.
-                    addressField("Tailscale Address", text: $host, prompt: "Name or IP")
-                    addressField("Private Address", text: $privateAddress, prompt: "Optional")
-                        .accessibilityIdentifier("editComputer.privateAddress")
-                        .onChange(of: privateAddress) { addressTest = .idle }
-                    privateAddressStatus
-                    TextField("Port", text: $port)
-                        #if canImport(UIKit)
-                        .keyboardType(UIKeyboardType.digits)
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing)
-                        .labeledRow("Port")
-                        #endif
-                    if let validationError {
-                        Text(validationError).foregroundStyle(.red)
-                    }
-                    Toggle("Connect When Casement Opens", isOn: $connectsAtLaunch)
-                        .accessibilityIdentifier("editComputer.connectAtLaunch")
-                }
-
-                // What Casement shows of the computer, and how.
-                Section {
-                    DisplayFitPicture(isOn: useVirtualDisplay, host: hostNoun)
-                        .listRowSeparator(.hidden)
-                    Toggle(isPC ? "Fit Display" : "Virtual Display", isOn: $useVirtualDisplay)
-                        .accessibilityIdentifier("editComputer.fitDisplay")
-                    Picker("Quality", selection: $quality) {
-                        ForEach(QualityPreset.offered, id: \.self) { preset in
-                            Text(preset.label).tag(preset)
-                        }
-                    }
-                    if !isPC {
-                        Picker("Codec", selection: $codec) {
-                            Text("HEVC").tag(VideoCodec.hevc)
-                            Text("H.264").tag(VideoCodec.h264)
-                        }
-                    }
-                } header: {
-                    Text("Display")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(isPC
-                             ? "The PC's display goes back to how it was when you leave."
-                             : "Virtual Display needs BetterDisplay on the Mac. Off shows the Mac's main display, which connects fastest.")
-                        Text(quality.summary)
-                        if !isPC, codec == .h264 {
-                            Text("HEVC looks sharper on the same connection; use H.264 only if the screen doesn't show.")
-                        }
-                    }
-                }
-
-                // What happens on the computer while connected.
-                Section {
-                    AudioPicture(isOn: playAudio, host: hostNoun)
-                        .listRowSeparator(.hidden)
-                    Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
-                        .accessibilityIdentifier("editComputer.playAudio")
-                    CurtainPicture(isOn: curtain, host: hostNoun)
-                        .listRowSeparator(.hidden)
-                    Toggle("Curtain", isOn: $curtain)
-                        .accessibilityIdentifier("editComputer.curtain")
-                    #if os(iOS)
-                    if !isPC {
-                        Toggle("Fill Windows", isOn: $fillWindows)
-                    }
-                    #endif
-                } header: {
-                    Text("While Connected")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(isPC
-                             ? "Curtain stays up until you turn it off, or someone presses Windows-L at the PC."
-                             : "A minute after you leave, the Mac locks and Curtain lifts; ⌃⌥⌘L at the Mac does it at once.")
-                        #if os(iOS)
-                        if !isPC {
-                            Text("Fill Windows makes each window you switch to fill the Mac's screen, and puts it back when you leave.")
-                        }
-                        #endif
-                    }
-                }
-
-                // How this device's input reaches the computer.
-                Section {
-                    #if !os(macOS) // a Mac's own mouse and trackpad already scroll the way it's set up
-                    Toggle("Natural Scrolling", isOn: $naturalScroll)
-                    #endif
-                    if isPC {
-                        Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
-                    }
-                    NavigationLink {
-                        ControlStripEditor(macName: name.isEmpty ? "This \(hostNoun.name)" : name, platform: platform, layout: $controlStrip)
-                    } label: {
-                        LabeledContent("Control Strip", value: controlStrip == nil ? "Default" : "Custom")
-                    }
-                } header: {
-                    Text("Controls")
-                } footer: {
-                    if isPC {
-                        Text(commandSendsControl
-                             ? "⌘ presses Ctrl and Control presses the Windows key, so ⌘C and ⌘V work as on a Mac."
-                             : "⌘ is the Windows key and Control is Ctrl.")
-                    }
-                }
-
-                if !isPC {
-                    macSignInSection
-                }
-
-                if let key = existing?.hostPublicKey {
-                    Section {
-                        LabeledContent("Identity", value: forgetsIdentity ? "Forgotten on save" : DeviceIdentity.fingerprint(of: key))
-                        if !forgetsIdentity {
-                            Button("Forget Identity", role: .destructive) { forgetsIdentity = true }
-                        }
-                    } footer: {
-                        Text("Checked on every connection. Forget it only after reinstalling Casement Host on \(hostNoun.the).")
-                    }
+            Group {
+                switch linkMatch {
+                case .known(let device) where existing == nil: knownComputerForm(device)
+                case .identityChanged(let device) where existing == nil: changedIdentityForm(device)
+                default: computerForm
                 }
             }
-            .navigationTitle(existing == nil ? "Add Computer" : "Edit Computer")
+            .navigationTitle(title)
             #if os(iOS)
+            .navigationSubtitle(sessionEndingNote)
             .sheet(isPresented: $scanning) {
                 PairingCodeScanner { use($0) }
             }
@@ -198,9 +80,7 @@ struct AddDeviceSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(link == nil ? "Save" : "Pair") { save() }.disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
-                }
+                ToolbarItem(placement: .confirmationAction) { confirmButton }
             }
             .onAppear {
                 populate()
@@ -216,6 +96,245 @@ struct AddDeviceSheet: View {
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 520, minHeight: 520, idealHeight: 640)
         #endif
+    }
+
+    private var title: String {
+        if existing != nil { return "Edit Computer" }
+        switch linkMatch {
+        case .known(let device), .identityChanged(let device): return device.name
+        case .new: return "Add Computer"
+        }
+    }
+
+    /// The computer whose session is on screen under this sheet, if any (iPhone and iPad).
+    private var openSessionDevice: SavedDevice? {
+        #if os(iOS)
+        VisibleSessionCover.deviceID.flatMap { id in store.devices.first { $0.id == id } }
+        #else
+        nil
+        #endif
+    }
+
+    /// Pairing or connecting to another computer ends the session under this sheet: said before
+    /// the tap, not discovered after it.
+    private var sessionEndingNote: String {
+        guard existing == nil, link != nil, let open = openSessionDevice else { return "" }
+        switch linkMatch {
+        case .known(let device) where device.id == open.id, .identityChanged(let device) where device.id == open.id: return ""
+        default: return "Ends your session with \(open.name)"
+        }
+    }
+
+    @ViewBuilder private var confirmButton: some View {
+        switch linkMatch {
+        case .known(let device) where existing == nil:
+            if openSessionDevice?.id == device.id {
+                Button("Done") { keepKnown(device, connecting: false) }
+            } else {
+                Button("Connect") { keepKnown(device, connecting: true) }
+            }
+        case .identityChanged where existing == nil:
+            EmptyView() // the form's own button: replacing an identity is never the default action
+        default:
+            Button(link == nil ? "Save" : openSessionDevice == nil ? "Pair" : "Pair and Connect") { save() }
+                .disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
+        }
+    }
+
+    /// A link for a computer already saved under the link's key: nothing new to add but perhaps an
+    /// address, offered rather than written.
+    private func knownComputerForm(_ device: SavedDevice) -> some View {
+        Form {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Already added")
+                        Text(DeviceIdentity.fingerprint(of: device.hostPublicKey ?? Data()))
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("addComputer.alreadyAdded")
+            }
+            if let link, let address = PairingLinkMatch.newPrivateAddress(in: link, for: device) {
+                Section {
+                    Toggle(isOn: $addsPrivateAddress) {
+                        Text("Add Private Address")
+                        Text(address)
+                    }
+                    .accessibilityIdentifier("addComputer.addPrivateAddress")
+                }
+            }
+        }
+    }
+
+    /// A link for a computer saved at the link's address under another key. Replacing the key is
+    /// the person's choice, made here with the reason in front of them, and it happens only once
+    /// the computer proves the link's key and secret.
+    private func changedIdentityForm(_ device: SavedDevice) -> some View {
+        Form {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(device.name)'s identity has changed")
+                            .font(.headline)
+                        Text("This link carries a new identity for \(device.name). Use it only if Casement Host was reinstalled or reset there and this link came from its screen.")
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                LabeledContent("Saved Identity") {
+                    Text(DeviceIdentity.fingerprint(of: device.hostPublicKey ?? Data())).font(.footnote.monospaced())
+                }
+                if let link {
+                    LabeledContent("New Identity") {
+                        Text(DeviceIdentity.fingerprint(of: link.hostPublicKey)).font(.footnote.monospaced())
+                    }
+                }
+            }
+            Section {
+                Button("Replace Identity and Pair") { replaceIdentity(of: device) }
+                    .accessibilityIdentifier("addComputer.replaceIdentity")
+            }
+        }
+    }
+
+    private var computerForm: some View {
+        Form {
+            if existing == nil {
+                pairingLinkSection
+            }
+            // What the computer is and how to reach it.
+            Section("Computer") {
+                TextField("Name", text: $name, prompt: Text("Required"))
+                    #if canImport(UIKit)
+                    .multilineTextAlignment(.trailing)
+                    .labeledRow("Name")
+                    #endif
+                // Two addresses now, so each row says which it is, as Wi-Fi's manual IP rows do.
+                addressField("Tailscale Address", text: $host, prompt: "Name or IP")
+                addressField("Private Address", text: $privateAddress, prompt: "Optional")
+                    .accessibilityIdentifier("editComputer.privateAddress")
+                    .onChange(of: privateAddress) { addressTest = .idle }
+                privateAddressStatus
+                TextField("Port", text: $port)
+                    #if canImport(UIKit)
+                    .keyboardType(UIKeyboardType.digits)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+                    .labeledRow("Port")
+                    #endif
+                if let validationError {
+                    Text(validationError).foregroundStyle(.red)
+                }
+                Toggle("Connect When Casement Opens", isOn: $connectsAtLaunch)
+                    .accessibilityIdentifier("editComputer.connectAtLaunch")
+            }
+
+            // What Casement shows of the computer, and how.
+            Section {
+                DisplayFitPicture(isOn: useVirtualDisplay, host: hostNoun)
+                    .listRowSeparator(.hidden)
+                Toggle(isPC ? "Fit Display" : "Virtual Display", isOn: $useVirtualDisplay)
+                    .accessibilityIdentifier("editComputer.fitDisplay")
+                Picker("Quality", selection: $quality) {
+                    ForEach(QualityPreset.offered, id: \.self) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
+                if !isPC {
+                    Picker("Codec", selection: $codec) {
+                        Text("HEVC").tag(VideoCodec.hevc)
+                        Text("H.264").tag(VideoCodec.h264)
+                    }
+                }
+            } header: {
+                Text("Display")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(isPC
+                         ? "The PC's display goes back to how it was when you leave."
+                         : "Virtual Display needs BetterDisplay on the Mac. Off shows the Mac's main display, which connects fastest.")
+                    Text(quality.summary)
+                    if !isPC, codec == .h264 {
+                        Text("HEVC looks sharper on the same connection; use H.264 only if the screen doesn't show.")
+                    }
+                }
+            }
+
+            // What happens on the computer while connected.
+            Section {
+                AudioPicture(isOn: playAudio, host: hostNoun)
+                    .listRowSeparator(.hidden)
+                Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
+                    .accessibilityIdentifier("editComputer.playAudio")
+                CurtainPicture(isOn: curtain, host: hostNoun)
+                    .listRowSeparator(.hidden)
+                Toggle("Curtain", isOn: $curtain)
+                    .accessibilityIdentifier("editComputer.curtain")
+                #if os(iOS)
+                if !isPC {
+                    Toggle("Fill Windows", isOn: $fillWindows)
+                }
+                #endif
+            } header: {
+                Text("While Connected")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(isPC
+                         ? "Curtain stays up until you turn it off, or someone presses Windows-L at the PC."
+                         : "A minute after you leave, the Mac locks and Curtain lifts; ⌃⌥⌘L at the Mac does it at once.")
+                    #if os(iOS)
+                    if !isPC {
+                        Text("Fill Windows makes each window you switch to fill the Mac's screen, and puts it back when you leave.")
+                    }
+                    #endif
+                }
+            }
+
+            // How this device's input reaches the computer.
+            Section {
+                #if !os(macOS) // a Mac's own mouse and trackpad already scroll the way it's set up
+                Toggle("Natural Scrolling", isOn: $naturalScroll)
+                #endif
+                if isPC {
+                    Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
+                }
+                NavigationLink {
+                    ControlStripEditor(macName: name.isEmpty ? "This \(hostNoun.name)" : name, platform: platform, layout: $controlStrip)
+                } label: {
+                    LabeledContent("Control Strip", value: controlStrip == nil ? "Default" : "Custom")
+                }
+            } header: {
+                Text("Controls")
+            } footer: {
+                if isPC {
+                    Text(commandSendsControl
+                         ? "⌘ presses Ctrl and Control presses the Windows key, so ⌘C and ⌘V work as on a Mac."
+                         : "⌘ is the Windows key and Control is Ctrl.")
+                }
+            }
+
+            if !isPC {
+                macSignInSection
+            }
+
+            if let key = existing?.hostPublicKey {
+                Section {
+                    LabeledContent("Identity", value: forgetsIdentity ? "Forgotten on save" : DeviceIdentity.fingerprint(of: key))
+                    if !forgetsIdentity {
+                        Button("Forget Identity", role: .destructive) { forgetsIdentity = true }
+                    }
+                } footer: {
+                    Text("Checked on every connection. Forget it only after reinstalling Casement Host on \(hostNoun.the).")
+                }
+            }
+        }
     }
 
     private func addressField(_ title: LocalizedStringKey, text: Binding<String>, prompt: LocalizedStringKey) -> some View {
@@ -242,7 +361,7 @@ struct AddDeviceSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 } icon: {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).accessibilityHidden(true)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("addComputer.linkIdentity")
@@ -284,6 +403,7 @@ struct AddDeviceSheet: View {
     /// address, and its port; the key goes on the computer when it's saved.
     private func use(_ found: PairingLink, animated: Bool = true) {
         linkProblem = nil
+        if existing == nil { linkMatch = PairingLinkMatch.match(found, in: store.devices) }
         withAnimation(animated && !reduceMotion ? .smooth : nil) { link = found }
         name = found.name
         port = String(found.port)
@@ -497,16 +617,47 @@ extension AddDeviceSheet {
     /// keeps that key, and the connection says its identity changed: a key is never replaced quietly.
     fileprivate func pair(with link: PairingLink, address: ConnectionAddress, privateText: String) {
         var device: SavedDevice
-        if var known = store.devices.first(where: { $0.hostPublicKey == link.hostPublicKey }) {
-            if known.privateAddress == nil, !privateText.isEmpty { known.privateAddress = privateText }
-            store.update(known)
-            device = known
+        if let known = store.devices.first(where: { $0.hostPublicKey == link.hostPublicKey }) {
+            device = known // its addresses stay as saved
         } else {
             device = SavedDevice(name: name, host: address.host, port: address.port, os: link.platform.savedOS,
                                  hostPublicKey: link.hostPublicKey, privateAddress: privateText.isEmpty ? nil : privateText)
             device = store.add(device)
+            // Saved before at this address but never connected: it had no key, so it takes the
+            // link's (one with another key is `PairingLinkMatch.identityChanged`, never here).
+            if device.hostPublicKey == nil {
+                device.hostPublicKey = link.hostPublicKey
+                store.update(device)
+            }
         }
         PairingLinkInbox.shared.remember(link, for: device.id)
+        PendingConnection.shared.requestedMacID = device.id
+        dismiss()
+    }
+
+    /// A known computer's link: keeps the link for the connection (it pairs this device again if
+    /// the computer has removed it), adds the address only if the person said so, and opens it
+    /// unless its session is already on screen.
+    fileprivate func keepKnown(_ device: SavedDevice, connecting: Bool) {
+        if addsPrivateAddress, let link, let address = PairingLinkMatch.newPrivateAddress(in: link, for: device) {
+            var updated = device
+            updated.privateAddress = address
+            store.update(updated)
+        }
+        if connecting, let link {
+            PairingLinkInbox.shared.remember(link, for: device.id)
+            PendingConnection.shared.requestedMacID = device.id
+        }
+        dismiss()
+    }
+
+    /// The person chose the link's identity over the saved one: the next connection expects the
+    /// link's key at the saved addresses and proves the link's secret; only then is the saved key
+    /// replaced (`ClientSession.replacedHostKey`). The saved name and addresses stay as they are.
+    fileprivate func replaceIdentity(of device: SavedDevice) {
+        guard let link else { return }
+        PairingLinkInbox.shared.remember(link, for: device.id, replacesIdentity: true)
+        PendingConnection.shared.restartsOpenSession = true
         PendingConnection.shared.requestedMacID = device.id
         dismiss()
     }
