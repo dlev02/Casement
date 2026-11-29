@@ -435,11 +435,11 @@ struct ConnectionSettings: View {
             #if os(iOS)
             // The native Mac app and Vision Pro aren't suspended in the background; nothing to keep.
             Section {
-                Picker("Stay Connected After Leaving", selection: $backgroundGrace) {
-                    Text("Off").tag(0)
-                    Text("30 Seconds").tag(ScreenSessionModel.standardBackgroundGrace)
-                }
-                .accessibilityIdentifier("settings.backgroundGrace")
+                // Stored in seconds (0 is off); iOS allows about 25, so the switch names no number.
+                Toggle("Stay Connected After Leaving", isOn: Binding(
+                    get: { backgroundGrace != 0 },
+                    set: { backgroundGrace = $0 ? ScreenSessionModel.standardBackgroundGrace : 0 }))
+                    .accessibilityIdentifier("settings.backgroundGrace")
             }
             #endif
 
@@ -765,7 +765,7 @@ extension HelpScreen {
     #else
     private static let leavingEntries = [
         FAQEntry("Does the session end when I switch apps?",
-                 "Not straight away. Casement keeps the connection for up to 30 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Anything you were holding down is let go and dictation stops. After that, Casement disconnects and reconnects when you return. Change it in Settings → Connection → Stay Connected After Leaving."),
+                 "Not straight away. Casement keeps the connection for about 25 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Anything you were holding down is let go and dictation stops. After that, Casement disconnects and reconnects when you return. Change it in Settings → Connection → Stay Connected After Leaving."),
     ]
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or a widget?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, add the Connect to Mac action to a Shortcut or the Action button, put the Connect widget on your Home Screen, or add the Connect to Mac control to Control Center (it opens the Mac you used last). If Casement is locked with Face ID, the connection waits until you unlock.")

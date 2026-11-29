@@ -38,7 +38,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **Leaving for a moment** (2026-11-29; iPhone and iPad only: `ScreenSessionModel.leave`,
   `ClientSession.holdForBackground`/`resumeFromHold`, `UI/BackgroundTime.swift`): going to the
   background no longer drops the session at once. With Settings → Connection → Stay Connected After
-  Leaving on (`vantage.backgroundGrace`, seconds, 0 = Off, default 30)
+  Leaving on (a switch; `vantage.backgroundGrace` keeps seconds, 0 = Off, default 30, and iOS allows about 25)
   the connection stays `connected` under a UIKit background task: held keys and buttons are let go
   (`hostCommand(releaseAllInput)`), sticky modifiers clear, dictation stops for review and the
   player stops (`macAudio.connectionLost`), exactly as before; a host with `HostCapabilities.streamPause`
