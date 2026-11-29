@@ -118,6 +118,9 @@ public sealed record HostListenerOptions
     /// <summary>Limit for the whole handshake (first message through <c>authenticate</c>).</summary>
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long a new connection has to send its first message (<c>hello</c> or <c>attachMedia</c>).</summary>
+    public TimeSpan HelloTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// This PC's own Tailscale addresses, read for every connection: only a connection that reached
     /// one of them counts as coming through Tailscale. Tests replace it.

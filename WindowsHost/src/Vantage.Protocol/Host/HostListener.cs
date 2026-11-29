@@ -29,6 +29,8 @@ public sealed class HostListener : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, byte> _sendsSettledHere = new();
     private readonly ConcurrentDictionary<Guid, PausedReceive> _pausedReceives = new();
     private readonly CancellationTokenSource _stopping = new();
+    /// <summary>Connections accepted that haven't sent their first message yet.</summary>
+    private readonly GreetingGate _greeting = new();
     private Socket? _socket;
     private Task? _acceptLoop;
 
@@ -347,12 +349,18 @@ public sealed class HostListener : IAsyncDisposable
                 client.Dispose();
                 continue;
             }
-            _ = Task.Run(() => AcceptAsync(client));
+            if (!_greeting.TryEnter(remote.Address))
+            {
+                _log.LogInformation("refusing a connection from {Peer}: too many connections that haven't said hello", remote.Address);
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(() => AcceptAsync(client, remote.Address));
         }
     }
 
     /// <summary>Every connection says what it is first: <c>hello</c> opens a session, <c>attachMedia</c> a file channel.</summary>
-    private async Task AcceptAsync(Socket socket)
+    private async Task AcceptAsync(Socket socket, IPAddress source)
     {
         FramedConnection connection;
         try
@@ -361,6 +369,7 @@ public sealed class HostListener : IAsyncDisposable
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
+            _greeting.Leave(source);
             socket.Dispose();
             return;
         }
@@ -371,13 +380,20 @@ public sealed class HostListener : IAsyncDisposable
         IMessage? first;
         try
         {
-            first = await connection.ReceiveAsync(deadline.Token).ConfigureAwait(false);
+            // The first message has a shorter limit of its own (`HelloTimeout`).
+            using var hello = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            hello.CancelAfter(Options.HelloTimeout);
+            first = await connection.ReceiveAsync(hello.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             _log.LogInformation("connection from {Peer} said nothing in time", peer);
             connection.Close();
             return;
+        }
+        finally
+        {
+            _greeting.Leave(source);
         }
         switch (first)
         {

@@ -124,6 +124,12 @@ final class HostController {
     /// to do so; past this many at once, new ones are turned away rather than buffered.
     private var pendingHandshakes: Set<ObjectIdentifier> = []
     static let maxPendingHandshakes = 8
+    /// Connections accepted that haven't said what they are yet, capped in total and per address.
+    private var greeting = GreetingGate()
+    /// How long a new connection has to send its first message.
+    static let helloLimit: Duration = .seconds(5)
+    /// The largest frame a connection may send before it has signed in (a hello is well under 4 KB).
+    static let preAuthFrameLimit: UInt32 = 64 * 1024
 
     init() {
         self.identity = Self.loadIdentity()
@@ -397,7 +403,7 @@ final class HostController {
 
     /// Every connection starts by saying what it is: a `hello` opens a session; an
     /// `attachMedia` with a live token from the same address becomes that session's file channel.
-    /// Anything else, or silence for 15 s, is dropped.
+    /// Anything else, or silence for 5 s (`helloLimit`), is dropped.
     ///
     /// Before reading anything, the connection is classified by the address it arrived at
     /// (`PeerReach.classify`): a peer in Tailscale's range that didn't reach this Mac's own
@@ -406,14 +412,25 @@ final class HostController {
         let peer = Self.describe(connection.endpoint)
         let peerHost = Self.hostPart(connection.endpoint)
         let acceptsPrivate = acceptsLocalNetwork
-        // Bounded so a file arriving faster than the disk takes it pushes back through TCP.
-        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64)
+        guard greeting.enter(peerHost) else {
+            log.error("refusing \(peer, privacy: .public): too many connections that haven't said hello (\(self.greeting.total, privacy: .public))")
+            connection.cancel()
+            return
+        }
+        // Bounded so a file arriving faster than the disk takes it pushes back through TCP; small
+        // frames only until it signs in.
+        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64,
+                                     frameLimit: Self.preAuthFrameLimit)
         Task {
+            var greeted = false
             let timeout = Task {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                do { try await Task.sleep(for: Self.helloLimit) } catch { return }
                 await channel.close()
             }
-            defer { timeout.cancel() }
+            defer {
+                timeout.cancel()
+                if !greeted { greeting.leave(peerHost) }
+            }
             let reach: PeerReach
             let first: Message?
             do {
@@ -431,6 +448,8 @@ final class HostController {
                 return
             }
             timeout.cancel()
+            greeted = true
+            greeting.leave(peerHost)
             switch first {
             case .hello(let hello):
                 log.info("\(String(describing: reach), privacy: .public) connection from \(peer, privacy: .public)")
@@ -442,7 +461,10 @@ final class HostController {
                     return
                 }
                 log.info("file channel from \(peer, privacy: .public)")
+                await channel.liftFrameLimit()
                 await session.attachFileChannel(channel)
+            case nil:
+                log.error("connection from \(peer, privacy: .public) said nothing in time")
             default:
                 log.error("refusing a connection from \(peer, privacy: .public) that opened with \(String(describing: first?.kind), privacy: .public)")
                 await channel.close()
@@ -843,6 +865,32 @@ final class HostController {
             return "\(host):\(port)"
         }
         return String(describing: endpoint)
+    }
+}
+
+/// Caps connections that haven't said what they are yet: `maxTotal` at once and `maxPerSource`
+/// from one address (loopback, a DEBUG test client, only the total), so nobody who can reach the
+/// port holds sockets and buffers open before signing in. A slot is held from accept until the
+/// first message or `HostController.helloLimit`. The Windows host's `GreetingGate` has the same numbers.
+struct GreetingGate {
+    static let maxTotal = 16
+    static let maxPerSource = 2
+    private var bySource: [String: Int] = [:]
+    private(set) var total = 0
+
+    mutating func enter(_ source: String) -> Bool {
+        guard total < Self.maxTotal else { return false }
+        let current = bySource[source, default: 0]
+        if !VantageNetwork.isLoopback(NWEndpoint.Host(source)), current >= Self.maxPerSource { return false }
+        bySource[source] = current + 1
+        total += 1
+        return true
+    }
+
+    mutating func leave(_ source: String) {
+        guard let current = bySource[source] else { return }
+        bySource[source] = current > 1 ? current - 1 : nil
+        total -= 1
     }
 }
 

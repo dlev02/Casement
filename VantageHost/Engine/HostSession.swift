@@ -189,6 +189,8 @@ actor HostSession {
         case .admitted(let admitted, _):
             kind = admitted
         }
+        // Signed in: full-size frames from here (clipboard, files).
+        await channel.liftFrameLimit()
         if kind != .availabilityCheck { nameFromTailnet(DeviceIdentity.fingerprint(of: hello.clientPublicKey)) }
         // Dictation kinds are new, so they're advertised only to a client that said it knows them.
         if kind == .screen || kind == .inputOnly, hello.features?.dictation == true, let dictation = env.dictation {
