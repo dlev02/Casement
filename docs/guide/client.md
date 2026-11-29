@@ -273,7 +273,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
   offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
   entering that state. Attempts carry on with the usual backoff and the first that gets through
-  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card.
+  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card. The orange dot is part
+  of the title's text, so a wrapped title keeps it beside its first word. **The backdrop never sizes
+  the session** (2026-11-29): the blurred last screen is an overlay on black, clipped; as a
+  `scaledToFill` image in the session's ZStack it made the stack as wide as the picture, so at
+  accessibility sizes the full-width card ran off both sides of the screen (the identity-changed
+  card at AX1 and AX5 lost its close button), and the session measured that width as its screen
+  (Picture on a phone held upright).
   **Refusals Try Again can't fix** (`ClientSession.refusal`, 2026-11-29): a changed identity leads
   with Scan Pairing QR Code and Forget Identity… (no Try Again or Check Connection); too many wrong
   pairing codes says when pairing opens again ("…opens again at 8:48 AM", from the minutes in the
@@ -281,7 +287,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   "Try Again in 4:39" (a `TimelineView` while the card is up; the pause covers links and the
   Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
   Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
-  the card takes the width it's given, scrolls inside the height and stops growing at accessibility3
+  the card takes the width it's given, is as tall as its words while they fit and scrolls inside the
+  height only when they don't (`ViewThatFits`), and stops growing at accessibility3
   (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
   bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
   own; the dictation panel's review field keeps 3 lines and scrolls. Checked on the iPhone 18 Pro

@@ -53,14 +53,14 @@ struct ConnectingCard<LogInOffer: View>: View {
             }
             .padding([.top, .horizontal], 12)
 
-            ScrollView {
-                content
-                    .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: .infinity)
+            // As tall as what it says while that fits; scrolling inside the height only when it
+            // doesn't (accessibility sizes on a phone), rather than standing the screen's height.
+            ViewThatFits(in: .vertical) {
+                paddedContent
+                ScrollView { paddedContent }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
         }
         // At accessibility sizes the card takes the width it's given and scrolls inside the height,
         // and stops growing at accessibility3: past it "Check Connection" broke inside the word on a
@@ -87,6 +87,13 @@ struct ConnectingCard<LogInOffer: View>: View {
             try? await Task.sleep(for: .seconds(wait))
             hasGivenUpCallingItReconnecting = true
         }
+    }
+
+    private var paddedContent: some View {
+        content
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
     }
 
     // MARK: Phases
@@ -132,16 +139,20 @@ struct ConnectingCard<LogInOffer: View>: View {
         VStack(spacing: 10) {
             DeviceIconTile(os: device.os, size: 44)
             VStack(spacing: 4) {
-                HStack(spacing: 7) {
+                // The dot is part of the title's text, so when the title wraps it stays beside the
+                // first word instead of standing alone to the left of the lines.
+                Group {
                     if phase == .notAnswering || phase == .failed {
-                        Circle().fill(.orange).frame(width: 8, height: 8).accessibilityHidden(true)
+                        Text("\(Text(Image(systemName: "circle.fill")).font(.system(size: 8)).baselineOffset(2).foregroundStyle(.orange)) \(title)")
+                    } else {
+                        Text(title)
                     }
-                    Text(title)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("session.connectingTitle")
                 }
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("session.connectingTitle")
                 Text(reason)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -381,18 +392,22 @@ struct ConnectingBackdrop: View {
     private let previews = LastScreenStore.shared
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 30, opaque: true)
-                    .overlay(.black.opacity(0.4))
-                    .transition(.opacity)
+        // The picture fills the space it's given and never sets its size: drawn as an overlay and
+        // clipped, since a `scaledToFill` image in a ZStack made the stack as wide as the picture,
+        // and the card beside it (full width at accessibility sizes) ran off both sides.
+        Color.black
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 30, opaque: true)
+                        .overlay(.black.opacity(0.4))
+                        .transition(.opacity)
+                }
             }
-        }
-        .ignoresSafeArea()
+            .clipped()
+            .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
