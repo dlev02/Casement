@@ -25,6 +25,8 @@ final class RemoteInteractionView: UIView {
     /// The keyboard's modifiers as the host should see them ("⌘ acts as Ctrl" on a PC), plus the
     /// strip's, which are sent as labelled.
     private var heldModifiers: KeyModifiers { input.keyRemap.modifiers(hardwareModifiers).union(stickyModifiers) }
+    /// The same, for a mouse read outside the view (`GameControllerMouse`).
+    var currentModifiers: KeyModifiers { heldModifiers }
 
     /// Runs the action the user assigned to an Apple Pencil squeeze or double-tap.
     var onPencilAction: ((PencilAction) -> Void)?
@@ -219,6 +221,7 @@ final class RemoteInteractionView: UIView {
             scroll.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
             scroll.maximumNumberOfTouches = 0
             addGestureRecognizer(scroll)
+            indirectScrollRecognizers.append(scroll)
             if mask == .discrete { discreteScrollRecognizer = scroll }
         }
 
@@ -590,6 +593,7 @@ final class RemoteInteractionView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        onWindowChange?(window)
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil

@@ -246,6 +246,11 @@ struct ControlSettings: View {
     /// middle button through UIKit and the side buttons through GameController.
     @ViewBuilder private var mouseSection: some View {
         Section {
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                NavigationLink { MouseSetupScreen() } label: { Text("Set Up a Mouse on iPhone") }
+            }
+            #endif
             mouseButtonPicker("Middle Button", button: .middle, selection: $middleButton)
             mouseButtonPicker("Back Button", button: .back, selection: $backButton)
             mouseButtonPicker("Forward Button", button: .forward, selection: $forwardButton)
