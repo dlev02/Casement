@@ -87,8 +87,14 @@ after the next (pair it with the client's `-VantageIgnoreHardwareKeyboard 1`); b
 A DEBUG synthetic host (no input injector) logs each key event it receives in the `session`
 category ("synthetic key 0x03 down modifiers 2"; modifiers are `KeyModifiers` bits: ⇧ 2, ⌃ 4, ⌥ 8,
 ⌘ 16), which is how to check what a shortcut or app key sent. The device tools can't rotate the
-simulator or press hardware-keyboard chords; a throwaway UI test can (`XCUIDevice.shared.orientation`,
-and `XCUIApplication(bundleIdentifier:).typeKey(_:modifierFlags:)` against the running app, which
+simulator or press hardware-keyboard chords. **Rotating**: `scripts/sim-rotate.sh <udid>
+<portrait|left|right|upsideDown>` turns an iPhone or iPad simulator without touching the app on it:
+it runs only `SimulatorRotation/testRotate` (`Tests/VantageUITests/SimulatorRotation.swift`, skipped
+in ordinary UI test runs) from a copy of the UI tests' `.xctestrun` (`SimRotate.xctestrun` beside it)
+whose target app is the test runner, so a running Casement and its session stay up (the process id
+doesn't change). The first run builds the UI tests for testing into `.deriveddata` (`REBUILD=1` to
+redo it); after that a turn takes about 6 s. Hardware-keyboard chords still need a throwaway UI test
+(`XCUIApplication(bundleIdentifier:).typeKey(_:modifierFlags:)` against the running app, which
 reaches a shortcut editor that's recording). Run sessions with `-VantageIgnoreHardwareKeyboard 1`
 so the picture behaves as on an iPhone without a keyboard (it never takes first responder; input.md).
 `--synthetic-image <png>` (DEBUG) streams that picture instead, and the pretend display takes the
