@@ -155,10 +155,11 @@ struct SessionHaptics: ViewModifier {
 /// Why the Mac's sound stopped or didn't start; clears itself after a few seconds.
 struct MacAudioNotice: View {
     let message: String
+    var symbol = "speaker.slash"
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "speaker.slash")
+            Image(systemName: symbol)
                 .accessibilityHidden(true)
             Text(message)
         }

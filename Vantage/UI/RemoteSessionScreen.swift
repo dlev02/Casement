@@ -206,6 +206,11 @@ struct RemoteSessionLayout: View {
                         .padding(.top, 8)
                         .transition(bannerTransition)
                 }
+                if let clipboardNotice = model.clipboardNotice.value {
+                    MacAudioNotice(message: clipboardNotice, symbol: "doc.on.clipboard")
+                        .padding(.top, 8)
+                        .transition(bannerTransition)
+                }
                 if model.isDropTargeted && model.canSendFiles {
                     DropToSendHint(macName: device.name)
                         .padding(.top, 12)
@@ -363,6 +368,7 @@ struct RemoteSessionLayout: View {
                                  screenSharingError: model.screenSharingError))
         .animation(.smooth(duration: 0.3), value: model.screenSharingTyping)
         .animation(.smooth(duration: 0.3), value: model.macAudioNotice.value)
+        .animation(.smooth(duration: 0.3), value: model.clipboardNotice.value)
         // Hints and notices: in quickly with ease-out, out a little faster.
         .animation(.easeOut(duration: model.isDropTargeted ? 0.2 : 0.15), value: model.isDropTargeted && model.canSendFiles)
         .animation(.easeOut(duration: model.receivedNotice.value == nil ? 0.18 : 0.25), value: model.receivedNotice.value?.id)

@@ -17,6 +17,24 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   never shows a computer's screen. The lock screen is the glyph and an Unlock button naming the
   biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen without
   asking, for screenshots.
+- **Clipboard** (iPhone, iPad, Vision Pro; `ClipboardSync` in `Model/ClipboardSync.swift`;
+  the wire and host rules are Clipboard in [mac-client.md](mac-client.md)): the computer's copies
+  arrive by themselves (`apply`, written `localOnly`). The host sends its clipboard as every session
+  starts, after every reconnect, so a payload whose SHA-256 fingerprint matches the last one written
+  here (`vantage.clipboard.lastReceived`, kept across launches; never the content) isn't written
+  again: until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
+  and Send Clipboard then sent the computer's old text back (checked in the simulator against the
+  PC synthetic host's `--clipboard-text` and a cold relaunch). Send Clipboard
+  (`payloadForSending`) asks the pasteboard which kinds it holds (`hasStrings`, `hasImages`,
+  `hasURLs`, which never prompt), reads only those, skips converting a picture over 40 MP, fits the
+  message, and says why when it sends nothing or less (`ClipboardProblem` in `clipboardNotice`:
+  empty; Paste from Other Apps declined, iOS's paste prompt; only a file; too large; the picture
+  left out). Checked on an iPad simulator with the PC synthetic host's input log: sent once the
+  paste permission was granted, "not allowed" before, "empty" with nothing copied. There is no
+  paste-through on iOS: ⌘V from a hardware keyboard pastes the computer's own clipboard. Binding ⌘V
+  to UIKit's Paste (whose read never prompts) was tried and dropped: the view takes keys in
+  `pressesBegan`, so a plain `paste(_:)` never ran, and a `UIKeyCommand` for it lost one of two ⌘V
+  presses in a hardware-key UI test; it needs a real iPad and keyboard to get right.
 - **Leaving for a moment** (2026-11-29; iPhone and iPad only: `ScreenSessionModel.leave`,
   `ClientSession.holdForBackground`/`resumeFromHold`, `UI/BackgroundTime.swift`): going to the
   background no longer drops the session at once. With Settings → Connection → Stay Connected After

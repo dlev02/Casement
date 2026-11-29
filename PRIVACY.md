@@ -19,6 +19,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 - In the Keychain: this device's identity key, used to prove to your computers that it's really this device. If you choose to add them, it also holds your Tailscale API token or OAuth client, and the account name and password for each Mac you saved one for.
 - The last 30 dictations you sent, so you can copy or send one again. They stay on that device, are never synced or backed up, and are deleted when you turn off **Save Dictation History** in Settings › Controls.
 - The Parakeet speech model, if you choose to download it for dictation on your device.
+- A fingerprint (a one-way hash, not the content) of the last clipboard a computer sent, so the same clipboard arriving again isn't pasted over something you copied since.
 - Files you receive, in the app's own folder (on iPhone and iPad, Files › On My iPhone/iPad › Casement › Received; on a Mac, your Downloads folder).
 
 **In Casement Host:**

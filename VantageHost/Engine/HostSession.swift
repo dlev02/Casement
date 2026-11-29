@@ -78,6 +78,8 @@ actor HostSession {
     private var isPaused = false
     /// Sound was on (or asked for) when the pause began, so the resume starts it again, fresh.
     private var audioResumes = false
+    /// The clipboard as the session started has gone to the device (once; capture restarts don't resend it).
+    private var sentInitialClipboard = false
     /// The client said it can open a file channel; only then is a token issued.
     private var clientTakesFiles = false
     private let attachTokens: AttachTokenRegistry<HostSession>
@@ -496,8 +498,12 @@ actor HostSession {
         }
         clipboard.start()
         self.clipboard = clipboard
+        // Once per session, not per capture restart: every resend overwrote what the person had
+        // copied on the device since.
+        guard !sentInitialClipboard else { return }
+        sentInitialClipboard = true
         let initial = clipboard.currentPayload()
-        if !initial.isEmpty { channel.sendDetached(.clipboard(initial)) }
+        if !initial.isEmpty { sendClipboard(initial) }
     }
 
     private func ingest(_ frame: CapturedFrame, epoch: UInt64) {
@@ -617,8 +623,12 @@ actor HostSession {
         }
     }
 
+    /// Made to fit one frame first: an oversized one would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
-        channel.sendDetached(.clipboard(payload))
+        let (fitted, trimmed) = payload.fittingTheWire()
+        if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
+        guard !fitted.isEmpty else { return }
+        channel.sendDetached(.clipboard(fitted))
     }
 
     private func handle(_ command: HostCommand) async {

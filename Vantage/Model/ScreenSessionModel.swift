@@ -121,6 +121,8 @@ final class ScreenSessionModel {
     let receivedNotice = TimedNotice<FileTransferController.Transfer>()
     /// Why the computer's sound stopped or couldn't start (also a refused Curtain).
     let macAudioNotice = TimedNotice<String>()
+    /// Why Send Clipboard sent nothing, or less than was copied.
+    let clipboardNotice = TimedNotice<String>()
     private let wakeRequest = TimedNotice<Bool>()
     private(set) var screenSharingTyping: ScreenSharingTypingState?
     var screenSharingError: String?
@@ -286,6 +288,7 @@ final class ScreenSessionModel {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
         logInOffer.stop()
+        clipboardNotice.clear()
         receivedNotice.clear()
         macAudioNotice.clear()
         wakeRequest.clear()
@@ -486,10 +489,12 @@ final class ScreenSessionModel {
         input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
     }
 
-    /// Send Clipboard: whatever is on the clipboard here, now.
+    /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
+    /// person expects (nothing there, a file, the paste prompt declined, too large).
     func sendClipboard() {
-        let payload = ClipboardSync.currentPayload()
+        let (payload, problem) = ClipboardSync.payloadForSending()
         if !payload.isEmpty { session.send(.clipboard(payload)) }
+        if let problem { clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5)) }
     }
 
     #if os(macOS)

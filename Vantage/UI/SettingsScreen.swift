@@ -762,7 +762,7 @@ extension HelpScreen {
     private static let listMenuGesture = "long-press"
     #endif
     private static let sendFilesAnswer = "Use Send File in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the session menu shows their progress."
-    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself. To send this device's clipboard, use Send Clipboard in the control strip or session menu; Casement never reads your clipboard without you asking. Text, rich text, and images are supported; files go through Send File instead."
+    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. To send this device's clipboard, use Send Clipboard in the control strip or session menu; Casement never reads your clipboard without you asking. If iOS asks whether Casement may paste, allow it (Paste from Other Apps in Casement's settings in the Settings app). Text, rich text, and images are supported; files go through Send File instead."
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []
     #else
