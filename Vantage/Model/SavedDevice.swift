@@ -90,6 +90,9 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     var playMacAudio: Bool?
     /// Black out the computer's own screen while connected (nil = off).
     var curtain: Bool?
+    /// Fill Windows: each window brought forward on the Mac fills its screen while this device is
+    /// connected (iPhone and iPad; nil = off). Syncs with the rest of the entry.
+    var fillWindows: Bool?
     /// Fluid, Balanced or Sharp Text (`QualityPreset`); nil is Balanced. Optional so devices saved
     /// by earlier builds decode; syncs with the rest of the entry.
     var quality: QualityPreset?

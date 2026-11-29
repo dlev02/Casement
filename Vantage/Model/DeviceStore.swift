@@ -208,6 +208,13 @@ final class DeviceStore {
         save()
     }
 
+    func setFillWindows(_ on: Bool, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].fillWindows ?? false) != on else { return }
+        devices[index].fillWindows = on ? true : nil
+        devices[index].updatedAt = Date()
+        save()
+    }
+
     func setQuality(_ preset: QualityPreset, for id: UUID) {
         guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].quality ?? .auto) != preset else { return }
         devices[index].quality = preset == .auto ? nil : preset

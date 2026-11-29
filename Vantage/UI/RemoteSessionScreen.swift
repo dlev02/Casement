@@ -44,6 +44,11 @@ struct RemoteSessionLayout: View {
     @Environment(DeviceStore.self) private var store
 
     @State private var showKeyboard = false
+    /// The Apps rail is on screen (it stays a moment after closing, to fly its icons home).
+    @State private var railPresented = false
+    /// Where the strip's stack of app icons is, on screen, for the rail's icons to fly out of.
+    @State private var appsStackFrame: CGRect?
+    @State private var stripScreenFrame: CGRect?
     /// The whole screen, under the safe area; nil until the first layout pass measures it so the
     /// initial connect sends the real viewport instead of a hardcoded iPad size.
     @State private var screenSize: CGSize?
@@ -244,6 +249,7 @@ struct RemoteSessionLayout: View {
             }
             #else
             #if os(iOS)
+            if model.apps.isRailOpen { appsRailDismissLayer }
             if model.isConnected, let tabletop, !model.isInputOnly {
                 tabletopDeck(tabletop)
             }
@@ -251,6 +257,9 @@ struct RemoteSessionLayout: View {
             if model.isConnected && tabletop == nil && !model.isInputOnly && (!model.areControlsHidden || model.dictation.isActive) {
                 floatingControls
             }
+            #endif
+            #if os(iOS)
+            if railPresented { appsRail }
             #endif
 
             if model.isShowingConnection && model.isConnected && !model.isInputOnly && !connectionUsesSheet {
@@ -339,6 +348,7 @@ struct RemoteSessionLayout: View {
         .onChange(of: toolbarDock) { _, value in UserDefaults.standard.set(value.rawValue, forKey: "vantage.toolbarDock") }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
         .onChange(of: model.isEnded) { _, ended in if ended { dismiss() } }
+        .modifier(KeyboardAndRailFollowing(model: model, showKeyboard: $showKeyboard, railPresented: $railPresented))
         .onChange(of: scenePhase) { _, phase in
             #if os(iOS)
             if phase == .background {
@@ -484,8 +494,15 @@ struct RemoteSessionLayout: View {
             isShowingConnection: model.isShowingConnection,
             onToggleConnection: model.isInputOnly ? nil : { model.isShowingConnection.toggle() },
             files: model.sendFileAction,
+            apps: appsAction,
             host: model.hostPlatform
         )
+    }
+
+    private var appsAction: AppsAction {
+        var action = model.appsAction
+        action.onStackFrame = { frame in if appsStackFrame != frame { appsStackFrame = frame } }
+        return action
     }
 
     #if !os(visionOS)
@@ -500,6 +517,9 @@ struct RemoteSessionLayout: View {
                     controlStrip
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
                             if toolbarOffset == .zero { toolbarFrame = frame }
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            if toolbarOffset == .zero { stripScreenFrame = frame }
                         }
                         .offset(toolbarOffset)
                         .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .named(Self.toolbarSpace))
@@ -566,6 +586,51 @@ struct RemoteSessionLayout: View {
         case .bottomRight: .bottomTrailing
         }
     }
+
+    // MARK: Apps rail
+
+    #if os(iOS)
+    /// The rail over the picture, where `AppsRailPlacement` puts it.
+    private var appsRail: some View {
+        GeometryReader { proxy in
+            let origin = proxy.frame(in: .global).origin
+            let placement = AppsRailPlacement.make(
+                screen: proxy.size, insets: screenInsets,
+                strip: stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) },
+                dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
+                isPhoneLandscape: verticalSizeClass == .compact && tabletop == nil,
+                pictureBottom: tabletop?.picture.maxY, count: model.apps.apps.count)
+            let stack = appsStackFrame.map { CGPoint(x: $0.midX - origin.x - placement.frame.minX, y: $0.midY - origin.y - placement.frame.minY) }
+            ZStack(alignment: .topLeading) {
+                AppsRail(apps: model.apps, axis: placement.axis, markEdge: placement.markEdge(in: proxy.size), origin: stack, isOpen: model.apps.isRailOpen,
+                         computerName: device.name,
+                         onPick: { app in
+                             Haptics.play(.bringForward)
+                             model.bringForward(app)
+                         },
+                         onHide: { model.apps.hide($0) },
+                         onQuit: { model.apps.quit($0) },
+                         onDismiss: { model.apps.isRailOpen = false },
+                         onClosed: { railPresented = false })
+                    .frame(width: placement.frame.width, height: placement.frame.height)
+                    .offset(x: placement.frame.minX, y: placement.frame.minY)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.1), value: placement)
+            }
+        }
+        // The whole screen; the measured insets (the keyboard's among them) say what to avoid.
+        .ignoresSafeArea()
+    }
+
+    /// While the rail is open, a tap on the picture closes it rather than clicking the computer.
+    /// It sits under the strip, which stays usable.
+    private var appsRailDismissLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { model.apps.isRailOpen = false }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+    #endif
 
     // MARK: Connection card
 
@@ -853,6 +918,21 @@ struct RemoteSessionLayout: View {
         case .none, .rightClick, .middleClick:
             break // handled where the pointer is
         }
+    }
+}
+
+/// The keyboard follows text focus on the computer (and tells the session when it's up), and the
+/// Apps rail comes on screen when the session opens it (it takes itself off once closed).
+private struct KeyboardAndRailFollowing: ViewModifier {
+    let model: ScreenSessionModel
+    @Binding var showKeyboard: Bool
+    @Binding var railPresented: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.keyboardRequest) { _, request in if let request { showKeyboard = request.show } }
+            .onChange(of: showKeyboard, initial: true) { _, shown in model.keyboardShownChanged(shown) }
+            .onChange(of: model.apps.isRailOpen) { _, open in if open { railPresented = true } }
     }
 }
 

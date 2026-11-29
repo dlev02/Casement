@@ -1,0 +1,253 @@
+import AppKit
+import ApplicationServices
+import VantageCore
+import os
+
+/// Fill Windows and text-field focus for the sessions that asked, through Accessibility (the
+/// grant the host already has for input). One per Mac: it watches the front app with an
+/// `AXObserver` (focused and main window, focused element), re-attached when another app comes
+/// forward, and only while some session wants either; there is no polling.
+///
+/// Fill Windows moves and sizes each ordinary window that comes forward to the visible frame of
+/// its screen (below the menu bar, clear of the Dock; with Stage Manager on, that's the intended
+/// result too), once per window (`WindowFillLedger`), and puts back the ones still where it put
+/// them when the last session wanting it turns it off or ends.
+///
+/// Chromium and Electron apps (Chrome, Slack, VS Code…) keep their accessibility tree switched off
+/// unless an assistive app asks for it, so their text fields aren't reported. Turning that on
+/// (`AXManualAccessibility`/`AXEnhancedUserInterface`) makes those apps slower and changes how some
+/// animate, so the host doesn't.
+@MainActor final class WindowAssist {
+    static let shared = WindowAssist()
+
+    private struct Wants {
+        var fill = false
+        var focus = false
+        var onTextFocus: @Sendable (Bool) -> Void
+    }
+
+    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "windows")
+    private var sessions: [ObjectIdentifier: Wants] = [:]
+    private var activation: (any NSObjectProtocol)?
+    private var observer: AXObserver?
+    private var observedApp: AXUIElement?
+    private var observedPID: pid_t = 0
+    private var ledger = WindowFillLedger<WindowKey>()
+    private var textFocus: Bool?
+    /// Focus settles before it's reported: moving between fields passes through an element with
+    /// no role for a moment, which would close and reopen the device's keyboard.
+    private var focusSettle: Task<Void, Never>?
+
+    private var wantsFill: Bool { sessions.values.contains { $0.fill } }
+    private var wantsFocus: Bool { sessions.values.contains { $0.focus } }
+
+    func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) {
+        let hadFill = wantsFill
+        var wants = sessions[holder] ?? Wants(onTextFocus: onTextFocus)
+        wants.onTextFocus = onTextFocus
+        if let fill = options.fillWindows { wants.fill = fill }
+        let startsFocus = options.reportTextFocus == true && !wants.focus
+        if let focus = options.reportTextFocus { wants.focus = focus }
+        sessions[holder] = wants
+        update(hadFill: hadFill)
+        if startsFocus, let textFocus { onTextFocus(textFocus) }
+    }
+
+    func sessionEnded(_ holder: ObjectIdentifier) {
+        let hadFill = wantsFill
+        guard sessions.removeValue(forKey: holder) != nil else { return }
+        update(hadFill: hadFill)
+    }
+
+    private func update(hadFill: Bool) {
+        if hadFill && !wantsFill { restoreFilledWindows() }
+        let needed = wantsFill || wantsFocus
+        if needed && activation == nil {
+            activation = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+                MainActor.assumeIsolated { if let pid { self?.observe(pid) } }
+            }
+            if let front = NSWorkspace.shared.frontmostApplication { observe(front.processIdentifier) }
+            log.info("watching the front app (fill \(self.wantsFill), text focus \(self.wantsFocus))")
+        } else if !needed, let activation {
+            NSWorkspace.shared.notificationCenter.removeObserver(activation)
+            self.activation = nil
+            detach()
+            focusSettle?.cancel()
+            textFocus = nil
+            log.info("stopped watching the front app")
+        } else if needed, !hadFill, wantsFill {
+            fillFocusedWindow() // turned on: the window in front now fills straight away
+        }
+    }
+
+    // MARK: Observing the front app
+
+    private func observe(_ pid: pid_t) {
+        guard pid != observedPID else { return }
+        detach()
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return }
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, element, notification, refcon in
+            guard let refcon else { return }
+            let assist = Unmanaged<WindowAssist>.fromOpaque(refcon).takeUnretainedValue()
+            let name = notification as String
+            MainActor.assumeIsolated { assist.notified(name, element: element) }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else {
+            log.error("couldn't watch pid \(pid) (Accessibility not allowed?)")
+            return
+        }
+        let app = AXUIElementCreateApplication(pid)
+        // Answers within a quarter second or not at all: a hung app mustn't hold the host.
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXFocusedUIElementChangedNotification] {
+            AXObserverAddNotification(created, app, name as CFString, refcon)
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+        observedApp = app
+        observedPID = pid
+        fillFocusedWindow()
+        reportFocus(of: copyElement(app, kAXFocusedUIElementAttribute))
+    }
+
+    private func detach() {
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        observedApp = nil
+        observedPID = 0
+    }
+
+    private func notified(_ name: String, element: AXUIElement) {
+        switch name {
+        case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
+            fillFocusedWindow()
+        case kAXFocusedUIElementChangedNotification:
+            focusSettle?.cancel()
+            focusSettle = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                guard let self, let app = observedApp else { return }
+                reportFocus(of: copyElement(app, kAXFocusedUIElementAttribute))
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: Text focus
+
+    private func reportFocus(of element: AXUIElement?) {
+        guard wantsFocus else { return }
+        let isText = element.map { element in
+            TextFocusRule.isTextInput(role: copyString(element, kAXRoleAttribute), subrole: copyString(element, kAXSubroleAttribute),
+                                      isEditable: copyElement(element, "AXEditableAncestor") != nil && copyString(element, kAXRoleAttribute) == "AXGroup")
+        } ?? false
+        guard isText != textFocus else { return }
+        textFocus = isText
+        for wants in sessions.values where wants.focus { wants.onTextFocus(isText) }
+    }
+
+    // MARK: Fill Windows
+
+    private func fillFocusedWindow() {
+        guard wantsFill, let app = observedApp, let window = copyElement(app, kAXFocusedWindowAttribute) else { return }
+        let key = WindowKey(window)
+        guard ledger.shouldFill(key) else { return }
+        guard WindowFillRule.isEligible(traits(of: window)), let frame = frame(of: window) else { return }
+        let screens = NSScreen.screens
+        guard let mainHeight = screens.first?.frame.height else { return }
+        let screenFrames = screens.map { WindowFillRule.accessibilityFrame(ofVisibleFrame: $0.frame, mainDisplayHeight: mainHeight) }
+        guard let index = WindowFillRule.screen(for: frame, among: screenFrames) else { return }
+        let target = WindowFillRule.accessibilityFrame(ofVisibleFrame: screens[index].visibleFrame, mainDisplayHeight: mainHeight)
+        if !WindowFillRule.isSame(frame, target) { setFrame(target, of: window) }
+        ledger.recordFill(key, original: frame, filled: self.frame(of: window) ?? target)
+        log.info("filled a window of pid \(self.observedPID) to \(Int(target.width))×\(Int(target.height))")
+    }
+
+    private func restoreFilledWindows() {
+        let restorations = ledger.takeRestorations { key in self.frame(of: key.element) }
+        for (key, frame) in restorations { setFrame(frame, of: key.element) }
+        if !restorations.isEmpty { log.info("put back \(restorations.count) filled windows") }
+    }
+
+    private func traits(of window: AXUIElement) -> WindowTraits {
+        WindowTraits(role: copyString(window, kAXRoleAttribute), subrole: copyString(window, kAXSubroleAttribute),
+                     isFullScreen: copyBool(window, "AXFullScreen"), isMinimized: copyBool(window, kAXMinimizedAttribute),
+                     isModal: copyBool(window, kAXModalAttribute),
+                     canMove: isSettable(window, kAXPositionAttribute), canResize: isSettable(window, kAXSizeAttribute))
+    }
+
+    private func frame(of window: AXUIElement) -> CGRect? {
+        guard let positionValue = copyValue(window, kAXPositionAttribute), let sizeValue = copyValue(window, kAXSizeAttribute) else { return nil }
+        var position = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(positionValue, .cgPoint, &position), AXValueGetValue(sizeValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: position, size: size)
+    }
+
+    /// Position, size, then position again: a window can't grow past the screen's edge from where
+    /// it was, so the first move lets the size fit and the second settles it.
+    private func setFrame(_ frame: CGRect, of window: AXUIElement) {
+        var origin = frame.origin, size = frame.size
+        if let position = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
+        if let extent = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent) }
+        if let position = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
+    }
+
+    // MARK: Accessibility reads
+
+    private func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private func copyString(_ element: AXUIElement, _ attribute: String) -> String? {
+        copyAttribute(element, attribute) as? String
+    }
+
+    private func copyBool(_ element: AXUIElement, _ attribute: String) -> Bool {
+        (copyAttribute(element, attribute) as? Bool) ?? false
+    }
+
+    private func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        guard let value = copyAttribute(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement) // swiftlint:disable:this force_cast (type checked above)
+    }
+
+    private func copyValue(_ element: AXUIElement, _ attribute: String) -> AXValue? {
+        guard let value = copyAttribute(element, attribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        return (value as! AXValue) // swiftlint:disable:this force_cast (type checked above)
+    }
+
+    private func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
+    }
+}
+
+/// A window as a dictionary key: the same window read twice gives two elements that are
+/// `CFEqual`, not the same object.
+nonisolated struct WindowKey: Hashable, @unchecked Sendable {
+    let element: AXUIElement
+    init(_ element: AXUIElement) { self.element = element }
+    static func == (a: WindowKey, b: WindowKey) -> Bool { CFEqual(a.element, b.element) }
+    func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
+}
+
+/// `WindowAssist` as a session sees it.
+nonisolated struct MacWindowAssist: HostWindowAssist {
+    func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async {
+        await WindowAssist.shared.set(options, for: holder, onTextFocus: onTextFocus)
+    }
+
+    func clicked(_ holder: ObjectIdentifier) {} // the front app says where focus went
+
+    func sessionEnded(_ holder: ObjectIdentifier) async {
+        await WindowAssist.shared.sessionEnded(holder)
+    }
+}

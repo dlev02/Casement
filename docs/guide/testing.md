@@ -74,6 +74,11 @@ xcrun simctl launch <sim> me.drewlevinson.casement -VantageAutoConnect 127.0.0.1
 
 `--synthetic-capture` streams a rendered test pattern and never touches ScreenCaptureKit, so the
 whole encode → transport → decode → display path runs without Screen Recording access.
+`--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
+(`SyntheticApps`, drawn icons) change which is in front that often while a device watches the Apps
+rail, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused
+after the next (pair it with the client's `-VantageIgnoreHardwareKeyboard 1`); both log in the
+`apps`/`windows` categories, as does Fill Windows being turned on or off.
 `--synthetic-image <png>` (DEBUG) streams that picture instead, and the pretend display takes the
 picture's size at 2x (a 2752 × 2064 picture fills a 13" iPad in landscape). The README screenshots
 use it with the made-up desktops in `docs/images/source/` (HTML, rendered with headless Chrome:

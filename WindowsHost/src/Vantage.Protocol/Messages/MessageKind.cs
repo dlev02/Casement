@@ -42,6 +42,10 @@ public enum MessageKind : byte
     CurtainRequest = 65,
     /// <summary>Gated on <c>HostCapabilities.streamPause</c>; not advertised on Windows yet.</summary>
     StreamPause = 66,
+    /// <summary>Gated on <c>HostCapabilities.apps</c>; never advertised by this host.</summary>
+    AppCommand = 67,
+    /// <summary>Gated on <c>HostCapabilities.windowFill</c>/<c>textFocus</c>; never advertised by this host.</summary>
+    WindowOptions = 68,
     CursorShape = 70,
     VideoConfig = 71,
     HostStatus = 72,
@@ -49,6 +53,12 @@ public enum MessageKind : byte
     DictationResult = 74,
     /// <summary>Only to a client that said <c>features.curtain</c> or asked.</summary>
     CurtainStatus = 75,
+    /// <summary>Only to a client that subscribed with <c>appCommand</c> (never from this host).</summary>
+    AppList = 76,
+    /// <summary>Only for icons a client asked for (never from this host).</summary>
+    AppIcon = 77,
+    /// <summary>Only to a client that asked in <c>windowOptions</c> (never from this host).</summary>
+    TextFocus = 78,
 
     // File channel only (JSON)
     FileOffer = 80,

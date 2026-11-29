@@ -51,6 +51,11 @@ nonisolated struct HostEnvironment: Sendable {
     /// The computer's Natural Scrolling setting, read per session (`HostCapabilities.naturalScroll`);
     /// nil leaves it out.
     var naturalScroll: @Sendable () -> Bool? = { nil }
+    /// The running apps for the Apps rail; nil advertises no `apps` (and no Fill Windows or text
+    /// focus, which come with it).
+    var apps: (any HostApps)? = nil
+    /// Fill Windows and text-field focus; nil when `apps` is nil.
+    var windows: (any HostWindowAssist)? = nil
 }
 
 /// Displays and the frames captured from them.
@@ -141,6 +146,28 @@ nonisolated protocol HostCurtain: Sendable {
     /// `fromThisComputer`: the device is a client running on this same computer.
     func set(_ wanted: Bool, for holder: ObjectIdentifier, fromThisComputer: Bool,
              notify: @escaping @Sendable (CurtainStatus) -> Void) async -> String?
+    func sessionEnded(_ holder: ObjectIdentifier) async
+}
+
+/// The computer's running apps, one list shared by every session that subscribed.
+nonisolated protocol HostApps: Sendable {
+    /// Calls `onChange` with the whole list now and whenever it changes, until `unsubscribe`.
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable ([RunningApp]) -> Void) async
+    func unsubscribe(_ holder: ObjectIdentifier) async
+    /// The icon's PNG (about 120 px), or nil when the id is no longer known.
+    func icon(_ iconID: String) async -> Data?
+    /// Activate (as a Dock click does), hide or quit the app, if it is still `bundleID`.
+    func perform(_ action: AppAction, pid: Int32, bundleID: String?) async
+}
+
+/// Fill Windows and the front app's text focus, for the sessions that asked.
+nonisolated protocol HostWindowAssist: Sendable {
+    /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
+    /// it asked for that (and the current state when it starts asking).
+    func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async
+    /// The session clicked (only a synthetic host acts on this).
+    func clicked(_ holder: ObjectIdentifier)
+    /// The session ended: windows it filled go back where they were if nobody else wants them filled.
     func sessionEnded(_ holder: ObjectIdentifier) async
 }
 

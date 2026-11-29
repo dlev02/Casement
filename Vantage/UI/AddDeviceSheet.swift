@@ -25,6 +25,7 @@ struct AddDeviceSheet: View {
     @State private var initialUseVirtualDisplay = false
     @State private var playAudio = false
     @State private var curtain = false
+    @State private var fillWindows = false
     @State private var password = ""
     /// The password as the Keychain had it: showing that one asks for Face ID first.
     @State private var savedPassword = ""
@@ -97,12 +98,24 @@ struct AddDeviceSheet: View {
                 Section {
                     Toggle("Play \(hostNoun.name) Audio", isOn: $playAudio)
                     Toggle("Curtain", isOn: $curtain)
+                    #if os(iOS)
+                    if !isPC {
+                        Toggle("Fill Windows", isOn: $fillWindows)
+                    }
+                    #endif
                 } header: {
                     Text("While Connected")
                 } footer: {
-                    Text(isPC
-                         ? "Curtain blacks out the PC's own screen and ignores its keyboard and mouse while you're connected. Pressing Windows-L at the PC locks it and lifts the curtain."
-                         : "Curtain blacks out the Mac's own screen and ignores its keyboard and mouse while you're connected. A minute after you leave, the Mac locks and the curtain lifts.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isPC
+                             ? "Curtain blacks out the PC's own screen and ignores its keyboard and mouse while you're connected. Pressing Windows-L at the PC locks it and lifts the curtain."
+                             : "Curtain blacks out the Mac's own screen and ignores its keyboard and mouse while you're connected. A minute after you leave, the Mac locks and the curtain lifts.")
+                        #if os(iOS)
+                        if !isPC {
+                            Text("Fill Windows makes each window you switch to fill the Mac's screen, and puts it back when you leave.")
+                        }
+                        #endif
+                    }
                 }
 
                 // How this device's input reaches the computer.
@@ -210,6 +223,7 @@ struct AddDeviceSheet: View {
         initialUseVirtualDisplay = useVirtualDisplay
         playAudio = existing.playMacAudio == true
         curtain = existing.curtain == true
+        fillWindows = existing.fillWindows == true
         password = DeviceSecrets.password(for: existing) ?? ""
         savedPassword = password
         username = DeviceSecrets.username(for: existing) ?? ""
@@ -240,6 +254,9 @@ struct AddDeviceSheet: View {
         }
         device.playMacAudio = playAudio ? true : nil
         device.curtain = curtain ? true : nil
+        #if os(iOS)
+        if !isPC { device.fillWindows = fillWindows ? true : nil }
+        #endif
         let home = homeAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         device.homeAddress = home.isEmpty ? nil : home
         device.controlStrip = controlStrip

@@ -32,6 +32,10 @@ import VantageCore
 ///   whether the build's entitlement allows it.
 /// - `--local-network`: take local-network connections and advertise over Bonjour, as Settings →
 ///   General → Local Network Connections does, without writing that setting.
+/// - `--synthetic-app-cycle 4`: a synthetic host brings another of its pretend apps to the front
+///   that often while a device watches the Apps rail.
+/// - `--synthetic-text-focus`: a synthetic host reports a text field focused a moment after one
+///   click and unfocused after the next, so the keyboard for text fields can be seen on a simulator.
 /// - `--platform windows|macos`: the platform the host tells clients it runs (`HostPlatform`), so
 ///   the client can be tried against a pretend Windows PC. Any other value is sent as given.
 /// - `--keep-awake`: Keep This Mac Awake is on and holds its assertion, even on a synthetic host
@@ -112,6 +116,10 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let allowPairingAgainAtLaunch: Bool
     /// Show made-up names for this Mac (DEBUG only).
     let demoNames: Bool
+    /// Seconds between a synthetic host's front-app changes (DEBUG only).
+    let syntheticAppCycleSeconds: Double?
+    /// A synthetic host's text focus follows clicks (DEBUG only).
+    let syntheticTextFocus: Bool
 
     private init() {
         #if DEBUG
@@ -205,6 +213,12 @@ nonisolated final class HostOptions: @unchecked Sendable {
         keepAwakeForTesting = args.contains("--keep-awake")
         allowPairingAgainAtLaunch = args.contains("--allow-pairing-again")
         demoNames = args.contains("--demo-names")
+        if let index = args.firstIndex(of: "--synthetic-app-cycle"), index + 1 < args.count, let seconds = Double(args[index + 1]), seconds > 0 {
+            syntheticAppCycleSeconds = seconds
+        } else {
+            syntheticAppCycleSeconds = nil
+        }
+        syntheticTextFocus = args.contains("--synthetic-text-focus")
         #else
         syntheticCapture = false
         localNetwork = false
@@ -235,6 +249,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
         keepAwakeForTesting = false
         allowPairingAgainAtLaunch = false
         demoNames = false
+        syntheticAppCycleSeconds = nil
+        syntheticTextFocus = false
         #endif
     }
 }

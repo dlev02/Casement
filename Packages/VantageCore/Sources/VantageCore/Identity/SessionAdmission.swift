@@ -244,10 +244,12 @@ public enum SessionAdmission {
         public var inputOnlyAndStylus: Bool
         /// Holds video and sound while the device is away (`streamPause`; Casement Host for Mac).
         public var streamPause: Bool
+        /// The Apps rail, Fill Windows and text focus (`apps`, `windowFill`, `textFocus`).
+        public var appsAndWindows: Bool
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
-                    streamPause: Bool = false) {
+                    streamPause: Bool = false, appsAndWindows: Bool = false) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -256,6 +258,7 @@ public enum SessionAdmission {
             self.naturalScroll = naturalScroll
             self.inputOnlyAndStylus = inputOnlyAndStylus
             self.streamPause = streamPause
+            self.appsAndWindows = appsAndWindows
         }
     }
 
@@ -420,7 +423,9 @@ public enum SessionAdmission {
                                     audio: true, fileTransfer: takesFiles ? true : nil, filesOnlySessions: takesFiles ? true : nil,
                                     platform: host.platform, curtain: true, naturalScroll: host.naturalScroll,
                                     inputOnlySessions: host.inputOnlyAndStylus ? true : nil, stylus: host.inputOnlyAndStylus ? true : nil,
-                                    streamPause: host.streamPause ? true : nil)
+                                    streamPause: host.streamPause ? true : nil,
+                                    apps: host.appsAndWindows ? true : nil, windowFill: host.appsAndWindows ? true : nil,
+                                    textFocus: host.appsAndWindows ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,

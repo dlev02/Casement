@@ -42,6 +42,8 @@ struct ControlStrip: View {
     var onToggleConnection: (() -> Void)?
     /// Send File and the Transfers list (the session owns the transfers).
     var files = SendFileAction()
+    /// The Apps rail and Fill Windows (iPhone and iPad, a Mac host).
+    var apps = AppsAction()
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
@@ -259,6 +261,24 @@ struct ControlStrip: View {
         case .dictate: dictationButton
         case .keyboard: keyboardButton
         case .disconnect: disconnectButton
+        case .apps: appsButton
+        }
+    }
+
+    /// The front apps' icons fanned like a small deck; it opens the Apps rail, and the icons fly
+    /// out of it. Shown only where the host lists its apps (the session leaves it out otherwise).
+    @ViewBuilder private var appsButton: some View {
+        if let model = apps.apps {
+            Button { guarded(apps.onToggleRail) } label: {
+                AppsStackGlyph(apps: model, isLifted: apps.isRailOpen)
+            }
+            .buttonStyle(StripButtonStyle(isActive: apps.isRailOpen))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { apps.onStackFrame($0) }
+            .help(StripItem.apps.label)
+            .accessibilityLabel(StripItem.apps.label)
+            .accessibilityValue(apps.isRailOpen ? "Open" : "")
+            .accessibilityHint("Shows the apps open on \(noun.the).")
+            .accessibilityIdentifier("session.toolbar.apps")
         }
     }
 
@@ -457,6 +477,7 @@ struct ControlStrip: View {
                 Label("Files & Clipboard", systemImage: "doc.on.clipboard")
             }
             Menu {
+                appsRows
                 fitDisplayRow
                 qualityPicker
                 connectionRow
@@ -491,6 +512,7 @@ struct ControlStrip: View {
 
         Section {
             audioAndCurtainRows
+            appsRows
             fitDisplayRow
             qualityPicker
             connectionRow
@@ -517,6 +539,22 @@ struct ControlStrip: View {
         }
         .disabled(curtain.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.curtain")
+    }
+
+    /// Apps (for people who took it off the strip) and Fill Windows, where the host offers them.
+    @ViewBuilder private var appsRows: some View {
+        if apps.apps != nil {
+            Toggle(isOn: Binding(get: { apps.isRailOpen }, set: { _ in apps.onToggleRail() })) {
+                Label(StripItem.apps.label, systemImage: StripItem.apps.symbol)
+            }
+            .accessibilityIdentifier("session.menu.apps")
+        }
+        if apps.isFillAvailable {
+            Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
+                Label("Fill Windows", systemImage: "macwindow")
+            }
+            .accessibilityIdentifier("session.menu.fillWindows")
+        }
     }
 
     private var fitDisplayRow: some View {

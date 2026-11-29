@@ -155,7 +155,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   them with `-VantageSeedSamples 1`, which includes one PC).
 - **Host environment** (`HostEnvironment`, `VantageHost/Engine`): everything platform-specific a
   `HostSession` needs (displays and capture, the video encoder, display power and status, input,
-  clipboard, sound, Curtain, dictation, tailnet names, the receive folder, a clock) comes through one struct of
+  clipboard, sound, Curtain, dictation, tailnet names, the receive folder, a clock, the running apps
+  and window assist) comes through one struct of
   protocols, chosen once in `HostController.makeEnvironment` (the composition root): the real Mac
   (`MacHostEnvironment`: ScreenCaptureKit, `PowerManager`, `LockMonitor`, `InputInjector`,
   `ClipboardBridge`, `ScreenCurtain`, `HostTranscriber`, `TailscaleCLI`) or the synthetic
@@ -165,6 +166,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `xcrun swift test`) drive the real session over loopback on the synthetic environment. A new
   platform dependency goes behind a protocol here, with a synthetic adapter, never straight into
   the session. Pairing and trust reach the session as `HostTrust` (`TrustStore` on a real host).
+  The Apps rail and Fill Windows come through `HostApps` and `HostWindowAssist` (`MacApps` and
+  `MacWindowAssist` over the per-Mac `RunningApps` and `WindowAssist`; `SyntheticApps` and
+  `SyntheticWindowAssist` on a synthetic host); `HostCapabilities.apps`, `windowFill` and
+  `textFocus` are advertised to screen sessions only when both are there, and the session sends
+  `appList`/`appIcon` only after `appCommand{subscribe|icons}` and `textFocus` only after
+  `windowOptions.reportTextFocus`. Icons go one at a time, each awaited into the connection with 8 ms
+  between, so a rail's worth never queues ahead of video. Input-only sessions ignore all of it.
 - **Capture lifecycle** (`CaptureLifecycle`, `VantageHost/Engine`; the Windows host's session runs
   the same machine): everything that keeps a picture coming for a screen session lives in one pure
   module, events in and decisions out, with the caller's clock on every event. Events: the device

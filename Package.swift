@@ -11,7 +11,7 @@ let package = Package(
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
                     "Input/RemoteInteractionView.swift",
                     "Model/DeviceStore.swift", "Net/TailscaleReachability.swift"],
-                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Dictation/AudioResampler.swift",
+                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Model/RemoteApps.swift", "Model/TextFocusKeyboard.swift", "Dictation/AudioResampler.swift",
                     "Audio/OpusDecoder.swift", "Audio/AudioJitterBuffer.swift", "Transfer/FileTransferController.swift", "Transfer/SharedFileInbox.swift",
                     "Transfer/FileLink.swift", "Transfer/FileTransferCenter.swift",
                     "Model/LocalDevice.swift", "Model/ClipboardSync.swift", "Audio/MacAudioPlayer.swift",
@@ -28,7 +28,7 @@ let package = Package(
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements"],
-                sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
+                sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
@@ -45,6 +45,9 @@ let package = Package(
         // display sleep and wake, a missing picture.
         .testTarget(name: "HostSessionTests", dependencies: ["VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostSessionTests"),
+        // Fill Windows' and text focus's rules: which windows, filling once, putting back.
+        .target(name: "VantageHostWindows", path: "VantageHost/System", sources: ["WindowRules.swift"]),
+        .testTarget(name: "HostWindowTests", dependencies: ["VantageHostWindows"], path: "Tests/HostWindowTests"),
         .testTarget(name: "HostInputTests", dependencies: ["VantageHostInput", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostInputTests"),
         .testTarget(name: "HostDictationTests", dependencies: ["VantageHostDictation", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],

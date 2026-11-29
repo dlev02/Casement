@@ -1,5 +1,9 @@
 import Accessibility
 import Foundation
+import os
+#if os(iOS)
+import GameController
+#endif
 import Observation
 import VantageCore
 import os
@@ -18,6 +22,17 @@ protocol ScreenSessionStore: AnyObject {
     func setCurtain(_ on: Bool, for id: UUID)
     func setUseVirtualDisplay(_ on: Bool, for id: UUID)
     func setQuality(_ preset: QualityPreset, for id: UUID)
+    func setFillWindows(_ on: Bool, for id: UUID)
+}
+
+extension ScreenSessionStore {
+    func setFillWindows(_ on: Bool, for id: UUID) {}
+}
+
+/// The session wants the software keyboard shown or hidden; `serial` makes each one new.
+nonisolated struct KeyboardRequest: Equatable, Sendable {
+    var show: Bool
+    var serial: Int
 }
 
 /// Why there's no live picture, if the computer has said.
@@ -74,6 +89,8 @@ final class ScreenSessionModel {
     let macAudio = MacAudioPlayer()
     /// Log In for a Mac that doesn't answer, on the connecting screen.
     let logInOffer = LogInOffer()
+    /// The computer's running apps (the Apps rail and the strip's stack of icons).
+    let apps = RemoteApps()
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -133,7 +150,16 @@ final class ScreenSessionModel {
     /// VoiceOver is on, so notices stay long enough to reach their buttons.
     var usesVoiceOver = false
 
+    /// Show or hide the software keyboard because focus on the computer moved into or out of a
+    /// text field just after a tap (`TextFocusKeyboard`); the layout applies each new one.
+    private(set) var keyboardRequest: KeyboardRequest?
+    @ObservationIgnored private var textFocusKeyboard = TextFocusKeyboard()
+    @ObservationIgnored private var isKeyboardShown = false
+    /// What this connection last told the computer (`sendWindowOptions`).
+    @ObservationIgnored private var sentWindowOptions: WindowOptions?
+
     // Settings that apply to every session, read from the defaults and refreshed when they change.
+    private(set) var keyboardForTextFields = true
     private(set) var trackpadSensitivity = 1.5
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
@@ -185,10 +211,13 @@ final class ScreenSessionModel {
     private var queuedTestFile = false
 
     static let touchModeKey = "vantage.touchMode"
+    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "session")
     static let trackpadSensitivityKey = "vantage.trackpadSensitivity"
     static let keyboardModeKey = "vantage.softwareKeyboardMode"
     static let dictationEngineKey = "vantage.dictationEngine"
     static let threeFingerSwipesKey = "vantage.threeFingerSwipes"
+    /// Settings → Controls → Show Keyboard for Text Fields (iPhone and iPad; on by default).
+    static let keyboardForTextFieldsKey = "vantage.keyboardForTextFields"
 
     /// `fileLink`: the computer's shared link (`FileTransferCenter`), so files keep moving after
     /// the screen closes; nil keeps the session's own (tests).
@@ -225,7 +254,9 @@ final class ScreenSessionModel {
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
-        (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: StripItem.unavailable(on: hostPlatform))
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
     }
 
     // MARK: Connection
@@ -382,7 +413,7 @@ final class ScreenSessionModel {
     private var holdLimit: Task<Void, Never>?
     /// How long before the system's background deadline the held connection is let go.
     static let backgroundTimeMargin: Duration = .seconds(5)
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
+    private static let clientLog = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
     private var endBackgroundTime: (() -> Void)?
 
     /// The iPhone or iPad app went to the background. With Stay Connected After Leaving on and a
@@ -417,7 +448,7 @@ final class ScreenSessionModel {
             let deadline = ContinuousClock.now + grace
             while ContinuousClock.now < deadline {
                 if let left = remaining?(), left <= Self.backgroundTimeMargin {
-                    Self.log.info("away: the system's background time is nearly up (\(left.components.seconds, privacy: .public) s)")
+                    Self.clientLog.info("away: the system's background time is nearly up (\(left.components.seconds, privacy: .public) s)")
                     break
                 }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -786,6 +817,107 @@ final class ScreenSessionModel {
         session.setQuality(preset)
     }
 
+    // MARK: Apps, windows and text fields
+
+    /// Something on screen shows the computer's apps: the strip's Apps item or the open rail.
+    var showsAppsList: Bool {
+        apps.isRailOpen || (stripItems.contains(.apps) && !areControlsHidden)
+    }
+
+    /// The Apps rail's way in from the session menu (for people who took Apps off the strip).
+    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly }
+
+    /// Opens or closes the rail.
+    func toggleAppsRail() {
+        guard isAppsAvailable || apps.isRailOpen else { return }
+        apps.isRailOpen.toggle()
+    }
+
+    /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
+    /// is what the person wanted to get back to.
+    func bringForward(_ app: RunningApp) {
+        apps.activate(app)
+        apps.isRailOpen = false
+    }
+
+    /// This computer's Fill Windows choice (iPhone and iPad only: the Mac and Vision Pro have room
+    /// for the computer's windows as they are, and don't offer it).
+    var wantsFillWindows: Bool {
+        #if os(iOS)
+        savedDevice.fillWindows ?? false
+        #else
+        false
+        #endif
+    }
+
+    var isFillWindowsAvailable: Bool {
+        #if os(iOS)
+        isConnected && session.capabilities?.windowFill == true && !isInputOnly
+        #else
+        false
+        #endif
+    }
+
+    /// The strip's Apps item and the session menu's Apps and Fill Windows rows.
+    var appsAction: AppsAction {
+        #if os(iOS)
+        AppsAction(apps: isAppsAvailable ? apps : nil, isRailOpen: apps.isRailOpen,
+                   onToggleRail: { [weak self] in self?.toggleAppsRail() },
+                   fillsWindows: wantsFillWindows, isFillAvailable: isFillWindowsAvailable,
+                   onToggleFill: { [weak self] in self?.toggleFillWindows() })
+        #else
+        AppsAction()
+        #endif
+    }
+
+    func toggleFillWindows() {
+        store.setFillWindows(!wantsFillWindows, for: device.id)
+    }
+
+    /// What this session asks of the computer's windows: Fill Windows, and focus reports for
+    /// the keyboard (iPhone and iPad, where there is a software keyboard to show).
+    var windowOptions: WindowOptions {
+        #if os(iOS)
+        WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly)
+        #else
+        WindowOptions(fillWindows: false, reportTextFocus: false)
+        #endif
+    }
+
+    /// Tells the computer at each connection and on each change; a host that can't do either
+    /// never hears it, and a connection that never wanted either sends nothing.
+    private func sendWindowOptions() {
+        guard isConnected, session.hostOffersWindowOptions else { return }
+        let options = windowOptions
+        guard options != sentWindowOptions, sentWindowOptions != nil || options != WindowOptions(fillWindows: false, reportTextFocus: false) else { return }
+        sentWindowOptions = options
+        session.send(.windowOptions(options))
+    }
+
+    /// The layout says whether the software keyboard is up.
+    func keyboardShownChanged(_ shown: Bool) {
+        isKeyboardShown = shown
+        if !shown { textFocusKeyboard.keyboardClosed() }
+    }
+
+    private func appsMessage(_ message: Message) {
+        guard case .textFocus(let focus) = message else {
+            apps.handle(message)
+            return
+        }
+        #if os(iOS)
+        let hardwareKeyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        let action = textFocusKeyboard.focusChanged(isTextField: focus.isTextField, at: .now,
+                                                    isEnabled: keyboardForTextFields && !isInputOnly,
+                                                    hasHardwareKeyboard: hardwareKeyboard,
+                                                    isKeyboardShown: isKeyboardShown)
+        Self.log.info("text focus \(focus.isTextField): \(action.map { $0 == .show ? "show" : "hide" } ?? "nothing", privacy: .public) (hardware keyboard \(hardwareKeyboard), shown \(self.isKeyboardShown), setting \(self.keyboardForTextFields))")
+        if let action {
+            keyboardRequest = KeyboardRequest(show: action == .show, serial: (keyboardRequest?.serial ?? 0) &+ 1)
+        }
+        #endif
+    }
+
     // MARK: Dictation
 
     /// The computer (MacWhisper, Parakeet) when the host advertised it and Settings allows it;
@@ -841,7 +973,12 @@ final class ScreenSessionModel {
             Task { @MainActor in self?.firstFrameShown(epoch: epoch) }
         }
         session.onFitRequested = { [weak self] in self?.expectFirstFrame(requiringNewConfig: true) }
-        input.send = { [weak self] message in self?.session.send(message) }
+        input.send = { [weak self] message in
+            if case .pointerEvent(let event) = message, event.action == .down { self?.textFocusKeyboard.notePress(at: .now) }
+            self?.session.send(message)
+        }
+        session.onApps = { [weak self] message in self?.appsMessage(message) }
+        apps.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
         dictation.deliver = { [weak self, input] text, pressReturn in
             input.typeText(text)
@@ -891,6 +1028,9 @@ final class ScreenSessionModel {
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
         watch({ $0.session.isAwaitingFittedStream }) { model, _ in model.updatePicture() }
+        watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
+        watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
+        watch({ $0.windowOptions }) { model, _ in model.sendWindowOptions() }
         // Files opened in Casement from other apps join this session's queue once approved.
         watch({ _ in SharedFileInbox.shared.pending.count }, initial: true) { model, count in
             guard count > 0 else { return }
@@ -935,6 +1075,8 @@ final class ScreenSessionModel {
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
                                      platform: { [weak self] in self?.hostPlatform ?? .macOS })
         if state == .connected {
+            sentWindowOptions = nil
+            sendWindowOptions()
             store.markConnected(device)
             ConnectionHistory.recordConnection(for: device.id, local: session.route?.isLocal == true)
             // Hosts before the platform field are all Macs.
@@ -1031,6 +1173,7 @@ final class ScreenSessionModel {
         var keyboardMode: SoftwareKeyboardMode?
         var dictationEngine: DictationEnginePreference?
         var threeFingerSwipes: Bool?
+        var keyboardForTextFields: Bool?
         var mouseButtonActions: [PointerButton: MouseButtonAction]?
         var defaultStripLayout: ControlStripLayout?
         var capturesShortcuts: Bool?
@@ -1048,6 +1191,11 @@ final class ScreenSessionModel {
             readDefaults.trackpadSensitivity = sensitivity
             trackpadSensitivity = sensitivity
             input.trackpadSensitivity = sensitivity
+        }
+        let textFieldKeyboard = defaults.object(forKey: Self.keyboardForTextFieldsKey) as? Bool ?? true
+        if textFieldKeyboard != readDefaults.keyboardForTextFields {
+            readDefaults.keyboardForTextFields = textFieldKeyboard
+            keyboardForTextFields = textFieldKeyboard
         }
         let swipes = defaults.object(forKey: Self.threeFingerSwipesKey) as? Bool ?? true
         if swipes != readDefaults.threeFingerSwipes {

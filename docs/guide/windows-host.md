@@ -458,7 +458,15 @@ VANTAGE_INTEROP_HOST=127.0.0.1:47862 VANTAGE_INTEROP_INPUT_LOG=/tmp/in.jsonl \
   VANTAGE_INTEROP_CLIPBOARD_TEXT="from the PC" xcrun swift test --filter WindowsHostInteropTests
 ```
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 49 messages
+**Apps rail, Fill Windows and text focus** (`appCommand` 67, `windowOptions` 68, `appList` 76,
+`appIcon` 77, `textFocus` 78; `Messages/AppMessages.cs`): the PC host knows the types and has their
+golden vectors, so the wire stays in step, but implements none of it and never advertises
+`HostCapabilities.apps`, `windowFill` or `textFocus`; a device therefore never sends it those kinds,
+hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Windows would mean the
+top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
+(the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
+Automation focus events for text fields.
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 55 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs`. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

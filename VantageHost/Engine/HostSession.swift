@@ -103,6 +103,12 @@ actor HostSession {
     private let onAuthenticated: @Sendable (HostSession) -> Void
     /// `--capture-fails-for` (DEBUG): capture fails until then.
     private var captureFailsUntil: ContinuousClock.Instant?
+    /// The device subscribed to the running apps (`appCommand`).
+    private var appsSubscribed = false
+    /// The device asked for Fill Windows or text focus (`windowOptions`).
+    private var usesWindowAssist = false
+    /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
+    private var iconSender: Task<Void, Never>?
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -197,7 +203,8 @@ actor HostSession {
         let abilities = SessionAdmission.HostAbilities(platform: env.platform, screenRecordingGranted: env.screenRecordingGranted(),
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
-                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true)
+                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
+                                                       appsAndWindows: env.apps != nil && env.windows != nil)
 
         switch kind {
         case .availabilityCheck:
@@ -287,7 +294,8 @@ actor HostSession {
         while state == .streaming, let message = try await channel.receive() {
             guard state == .streaming else { return }
             switch message {
-            case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly:
+            case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly,
+                 .appCommand where isInputOnly, .windowOptions where isInputOnly:
                 break // nothing to show or hear
             case .selectDisplay(let select):
                 if captureFailsUntil == nil, let failsFor = env.captureFailsFor {
@@ -298,6 +306,7 @@ actor HostSession {
             case .pointerEvent(let event):
                 pacer?.noteInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
+                if event.action == .down, usesWindowAssist { env.windows?.clicked(ObjectIdentifier(self)) }
             case .scrollEvent(let event):
                 pacer?.noteInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
@@ -351,6 +360,10 @@ actor HostSession {
             case .streamPause(let pause):
                 guard !isInputOnly else { break } // nothing streams to pause
                 await setPaused(pause.paused)
+            case .appCommand(let command):
+                await handleApps(command)
+            case .windowOptions(let options):
+                await handleWindowOptions(options)
             case .disconnect:
                 return
             default:
@@ -378,6 +391,62 @@ actor HostSession {
         guard state == .streaming else { return }
         log.info("curtain request \(enabled): up \(status.isUp)")
         channel.sendDetached(.curtainStatus(status))
+    }
+
+    /// The Apps rail: the list while the device is subscribed, icons it lacks, and activating,
+    /// hiding or quitting an app. Nothing without `env.apps` (never advertised then).
+    private func handleApps(_ command: AppCommand) async {
+        guard let apps = env.apps else { return }
+        let holder = ObjectIdentifier(self)
+        switch command.action {
+        case .subscribe:
+            guard !appsSubscribed else { return }
+            appsSubscribed = true
+            let channel = self.channel
+            await apps.subscribe(holder) { list in channel.sendDetached(.appList(AppList(apps: list))) }
+            if state != .streaming { await apps.unsubscribe(holder) } // ended meanwhile
+        case .unsubscribe:
+            guard appsSubscribed else { return }
+            appsSubscribed = false
+            await apps.unsubscribe(holder)
+        case .icons:
+            sendIcons(command.iconIDs ?? [])
+        case .activate, .hide, .quit:
+            guard let pid = command.pid else { return }
+            log.info("app \(command.action.rawValue, privacy: .public) pid \(pid) \(command.bundleID ?? "", privacy: .public)")
+            await apps.perform(command.action, pid: pid, bundleID: command.bundleID)
+        default:
+            break // a newer device's action
+        }
+    }
+
+    /// Icons go one at a time, each awaited into the connection before the next, so a rail of
+    /// thirty never queues ahead of video. A new request replaces what was left of the last one.
+    private func sendIcons(_ ids: [String]) {
+        guard let apps = env.apps, !ids.isEmpty else { return }
+        iconSender?.cancel()
+        let channel = self.channel
+        iconSender = Task { [clock = env.clock] in
+            for id in ids.prefix(64) {
+                guard !Task.isCancelled else { return }
+                guard let png = await apps.icon(id) else { continue }
+                do {
+                    try await channel.send(.appIcon(AppIcon(iconID: id, png: png)))
+                    try await clock.sleep(for: .milliseconds(8))
+                } catch { return }
+            }
+        }
+    }
+
+    private func handleWindowOptions(_ options: WindowOptions) async {
+        guard let windows = env.windows else { return }
+        usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
+        log.info("window options: fill \(String(describing: options.fillWindows), privacy: .public) text focus \(String(describing: options.reportTextFocus), privacy: .public)")
+        let channel = self.channel
+        await windows.set(options, for: ObjectIdentifier(self)) { focused in
+            channel.sendDetached(.textFocus(TextFocus(isTextField: focused)))
+        }
+        if state != .streaming { await windows.sessionEnded(ObjectIdentifier(self)) }
     }
 
     /// The curtain's windows came or went: the capture's filter follows.
@@ -1016,6 +1085,10 @@ actor HostSession {
         if let curtain = env.curtain {
             await curtain.sessionEnded(ObjectIdentifier(self))
         }
+        iconSender?.cancel()
+        iconSender = nil
+        if appsSubscribed { await env.apps?.unsubscribe(ObjectIdentifier(self)) }
+        if usesWindowAssist { await env.windows?.sessionEnded(ObjectIdentifier(self)) }
         // The file channel, if any, carries on without the session (see `attachFileChannel`); a
         // files-only session never started anything else.
         if !wasFilesOnly {

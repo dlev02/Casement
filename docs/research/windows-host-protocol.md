@@ -107,6 +107,11 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 74 | dictationResult | JSON | H→C | never send |
 | 65 | curtainRequest | JSON | C→H | handle when `curtain` is advertised: raise or lower the curtain |
 | 75 | curtainStatus | JSON | H→C | send after a `curtainRequest`, when it comes down by itself, and at sign-in to a client with `features.curtain` if it's up |
+| 67 | appCommand | JSON | C→H | gated by `apps`; not advertised by the Windows host (types and golden vectors only) |
+| 68 | windowOptions | JSON | C→H | gated by `windowFill`/`textFocus`; not advertised |
+| 76 | appList | JSON | H→C | only after `appCommand{subscribe}`; never sent |
+| 77 | appIcon | JSON | H→C | only for ids asked for in `appCommand{icons}`; never sent |
+| 78 | textFocus | JSON | H→C | only to a client whose `windowOptions.reportTextFocus` is true; never sent |
 | 80–84 | fileOffer/Accept/Complete/Result/Cancel | JSON | both, file channel only | handle and send |
 | 100 | videoFrame | bin | H→C | send |
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |

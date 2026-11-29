@@ -22,6 +22,10 @@ enum ClientOptions {
     private static var autoConnectTaken = false
     static var pairingCode: String? { value(for: "-VantagePairingCode") }
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
+    /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard
+    /// were attached. A simulator reports the Mac's keyboard as attached, so without this the
+    /// keyboard for text fields can't be seen there.
+    static var ignoresHardwareKeyboard: Bool { value(for: "-VantageIgnoreHardwareKeyboard") == "1" }
     /// `-VantageReadOnlyDevices 1`: the device list (from defaults, or an argument-domain
     /// `-vantage.savedDevices`) changes in memory only and is never written back, so screenshots
     /// and manual checks leave alone the real list every Debug build shares.

@@ -15,6 +15,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     case escape, tab, leftArrow, upArrow, downArrow, rightArrow
     case startMenu, spotlight, missionControl, applicationWindows, showDesktop, taskManager, typePassword, sendClipboard
     case sendFile, macAudio, curtain, dictate, keyboard, disconnect
+    case apps
 
     /// Groups the strip separates with a thin divider, and the editor tints alike.
     enum Category: String, CaseIterable, Sendable {
@@ -67,6 +68,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .dictate: "Dictate"
         case .keyboard: "Keyboard"
         case .disconnect: "Disconnect"
+        case .apps: "Apps"
         }
     }
 
@@ -98,6 +100,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .dictate: "mic"
         case .keyboard: "keyboard"
         case .disconnect: "xmark.circle"
+        case .apps: "square.stack.3d.up" // the strip draws the front apps' icons instead
         }
     }
 
@@ -132,6 +135,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case (.applicationWindows, nil): return "⌃ ↓. Switch Apps (Alt Tab) on a PC"
         case (.showDesktop, nil): return "F11. Win D on a PC"
         case (.typePassword, nil): return "Types the Mac's saved password. Macs only"
+        case (.apps, nil): return "The apps open on the Mac, to bring one forward. Macs only"
         case (.macAudio, nil): return "Hear the computer's sound on \(LocalDevice.this)"
         case (.macAudio, _): return "Hear \(host)'s sound on \(LocalDevice.this)"
         case (.curtain, nil): return "Blacks out the computer's own screen while you work"
@@ -168,6 +172,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .dictate: "Hold to talk, or \(LocalDevice.tap) to start and stop"
         case .keyboard: "Shows the on-screen keyboard"
         case .disconnect: "Ends the session right away"
+        case .apps: "The apps open on the Mac, to bring one forward"
         }
     }
 
@@ -176,15 +181,18 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .control, .option, .command, .shift: .modifiers
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
         case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard: .shortcuts
-        case .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
+        case .apps, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
         }
     }
 
     /// Controls this device can't use, so neither the strip nor the editor shows them: a Mac
-    /// types on its own keyboard, so it has no on-screen one to show.
+    /// types on its own keyboard, so it has no on-screen one to show. The Apps rail is for a
+    /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock.
     static var unavailableHere: Set<StripItem> {
         #if os(macOS)
-        [.keyboard]
+        [.keyboard, .apps]
+        #elseif os(visionOS)
+        [.apps]
         #else
         []
         #endif
@@ -197,7 +205,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     static func unavailable(on platform: HostPlatform?) -> Set<StripItem> {
         switch platform {
         case nil: unavailableHere
-        case .windows?: unavailableHere.union([.typePassword])
+        case .windows?: unavailableHere.union([.typePassword, .apps])
         default: unavailableHere.union([.startMenu, .taskManager])
         }
     }
@@ -231,7 +239,7 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
         .control, .option, .command, .shift,
         .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
         .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
-        .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+        .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
     ])
 
     /// What the strip shows on a Mac until someone customizes it. The Mac has a keyboard (and
@@ -280,7 +288,13 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
             .spotlight, .missionControl, .typePassword,
             .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ]),
-        standard, // + Start, Task Manager (PCs)
+        ControlStripLayout(items: [ // + Start, Task Manager (PCs)
+            .control, .option, .command, .shift,
+            .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
+            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
+            .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+        ]),
+        standard, // + Apps (Macs)
     ]
 
     /// Where `upgradeSavedLayouts` records the standard it last brought layouts up to.
