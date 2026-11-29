@@ -157,7 +157,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Help › Set Up a Computer (iOS, visionOS; closes Settings first, one sheet at a time), Help › Set
   Up a Computer… on the Mac, and the empty list, all as a sheet. Debug: `-VantageOpenScreen
   greeting|welcome|setup` opens that screen whatever was seen (writes nothing but the flow's own
-  progress), `-VantageFirstLaunch 1` forgets the welcome and setup were seen and starts at the
+  progress; both act once per launch, so a session closing doesn't bring them back), `-VantageFirstLaunch 1` forgets the welcome and setup were seen and starts at the
   greeting, `-VantageTailscaleOff 1` reports Tailscale off until the app has been left once (for
   walks of the Tailscale step). Walked end to end on the iPhone simulator against a synthetic host
   (greeting, welcome, each step turning into a check, leaving mid-flow and returning, pairing, the
@@ -516,7 +516,25 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`navigationSubtitle`) and title its button Pair and Connect. Checked on the iPhone and the iPad
   simulators: the PC's link over the Mac's session, Pair and Connect, the PC's session at once,
   Disconnect back to the list; a widget link to the PC over the Mac's session switched at once. `SessionUITests.testDisconnectButtonReturnsToDeviceList`
-  covers the close.
+  covers the close. **Waiting for the window to settle** (2026-11-29): the cover presents on the
+  run loop's next turn, never inside the SwiftUI update that chose it, and only once nothing from
+  the window's root up is being presented or dismissed (`controllerInTransition`; it waits on that
+  transition's coordinator, else retries every 50 ms, and after 3 s presents anyway); a
+  presentation UIKit refuses (no `presentingViewController` straight after `present`) is never
+  recorded as up and is tried again, and after 6 s of refusals the choice is dropped rather than
+  left to open by surprise. Before this, Pair in a pairing link's sheet on the welcome of a new
+  install saved the computer, which closed the welcome (`computersArrived`) in the same moment the
+  cover presented: UIKit took neither cleanly, the cover never showed while the coordinator
+  believed it up, and the welcome's half-finished `UITransitionView` stayed over the list taking
+  every touch until the app was force-quit (3 of 3 clean installs in the final check). A computer
+  chosen from outside (a link's Pair, a widget, Siri) while the first-run flow or Set Up a Computer
+  is up also finishes it (`FirstRun.finish`, as setup's own Connect does), so the session opens over
+  the list, not over setup. `AppPresence.presentPairingLink` waits the same way and retries a
+  refused sheet for up to 3 s. Checked on the iPhone simulator on clean installs: a link at the
+  greeting, the welcome, setup's steps 1 and 3, a widget link at step 4, a second computer's link
+  in setup reopened from Settings; each paired or connected and the list took touches afterwards.
+  Kept test: `FirstRunUITests.testPairingLinkOnTheWelcomeConnects` (a clean install and a synthetic
+  host's link in `TEST_RUNNER_VANTAGE_PAIRING_LINK`; fails on the code before this).
 - **External display** (`ExternalDisplay.swift`, Settings → External Display,
   `vantage.externalDisplay` on by default, `vantage.externalDisplayDeck`): a display connected by
   cable or AirPlay during a screen session shows the computer full screen at the display's own size

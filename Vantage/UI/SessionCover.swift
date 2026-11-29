@@ -291,7 +291,12 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
                 pending = nil
                 return
             }
-            present(root, id: id, from: anchor)
+            // On the next turn of the run loop, not inside this SwiftUI update: the same update may
+            // be about to close what's on screen (the first-run flow finishing as a link's computer
+            // opens), and a cover presented on top of that would go with it.
+            lastAnchor = anchor
+            pending = (root, id)
+            waitThenPresentPending(after: nil, soon: true)
         }
 
         private func present(_ root: SessionCoverRoot<Content>, id: AnyHashable, from anchor: UIViewController) {
@@ -302,6 +307,15 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
                 // list is under it: close that one now, and this shows as soon as the list is back.
                 // Never left waiting for a later Disconnect, which would open it by surprise.
                 if VisibleSessionCover.isShowing { VisibleSessionCover.closeForAnotherChoice() }
+                return
+            }
+            // Something above the list is still coming or going (the welcome closing as a pairing
+            // link's computer is saved, a sheet on its way out): UIKit refuses a presentation then,
+            // or takes it and leaves the closing one's transition view in the window, invisible and
+            // taking every touch. So the cover waits for the window to settle, then shows.
+            if !forcing, let busy = Self.controllerInTransition(from: anchor) {
+                pending = (root, id)
+                waitThenPresentPending(after: busy)
                 return
             }
             pending = nil
@@ -315,15 +329,87 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
                 self.presented = nil
                 self.clearItem?(id)
             }
+            // From the top of whatever is already presented (a sheet left open in the list, say).
+            var presenter = anchor.view.window?.rootViewController ?? anchor
+            while let next = presenter.presentedViewController { presenter = next }
+            presenter.present(controller, animated: true)
+            // UIKit names the presenter at once when it takes a presentation. When it doesn't, the
+            // cover isn't up, so nothing may believe it is: it waits and tries again.
+            guard controller.presentingViewController != nil else {
+                controller.onDismissed = nil
+                if waits > 120 {
+                    // Never leave a choice that can't show waiting to open by surprise later.
+                    log.error("session cover: the presentation was refused \(self.waits) times; giving up")
+                    waits = 0
+                    pending = nil
+                    clearItem?(id)
+                    return
+                }
+                log.error("session cover: the presentation was refused; trying again")
+                pending = (root, id)
+                waitThenPresentPending(after: nil)
+                return
+            }
             presented = (id, controller)
             VisibleSessionCover.owner = controller
             VisibleSessionCover.deviceID = id.base as? UUID
             VisibleSessionCover.close = { [weak self] in self?.closeFromInside() }
             VisibleSessionCover.reopen = { [weak self] in self?.reopen() }
-            // From the top of whatever is already presented (a sheet left open in the list, say).
-            var presenter = anchor.view.window?.rootViewController ?? anchor
-            while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
-            presenter.present(controller, animated: true)
+        }
+
+        private let log = Log(.window)
+        private var waiting = false
+        private var waits = 0
+
+        /// Presents what's pending once `busy`'s transition has finished (or on the next turn of the
+        /// run loop when there's no coordinator to wait on). A transition that never seems to end
+        /// gets 3 s of retries before the cover presents anyway.
+        private func waitThenPresentPending(after busy: UIViewController?, soon: Bool = false) {
+            guard !waiting else { return }
+            waiting = true
+            if !soon { waits += 1 }
+            if waits == 1, !soon { log.info("session cover: waiting for another presentation to finish") }
+            let retry: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                self.waiting = false
+                guard let anchor = self.lastAnchor, let pending = self.pending, self.presented == nil else {
+                    self.waits = 0
+                    return
+                }
+                if self.waits > 60 {
+                    self.log.error("session cover: still waiting after \(self.waits) tries; presenting anyway")
+                    self.waits = 0
+                    self.forcePresent(pending.root, id: pending.id, from: anchor)
+                    return
+                }
+                self.present(pending.root, id: pending.id, from: anchor)
+                if self.presented != nil { self.waits = 0 }
+            }
+            if let coordinator = busy?.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    // After UIKit has finished its own completion work.
+                    DispatchQueue.main.async { MainActor.assumeIsolated { retry() } }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (soon ? 0 : 0.05)) { MainActor.assumeIsolated { retry() } }
+            }
+        }
+
+        private var forcing = false
+        private func forcePresent(_ root: SessionCoverRoot<Content>, id: AnyHashable, from anchor: UIViewController) {
+            forcing = true
+            defer { forcing = false }
+            present(root, id: id, from: anchor)
+        }
+
+        /// The first controller from the window's root up whose presentation is still under way.
+        private static func controllerInTransition(from anchor: UIViewController) -> UIViewController? {
+            var controller: UIViewController? = anchor.view.window?.rootViewController ?? anchor
+            while let current = controller {
+                if current.isBeingPresented || current.isBeingDismissed || current.transitionCoordinator != nil { return current }
+                controller = current.presentedViewController
+            }
+            return nil
         }
     }
 }

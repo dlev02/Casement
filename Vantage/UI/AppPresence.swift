@@ -219,6 +219,12 @@ final class AppPresence {
         guard let link = PairingLinkInbox.shared.opened, !lock.isLocked, let pairingSheet else { return }
         if let pairingController, pairingController.presentingViewController != nil { return } // one at a time
         guard let presenter = UIViewController.topPresenter() else { return }
+        // Something is still being presented or closed (the first-run flow at launch, a session
+        // closing): UIKit would refuse this one, so it waits for that to finish.
+        if presenter.isBeingPresented || presenter.transitionCoordinator != nil {
+            retryPairingLinkSoon()
+            return
+        }
         let controller = DismissReportingHostingController(rootView: pairingSheet(link))
         controller.onDismissed = { [weak self] in
             self?.pairingController = nil
@@ -233,6 +239,30 @@ final class AppPresence {
         let over = String(describing: type(of: presenter)).prefix { $0 != "<" }
         log.info("pairing link: showing Add Computer over \(String(over), privacy: .public)")
         presenter.present(controller, animated: true)
+        if controller.presentingViewController == nil {
+            // Refused: nothing is up, so nothing may think it is.
+            controller.onDismissed = nil
+            pairingController = nil
+            retryPairingLinkSoon()
+        } else {
+            pairingLinkRetries = 0
+        }
+    }
+
+    private var pairingLinkRetries = 0
+    private var pairingLinkRetryScheduled = false
+
+    /// Tries the link's sheet again shortly, for up to 3 s.
+    private func retryPairingLinkSoon() {
+        guard !pairingLinkRetryScheduled, pairingLinkRetries < 30 else { return }
+        pairingLinkRetryScheduled = true
+        pairingLinkRetries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            MainActor.assumeIsolated {
+                AppPresence.shared.pairingLinkRetryScheduled = false
+                AppPresence.shared.presentPairingLink()
+            }
+        }
     }
 }
 

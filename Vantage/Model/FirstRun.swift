@@ -34,6 +34,9 @@ final class FirstRun {
     static let inSetupKey = "vantage.firstRun.inSetup"
 
     private let defaults: UserDefaults
+    #if DEBUG
+    private static var forcedFirstLaunch = false
+    #endif
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -44,13 +47,18 @@ final class FirstRun {
     /// the greeting.
     func begin(hasComputers: Bool, arrivingWithRequest: Bool) {
         #if DEBUG
-        switch ClientOptions.firstRunScreen {
-        case "greeting": phase = .greeting; return
-        case "welcome": phase = .welcome; return
-        case "setup": phase = .setup; return
-        default: break
+        // Once per launch: the list appears again whenever a session closes.
+        let forcing = !Self.forcedFirstLaunch
+        Self.forcedFirstLaunch = true
+        if forcing {
+            switch ClientOptions.firstRunScreen {
+            case "greeting": phase = .greeting; return
+            case "welcome": phase = .welcome; return
+            case "setup": phase = .setup; return
+            default: break
+            }
         }
-        if ClientOptions.forcesFirstLaunch {
+        if ClientOptions.forcesFirstLaunch, forcing {
             defaults.removeObject(forKey: Self.welcomedKey)
             defaults.removeObject(forKey: Self.inSetupKey)
             defaults.removeObject(forKey: SetupMemory.defaultsKey)
