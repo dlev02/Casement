@@ -117,7 +117,7 @@ struct RemoteSessionLayout: View {
     var host: HostNoun { model.host }
     /// What the host fits its picture to: the screen, or the half above the fold in tabletop (so a
     /// virtual display takes that shape and fills it).
-    private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? screenSize }
+    private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? uprightPictureArea?.size ?? screenSize }
     private var measuredViewport: Viewport? {
         #if os(iOS)
         let scale = externalScreen?.scale ?? displayScale
@@ -154,7 +154,8 @@ struct RemoteSessionLayout: View {
             } else if model.isConnected {
                 RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
                                            screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
-                                           onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true)
+                                           onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true,
+                                           pictureLayout: pictureLayout)
                     .overlay { pictureCover }
                     // The half above the fold in tabletop; nil sizes fill the screen as always.
                     .frame(width: tabletop?.picture.width, height: tabletop?.picture.height)
@@ -494,6 +495,13 @@ struct RemoteSessionLayout: View {
             .appLockCurtain()
         }
         .modifier(AdminShortcutConfirmation(model: model))
+        .sheet(item: $model.shortcutEditor) { request in
+            NavigationStack { ShortcutEditor(request: request) }
+                #if os(macOS)
+                .frame(minWidth: 440, idealWidth: 480, minHeight: 520, idealHeight: 600)
+                #endif
+                .appLockCurtain()
+        }
         #if os(iOS)
         // An iPhone held upright: the session panel comes up as a short sheet that leaves the
         // picture above it live and usable; pulled up, it shows everything.
@@ -537,7 +545,9 @@ struct RemoteSessionLayout: View {
             onDictation: { model.dictationPressed($0) },
             onShowDictationHistory: savesDictationHistory ? { model.showDictationHistory() } : nil,
             tapGuard: stripTapGuard,
-            items: model.stripItems,
+            entries: model.stripEntries,
+            shortcuts: model.shortcutLibrary.shortcuts,
+            appKeys: model.appKeysAction,
             onCustomize: { model.isEditingControls = true },
             macAudio: model.macAudioToggle,
             curtain: model.curtainToggle,
@@ -578,7 +588,8 @@ struct RemoteSessionLayout: View {
             VStack(alignment: toolbarAlignment.horizontal, spacing: 12) {
                 if !toolbarDock.isTop { clipboardOffer }
                 if !toolbarDock.isTop { dictationPanel }
-                if !model.areControlsHidden {
+                if !toolbarDock.isTop { appKeysRow }
+                if !model.areControlsHidden && !stripStepsAsideForKeyboard {
                     controlStrip
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
                             if toolbarOffset == .zero { toolbarFrame = frame }
@@ -599,10 +610,13 @@ struct RemoteSessionLayout: View {
                                               predicted: value.predictedEndTranslation, in: geometry.size)
                             })
                 }
+                if toolbarDock.isTop { appKeysRow }
                 if toolbarDock.isTop { dictationPanel }
                 if toolbarDock.isTop { clipboardOffer }
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: showsFloatingAppKeys)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: stripStepsAsideForKeyboard)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toolbarAlignment)
             .padding(Self.toolbarInsets)
             // A drag the system cancels (a notification, a system gesture) never ends, so
@@ -652,6 +666,80 @@ struct RemoteSessionLayout: View {
         case .bottomRight: .bottomTrailing
         }
     }
+
+    // MARK: Picture, app keys and the keyboard
+
+    #if os(iOS)
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// An iPhone held upright: the picture sits under the camera and the controls below it,
+    /// rather than the picture in the middle with the strip over its lower edge. The area leaves
+    /// room at the bottom for two rows of the strip; it never depends on the keyboard, so the
+    /// computer isn't asked to refit as the keyboard comes and goes.
+    private var uprightPictureArea: CGRect? {
+        guard isPhone, verticalSizeClass == .regular, horizontalSizeClass == .compact, tabletop == nil,
+              externalScreen == nil, !model.isInputOnly, let screen = screenSize else { return nil }
+        let homeIndicator = min(screenInsets.bottom, 34)
+        let band = Self.phoneControlBand + homeIndicator
+        let height = screen.height - screenInsets.top - band
+        guard height > 100 else { return nil }
+        return CGRect(x: 0, y: screenInsets.top, width: screen.width, height: height)
+    }
+
+    /// Two rows of the strip and its margin.
+    private static let phoneControlBand: CGFloat = 2 * 44 + 8 + 12
+
+    /// Where the picture goes, and what the keyboard (and, upright, the strip above it) leaves in
+    /// sight: the picture slides up to keep the pointer there if it can't all fit (`PicturePan`).
+    private var pictureLayout: PictureLayout {
+        var layout = PictureLayout()
+        if let area = uprightPictureArea {
+            layout.area = area
+            layout.alignsTop = true
+        }
+        if showKeyboard, let screen = screenSize, screenInsets.bottom > 60 {
+            let top = layout.area?.minY ?? 0
+            var bottom = screen.height - screenInsets.bottom
+            if !toolbarDock.isTop, !model.areControlsHidden, !stripStepsAsideForKeyboard, let strip = stripScreenFrame {
+                bottom = min(bottom, strip.minY - 8)
+            }
+            layout.visible = CGRect(x: 0, y: top, width: screen.width, height: max(0, bottom - top))
+        }
+        return layout
+    }
+
+    /// A phone has no height to spare while the keyboard is up: the strip steps aside and the
+    /// row above the keyboard carries esc, the modifiers, the app keys and Hide Keyboard, which
+    /// brings the strip back. Held upright the picture then stays whole above the keyboard.
+    private var stripStepsAsideForKeyboard: Bool {
+        isPhone && showKeyboard && tabletop == nil
+    }
+
+    /// The App Keys row by the strip; on an iPhone with the keyboard up the keyboard's row has them.
+    private var showsFloatingAppKeys: Bool {
+        model.isShowingAppKeys && model.isConnected && !(isPhone && showKeyboard)
+    }
+
+    @ViewBuilder private var appKeysRow: some View {
+        if showsFloatingAppKeys {
+            AppKeysRow(model: model)
+                .frame(maxWidth: 560)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
+        }
+    }
+
+    /// The row above an iPhone's keyboard.
+    private var keyboardRow: AnyView? {
+        guard isPhone, model.isConnected else { return nil }
+        return AnyView(AppKeysRow(model: model, style: .keyboard, onHideKeyboard: { showKeyboard = false }))
+    }
+    #else
+    private var uprightPictureArea: CGRect? { nil }
+    private var stripStepsAsideForKeyboard: Bool { false }
+    private var showsFloatingAppKeys: Bool { false }
+    @ViewBuilder private var appKeysRow: some View { EmptyView() }
+    private var keyboardRow: AnyView? { nil }
+    #endif
 
     // MARK: Apps rail
 
@@ -1043,7 +1131,7 @@ struct RemoteSessionLayout: View {
         #if canImport(UIKit)
         if showKeyboard {
             RemoteKeyboardField(isPresented: $showKeyboard, onText: { model.typeFromSoftwareKeyboard($0) },
-                                onKey: { model.tapKeyWithStickyModifiers($0) })
+                                onKey: { model.tapKeyWithStickyModifiers($0) }, accessory: keyboardRow)
             .frame(width: 1, height: 1)
             .opacity(0.01)
         }

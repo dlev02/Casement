@@ -78,10 +78,17 @@ whole encode → transport → decode → display path runs without Screen Recor
 device (Virtual Display and Display Size). The client's `-VantageReportLoss <seconds>` reports lost
 frames for that long after connecting, so the host lowers the picture and the session panel says so.
 `--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
-(`SyntheticApps`, drawn icons) change which is in front that often while a device watches the Apps
-rail, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused
+(`SyntheticApps`, drawn icons, under the real apps' bundle ids so App Keys shows their built-in keys)
+change which is in front that often while a device watches the Apps rail or App Keys, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused
 after the next (pair it with the client's `-VantageIgnoreHardwareKeyboard 1`); both log in the
 `apps`/`windows` categories, as does Fill Windows being turned on or off.
+A DEBUG synthetic host (no input injector) logs each key event it receives in the `session`
+category ("synthetic key 0x03 down modifiers 2"; modifiers are `KeyModifiers` bits: ⇧ 2, ⌃ 4, ⌥ 8,
+⌘ 16), which is how to check what a shortcut or app key sent. The device tools can't rotate the
+simulator or press hardware-keyboard chords; a throwaway UI test can (`XCUIDevice.shared.orientation`,
+and `XCUIApplication(bundleIdentifier:).typeKey(_:modifierFlags:)` against the running app, which
+reaches a shortcut editor that's recording). Run sessions with `-VantageIgnoreHardwareKeyboard 1`
+so the picture behaves as on an iPhone without a keyboard (it never takes first responder; input.md).
 `--synthetic-image <png>` (DEBUG) streams that picture instead, and the pretend display takes the
 picture's size at 2x (a 2752 × 2064 picture fills a 13" iPad in landscape). The README screenshots
 use it with the made-up desktops in `docs/images/source/` (HTML, rendered with headless Chrome:

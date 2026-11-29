@@ -27,7 +27,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   false). The Windows host maps ⌘ to the
   Windows key literally, so shortcuts are sent as written. `StripItem.label(for:)`/`detail(for:)`/
   `symbol(for:)` name an item per host (nil = any host, for the default editor);
-  `keycapText(for:)` draws a PC's modifiers as "ctrl"/"alt"/"win"; strip modifiers are always sent
+  `keycapText(for:)` draws a PC's modifiers as "ctrl"/"alt"/"win" (and Escape as "esc" for every host); **your own shortcuts** on a PC go out as written, ⌘ being the Windows key, and read
+  "Ctrl+Alt+Shift+Win+Key" (`ShortcutNotation`); App Keys shows only your shortcuts for every app
+  there, since a PC host doesn't list apps (`AppKeys.keys(platform: .windows)`), and its strip item
+  shows the plain glyph; strip modifiers are always sent
   as labelled. `StripItem.unavailable(on:)` joins `unavailableHere` with what the host can't use
   (a Mac: Start, Task Manager; a PC: Type Password) for the strip and the per-device
   editor; the default editor shows everything. Both standards gained Start and Task Manager

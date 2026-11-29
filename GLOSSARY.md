@@ -160,6 +160,18 @@ _Avoid_: privacy screen, blackout, screen lock
 The apps open on the Mac, shown as icons in a glass rail that comes out of the Apps item in the control strip (a small fanned stack of the front apps' icons). Tapping one brings that app to the front on the Mac; touch and hold hides or quits it. iPhone and iPad, Macs only. Code name: `RemoteApps`, `AppsRail`.
 _Avoid_: app switcher, dock, launcher
 
+**Shortcut** (your own):
+A key with modifiers that you name and give a symbol, for every app or one app on the computer, made in Settings → Controls → Shortcuts. It can go on the control strip and shows among the app keys. Not to be confused with Apple's Shortcuts app or the computer's own shortcuts the strip sends (Spotlight, Mission Control). Code name: `CustomShortcut`, `ShortcutLibrary`.
+_Avoid_: macro, hotkey, custom key
+
+**App keys**:
+The row of shortcuts for the app in front on the computer: built-in keys for common apps, then your own shortcuts for that app and for every app. It follows the front app. Opened from the strip's App Keys item, and above the keyboard on iPhone. Code name: `AppKeys`, `AppKeysRow`.
+_Avoid_: app shortcuts bar, touch bar
+
+**Key row**:
+The row above an iPhone's software keyboard in a session: esc, ⌃ ⌥ ⇧ ⌘, the app keys, and Hide Keyboard. The control strip steps aside while it's up. Code name: `AppKeysRow(style: .keyboard)`, `KeyRowAccessory`.
+_Avoid_: accessory bar, toolbar
+
 **Fill Windows**:
 A per-computer choice that makes each window you bring forward on the Mac fill its screen (below the menu bar, clear of the Dock), so a phone always shows one big window. Casement Host puts the windows back when it's turned off or the session ends. Not full screen. Code name: `SavedDevice.fillWindows`, `WindowAssist`.
 _Avoid_: maximize, zoom, full screen

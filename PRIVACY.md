@@ -16,6 +16,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 
 - The computers you've added: their names, addresses (including any private address you add), and your settings for each.
 - Your preferences, such as appearance, controls, and keyboard options.
+- Keyboard shortcuts you make (a name, a symbol, the keys, and the app on your computer each is for), and the names and bundle IDs of the last 40 apps your Mac listed in the Apps rail, offered when you choose which app a shortcut is for. The app names stay on that device and aren't synced.
 - In the Keychain: this device's identity key, used to prove to your computers that it's really this device. If you choose to add them, it also holds your Tailscale API token or OAuth client, and the account name and password for each Mac you saved one for.
 - The last 30 dictations you sent, so you can copy or send one again. They stay on that device, are never synced or backed up, and are deleted when you turn off **Save Dictation History** in Settings › Controls.
 - The Parakeet speech model, if you choose to download it for dictation on your device.
@@ -65,7 +66,7 @@ Casement asks for a permission only for the feature that needs it:
 
 ## iCloud
 
-If you turn on iCloud sync in Casement's settings, your saved passwords and Tailscale key sync between your devices through iCloud Keychain, which is end-to-end encrypted by Apple. When available, your list of computers syncs through your private iCloud storage. The developer can't see any of it.
+If you turn on iCloud sync in Casement's settings, your saved passwords and Tailscale key sync between your devices through iCloud Keychain, which is end-to-end encrypted by Apple. When available, your list of computers and the keyboard shortcuts you made sync through your private iCloud storage. The developer can't see any of it.
 
 ## Reporting a problem
 
