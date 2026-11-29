@@ -66,9 +66,12 @@ struct SetupGuide: View {
                     .accessibilityIdentifier("setup.later")
             }
         }
-        .navigationTitle("")
+        // The bar's title is for VoiceOver (it read the stack's type name with an empty one); the
+        // page's own large header is what shows.
+        .navigationTitle("Set Up a Computer")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         #endif
         .offersHostDownloadThroughHandoff(progress.current == .host)
         .sheet(isPresented: $showsAddFromTailscale) { TailscaleDevicesSheet().appLockCurtain() }
@@ -94,6 +97,10 @@ struct SetupGuide: View {
 
     // MARK: Header
 
+    private var stepText: String {
+        progress.canConnect && progress.hostSeen ? "Ready to connect" : "Step \(progress.current.number) of \(ComputerSetupStep.allCases.count)"
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Set Up a Computer")
@@ -103,13 +110,16 @@ struct SetupGuide: View {
                 ProgressView(value: Double(progress.doneCount), total: Double(ComputerSetupStep.allCases.count - 1))
                     .tint(.green)
                     .frame(maxWidth: 120)
-                Text(progress.canConnect && progress.hostSeen ? "Ready to connect" : "Step \(progress.current.number) of \(ComputerSetupStep.allCases.count)")
+                    .accessibilityHidden(true)
+                Text(stepText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .contentTransition(.numericText())
             }
-            .accessibilityElement(children: .combine)
+            // The bar alone read "33%" at step 1 and again at step 3; this says what's on screen.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stepText)
         }
         .padding(.top, 4)
     }
