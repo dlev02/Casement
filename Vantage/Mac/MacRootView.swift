@@ -35,6 +35,7 @@ struct MacRootView: View {
         .searchable(text: $store.searchText, placement: .sidebar, prompt: "Search")
         .focusedSceneValue(\.selectedMac, selectedDevice)
         .deviceActionPresentations(actions)
+        .firstRunPresentation { MacWindowRouter.shared.connect(to: $0) }
         // A file opened in Casement waits for a yes before it goes anywhere.
         .modifier(SharedFileConfirmation(destination: MacWindowRouter.shared.sharedFilesDestination,
                                          isActive: !AppLock.shared.isLocked,

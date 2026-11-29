@@ -21,6 +21,8 @@ nonisolated enum Haptic: Equatable, Sendable {
     case press
     /// A multi-finger tap became a right- or middle-click.
     case secondaryClick
+    /// A setup step finished by itself while you watched: Tailscale came on, the computer answered.
+    case stepDone
     /// Something you were waiting on worked: reconnected, a password typed, a file moved.
     case success
     /// Something needs attention but isn't over: the connection dropped and is being retried.
