@@ -23,7 +23,7 @@ nonisolated struct HostTranscriber: Sendable {
         var message: String
     }
 
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "dictation")
+    private static let log = Log(.dictation)
 
     /// Automatic: the order when neither the client nor Settings picked an engine (or picked one
     /// this Mac doesn't have).

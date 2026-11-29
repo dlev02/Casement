@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import Sparkle
 import os
+import VantageCore
 
 /// Keeps Casement Host current through Sparkle, on the Windows host's terms: a check two minutes
 /// after launch and then daily while Install Updates Automatically is on (off means no background
@@ -48,7 +49,7 @@ final class HostUpdater: NSObject {
         return UpdateRow.for(stage, automatic: installsAutomatically, lastCheck: lastCheck)
     }
 
-    @ObservationIgnored private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "updates")
+    @ObservationIgnored private let log = Log(.updates)
     @ObservationIgnored private var sparkle: SPUUpdater?
     @ObservationIgnored private weak var controller: HostController?
     @ObservationIgnored private var canReplaceItself = true

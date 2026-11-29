@@ -24,7 +24,7 @@ import os
 actor HostSession {
     enum State: Equatable { case handshaking, streaming, filesOnly, closed }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "session")
+    private let log = Log(.session)
     private let channel: MessageChannel
     private let identity: DeviceIdentity
     private let trust: any HostTrust
@@ -154,8 +154,9 @@ actor HostSession {
             }
         } catch {
             deadline.cancel()
-            log.error("session error: \(error.localizedDescription, privacy: .public)")
+            log.error("session error: \(error)")
         }
+        log.notice("session ended (\(String(describing: self.state), privacy: .public))")
         await teardown()
     }
 
@@ -556,7 +557,7 @@ actor HostSession {
 
         try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
         streamFacts = (chosen, codec, select.quality)
-        log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary"), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
+        log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
     }
 

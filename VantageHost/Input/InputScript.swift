@@ -22,7 +22,7 @@ import os
 ///     type héllo            # Unicode text, as the software keyboard sends it
 ///     scroll -20            # a continuous scroll of that many points
 nonisolated enum InputScript {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
+    private static let log = Log(.input)
 
     static func run(_ path: String) {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {

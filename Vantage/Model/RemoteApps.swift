@@ -25,7 +25,7 @@ final class RemoteApps {
     @ObservationIgnored private var isSubscribed = false
     /// Icons asked for on this connection, so a list that comes again doesn't ask twice.
     @ObservationIgnored private var requested: Set<String> = []
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "apps")
+    private let log = Log(.apps)
 
     /// Icons for every session, by icon id: decoded once, at most `AppIconCache.limit`.
     static let icons = AppIconCache()

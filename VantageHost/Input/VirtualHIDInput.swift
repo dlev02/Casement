@@ -1,4 +1,5 @@
 import CoreGraphics
+import VantageCore
 import CoreHID
 import Foundation
 import IOKit
@@ -24,7 +25,7 @@ import os
 /// synchronously through the device's `IOHIDUserDevice`, so they keep their order with the
 /// injector's CGEvents.
 nonisolated final class VirtualHIDInput: @unchecked Sendable {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
+    private static let log = Log(.input)
 
     /// Casement's own vendor ID (not a real vendor's, so nothing is impersonated).
     static let vendorID: UInt32 = 0xF0C5

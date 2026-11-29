@@ -29,7 +29,7 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
     private let keychain = HostOptions.shared.syntheticCapture || HostOptions.shared.allowsSelfCurtain
         ? nil : KeychainStore(service: "com.benjaminlevinson.vantage.host")
     private let keychainAccount = "trusted-clients"
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "trust")
+    private let log = Log(.trust)
     private let lock = NSLock()
     /// The list as last read or written; nil until the first read succeeds.
     private var loadedClients: [TrustedClient]?

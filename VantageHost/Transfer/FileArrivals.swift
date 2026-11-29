@@ -21,7 +21,7 @@ final class FileArrivals {
     /// Cancel from outside the menu (a progress's cancel button).
     var onCancel: (UUID) -> Void = { _ in }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "files")
+    private let log = Log(.files)
     private var batcher = ArrivalBatcher()
     private var flush: Task<Void, Never>?
     private var progress: [UUID: Progress] = [:]

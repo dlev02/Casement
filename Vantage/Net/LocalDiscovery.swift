@@ -16,7 +16,7 @@ final class LocalDiscovery {
     /// Settings → Local Network. Off by default.
     static let enabledKey = "vantage.localNetwork"
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "discovery")
+    private let log = Log(.discovery)
     private var browser: NWBrowser?
     /// Service endpoints by host key fingerprint, as advertised right now.
     private(set) var endpoints: [String: NWEndpoint] = [:]

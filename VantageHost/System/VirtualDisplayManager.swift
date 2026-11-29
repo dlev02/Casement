@@ -11,7 +11,7 @@ import os
 /// stable name) and records what it changed so it can restore afterwards. A future backend can
 /// swap in `CGVirtualDisplay` behind the same interface.
 nonisolated final class VirtualDisplayManager: @unchecked Sendable {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "virtualdisplay")
+    private let log = Log(.virtualDisplay)
     private let screenName = "Casement Virtual"
     private let cliPath = "/opt/homebrew/bin/betterdisplaycli"
 

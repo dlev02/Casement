@@ -2,6 +2,7 @@ import AVFAudio
 import Foundation
 import Speech
 import os
+import VantageCore
 
 /// On-device transcription with the iOS 26 Speech framework: `SpeechTranscriber` where the
 /// hardware supports it, otherwise the older `DictationTranscriber`. Audio arrives from
@@ -14,7 +15,7 @@ final class LiveTranscriber {
         case needsDownload
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
     private let module: any SpeechModule
     private let analyzer: SpeechAnalyzer
     private let input: AsyncStream<AnalyzerInput>.Continuation
@@ -52,8 +53,8 @@ final class LiveTranscriber {
         }
     }
 
-    private static let staticLog = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
-    static let signposter = OSSignposter(logger: staticLog)
+    private static let staticLog = Log(.dictation)
+    static let signposter = OSSignposter(subsystem: Log.subsystem, category: LogCategory.dictation.rawValue)
     private static var plans: [String: Plan] = [:]
     /// A prepared, never-started transcriber per locale, left by an attempt that was cancelled
     /// (or finished preparing after the user stopped). The next attempt takes it.

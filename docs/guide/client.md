@@ -113,6 +113,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   13-inch iPad simulator, light and dark, and at the largest accessibility text size. Needs a
   device check: the haptic's feel, Handoff of the download link, Open/Get Tailscale with the real
   app, and the Mac and visionOS sheets (built, not run).
+- **Report a Problem** (Settings → Help, About, Help › Report a Problem… on the Mac, and a failed or
+  ended session's card): see [diagnostics.md](diagnostics.md). Settings → Privacy & Security → Logs
+  shows the log's size and Clear Logs (`LogsPrivacySection`).
 - **Device list and Settings**: the list's gear opens Settings as a sheet with Done on every
   device (`DeviceActions.showSettings`; `SettingsSheet` on iOS and visionOS, `MacSettingsSheet`
   on the Mac), never a pushed page: Drew wanted the list to stay where it is. The pages push

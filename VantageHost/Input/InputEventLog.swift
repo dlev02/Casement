@@ -3,6 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import os
+import VantageCore
 
 /// `--log-input-events` (DEBUG): listen-only taps that log the key, modifier and click events
 /// reaching the HID level ("hidtap", what the curtain sees) and the session ("tap", what apps
@@ -12,7 +13,7 @@ import os
 /// code, so this never records what someone types. Needs the Accessibility grant the host has
 /// (without it nothing starts, rather than asking on the Mac's screen).
 nonisolated enum InputEventLog {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "input")
+    private static let log = Log(.input)
     nonisolated(unsafe) private static var started = false
 
     static func startIfRequested() {

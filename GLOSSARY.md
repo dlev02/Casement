@@ -180,6 +180,10 @@ _Avoid_: shutdown blocker
 Restarting a FileVault Mac so it skips the unlock screen at startup and reaches the login window, where Log In with Screen Sharing can sign in.
 _Avoid_: auth restart, remote reboot
 
+**Report** (Report a Problem):
+One text file a person makes in Casement (Settings › Help › Report a Problem) or Casement Host (Settings › Help, or More › Save a Report…) and sends themselves: what happened, versions, settings, recent connections without names or addresses, crash reports and the recent log. Code: `ProblemReport`.
+_Avoid_: diagnostics bundle, logs (for the whole file), crash report (MetricKit's are one part of it)
+
 ## Building and testing
 
 **Synthetic host**:

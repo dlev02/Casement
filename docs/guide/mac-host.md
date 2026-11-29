@@ -102,7 +102,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host `--allow-self-curtain` (real capture and input, throwaway identity, no Keychain) lets a
   client on the same Mac raise it. Never run a real non-synthetic Debug host without it from a shell
   when you can avoid it: reading the Keychain raises a prompt on Drew's screen.
-- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation;
+- **Help** (Settings' last tab, `HelpSettingsTab`; and More › Save a Report… / Report a Problem… in
+  the menu): what happened, what a report includes, Show Report…, Save a Report… (save panel, then
+  Finder), Report a Problem… (the bug form, prefilled), Logs with Clear Logs; see
+  [diagnostics.md](diagnostics.md). The host's log is `~/Library/Logs/Casement Host/casement.log`.
+- **Host Settings** (`HostSettingsView` and its tabs: General, Devices, Files, Restart, Dictation, Help;
   `--open-settings` takes their names, and `reboot` still opens Restart through
   `HostSettingsNavigation.tag(for:)`). **General** opens with a header (the app icon, Casement Host, the
   version and the menu's status line), then Start at Login and Keep This Mac Awake, Updates (Install

@@ -22,7 +22,7 @@ actor SyntheticApps: HostApps {
         var isHidden = false
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "apps")
+    private let log = Log(.apps)
     private var apps: [App]
     /// Pids, most recently used first; the first is the front app.
     private var order: [Int32]
@@ -173,7 +173,7 @@ actor SyntheticApps: HostApps {
 /// after one click and not after the next, so the simulator can show the keyboard opening and
 /// closing.
 actor SyntheticWindowAssist: HostWindowAssist {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "windows")
+    private let log = Log(.windows)
     private let textFocusOnClick: Bool
     private var listeners: [ObjectIdentifier: @Sendable (Bool) -> Void] = [:]
     private var focused = false

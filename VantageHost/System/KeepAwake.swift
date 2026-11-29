@@ -2,6 +2,7 @@ import Foundation
 import IOKit.pwr_mgt
 import Observation
 import os
+import VantageCore
 
 /// Settings › General › Keep This Mac Awake (`power.keepAwake`, off by default): while it's on,
 /// the Mac doesn't fall asleep on its own, so a device can reach it from anywhere. One
@@ -18,7 +19,7 @@ import os
 final class KeepAwake {
     static let defaultsKey = "power.keepAwake"
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "power")
+    private let log = Log(.power)
     @ObservationIgnored private let defaults: UserDefaults
     /// Whether this copy may hold the assertion at all.
     @ObservationIgnored private let mayAssert: Bool

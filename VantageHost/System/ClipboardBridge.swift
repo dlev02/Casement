@@ -24,7 +24,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
 
     private let pasteboard: NSPasteboard
     /// Sizes and kinds at each crossing, never the content.
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "clipboard")
+    private let log = Log(.clipboard)
     /// Main thread only.
     private var lastChangeCount: Int
     private var timer: DispatchSourceTimer?

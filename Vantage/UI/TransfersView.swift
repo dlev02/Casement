@@ -503,7 +503,7 @@ struct FileDropDelegate: DropDelegate {
             let files = self.files()
             _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
                 guard let url else {
-                    Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+                    Log(.files)
                         .error("dropped item had no file: \(error?.localizedDescription ?? "?", privacy: .public)")
                     return
                 }
@@ -511,7 +511,7 @@ struct FileDropDelegate: DropDelegate {
                     let copy = try FileTransferController.copyToOutbox(url)
                     Task { @MainActor in files.sendOutboxCopy(copy) }
                 } catch {
-                    Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+                    Log(.files)
                         .error("couldn't copy a dropped file: \(error.localizedDescription, privacy: .public)")
                 }
             }
@@ -523,7 +523,7 @@ struct FileDropDelegate: DropDelegate {
     private func sendInPlace(_ provider: NSItemProvider) {
         let files = self.files()
         _ = provider.loadObject(ofClass: URL.self) { url, error in
-            let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+            let log = Log(.files)
             guard let url, url.isFileURL else {
                 log.error("dropped item had no file URL: \(error?.localizedDescription ?? "?", privacy: .public)")
                 return

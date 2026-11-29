@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreHID
 import Foundation
 import os
+import VantageCore
 
 /// DEBUG `--virtual-hid`: tries to create the virtual HID devices native touch and game
 /// controllers would need and logs whether macOS allowed it. `HIDVirtualDevice(properties:)`
@@ -16,7 +17,7 @@ import os
 /// time every screen's `NSScreen.touchCapabilities` is read before and a second after. Nothing is
 /// ever sent to the devices: a touch that worked would land on the real desktop.
 nonisolated enum VirtualHIDProbe {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "virtualhid")
+    private static let log = Log(.virtualHID)
     /// Kept so the devices stay registered for the life of the process (a test can look for them
     /// in System Information or `hidutil list`).
     nonisolated(unsafe) private static var devices: [HIDVirtualDevice] = []

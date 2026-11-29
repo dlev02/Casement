@@ -47,7 +47,7 @@ final class FileLink {
     private let identity: DeviceIdentity
     private let clientName: String
     private let clientModel: String
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
     private var engine: FileTransferEngine?
     private var linkTask: Task<Void, Never>?
     private var primary: MessageChannel?

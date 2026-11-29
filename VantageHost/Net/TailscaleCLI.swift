@@ -1,11 +1,12 @@
 import Foundation
 import os
+import VantageCore
 
 /// Reads Tailscale state on the host by shelling out to the `tailscale` CLI, which robustly
 /// finds the GUI variant's LocalAPI regardless of the app flavor. Read-only: never runs
 /// `up`/`down`/`set`. Every invocation is wrapped in a watchdog so a hung CLI can't block.
 nonisolated enum TailscaleCLI {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "tailscale")
+    private static let log = Log(.tailscale)
 
     static let candidatePaths = [
         "/usr/local/bin/tailscale",

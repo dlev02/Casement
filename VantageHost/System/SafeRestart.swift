@@ -2,6 +2,7 @@ import AppKit
 import CoreServices
 import Foundation
 import os
+import VantageCore
 
 /// Lets a planned restart skip the FileVault unlock screen once.
 ///
@@ -12,7 +13,7 @@ import os
 /// temporary directory, so it never lands on disk or in any process's arguments. After the restart
 /// the Mac comes up at the login window with the disk already unlocked.
 nonisolated enum SafeRestart {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "restart")
+    private static let log = Log(.restart)
 
     enum Failure: LocalizedError {
         case fifo(Int32)

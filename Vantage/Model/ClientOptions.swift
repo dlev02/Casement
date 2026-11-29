@@ -143,5 +143,7 @@ enum DebugScreen: String, Identifiable {
     case controlStripPC, editPC
     /// The Transfers sheet with one row in each state.
     case transfers
+    /// Settings › Help › Report a Problem (with `-VantageWriteReport 1` it also writes the report to tmp/Report).
+    case report
     var id: String { rawValue }
 }

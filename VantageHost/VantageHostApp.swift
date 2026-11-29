@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import os
+import VantageCore
 
 @main
 enum HostEntry {
@@ -10,6 +11,7 @@ enum HostEntry {
         // code of 0 says this build will launch (scripts/make-mac-release.sh).
         if CommandLine.arguments.contains("--launch-check") { exit(0) }
         CurtainGuard.runIfAsked()
+        HostDiagnostics.start() // the log file and MetricKit, before anything else logs
         VantageHostApp.main()
     }
 }
@@ -45,6 +47,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         HostNotifications.shared.install()
         ParakeetModel.shared.start() // Warms the built-in engine only if the user turned it on.
         HostUpdater.shared.start(controller: controller)
+        HostDiagnostics.runLaunchRequests(controller: controller)
         if HostOptions.shared.allowPairingAgainAtLaunch { controller.allowPairingAgain() }
         if HostOptions.shared.fixedPairingCode != nil {
             controller.generatePairingCode()
@@ -71,7 +74,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         if HostOptions.shared.openMenu { openMenuWindowForTesting() }
         if let seconds = HostOptions.shared.exitAfterSeconds {
             // A scripted test host quits by itself instead of being left running.
-            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+            Log(.controller)
                 .info("--exit-after: quitting in \(seconds, privacy: .public) s")
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { NSApp.terminate(nil) }
         }

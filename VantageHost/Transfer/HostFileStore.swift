@@ -51,7 +51,7 @@ nonisolated struct HostFileStore: Sendable {
         })
     }
 
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "files")
+    private static let log = Log(.files)
 
     /// Marks a received file the way Safari marks a download (agent "Vantage Host").
     static func quarantine(_ url: URL, typeIdentifier: String?) {

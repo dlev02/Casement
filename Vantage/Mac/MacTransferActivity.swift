@@ -2,6 +2,7 @@
 import AppKit
 import Observation
 import os
+import VantageCore
 
 /// The Mac client's answer to iOS's background transfer task: a Mac app keeps running in the
 /// background anyway, but App Nap throttles it and idle sleep stops it.
@@ -20,7 +21,7 @@ final class MacTransferActivity {
     static let shared = MacTransferActivity()
 
     private let center: FileTransferCenter
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
     private var filesActivity: (any NSObjectProtocol)?
     private var sessionActivity: (any NSObjectProtocol)?
     private var wakeObserver: (any NSObjectProtocol)?

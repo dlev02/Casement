@@ -70,6 +70,7 @@ struct MacCommands: Commands {
             Button("Casement Help") { openWindow(id: MacHelpWindow.sceneID) }
                 .keyboardShortcut("?", modifiers: .command)
             Button("Set Up a Computer…") { showDeviceList { FirstRun.shared.showSetup() } }
+            Button("Report a Problem…") { openWindow(id: MacReportWindow.sceneID) }
         }
     }
 

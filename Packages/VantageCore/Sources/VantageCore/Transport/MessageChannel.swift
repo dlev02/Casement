@@ -21,7 +21,7 @@ public enum ChannelError: Error, Sendable {
 public actor MessageChannel {
     private let connection: NWConnection
     private let queue: DispatchQueue
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "channel")
+    private let log = Log(.channel)
     private var isStarted = false
     private(set) public var isClosed = false
 

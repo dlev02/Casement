@@ -22,7 +22,7 @@ final class ClientSession {
         case failed(String)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
+    private let log = Log(.client)
     private let identity: DeviceIdentity
     private let deviceName: String
     private let deviceModel: String
@@ -160,11 +160,13 @@ final class ClientSession {
         pairingError = nil
         self.device = device
         fileLink.update(device)
+        log.notice("connecting to \(device.name, privacy: .private(mask: .hash)) (\(String(describing: device.platform), privacy: .public), \(ReportRedactor.addressKind(device.host), privacy: .public)\(self.isInputOnly ? ", trackpad and keyboard only" : "", privacy: .public))")
         do {
             let address = try ConnectionAddress(host: device.host, port: String(device.port))
             self.device?.host = address.host
             self.device?.port = address.port
         } catch {
+            log.error("can't connect: the saved address doesn't work: \(error)")
             state = .failed(error.localizedDescription)
             return
         }
@@ -192,6 +194,7 @@ final class ClientSession {
         switch state {
         case .connecting, .authenticating, .connected, .reconnecting:
             channel?.cancelNow()
+            log.info("leaving for the background: connection let go (was \(String(describing: self.state), privacy: .public))")
             disconnect()
             state = .suspended
         default: break // Keep a pairing prompt or explicit error intact.
@@ -537,6 +540,7 @@ final class ClientSession {
                     }
                     self.channel = channel
                     // Also bound the handshake: an accepted socket need not send a challenge.
+                    log.info("trying the \(candidate.description, privacy: .public) route (\(ReportRedactor.addressKind("\(candidate.endpoint)"), privacy: .public), \(index + 1) of \(routes.count), attempt \(self.reconnectAttempts + 1), timeout \(candidate.connectTimeout.components.seconds) s)")
                     timeout = Task { [channel] in
                         do { try await Task.sleep(for: candidate.connectTimeout) } catch { return }
                         await channel.close()
@@ -548,6 +552,7 @@ final class ClientSession {
                         }
                         opened = try await handshake(channel: channel, viewport: viewport, id: id, route: candidate)
                         route = candidate
+                        log.info("handshake done over the \(candidate.description, privacy: .public) route: \(opened?.authenticated == true ? "signed in" : "waiting for a pairing code", privacy: .public), \(opened?.keys != nil ? "encrypted by Casement" : "Tailscale's encryption", privacy: .public)")
                         break
                     } catch where candidate.isLocal && index + 1 < routes.count && connectionID == id && !Task.isCancelled {
                         timeout?.cancel()
@@ -588,6 +593,7 @@ final class ClientSession {
                 }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 state = .connected
+                log.notice("connected: \(self.isInputOnly ? "trackpad and keyboard" : "screen", privacy: .public) session, host \(self.hostPlatform.map { String(describing: $0) } ?? "unknown", privacy: .public), codecs \(self.capabilities?.codecs.map(\.rawValue).joined(separator: ",") ?? "?", privacy: .public), max \(self.capabilities?.maxFPS ?? 0) fps")
                 connectedAt = .now
                 if !isInputOnly {
                     // The file channel goes to the address this connection resolved to, so the
@@ -601,6 +607,7 @@ final class ClientSession {
                 while let message = try await channel.receive() {
                     guard connectionID == id, !Task.isCancelled else { break }
                     if case .disconnect = message {
+                        log.notice("the computer ended the session")
                         await channel.close()
                         self.channel = nil
                         isHeldInBackground = false
@@ -611,16 +618,18 @@ final class ClientSession {
                     if reconnectAttempts > 0, Self.answersStream(message) { reconnectAttempts = 0 }
                     route(message)
                 }
+                if connectionID == id, !Task.isCancelled { log.notice("the connection closed (the computer quit, slept or went away)") }
             } catch let error as ProtocolErrorMessage {
                 timeout?.cancel()
                 await channel.close()
                 guard connectionID == id, !Task.isCancelled else { return }
+                log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .public)")
                 self.channel = nil
                 fileLink.screenDidEnd()
                 state = .failed(error.message)
                 return
             } catch {
-                log.error("connection error: \(error.localizedDescription)")
+                log.error("connection error: \(error)\(connectedAt.map { " after \(($0.duration(to: .now)).components.seconds) s connected" } ?? "", privacy: .public)")
             }
             timeout?.cancel()
             await channel.close()
@@ -640,12 +649,15 @@ final class ClientSession {
             if let connectedAt, ContinuousClock.now - connectedAt > .seconds(10) { reconnectAttempts = 0 }
             reconnectAttempts += 1
             guard reconnectAttempts <= 40 else {
+                log.error("gave up reconnecting after 40 attempts")
                 fileLink.screenDidEnd()
                 state = .failed("Couldn’t reach the Mac. Check that Casement Host and Tailscale are running on both devices.")
                 return
             }
             state = .reconnecting
-            do { try await Task.sleep(for: reconnectDelay(reconnectAttempts)) }
+            let delay = reconnectDelay(reconnectAttempts)
+            log.info("reconnecting: attempt \(self.reconnectAttempts) of 40 in \(Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18, format: .fixed(precision: 1)) s")
+            do { try await Task.sleep(for: delay) }
             catch { return }
         }
     }
@@ -671,12 +683,14 @@ final class ClientSession {
         peerTailnetName = challenge.peerTailnetName
         hostPlatform = challenge.hostPlatform
         state = .authenticating
+        log.info("challenge from a \(String(describing: challenge.hostPlatform ?? .macOS), privacy: .public) host: \(challenge.isPaired ? "already paired" : "not paired yet", privacy: .public), \(self.device?.hostPublicKey == nil ? "first connection" : "identity on record", privacy: .public)")
 
         // The host proves it holds the key it names, and that key must be the one this device was
         // first connected to. Only then is anything signed or a pairing code sent.
         do {
             hostPublicKey = try exchange.verify(challenge, expected: device?.hostPublicKey)
         } catch let failure as HostIdentityCheck.Failure {
+            log.error("the computer's identity check failed: \(String(describing: failure), privacy: .public)")
             throw ProtocolErrorMessage(code: "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
                                                                                       host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
@@ -689,6 +703,7 @@ final class ClientSession {
 
         guard case let .authResult(result)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
+        log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message.map { ": " + $0 } ?? "", privacy: .public)")
         switch result.status {
         case .ok:
             displays = result.displays ?? []

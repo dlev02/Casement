@@ -3,6 +3,7 @@ import BackgroundTasks
 import Observation
 import UIKit
 import os
+import VantageCore
 
 /// Keeps files moving while Vantage is in the background.
 ///
@@ -26,7 +27,7 @@ final class TransferBackgroundActivity {
     static let minimumBytes: UInt64 = 32 << 20
 
     private let center: FileTransferCenter
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
     private var task: BGContinuedProcessingTask?
     /// Submitted and not finished yet (it may still be waiting to start).
     private var submitted: String?

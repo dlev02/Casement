@@ -18,7 +18,7 @@ final class HostController {
         case error(String)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+    private let log = Log(.controller)
     private let identity: DeviceIdentity
     let trust = TrustStore()
     /// The real Mac or the synthetic stand-ins, chosen once here and handed to every session.
@@ -195,7 +195,7 @@ final class HostController {
             if status == .idle || { if case .error = status { true } else { false } }() { status = .listening }
         } catch {
             status = .error(error.localizedDescription)
-            log.error("listener failed: \(error.localizedDescription)")
+            log.error("listener failed: \(error)")
         }
     }
 
@@ -508,7 +508,7 @@ final class HostController {
         fileChannels.removeAll { $0.session === fileChannel.session }
         fileChannels.append(fileChannel)
         if fileChannel.sessionEnded { watchDetached(fileChannel.engine) }
-        log.info("file channel from \(fileChannel.clientName, privacy: .public) is up\(fileChannel.isFilesOnly ? " (files only)" : "", privacy: .public)")
+        log.info("file channel from \(fileChannel.clientName, privacy: .private(mask: .hash)) is up\(fileChannel.isFilesOnly ? " (files only)" : "", privacy: .public)")
         if let missing = HostFileStore.current.unavailableChoice {
             log.error("can't save received files to \(missing, privacy: .public); using Downloads")
         }
@@ -596,7 +596,7 @@ final class HostController {
         expireInterruptions()
         let ids = transfers.filter { $0.direction == .sending && $0.interruptedAt != nil && $0.clientKey == fileChannel.clientKey }.map(\.id)
         guard !ids.isEmpty else { return }
-        log.info("resuming \(ids.count, privacy: .public) interrupted file(s) to \(fileChannel.clientName, privacy: .public)")
+        log.info("resuming \(ids.count, privacy: .public) interrupted file(s) to \(fileChannel.clientName, privacy: .private(mask: .hash))")
         for id in ids {
             if let index = transfers.firstIndex(where: { $0.id == id }) { transfers[index].interruptedAt = nil }
         }
@@ -719,7 +719,7 @@ final class HostController {
         switch state {
         case .failed(let error):
             status = .error(error.localizedDescription)
-            log.error("listener failed: \(error.localizedDescription, privacy: .public); retrying in 3s")
+            log.error("listener failed: \(error); retrying in 3s")
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(3))
                 self.listener.stop()
@@ -765,10 +765,13 @@ final class HostController {
         let screen = ScreenCapture.preflightPermission()
         let input = InputInjector.hasPermission()
         let lost = (hasScreenPermission && !screen) || (hasInputPermission && !input)
-        if screen != hasScreenPermission { hasScreenPermission = screen }
+        if screen != hasScreenPermission {
+            hasScreenPermission = screen
+            Log(.permissions).notice("Screen Recording \(screen ? "allowed" : "not allowed", privacy: .public)")
+        }
         if input != hasInputPermission {
             hasInputPermission = input
-            log.info("accessibility \(input ? "allowed" : "not allowed", privacy: .public)")
+            Log(.permissions).notice("Accessibility \(input ? "allowed" : "not allowed", privacy: .public)")
         }
         if lost { onRequiredPermissionLost?() }
     }
@@ -790,6 +793,7 @@ final class HostController {
             let running = TailscaleCLI.isRunning()
             let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
             await MainActor.run {
+                if running != self.tailscaleRunning { Log(.tailscale).notice("Tailscale \(running ? "running" : "not running", privacy: .public)") }
                 self.tailscaleRunning = running
                 self.tailscaleSelfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
                     : name.hasSuffix(".") ? String(name.dropLast()) : name

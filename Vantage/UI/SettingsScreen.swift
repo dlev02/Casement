@@ -18,6 +18,7 @@ struct SettingsScreen: View {
             Section {
                 SetUpComputerRow()
                 NavigationLink { HelpScreen() } label: { Label("Help & FAQ", systemImage: "questionmark.circle") }
+                NavigationLink { ReportProblemScreen() } label: { Label("Report a Problem", systemImage: "exclamationmark.bubble") }
                 NavigationLink { AboutScreen() } label: {
                     HStack {
                         Label("About Casement", systemImage: "info.circle")
@@ -534,6 +535,7 @@ struct SecuritySettings: View {
             }
 
             cloudSection
+            LogsPrivacySection()
         }
         .navigationTitle("Privacy & Security")
     }
@@ -585,7 +587,7 @@ struct AboutScreen: View {
                 LinkRow(title: "Website", symbol: "globe", destination: AppInfo.websiteURL)
                 LinkRow(title: "Source Code", symbol: "chevron.left.forwardslash.chevron.right", destination: AppInfo.githubURL)
                 LinkRow(title: "Privacy Policy", symbol: "hand.raised", destination: AppInfo.privacyURL)
-                LinkRow(title: "Report a Problem", symbol: "exclamationmark.bubble", destination: AppInfo.supportURL)
+                NavigationLink { ReportProblemScreen() } label: { Label("Report a Problem", systemImage: "exclamationmark.bubble") }
             }
 
             Section {
@@ -737,6 +739,8 @@ struct HelpScreen: View {
                      "Only a device on your tailnet that you've paired, using a key the computer has already trusted. Casement Host refuses connections from any address outside Tailscale's range."),
             FAQEntry("What does Casement store on this device?",
                      "Your saved Macs and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account name and password, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Controls) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
+            FAQEntry("Does Casement keep logs?",
+                     "A short one, on \(LocalDevice.this) only: what Casement did, such as connecting, the route it took, and errors with their codes, without names, addresses, file names, clipboard or dictation text, codes or keys. It's at most 512 KB, never synced or backed up, and only leaves \(LocalDevice.this) in a report you send yourself (Settings → Help → Report a Problem, where Show Report shows every line first). Clear Logs in Settings → Privacy & Security deletes it."),
             FAQEntry("What does iCloud sync share?",
                      "Your saved Macs, their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once. Turn it on in Settings → Privacy & Security."),
         ]),
@@ -744,7 +748,7 @@ struct HelpScreen: View {
             FAQEntry("Is Casement free?",
                      "Yes. Casement and Casement Host are free and open source, with no ads, subscriptions, or in-app purchases. The source code is on GitHub."),
             FAQEntry("Where can I get help or report a bug?",
-                     "Open an issue on the Casement GitHub page (About → Report a Problem). Say which devices and versions you're using and what happened; for connection problems, mention whether Tailscale shows both devices as connected."),
+                     "Settings → Help → Report a Problem (on a Mac, Help → Report a Problem…). Say what happened, then share the report it makes, or choose Open an Issue and attach the report there. The report holds Casement's recent log, versions and settings, with names and addresses taken out; Show Report shows every line before you send it, and nothing leaves this device until you do. For connection problems, mention whether Tailscale shows both devices as connected."),
         ]),
     ]
 }

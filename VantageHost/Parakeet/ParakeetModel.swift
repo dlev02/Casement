@@ -33,7 +33,7 @@ final class ParakeetModel {
     /// 491.5 MB. Core ML adds a ~40 MB compiled cache on first load.
     static let approximateDownloadSize = Measurement(value: 490, unit: UnitInformationStorage.megabytes)
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "dictation")
+    private let log = Log(.dictation)
 
     private(set) var isEnabled: Bool
     private(set) var state: State {

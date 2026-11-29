@@ -26,7 +26,7 @@ import os
         var onTextFocus: @Sendable (Bool) -> Void
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "windows")
+    private let log = Log(.windows)
     private var sessions: [ObjectIdentifier: Wants] = [:]
     private var activation: (any NSObjectProtocol)?
     private var observer: AXObserver?

@@ -12,7 +12,7 @@ import os
 @MainActor final class RunningApps {
     static let shared = RunningApps()
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "apps")
+    private let log = Log(.apps)
     private var subscribers: [ObjectIdentifier: @Sendable ([RunningApp]) -> Void] = [:]
     private var observers: [any NSObjectProtocol] = []
     /// Most recently activated first; seeded from the window order when watching starts.

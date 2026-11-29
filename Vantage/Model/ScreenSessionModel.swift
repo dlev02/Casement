@@ -211,7 +211,7 @@ final class ScreenSessionModel {
     private var queuedTestFile = false
 
     static let touchModeKey = "vantage.touchMode"
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "session")
+    private static let log = Log(.session)
     static let trackpadSensitivityKey = "vantage.trackpadSensitivity"
     static let keyboardModeKey = "vantage.softwareKeyboardMode"
     static let dictationEngineKey = "vantage.dictationEngine"
@@ -364,6 +364,7 @@ final class ScreenSessionModel {
 
     /// Disconnects for good: the screen closes.
     func end() {
+        Self.log.notice("session ended by the person (\(String(describing: self.session.state), privacy: .public))")
         stop()
         isEnded = true
     }
@@ -371,6 +372,7 @@ final class ScreenSessionModel {
     /// Retry after a failure: the same wiring, with the saved choices as they are now (a refused
     /// Curtain cleared its choice; sound or Curtain may have changed while the session was down).
     func retry() {
+        Self.log.notice("retry after: \(String(describing: self.session.state), privacy: .public)")
         applySavedChoices()
         connect(pairingCode: ClientOptions.pairingCode)
     }
@@ -413,7 +415,7 @@ final class ScreenSessionModel {
     private var holdLimit: Task<Void, Never>?
     /// How long before the system's background deadline the held connection is let go.
     static let backgroundTimeMargin: Duration = .seconds(5)
-    private static let clientLog = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
+    private static let clientLog = Log(.client)
     private var endBackgroundTime: (() -> Void)?
 
     /// The iPhone or iPad app went to the background. With Stay Connected After Leaving on and a

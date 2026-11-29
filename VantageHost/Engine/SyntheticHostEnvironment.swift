@@ -45,7 +45,7 @@ nonisolated enum SyntheticHostEnvironment {
     /// that drifted is put back; anything else is replaced, and the log says which). A file that
     /// can't be read or written means a fresh identity for this launch.
     static func loadOrCreateIdentity(in directory: URL = stateDirectory) -> DeviceIdentity {
-        let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+        let log = Log(.controller)
         let file = directory.appending(path: "device-identity")
         let path = file.path(percentEncoded: false)
         do {
@@ -78,7 +78,7 @@ nonisolated enum SyntheticHostEnvironment {
     /// The identity in an existing key file that passes its checks, after a drifted mode is put
     /// back. Nil when there is none, or when the file is replaced because it isn't a regular file
     /// of this user's with a key's length, or doesn't decode.
-    private static func existingIdentity(at path: String, log: Logger) -> DeviceIdentity? {
+    private static func existingIdentity(at path: String, log: Log) -> DeviceIdentity? {
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
         let problem: String?

@@ -341,10 +341,13 @@ struct HostMenuView: View {
         NSApplication.shared.terminate(nil)
     }
 
-    /// Set Up Casement Host, Restart Safely (when it can) and Quit, under the pointer.
+    /// Set Up Casement Host, Save a Report and Report a Problem, Restart Safely (when it can) and Quit, under the pointer.
     private func showMoreMenu() {
         let menu = NSMenu()
         menu.addItem(closureMenuItem("Set Up Casement Host…", symbol: "checklist") { HostSetup.shared.show(controller) })
+        menu.addItem(.separator())
+        menu.addItem(closureMenuItem("Save a Report…", symbol: "doc.text") { HostDiagnostics.saveReport(controller: controller) })
+        menu.addItem(closureMenuItem("Report a Problem…", symbol: "exclamationmark.bubble") { HostDiagnostics.openIssue(controller: controller) })
         menu.addItem(.separator())
         if controller.canRestartSafely {
             menu.addItem(closureMenuItem("Restart Safely…", symbol: "restart") { controller.restartSafely() })
