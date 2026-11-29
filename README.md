@@ -87,7 +87,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, a Face ID, Touch ID, or Optic ID app lock, and iCloud Keychain sync for saved passwords.
 
-**Keep it private.** Everything travels directly between your devices inside Tailscale's encrypted tunnel. Each device has its own key and pairs once with a six-digit code. See the [privacy policy](PRIVACY.md).
+**Keep it private.** Everything travels directly between your devices inside Tailscale's encrypted tunnel. Each device has its own key and pairs once, by scanning the QR code Casement Host for Mac shows or typing its six-digit code over Tailscale. See the [privacy policy](PRIVACY.md).
 
 ## Platforms
 
@@ -110,7 +110,7 @@ Both devices need [Tailscale](https://tailscale.com), signed in to the same tail
 3. **Add the computer** in Casement with **+**.
    - **Add from Tailscale…** lists your tailnet's Macs and PCs, with a live check for Casement Host. It needs a read-only key from the Tailscale admin console: an API access token, or an OAuth client with the `devices:core:read` scope. The key stays in your Keychain.
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
-4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac (or **Show Pairing Code** in its panel on Windows) and type the six digits into Casement. A code lasts 10 minutes and works once. After that, the device connects straight away.
+4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
 The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation, locked Macs, and restarts in more detail.
 
@@ -186,7 +186,7 @@ Client:        AVSampleBufferDisplayLayer ←── VantageCore ←────�
 
 ## Privacy and security
 
-Casement collects nothing. There are no Casement servers, and the developer never sees your screen, files, or keys. Casement relies on Tailscale for encryption and adds per-device Ed25519 keys and pairing on top. Casement Host refuses anything outside Tailscale's address ranges. It hasn't had an independent security audit.
+Casement collects nothing. There are no Casement servers, and the developer never sees your screen, files, or keys. Casement relies on Tailscale for encryption and adds per-device Ed25519 keys and pairing on top. Casement Host refuses anything from the internet; with Local and VPN Connections on (Mac) it also takes your home network or your own VPN, encrypted by Casement itself. It hasn't had an independent security audit.
 
 - [Privacy Policy](PRIVACY.md)
 - [Terms of Use](TERMS.md)

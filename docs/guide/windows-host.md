@@ -458,7 +458,7 @@ VANTAGE_INTEROP_HOST=127.0.0.1:47862 VANTAGE_INTEROP_INPUT_LOG=/tmp/in.jsonl \
   VANTAGE_INTEROP_CLIPBOARD_TEXT="from the PC" xcrun swift test --filter WindowsHostInteropTests
 ```
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 49 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 51 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs`. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
@@ -477,6 +477,18 @@ device reattaches). The unchanged `LiveHostFilesTests` and `SessionUITests` (hos
 `--display-asleep`, `…_UNAVAILABLE_HOST` with `--capture-fails-for 6`) also run against it; the
 Mac-audio UI test runs against it with either `--platform` (the toggle reads "PC Audio" for a PC;
 unchecked on the Mac so far). Use ports ≥ 47860 and never 47820.
+**Who may connect** (2026-11-29): `PeerPolicy.IsAllowed(remote, local, ownTailscaleAddresses,
+allowLoopback)` takes a peer only when the connection reached one of this PC's own Tailscale
+addresses (`PeerPolicy.LocalTailscaleAddresses`, read per connection through
+`HostListenerOptions.TailscaleAddresses`); 100.64.0.0/10 alone no longer counts (carrier-grade NAT,
+other VPNs). `GreetingGate` caps connections waiting for their first message (16, 2 per address,
+loopback only in the total) and `HelloTimeout` gives them 5 s; the Mac's 64 KB pre-sign-in frame cap
+isn't ported (`FramedConnection` still buffers up to 32 MB). **Pairing links** (the Mac's QR code):
+`Hello.PairingLink` and `Authenticate.PairingProof` decode and are ignored, so a device that scanned
+a Mac's link and reaches a PC falls back to the six-digit code; `PairingLinkProof.Compute` matches the
+Swift proof (`PairingProofMatchesSwift`). Showing links, `SessionCrypto` and a private-network mode
+on Windows are a workstream of their own. Needs a PC check: the own-address rule on Windows 11 with
+Tailscale (`socket.LocalEndPoint` against the adapter's addresses).
 **Stream pause** (`StreamPause`, kind 66, 2026-11-29): in the codec and the golden vectors
 (`streamPause`, `authResultStreamPause`) only. The PC never advertises `HostCapabilities.streamPause`,
 so a device leaving for a moment keeps the connection and drops what the PC still sends, then asks

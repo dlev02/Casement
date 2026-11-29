@@ -24,9 +24,13 @@ _Avoid_: client (in anything a person reads), computer
 A computer in Casement's list, with its address, name and per-computer choices (control strip, sound, Curtain, display fitting). Code name: `SavedDevice`.
 _Avoid_: saved device, host entry, bookmark
 
-**Local network connection**:
-A connection to an already paired Mac straight across the home network or a cable instead of through Tailscale, found over Bonjour by its key and encrypted end to end by Casement ([ADR-0001](docs/adr/0001-tailscale-only.md)). Settings call it Local network connections (Casement Host) and Local Network (Casement). Code: `PeerReach.localNetwork`, `HostRoute`, `SessionCrypto`.
+**Local and VPN connection**:
+A connection to a Mac outside Tailscale: straight across the home network or a cable (found over Bonjour by its key), or over the person's own VPN at its private address, always encrypted end to end by Casement and only from a device that paired already or brings the pairing link ([ADR-0001](docs/adr/0001-tailscale-only.md)). Settings call it Local and VPN Connections (Casement Host) and Local Network (Casement, the Bonjour part). Code: `PeerReach.privateNetwork`, `HostRoute`, `SessionCrypto`.
 _Avoid_: LAN mode, direct mode, offline mode
+
+**Private address**:
+A saved computer's address on the person's own VPN or home network (an IP or name, optionally with `:port`), tried after the Bonjour route and before Tailscale, tested when saved. Never a Tailscale or public address. Code: `SavedDevice.privateAddress`, `HostRoute.Kind.privateAddress`.
+_Avoid_: direct IP, LAN address, home address (that is `homeAddress`, where Screen Sharing answers at the login window)
 
 **Trackpad & Keyboard**:
 Using a device as a Mac's trackpad and keyboard with no picture, from the Mac's menu in the list. Code: input-only session (`ClientFeatures.inputOnly`, `SessionAdmission.Kind.inputOnly`).
@@ -43,12 +47,16 @@ The person's own Tailscale network. Casement connects only to computers on it ([
 _Avoid_: VPN, network, LAN
 
 **Pairing**:
-The one-time step where a device proves itself to a computer by entering the pairing code the computer shows; afterwards the computer trusts that device's key.
+The one-time step where a device proves itself to a computer with the pairing code the computer shows (typed over Tailscale, or scanned or pasted as the pairing link anywhere); afterwards the computer trusts that device's key.
 _Avoid_: sign-in, login, linking
 
 **Pairing code**:
-The six-digit code Casement Host shows while pairing. It runs out after ten minutes and is used up by one pairing.
+The six-digit code Casement Host shows while pairing, accepted over Tailscale only. It runs out after ten minutes and is used up by one pairing. In the interface the QR code beside it is also "the pairing code".
 _Avoid_: PIN, password
+
+**Pairing link**:
+The `vantage://pair?…` link Casement Host for Mac shows as a QR code beside the six-digit code (and behind Copy Link): the computer's key, which the device pins before it connects, and a one-time secret the device proves over the handshake. Works off Tailscale; ten minutes, one pairing, burned by one wrong proof. Code: `PairingLink`, `PairingLinks`, `Hello.pairingLink`, `Authenticate.pairingProof`.
+_Avoid_: invite, token, magic link
 
 **Host identity**:
 The key a computer proves it holds on every connection, remembered from the first one. A different key shows as "Identity changed" until the person chooses Forget Identity.

@@ -202,9 +202,10 @@ final class HostController {
         }
     }
 
-    /// Settings → General → Local and VPN Connections: devices that already paired (over
-    /// Tailscale) may also connect over this Mac's local network or a cable, encrypted end to end
-    /// by Casement, and the Mac advertises itself there over Bonjour. Off by default.
+    /// Settings → General → Local and VPN Connections: devices that already paired (or bring the
+    /// pairing link on show) may also connect over this Mac's local network, a cable or the
+    /// person's own VPN, encrypted end to end by Casement, and the Mac advertises itself on the
+    /// local network over Bonjour. Off by default.
     var localNetworkEnabled: Bool = UserDefaults.standard.bool(forKey: HostController.localNetworkKey) {
         didSet {
             guard localNetworkEnabled != oldValue else { return }

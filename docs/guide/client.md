@@ -119,15 +119,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Route, Paired, Encryption, Identity (fingerprint, Copy), Synced, Platform, Last Connected, and
   Edit opens the usual sheet over it. Route, Paired's date and Encryption come from
   `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
-  and whether the last went over the local network, written in
+  and whether the last went outside Tailscale (Route reads Local or VPN), written in
   `ScreenSessionModel.connectionStateChanged`); without it, Paired says what the availability
-  check shows. Loopback test hosts read as Tailscale there (DEBUG only). **Check Connection**
+  check shows. Loopback test hosts read as Local or VPN there (DEBUG only). A saved private address
+  is listed under Address. **Check Connection**
   (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
   time the TCP connection took to open (one round trip): the local route when Local Network is on
-  and the computer is advertising under its key, the saved address through the signed
+  and the computer is advertising under its key, the private address when one is saved (Private
+  Address in connection.md), the saved address through the signed
   availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
   Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
-  sentence (`ConnectionCheck.summary`), and a row when Tailscale isn't up on this device. No new
+  sentence (`ConnectionCheck.summary`), a header naming the network it ran on ("Checked on Wi-Fi"),
+  and a row when Tailscale isn't up on this device. No new
   destinations: only the computer's own addresses.
 - **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
   `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a

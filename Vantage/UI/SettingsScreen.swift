@@ -417,14 +417,14 @@ struct ConnectionSettings: View {
             } header: {
                 Text("Network")
             } footer: {
-                Text("Casement connects to Macs and PCs on your tailnet, inside Tailscale's encrypted tunnel.")
+                Text("Casement connects over Tailscale, your own VPN, or your home network.")
             }
 
             Section {
                 Toggle("Local Network", isOn: $localNetwork)
                     .onChange(of: localNetwork) { LocalDiscovery.shared.update(active: true) }
             } footer: {
-                Text("At home or over a cable, connects straight to a computer you've already paired that has Local network connections on in Casement Host, encrypted end to end by Casement. Elsewhere it goes over Tailscale.")
+                Text("Finds computers you've paired on the same Wi-Fi or a cable.")
             }
 
             #if os(iOS)
@@ -634,12 +634,16 @@ struct HelpScreen: View {
             FAQEntry("Can I control a Windows PC?",
                      "Yes, with Casement Host for Windows running on the PC and Tailscale on both devices. A PC shows up in Add from Tailscale next to your Macs and pairs the same way. In a session, your keyboard's ⌘ presses Ctrl (turn off ⌘ Acts as Ctrl in the PC's settings to send the Windows key instead), and the control strip offer Start, Search, Task View and Task Manager, with Ctrl, Alt and Win keys. With Casement Host 1.3 or later the PC also sends its sound (PC Audio in the control strip) and can fit its display to \(LocalDevice.this) (Fit the PC's display in its settings). Type Password is Mac-only."),
             FAQEntry("Why did it ask me to pair?",
-                     "Every device gets its own signing key. The first time you connect, Casement Host on the Mac or PC shows a six-digit code to prove it's really you; after that the host remembers this device and connects straight away. A code works for ten minutes and stops working after five wrong tries, so if it's rejected, show a fresh one on the host. Each code works once; Done withdraws it. On a Mac, three wrong codes in a row also pause pairing for five minutes, and ten lock it until someone at the Mac chooses Allow Pairing Again; devices already paired connect as usual."),
+                     "Every device gets its own signing key. The first time you connect, Casement Host on the Mac or PC shows a pairing code to prove it's really you: a QR code to scan (on a Mac) and a six-digit code to type over Tailscale; after that the host remembers this device and connects straight away. A code works for ten minutes and stops working after five wrong tries, so if it's rejected, show a fresh one on the host. Each code works once; Done withdraws it. On a Mac, three wrong codes in a row also pause pairing for five minutes, and ten lock it until someone at the Mac chooses Allow Pairing Again; devices already paired connect as usual."),
             siriEntry,
             FAQEntry("Does Casement work away from home?",
-                     "Yes. Casement connects over Tailscale, so it works from any network — including cellular — as long as both the computer and this device are on your tailnet."),
+                     "Yes. Casement connects over Tailscale, so it works from any network — including cellular — as long as both the computer and this device are on your tailnet. It also works over your own VPN with a Private Address."),
             FAQEntry("Can Casement connect without going through Tailscale?",
-                     "At home, yes. Turn on Local network connections in Casement Host's settings on the Mac and Settings → Connection → Local Network here. A Mac you've already paired (over Tailscale) is then found on the same Wi-Fi or over a cable even if its name or address changed, and the connection is encrypted end to end by Casement with fresh keys each time. Away from home, or if the Mac can't be found, it goes over Tailscale as usual. Pairing a new device still happens over Tailscale. Windows PCs connect over Tailscale only for now."),
+                     "Yes. At home, turn on Local and VPN Connections in Casement Host on the Mac and Local Network in Settings → Connection here, and Casement finds the Mac by itself. Over your own VPN (WireGuard, ZeroTier, a work VPN), add the Mac's address on that VPN as its Private Address in Edit Computer. Either way Casement encrypts the connection itself, with fresh keys each time. Windows PCs connect over Tailscale only for now."),
+            FAQEntry("How do I pair without Tailscale?",
+                     "Choose Pair a Device in Casement Host on the Mac and scan the QR code with the Camera, or use Add Computer → Scan Pairing Code. On a Mac or Apple Vision Pro, choose Copy Link in Casement Host and paste it in Add Computer → Pairing Link. The link works once, for ten minutes; treat it like a key. The six-digit code works over Tailscale only."),
+            FAQEntry("Can I use my public IP address or forward a port?",
+                     "No. Casement Host refuses connections from the internet, so an open port can't expose your computer. Use Tailscale, or your own VPN with a Private Address. A VPN that gives out public IPv6 addresses won't work either; use its IPv4 or private IPv6 address."),
             FAQEntry("Why does Casement want a Tailscale key?",
                      "Only to read your device list, so it can offer your Macs and PCs by name instead of making you type IP addresses. The key is read-only, lives in this device's Keychain, and is sent only to api.tailscale.com. Adding computers by name or IP by hand works without one."),
         ] + leavingEntries),
@@ -702,9 +706,9 @@ struct HelpScreen: View {
             FAQEntry("Does Casement Host connect to anything else?",
                      "Casement Host checks GitHub for its own updates about once a day, and downloads them from there. Nothing about you or your devices is sent, and each update is signed, so only a real release installs. You can turn it off in Casement Host's settings. On a Mac, if you turn on its built-in dictation model, that downloads from Hugging Face. The Casement app does the same only if you choose to download its own Parakeet model in Settings → Controls."),
             FAQEntry("Can someone else connect to my Mac or PC?",
-                     "Only a device on your tailnet that you've paired, using a key the computer has already trusted. Casement Host refuses connections from any address outside Tailscale's range."),
+                     "Only a device you've paired, using a key the computer has already trusted. Casement Host refuses connections from the internet; with Local and VPN Connections on (Mac only), it also takes your home network and your own VPN, always encrypted by Casement."),
             FAQEntry("What does Casement store on this device?",
-                     "Your saved Macs and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account name and password, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Controls) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
+                     "Your saved Macs (with any private address you added) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account name and password, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Controls) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
             FAQEntry("What does iCloud sync share?",
                      "Your saved Macs, their passwords, and your Tailscale key — the things you'd otherwise set up again on each device. Passwords and keys go through iCloud Keychain, which is end-to-end encrypted. Each device keeps its own identity key, so a new device still pairs with the Mac once. Turn it on in Settings → Privacy & Security."),
         ]),
