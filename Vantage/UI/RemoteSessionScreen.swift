@@ -142,6 +142,7 @@ struct RemoteSessionLayout: View {
 
     var body: some View {
         ZStack {
+            screenGeometry
             #if os(iOS)
             Color.black.ignoresSafeArea()
                 .onGeometryChange(for: TabletopLayout?.self) { proxy in
@@ -378,27 +379,6 @@ struct RemoteSessionLayout: View {
         #if os(iOS)
         .modifier(SessionOnExternalDisplay(model: model, isExternal: externalScreen != nil))
         #endif
-        // The picture fills the whole screen, under the safe area, so the viewport the host
-        // fits to is that size too (an iPhone Duo's side bar and camera make the insets uneven).
-        .onGeometryChange(for: EdgeInsets.self) { proxy in
-            #if os(iOS)
-            proxy.safeAreaInsets
-            #else
-            EdgeInsets()
-            #endif
-        } action: { screenInsets = $0 }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            #if os(iOS)
-            let insets = proxy.safeAreaInsets
-            return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
-                          height: proxy.size.height + insets.top + insets.bottom)
-            #else
-            return proxy.size
-            #endif
-        } action: { size in
-            guard size.width > 0, size.height > 0 else { return }
-            screenSize = size
-        }
         // A fold, rotation, display scale change, or resize: the model asks the host once it has settled.
         .onChange(of: measuredViewport) { _, viewport in
             if let viewport { model.viewportChanged(viewport) }
@@ -542,6 +522,38 @@ struct RemoteSessionLayout: View {
             if let viewport = measuredViewport { model.start(viewport: viewport) }
         }
         .onDisappear { model.stop() }
+    }
+
+    /// The screen's size and safe area, read from a view that always takes exactly the space it's
+    /// offered. The stack around it grows with anything wider than the screen inside it: the
+    /// connecting card's backdrop once did, and the session then asked the computer for that width
+    /// (a second request once it went) and laid the picture and its touches out for it, so the
+    /// first touch of a new install's first session clicked well outside the picture. The picture
+    /// fills the whole screen, under the safe area, so the viewport the host fits to is that size
+    /// too (an iPhone Duo's side bar and camera make the insets uneven).
+    private var screenGeometry: some View {
+        Color.clear
+            .onGeometryChange(for: EdgeInsets.self) { proxy in
+                #if os(iOS)
+                proxy.safeAreaInsets
+                #else
+                EdgeInsets()
+                #endif
+            } action: { screenInsets = $0 }
+            .onGeometryChange(for: CGSize.self) { proxy in
+                #if os(iOS)
+                let insets = proxy.safeAreaInsets
+                return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
+                              height: proxy.size.height + insets.top + insets.bottom)
+                #else
+                return proxy.size
+                #endif
+            } action: { size in
+                guard size.width > 0, size.height > 0 else { return }
+                screenSize = size
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     // MARK: Control strip

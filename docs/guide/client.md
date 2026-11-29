@@ -437,7 +437,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   ease-out); while an agent's banner or approval card is up it moves, and shrinks if it must, to just
   under them (`agentBannerBottom`), so what the agent asks to touch stays in sight. Only the drawing
   moves. `measuredViewport` sends that area's size, so Fit Display and Display
-  Size fit the area, and it never depends on the keyboard (no refit as it comes and goes).
+  Size fit the area, and it never depends on the keyboard (no refit as it comes and goes). The
+  screen's size and insets are read from a `Color.clear` of their own (`screenGeometry`), never
+  from the session's stack, which grows with anything wider than the screen inside it (2026-11-29):
+  the connecting card's backdrop did, so every connect first asked for the last screen's width and
+  then, 64 ms later as the card went, for the right one (two refits per connect on a Mac with
+  Virtual Display or a PC), and the width grew each session as the wider pictures were saved
+  (1486 → 1724 → 2000 → 2322 at 1340 pixels high, reproduced). Checked on the iPhone simulator
+  against a synthetic host: one "streaming display" line per connect at 1280 × 1340, with Virtual
+  Display on and with a 2322-wide last screen saved.
   `RemoteInteractionView` draws the display layer in `pointerMapping.videoRect` (area, alignment and
   pan), so touches land where it's drawn, and re-lays out when the display changes shape
   (`InputController.onDisplaySizeChange`). With the keyboard up, `PictureLayout.visible` is what the
