@@ -372,6 +372,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
         captureFailsForSeconds = nil
         platform = .macOS
         syntheticImage = nil
+        syntheticModel = nil
+        syntheticName = nil
         syntheticRefresh = 60
         syntheticFitsDisplay = false
         updateFeed = nil
