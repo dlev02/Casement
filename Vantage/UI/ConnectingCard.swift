@@ -28,6 +28,7 @@ struct ConnectingCard<LogInOffer: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     @State private var check = ConnectionCheck()
     @State private var showsCheck = false
@@ -105,6 +106,16 @@ struct ConnectingCard<LogInOffer: View>: View {
         #endif
     }
 
+    /// The computer's icon, except at accessibility sizes on a short screen (a phone sideways),
+    /// where its room keeps Try Again in view instead of half under the card's edge.
+    private var showsIcon: Bool {
+        #if os(iOS)
+        !(dynamicTypeSize.isAccessibilitySize && verticalSizeClass == .compact)
+        #else
+        true
+        #endif
+    }
+
     private var paddedContent: some View {
         content
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
@@ -153,7 +164,7 @@ struct ConnectingCard<LogInOffer: View>: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            DeviceIconTile(os: device.os, size: 44)
+            if showsIcon { DeviceIconTile(os: device.os, size: 44) }
             VStack(spacing: 4) {
                 // The dot is part of the title's text, so when the title wraps it stays beside the
                 // first word instead of standing alone to the left of the lines.
