@@ -3,20 +3,49 @@
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
 - **App lock** (Face ID, Settings → Privacy & Security): on iOS the view tree stays alive while
-  locked and `LockCurtain` (in `ContentView.swift`) raises an opaque window above every sheet and
-  cover. Never go back to swapping the root view for the lock screen: that dismissed open sheets
+  locked and a window above every sheet and cover hides it (`LockCurtain` in `UI/AppPresence.swift`).
+  Never go back to swapping the root view for the lock screen: that dismissed open sheets
   and threw away half-typed input whenever the user switched apps (e.g. copying a Tailscale
   secret from Safari on iPhone). The same goes for the session's full-screen cover: the screen
   session stays connected under the curtain, as on the Mac, and is there when Face ID clears; never
-  swap it for `LockOverlay`, which ended the session. visionOS still swaps views. **How soon it locks**:
-  `AppLockDelay` (Settings → Privacy & Security → Lock; iOS and visionOS; `vantage.appLockDelay`,
-  default 15 minutes), timed from leaving the app on a `ContinuousClock` so sleep counts and changing
-  the clock doesn't; locking the device locks it if the app is still running to hear so
-  (`watchProtectedData`; a suspended app isn't, so don't promise it in the UI). While away inside the
-  delay `isAway` keeps `LockCurtain` up, showing only `LockGlyph`, so the app switcher's snapshot
-  never shows a computer's screen. The lock screen is the glyph and an Unlock button naming the
-  biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen without
-  asking, for screenshots.
+  swap it for `LockOverlay`, which ended the session. visionOS still swaps views. One lock for the
+  app (`AppLock.shared`, every platform). **Who hears the app leave** (iPhone and iPad, 2026-11-29):
+  `AppPresence`, from UIKit's scene notifications, never a view's `scenePhase`. The session is a
+  UIKit full-screen presentation (Session cover, below), which takes the list out of the window, and
+  SwiftUI then holds back the list's `onChange` actions and stops applying its state changes until
+  the list is back. The list's scene-phase handler used to lock the app, so while a session was up
+  it came back unlocked, the app switcher and a connected display showed the computer, a session
+  opened at launch was never held (its phase, passed down from the list, stayed `inactive`), files
+  stopped when the app left (no background time asked for), and Face ID could leave the app stuck on
+  the away glyph. Nothing that must happen when the app leaves or returns may hang off a view's
+  `onChange`. `AppPresence` owns App Lock's clock (`appDidEnterBackground` once every window scene is
+  in the background, `appWillReturn` on the way back before the curtain lifts, `authenticate` once
+  active and at launch), `TransferBackgroundActivity`, a curtain window per window scene,
+  `ExternalDisplay.isCovered`, the requests that wait for Face ID (`openRequested`: widget, Siri,
+  link, Connect When Casement Opens) and showing a pairing link (Pairing links, below). The session's
+  own `scenePhase` comes from its window scene (`CoverScenePhase` in `SessionCover.swift`). **How soon
+  it locks**: `AppLockDelay` (Settings → Privacy & Security → Lock; iOS and visionOS;
+  `vantage.appLockDelay`, default 15 minutes), timed from leaving the app on a `ContinuousClock` so
+  sleep counts and changing the clock doesn't; locking the device locks it if the app is still
+  running to hear so (`watchProtectedData`; a suspended app isn't, so don't promise it in the UI).
+  While a scene is away inside the delay its curtain shows only `LockGlyph`, so the app switcher
+  never shows a computer's screen. On iPhone that starts as soon as the app is inactive (the switcher
+  opened from inside Casement shows a live card, not a snapshot), except while Casement itself is
+  asking for Face ID or a permission (`OwnSystemPrompt`: Type Password, an agent's Always Allow, the
+  microphone); on iPad only once the scene is in the background, since a window can stand inactive
+  beside another app's. A connected display shows the glyph from the same moment (a display scene in
+  the background keeps whatever it last drew). The lock screen is the glyph and an Unlock button
+  naming the biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen
+  without asking, for screenshots; `-VantageLockPreview session` starts unlocked and then never asks,
+  so a test can leave and see the lock come back. Kept test:
+  `SessionUITests.testAppLockCoversTheSessionOnReturn` (fails on the code before `AppPresence`).
+  Checked on the iPhone 18 Pro simulator, Face ID enrolled and matched with `notifyutil`
+  ([testing.md](testing.md)): a session from the list; one opened at launch with 300 MB sending (it
+  kept sending for the ~26 s iOS allowed, paused, resumed on return); the switcher opened from a
+  session; Trackpad & Keyboard; the pretend display (glyph while away, the picture after Face ID); a
+  widget link to another computer while a session was open and locked (that session closes and the
+  other opens after Face ID). Needs a device check: real Face ID timing, iPad windows side by side, a
+  real display or AirPlay.
 - **Clipboard** (iPhone, iPad, Vision Pro; `ClipboardSync` in `Model/ClipboardSync.swift`;
   the wire and host rules are Clipboard in [mac-client.md](mac-client.md)): the computer's copies
   arrive by themselves (`apply`, written `localOnly`). The host sends its clipboard as every session
@@ -370,7 +399,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the topmost full-screen controller and SwiftUI's cover never asks its content. The controller
   asks for the lock only while `PointerLockRequest` says this device is a trackpad and keyboard with
   nothing to point at. Sheets, alerts and menus inside the session present from it as before;
-  `scenePhase` is passed in from the list's scene; `dismiss` doesn't reliably close a
+  `scenePhase` comes from the session's own window scene (`CoverScenePhase`), never from the list,
+  which is out of the window and frozen while the cover is up (App lock, above): so a request that
+  picks another computer closes the visible cover first (`VisibleSessionCover`) and the list, back
+  in the window, presents the new one; `dismiss` doesn't reliably close a
   UIKit-presented controller, so the layout also calls `closeSessionCover` when the session ends. A
   session chosen before the list is on screen (a launch with `-VantageAutoConnect`, a widget) waits
   in `pending` until the anchor appears; presenting clears it, or the stale request re-opened the
@@ -393,7 +425,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   when the display goes, so the stream never restarts; a PC's local pointer is drawn there too. The
   viewport becomes the display's points at its scale ([connection.md](connection.md)), so a Mac with
   Virtual Display on (or a PC) refits to it and anything else letterboxes. App Lock covers it:
-  `LockCurtain` sets `ExternalDisplay.isCovered`, which shows only `LockGlyph` there. Checked on
+  `AppPresence` sets `ExternalDisplay.isCovered`, which shows only `LockGlyph` there. Checked on
   the iPhone simulator with its pretend display ([testing.md](testing.md)): picture moves and fits
   1920 × 1080, the deck sends pointer moves and keys, unplugging brings the picture back, App Lock
   covers it. Needs a device: a real cable and AirPlay (latency), iOS 26, an iPad mirroring and one

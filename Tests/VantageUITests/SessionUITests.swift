@@ -46,6 +46,29 @@ nonisolated final class SessionUITests: XCTestCase {
         screenshot("Session resumed", app)
     }
 
+    /// App Lock set to Immediately: leaving a session and coming back shows the lock, not the
+    /// computer. It broke once without anyone noticing, when the session moved to a UIKit
+    /// presentation and the list's scene-phase handler stopped running under it (`AppPresence`).
+    /// `-VantageLockPreview session` starts unlocked and never asks for Face ID, so the lock stays.
+    @MainActor func testAppLockCoversTheSessionOnReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810",
+                               "-vantage.requireBiometrics", "YES", "-vantage.appLockDelay", "0",
+                               "-VantageLockPreview", "session", "-vantage.externalDisplay", "NO"]
+        app.launch()
+        let disconnect = app.buttons["session.toolbar.disconnect"]
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["appLock"].exists)
+        XCUIDevice.shared.press(.home)
+        let left = NSPredicate(format: "state != %@", NSNumber(value: XCUIApplication.State.runningForeground.rawValue))
+        wait(for: [expectation(for: left, evaluatedWith: app)], timeout: 10)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["appLock"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(disconnect.isHittable, "the session must be covered")
+        screenshot("Locked on return", app)
+    }
+
     /// The throws that used to misfire: a fast sideways flick that drifts vertically, a vertical
     /// flick, and a slow drag all the way across (it used to stop at half the screen).
     @MainActor func testToolbarThrowsLandInTheIntendedCorner() {

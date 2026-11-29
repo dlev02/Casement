@@ -151,6 +151,16 @@ and that it's the frontmost app before any key: on 2026-11-29 a Little Snitch al
 made it key, and the keys that followed went to it. Virtual HID input is exactly what Little Snitch
 accepts, so a click there can answer it. Keep runs to a few seconds; type only harmless letters.
 
+## Face ID in the simulator
+
+App Lock can be walked for real: `xcrun simctl spawn <sim> notifyutil -s com.apple.BiometricKit.enrollmentChanged 1`
+then `… notifyutil -p com.apple.BiometricKit.enrollmentChanged` enrolls Face ID, and
+`… notifyutil -p com.apple.BiometricKit_Sim.pearl.match` (or `.nomatch`) answers a prompt that's up.
+Turn the lock on without Settings with `xcrun simctl spawn <sim> defaults write me.drewlevinson.casement
+vantage.requireBiometrics -bool YES` and `vantage.appLockDelay -int 0` (Immediately). Leave with
+agent-device `home` and come back with `simctl launch`; `app-switcher` opens the switcher from inside
+the app. Unenroll with `notifyutil -s com.apple.BiometricKit.enrollmentChanged 0` and the same `-p`.
+
 ## A pretend external display
 
 The iPhone and iPad simulators have one (`xcrun simctl io <sim> enumerate` lists it as TVOut,

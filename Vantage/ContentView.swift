@@ -8,13 +8,12 @@ struct ContentView: View {
     // Sessions open in windows of their own, so the list and every session share one store and lock.
     @State private var store = DeviceStore.shared
     @State private var reachability = TailscaleReachability()
-    @State private var lock = AppLock.shared
     @Environment(\.openWindow) private var openWindow
     #else
     @State private var store = DeviceStore()
     @State private var reachability = TailscaleReachability()
-    @State private var lock = AppLock()
     #endif
+    @State private var lock = AppLock.shared
     @State private var tailscaleAccount = TailscaleAccount()
     @State private var selectedDevice: SavedDevice?
     @AppStorage("vantage.appearance") private var appearance = AppAppearance.automatic
@@ -45,7 +44,6 @@ struct ContentView: View {
             #endif
         }
         #if os(iOS)
-        .background(LockCurtain(lock: lock, appearance: appearance))
         .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark))
         #endif
         #if os(visionOS)
@@ -60,8 +58,8 @@ struct ContentView: View {
         #else
         // Presented from UIKit, so the session can ask iPadOS for pointer lock (`SessionCover`).
         .sessionCover(item: $selectedDevice) { device in
-            // The session stays up under the lock, as on the Mac: `LockCurtain` covers it (and
-            // takes every touch and key) until Face ID clears, then it's there, already connected.
+            // The session stays up under the lock, as on the Mac: `AppPresence`'s curtain covers it
+            // (and takes every touch and key) until Face ID clears, then it's there, already connected.
             RemoteSessionScreen(device: device).environment(store)
                 .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark))
         }
@@ -84,13 +82,25 @@ struct ContentView: View {
         #endif
         .task {
             reachability.start()
-            lock.authenticate()
             // Files finishing (or failing) with any Mac, in a session or from the device list.
             FileTransferCenter.shared.onFeedback = { Haptics.play($0) }
             FileTransferCenter.shared.onHostKeyVerified = { id, key in store.recordHostKey(key, for: id) }
-            lock.watchProtectedData()
             #if os(iOS)
-            TransferBackgroundActivity.shared.start()
+            // Leaving, coming back and the lock are UIKit's to report: this view is out of the
+            // window while a session is up, and SwiftUI holds its `onChange` actions until it's back.
+            let presence = AppPresence.shared
+            presence.openRequested = {
+                openRequestedConnection(pending.requestedMacID)
+                openSessionForSharedFiles()
+            }
+            presence.pairingSheet = { link in
+                AnyView(AddDeviceSheet(pairingLink: link).environment(store)
+                    .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark)))
+            }
+            presence.start()
+            #else
+            lock.authenticate()
+            lock.watchProtectedData()
             #endif
             #if DEBUG
             debugScreen = ClientOptions.openScreen
@@ -99,26 +109,15 @@ struct ContentView: View {
         // Edit Computer → Connect When Casement Opens, on a cold launch only.
         .task { await ConnectAtLaunch.requestOnce() }
         .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .active:
-                reachability.refresh()
-                lock.appWillReturn()
-                lock.authenticate()
-                // Files cut off while the app was away pick up where they stopped.
-                #if os(iOS)
-                TransferBackgroundActivity.shared.appDidBecomeActive()
-                #else
-                FileTransferCenter.shared.retryAll()
-                #endif
-            case .background:
-                #if os(visionOS)
-                break // `VantageApp` locks once every window has gone, not when the list closes
-                #else
-                lock.appDidEnterBackground()
-                TransferBackgroundActivity.shared.appDidEnterBackground()
-                #endif
-            default: break
-            }
+            guard phase == .active else { return }
+            reachability.refresh()
+            #if os(visionOS)
+            // `VantageApp` locks once every window has gone, not when the list closes.
+            lock.appWillReturn()
+            lock.authenticate()
+            // Files cut off while the app was away pick up where they stopped.
+            FileTransferCenter.shared.retryAll()
+            #endif
         }
         // A file opened in Casement waits for the person's yes before it goes anywhere. In a
         // session on iPhone and iPad the session asks, naming its own computer.
@@ -154,10 +153,13 @@ struct ContentView: View {
             .environment(store)
             .environment(reachability)
             .environment(tailscaleAccount)
+            #if os(visionOS)
             .sheet(item: Binding(get: { lock.isLocked ? nil : PairingLinkInbox.shared.opened },
                                  set: { PairingLinkInbox.shared.opened = $0 })) { link in
-                AddDeviceSheet(pairingLink: link).environment(store).appLockCurtain()
+                AddDeviceSheet(pairingLink: link).environment(store)
             }
+            #endif
+            // iPhone and iPad: `AppPresence` shows the link's Add Computer over whatever is in front.
     }
 
     /// Siri, Shortcuts, Spotlight, controls, and widgets all land here. If the app is locked the
@@ -169,6 +171,11 @@ struct ContentView: View {
         pending.requestedMacID = nil
         guard let device = store.devices.first(where: { $0.id == id }), selectedDevice?.id != id else { return }
         selectedDevice = device
+        #if os(iOS)
+        // Another computer's session (or Trackpad & Keyboard) is up: SwiftUI doesn't update this list
+        // under it, so close that one and the list presents this choice once it's back.
+        VisibleSessionCover.closeForAnotherChoice()
+        #endif
     }
 
     /// A file opened in Vantage from another app goes to the Mac in the open session, or else
@@ -313,97 +320,3 @@ struct SessionWindow: View {
 }
 #endif
 
-#if os(iOS)
-/// Covers the whole scene — sheets and full-screen covers included — while the app is locked.
-///
-/// Swapping the root view for the lock screen would dismiss every presented sheet and discard
-/// what was typed into it, so instead the views stay put and a window above them all hides
-/// them. The system keyboard sits above every app window, so locking also ends editing.
-private struct LockCurtain: UIViewRepresentable {
-    let lock: AppLock
-    let appearance: AppAppearance
-
-    func makeUIView(context: Context) -> SceneProbe {
-        let probe = SceneProbe()
-        probe.onScene = { scene in context.coordinator.attach(to: scene) }
-        return probe
-    }
-
-    func updateUIView(_ uiView: SceneProbe, context: Context) {
-        context.coordinator.update(locked: lock.isLocked || lock.isAway, appearance: appearance)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(lock: lock) }
-
-    @MainActor final class Coordinator {
-        private let lock: AppLock
-        private var window: UIWindow?
-        private var isLocked = false
-        private var appearance = AppAppearance.automatic
-
-        init(lock: AppLock) { self.lock = lock }
-
-        func attach(to scene: UIWindowScene) {
-            guard window?.windowScene !== scene else { return }
-            let window = UIWindow(windowScene: scene)
-            window.windowLevel = .alert + 1
-            window.rootViewController = UIHostingController(rootView: LockCurtainContent(lock: lock))
-            self.window = window
-            apply()
-        }
-
-        func update(locked: Bool, appearance: AppAppearance) {
-            isLocked = locked
-            // A connected display shows the lock glyph too, never the computer.
-            ExternalDisplay.shared.isCovered = locked
-            self.appearance = appearance
-            apply()
-        }
-
-        private func apply() {
-            guard let window else { return }
-            window.overrideUserInterfaceStyle = switch appearance {
-            case .automatic: .unspecified
-            case .light: .light
-            case .dark: .dark
-            }
-            let others = (window.windowScene?.windows ?? []).filter { $0 !== window }
-            // VoiceOver stays on the lock: the session and the list live on underneath it.
-            for other in others { other.accessibilityElementsHidden = isLocked }
-            if isLocked {
-                // The keyboard would otherwise float over the lock screen. Typed text stays in
-                // its field; only the focus goes.
-                for other in others { other.endEditing(true) }
-                window.makeKeyAndVisible()
-            } else if !window.isHidden {
-                window.isHidden = true
-                others.first { !$0.isHidden }?.makeKey()
-            }
-        }
-    }
-
-    /// Reports the window scene once the representable lands in a window.
-    final class SceneProbe: UIView {
-        var onScene: ((UIWindowScene) -> Void)?
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if let scene = window?.windowScene { onScene?(scene) }
-        }
-    }
-}
-
-private struct LockCurtainContent: View {
-    let lock: AppLock
-    var body: some View {
-        if lock.isLocked {
-            LockOverlay(errorMessage: lock.errorMessage) { lock.authenticate() }
-        } else {
-            // Away within the delay: nothing to unlock, only a screen to keep out of the app switcher.
-            ZStack {
-                Rectangle().fill(.background).ignoresSafeArea()
-                LockGlyph()
-            }
-        }
-    }
-}
-#endif

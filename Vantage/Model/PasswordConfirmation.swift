@@ -47,7 +47,7 @@ enum PasswordConfirmation {
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return .confirmed }
         do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) ? .confirmed : .cancelled
+            return try await OwnSystemPrompt.during { try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) } ? .confirmed : .cancelled
         } catch let error as LAError {
             switch error.code {
             case .userCancel, .appCancel, .systemCancel, .userFallback: return .cancelled

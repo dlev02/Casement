@@ -42,10 +42,9 @@ enum AppLockDelay: Int, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class AppLock {
-    #if os(visionOS) || os(macOS)
-    /// visionOS and Mac sessions live in their own windows and share the list's lock.
+    /// One lock for the whole app: every window's list and every session share it (visionOS and
+    /// the Mac open sessions in windows of their own; iPhone and iPad follow it in `AppPresence`).
     static let shared = AppLock()
-    #endif
 
     var isLocked: Bool
     var errorMessage: String?
@@ -66,6 +65,9 @@ final class AppLock {
 
     /// Settings → Privacy & Security → Require Face ID / Touch ID.
     static let settingKey = "vantage.requireBiometrics"
+
+    /// App Lock is on.
+    var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.settingKey) }
 
     func authenticate() {
         guard isLocked, !isAuthenticating else { return }
@@ -95,24 +97,19 @@ final class AppLock {
     }
 
     #if !os(macOS)
-    /// While the app is out of sight but hasn't locked: `LockCurtain` still hides everything, so
-    /// the app switcher's snapshot never shows a computer's screen.
-    private(set) var isAway = false
     /// A clock that keeps counting through sleep and can't be wound back from Settings.
     @ObservationIgnored private var awaySince: ContinuousClock.Instant?
     @ObservationIgnored private var protectedDataObservers: [NSObjectProtocol] = []
 
+    /// The app has gone out of sight (on iPhone and iPad, every window of it: `AppPresence`).
+    /// Starts the delay's clock, or locks now when the delay is Immediately.
     func appDidEnterBackground() {
-        guard UserDefaults.standard.bool(forKey: Self.settingKey) else { return }
+        guard isEnabled else { return }
         if AppLockDelay.current == .immediately {
             lockIfNeeded()
         } else if awaySince == nil {
             awaySince = .now
         }
-        #if os(iOS)
-        // The iPad app on a Mac leaves the screen on every Space swipe, and has no switcher.
-        isAway = !MacHostedIPadApp.isRunning
-        #endif
     }
 
     /// Call before `authenticate()` when the app comes back to the foreground.
@@ -121,7 +118,6 @@ final class AppLock {
             lockIfNeeded()
         }
         awaySince = nil
-        isAway = false
     }
 
     /// The device locking takes the protected data away; if Casement is still running to hear that,
@@ -169,6 +165,21 @@ final class AppLock {
         ]
     }
     #endif
+}
+
+/// Casement's own system prompts: Face ID to type a password or always allow an agent, the
+/// microphone. While one is up the app is inactive, and on iPhone App Lock's curtain otherwise
+/// covers an inactive app (the app switcher opened from inside it shows it live); a prompt Casement
+/// asked for itself shouldn't hide the screen it's about.
+@MainActor
+enum OwnSystemPrompt {
+    private(set) static var showing = 0
+
+    static func during<T>(_ ask: () async throws -> T) async rethrows -> T {
+        showing += 1
+        defer { showing -= 1 }
+        return try await ask()
+    }
 }
 
 /// What covers Vantage while it's locked.

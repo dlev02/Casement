@@ -740,7 +740,7 @@ final class DictationController {
         case .granted:
             return true
         case .undetermined:
-            if await AVAudioApplication.requestRecordPermission() { return true }
+            if await OwnSystemPrompt.during({ await AVAudioApplication.requestRecordPermission() }) { return true }
         default:
             break
         }

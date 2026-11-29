@@ -13,8 +13,10 @@ import VantageCore
 /// controller the one iPadOS asks. It asks for the lock only while this device's screen is a
 /// trackpad and keyboard with nothing to point at (`PointerLockRequest`): the picture on a
 /// connected display, or Trackpad & Keyboard. Everything else is as SwiftUI's cover was: sheets,
-/// alerts and menus inside the session present from this controller, `dismiss` closes it, and
-/// `scenePhase` is passed in from the list's scene.
+/// alerts and menus inside the session present from this controller and `dismiss` closes it. The
+/// session's `scenePhase` comes from its own window scene through UIKit (`CoverScenePhase`): the
+/// list underneath is out of the window and SwiftUI stops updating it, so a phase passed down from
+/// it went stale (a session opened at launch never heard the app leave).
 extension View {
     /// `offersExternalDisplay`: the session can show the computer on a connected display (a screen
     /// session, not Trackpad & Keyboard).
@@ -42,8 +44,18 @@ final class PointerLockRequest {
     }
 }
 
+/// The session's scene phase, read from its window scene's UIKit notifications.
+@MainActor
+@Observable
+final class CoverScenePhase {
+    var value: ScenePhase = .active
+}
+
 final class SessionHostingController<Content: View>: UIHostingController<Content> {
     var onDismissed: (() -> Void)?
+    /// Where this controller reports its scene's phase to the session.
+    var scenePhase: CoverScenePhase?
+    private var sceneObservers: [any NSObjectProtocol] = []
     /// Asks iOS 27 for a connected display's scene (`ExternalDisplay`) while this session is up.
     var offersExternalDisplay = false
     private var displayRegistration: AnyObject?
@@ -89,6 +101,34 @@ final class SessionHostingController<Content: View>: UIHostingController<Content
 
     isolated deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        followScene()
+    }
+
+    /// Follows the window scene this session is presented in, from the moment it's presented: a
+    /// session presented while the app is still launching (inactive) hears it become active.
+    private func followScene() {
+        guard sceneObservers.isEmpty, let scenePhase,
+              let scene = presentingViewController?.view.window?.windowScene ?? view.window?.windowScene else { return }
+        scenePhase.value = switch scene.activationState {
+        case .foregroundActive: .active
+        case .background: .background
+        default: .inactive
+        }
+        let center = NotificationCenter.default
+        let phases: [(Notification.Name, ScenePhase)] = [
+            (UIScene.willDeactivateNotification, .inactive), (UIScene.didEnterBackgroundNotification, .background),
+            (UIScene.willEnterForegroundNotification, .inactive), (UIScene.didActivateNotification, .active),
+        ]
+        sceneObservers = phases.map { name, phase in
+            center.addObserver(forName: name, object: scene, queue: .main) { [weak scenePhase] _ in
+                MainActor.assumeIsolated { scenePhase?.value = phase }
+            }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -108,13 +148,27 @@ final class SessionHostingController<Content: View>: UIHostingController<Content
 /// The session's content with what SwiftUI's own cover would have passed down.
 struct SessionCoverRoot<Content: View>: View {
     let content: Content
-    let scenePhase: ScenePhase
+    let scenePhase: CoverScenePhase
     var close: SessionCoverClose = SessionCoverClose()
 
     var body: some View {
         content
-            .environment(\.scenePhase, scenePhase)
+            .environment(\.scenePhase, scenePhase.value)
             .environment(\.closeSessionCover, close)
+    }
+}
+
+/// The session cover on screen, closed from outside when a request (a widget, Siri, a link) chooses
+/// another computer. The list under the cover is out of the window and SwiftUI doesn't update it
+/// there, so changing its selection alone never reached the cover; once this one has gone the list
+/// is back and presents the new choice.
+@MainActor
+enum VisibleSessionCover {
+    fileprivate static var close: (() -> Void)?
+    fileprivate static weak var owner: UIViewController?
+
+    static func closeForAnotherChoice() {
+        close?()
     }
 }
 
@@ -134,7 +188,6 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
     @Binding var item: Item?
     let offersExternalDisplay: Bool
     let content: (Item) -> Content
-    @Environment(\.scenePhase) private var scenePhase
 
     func makeUIViewController(context: Context) -> CoverAnchor {
         let anchor = CoverAnchor()
@@ -153,7 +206,7 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
             if binding.wrappedValue?.id as AnyHashable? == id { binding.wrappedValue = nil }
         }
         let close = SessionCoverClose { [weak coordinator] in coordinator?.closeFromInside() }
-        let root = item.map { SessionCoverRoot(content: content($0), scenePhase: scenePhase, close: close) }
+        let root = item.map { SessionCoverRoot(content: content($0), scenePhase: coordinator.scenePhase, close: close) }
         coordinator.offersExternalDisplay = offersExternalDisplay
         coordinator.show(root, id: item.map { AnyHashable($0.id) }, from: anchor)
     }
@@ -163,6 +216,8 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
     @MainActor final class Coordinator {
         var clearItem: ((AnyHashable) -> Void)?
         var offersExternalDisplay = false
+        /// The presented session's scene phase (one session at a time per cover).
+        let scenePhase = CoverScenePhase()
         private var presented: (id: AnyHashable, controller: SessionHostingController<SessionCoverRoot<Content>>)?
         /// Chosen before the list was on screen (a launch that connects at once): presented when it is.
         private var pending: (root: SessionCoverRoot<Content>, id: AnyHashable)?
@@ -213,12 +268,16 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
             let controller = SessionHostingController(rootView: root)
             controller.modalPresentationStyle = .fullScreen
             controller.offersExternalDisplay = offersExternalDisplay
-            controller.onDismissed = { [weak self] in
-                guard let self, self.presented?.controller === controller else { return }
+            controller.scenePhase = scenePhase
+            controller.onDismissed = { [weak self, weak controller] in
+                if VisibleSessionCover.owner === controller { VisibleSessionCover.close = nil; VisibleSessionCover.owner = nil }
+                guard let self, let controller, self.presented?.controller === controller else { return }
                 self.presented = nil
                 self.clearItem?(id)
             }
             presented = (id, controller)
+            VisibleSessionCover.owner = controller
+            VisibleSessionCover.close = { [weak self] in self?.closeFromInside() }
             // From the top of whatever is already presented (a sheet left open in the list, say).
             var presenter = anchor.view.window?.rootViewController ?? anchor
             while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
