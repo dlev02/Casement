@@ -187,9 +187,10 @@ struct TabletopKeyboard: View {
     let host: HostPlatform
     @Binding var modifiers: KeyModifiers
     let onKey: (UInt16, KeyModifiers) -> Void
-    /// Modifier keys latch and release with the strip's haptics. Other keys stay quiet: no
-    /// haptics for typing, and apps can't follow the system's Keyboard Feedback setting.
+    /// Modifier keys latch and release with the strip's haptics; every other key plays a light
+    /// `.keyPress` on iPhone, which Drew asked for: these keys are glass, with no travel to feel.
     @State private var modifierTap = ModifierTap()
+    @State private var keyPresses = 0
 
     private static let spacing: CGFloat = 5
 
@@ -203,6 +204,7 @@ struct TabletopKeyboard: View {
             }
         }
         .haptic(trigger: modifierTap) { _, tap in tap.latched ? .latch : .unlatch }
+        .haptic(.keyPress, trigger: keyPresses)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Keyboard")
     }
@@ -286,6 +288,7 @@ struct TabletopKeyboard: View {
             return
         }
         onKey(key.code, modifiers)
+        keyPresses &+= 1
         modifiers = []
     }
 

@@ -251,7 +251,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   visionOS compiles them out. Debug: `-VantageForceHaptics 1` treats an iPad as capable,
   `-VantageHapticProbe 1` lists what played as `session.hapticProbe`'s value. Tests:
   `HapticTests` (connection rules), `HapticsUITests` (its synthetic host must not run
-  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone.
+  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone. The one
+  exception to "never for typing": `.keyPress`, a light tap for each non-modifier key on the
+  on-screen Mac keyboard (`TabletopKeyboard`), which Drew asked for; those keys have no travel, and
+  the system keyboard has its own feedback. A held finger set to Secondary Click plays
+  `.secondaryClick`.
 - **Siri / Shortcuts / Spotlight / widgets**: `ConnectToMacIntent` (+ `VantageShortcuts` phrases
   like "Connect to ⟨Mac⟩ in Casement", from the display name) runs in-app and drops the id into `PendingConnection`;
   `ContentView` opens the session once the app is unlocked. Widgets tap through

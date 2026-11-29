@@ -214,7 +214,7 @@ struct ControlSettings: View {
                     Toggle("Haptics", isOn: $haptics)
                         .accessibilityIdentifier("settings.haptics")
                 } footer: {
-                    Text("Light taps confirm held keys, dictation, moving the controls, and dropped connections.")
+                    Text("Light taps confirm held keys, keys on the on-screen Mac keyboard, dictation, moving the controls, and dropped connections.")
                 }
             }
 
