@@ -136,6 +136,7 @@ struct RemoteSessionLayout: View {
                                            screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
                                            onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true)
                     .overlay { pictureCover }
+                    .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
                     // The half above the fold in tabletop; nil sizes fill the screen as always.
                     .frame(width: tabletop?.picture.width, height: tabletop?.picture.height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -199,6 +200,12 @@ struct RemoteSessionLayout: View {
                    HostStatusBanner.isShown(for: status) {
                     HostStatusBanner(status: status, host: host, offer: model.unlockOffer) { model.typePassword() }
                         .padding(.top, 12)
+                        .transition(bannerTransition)
+                }
+                if model.agents.isBannerShown && model.isConnected {
+                    AgentBanner(agents: model.agents, host: host)
+                        .padding(.top, 8)
+                        .padding(.horizontal, 16)
                         .transition(bannerTransition)
                 }
                 if let screenSharingTyping = model.screenSharingTyping {
@@ -377,6 +384,7 @@ struct RemoteSessionLayout: View {
                                  dictationPhase: model.dictation.phase, screenSharingTyping: model.screenSharingTyping,
                                  screenSharingError: model.screenSharingError))
         .animation(.smooth(duration: 0.3), value: model.screenSharingTyping)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.4), value: model.agents.isBannerShown)
         .animation(.smooth(duration: 0.3), value: model.macAudioNotice.value)
         .animation(.smooth(duration: 0.3), value: model.clipboardNotice.value)
         // Hints and notices: in quickly with ease-out, out a little faster.

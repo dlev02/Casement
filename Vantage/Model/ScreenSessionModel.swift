@@ -91,6 +91,8 @@ final class ScreenSessionModel {
     let logInOffer = LogInOffer()
     /// The computer's running apps (the Apps rail and the strip's stack of icons).
     let apps = RemoteApps()
+    /// Agents at work on the computer, for the banner and its approvals.
+    let agents = AgentActivity()
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -979,6 +981,8 @@ final class ScreenSessionModel {
         }
         session.onApps = { [weak self] message in self?.appsMessage(message) }
         apps.send = { [weak self] message in self?.session.send(message) }
+        session.onAgents = { [agents] state in agents.apply(state) }
+        agents.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
         dictation.deliver = { [weak self, input] text, pressReturn in
             input.typeText(text)
@@ -1029,6 +1033,7 @@ final class ScreenSessionModel {
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
         watch({ $0.session.isAwaitingFittedStream }) { model, _ in model.updatePicture() }
         watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
+        watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
         watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
         watch({ $0.windowOptions }) { model, _ in model.sendWindowOptions() }
         // Files opened in Casement from other apps join this session's queue once approved.

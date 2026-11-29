@@ -82,6 +82,10 @@ final class ClientSession {
     /// The Apps rail and text focus (`appList`, `appIcon`, `textFocus`). Only flows after the
     /// device subscribed or asked (`appCommand`, `windowOptions`).
     var onApps: ((Message) -> Void)?
+    /// What agents on the computer are doing (`agentState`). Only flows from a host that offers agents.
+    var onAgents: ((AgentState) -> Void)?
+    /// Agents use the computer (`HostCapabilities.agents`); never send `agentControl` otherwise.
+    var hostOffersAgents: Bool { capabilities?.agents == true }
     /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
     var hostOffersApps: Bool { capabilities?.apps == true }
     /// The host fills windows and reports text focus; never send `windowOptions` otherwise.
@@ -658,7 +662,7 @@ final class ClientSession {
                                        requiresEncryption: route.isLocal)
         let features = isInputOnly
             ? ClientFeatures(dictation: true, inputOnly: true)
-            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true)
+            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true)
         let hello = Hello(clientName: deviceName, deviceModel: deviceModel, appVersion: "1.0",
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
                           maxDecodeWidth: isInputOnly ? 0 : 4096, maxDecodeHeight: isInputOnly ? 0 : 2304, viewport: isInputOnly ? nil : viewport,
@@ -744,6 +748,8 @@ final class ClientSession {
             curtainStatus = status
         case .appList, .appIcon, .textFocus:
             onApps?(message)
+        case .agentState(let state):
+            onAgents?(state)
         case .dictationResult(let result):
             onDictationResult?(result)
         case .audioConfig, .audioPacket:
