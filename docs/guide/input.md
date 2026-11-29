@@ -135,6 +135,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   goes. Holding it with no keyboard made every system menu in the session leave iOS 27's
   type-to-select key input on it, which raised the software keyboard (client.md, No system menus).
   It needs first responder for nothing else: touches, the pointer, the Pencil and `GCMouse` don't.
+- **Nothing in front of the session gets its keys** (`SessionKeyboardGate`, 2026-11-29): the
+  picture and the software keyboard's catcher (`RemoteKeyboardView`) take first responder only while
+  nothing is presented over the session's cover and its window is key (App Lock's curtain takes
+  key), and drop and let go of keys that arrive otherwise. Before, the catcher asked again on every
+  SwiftUI update while the keyboard was meant to be up, so tapping a field in a pairing link's Add
+  Computer brought the session's keyboard and key row back over the sheet and Return reached the
+  computer. `SessionHostingController.present` posts `somethingCameInFront`, and the picture lets go
+  on the computer of every key it sent down (a ⌘ held as a sheet arrives used to stay down until its
+  key-up). UIKit hands first responder back when the sheet closes, so the keyboard returns only if it
+  was up. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
+  keyboard and over one raised by `--synthetic-text-focus` (the Name field edits, the host logs no
+  key, Cancel brings the keyboard and key row back, Pair and Connect opens the PC); with a hardware
+  keyboard (`xcui key 227 --duration 6` held through the link: ⌘ up logged as the sheet arrived;
+  keys typed with it up never reached the host; keys reach it again after Cancel).
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
   in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
