@@ -1,0 +1,26 @@
+Casement 1.3 (11) — iPhone, iPad, Mac, and Apple Vision Pro
+
+Most new Mac features need Casement Host 1.9 (official download for Apple Account pairing and virtual mouse/keyboard input): https://github.com/dlev02/Casement/releases
+
+WHAT'S NEW IN BRIEF
+• Rebuilt iPhone session: screen at the top, shorter control strip, key row above the keyboard, new session panel with Display Size, Mac Apps rail, Fill Windows, and automatic keyboard for native Mac text fields.
+• Custom shortcuts (Settings > Controls > Shortcuts) and App Keys following the Mac app in front.
+• External Display (cable or AirPlay) turning iPhone/iPad into trackpad + keyboard, iPad mouse pointer lock, iPhone Bluetooth mouse guide, and moving Touch / Touch and Hold pictures with Scrolling Speed.
+• Redesigned Dictation (mute, language switch, Undo) and Siri on Macs.
+• Computer list with Last Screen pictures, Mac models, Info + Check Connection, Connect When Casement Opens, and first-run Welcome + Set Up a Computer.
+• Six-box pairing, pairing QR codes and links, Apple Account pairing (Mac), pairing pause/lockout, Private Address on your own VPN, and stricter Tailscale verification.
+• Clipboard Send/Paste offer on return, Stay Connected After Leaving (~25 s), Log In with Screen Sharing auto-connect, Agents banner and approvals (Mac), plum accent, Settings search, Report a Problem, and major fixes.
+
+WHAT TO TEST (most important first)
+1. Tailscale on real devices (check first): connect to a real Mac and PC over Tailscale, and pair a fresh device with a six-digit code. Confirm the stricter Tailscale address rule recognizes your Tailscale network cleanly.
+2. App Lock & Stay Connected After Leaving: turn on App Lock (Immediately) in Settings > Privacy & Security, open a session from the list and also via Connect When Casement Opens, leave for ~15 s (should resume immediately after Face ID, hidden in the iPhone app switcher) and for ~40 s (should reconnect cleanly after Face ID). Try on cellular and Low Power Mode too.
+3. Apple Account pairing & pairing QR code: install the official Casement Host 1.9 download on a Mac with iCloud Keychain on both devices. Confirm a new device pairs with no code and posts a Mac notification; remove it in Host Settings > Devices and confirm it asks for a code again. Also scan the pairing QR code with the real Camera (including while first-run setup is open).
+4. Private Address & Local Network: save a Private Address on your own VPN in Edit Computer (check Test on save), run Check Connection on cellular vs. Wi-Fi, and connect over a real LAN or USB-C cable.
+5. iPhone session, Apps rail, Fill Windows & fixes: check the upright layout and Display Size (BetterDisplay on Mac, mode/scale on PC), switch/hide/quit real Mac apps in the Apps rail, try Fill Windows (including with Stage Manager or two displays), tap native Mac text fields, swipe up from the bottom edge for Home in Direct Touch (should not click), and open menus/pickers (should not pop up a stray keyboard).
+6. External Display & Mouse: plug an iPhone or iPad into a monitor or try AirPlay; check the deck, unplugging, and App Lock covering the monitor. Try a Bluetooth mouse on iPad (pointer lock, scroll direction, extra buttons) and on iPhone using Settings > Controls > Mouse > Set Up a Mouse on iPhone.
+7. Casement Host 1.9 virtual input (Mac): with the official 1.9 download, try clicking a real security alert (such as Little Snitch), typing in password fields, using Curtain, and multi-clicking over a slower link.
+8. Agents (Mac): turn on Settings > Agents in Casement Host 1.9, connect Claude Code or Codex, approve/deny from your iPhone, touch the screen to verify instant pause, and confirm password fields and privacy settings stay blocked.
+9. Dictation, Siri & Clipboard: test real-mic mute/unmute, switching language mid-dictation, Undo after Send, Siri on a Mac, copying from Safari or Photos to trigger the Send/Paste pill, and copying a huge Word selection or 40 MB text on Windows (session should stay up).
+10. Log In with Screen Sharing, Handoff & Report a Problem: test Log In from the connecting card on a restarted Mac at its real login window; check Handoff of the Casement Host link to your Mac's Dock; share a report from Settings > Report a Problem.
+
+Report anything broken from Settings > Report a Problem (names and addresses are stripped automatically).
