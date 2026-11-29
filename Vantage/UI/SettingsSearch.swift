@@ -227,6 +227,9 @@ struct SettingsSearchItem: Identifiable {
     let page: SettingsPage
     let section: String?
     let keywords: String
+    /// Set for something chosen per computer or in a session rather than here ("In the session
+    /// panel and Edit Computer"): the result says where, and opens the help about it.
+    let elsewhere: String?
     var id: String { "\(page.rawValue)|\(title)" }
 
     init(_ title: String, _ page: SettingsPage, section: String? = nil, keywords: String = "") {
@@ -234,10 +237,19 @@ struct SettingsSearchItem: Identifiable {
         self.page = page
         self.section = section
         self.keywords = keywords
+        elsewhere = nil
     }
 
-    /// "Controls › Touch".
-    var path: String { [page.name, section].compactMap { $0 }.joined(separator: " › ") }
+    init(_ title: String, elsewhere: String, keywords: String) {
+        self.title = title
+        page = .help
+        section = nil
+        self.keywords = keywords
+        self.elsewhere = elsewhere
+    }
+
+    /// "Controls › Touch", or where else it's set.
+    var path: String { elsewhere ?? [page.name, section].compactMap { $0 }.joined(separator: " › ") }
 
     func matches(_ words: [String]) -> Bool {
         let text = [title, path, keywords].joined(separator: " ")
@@ -342,6 +354,7 @@ extension SettingsSearchItem {
         #if !os(macOS)
         items += [
             .init(SecuritySettings.lockTitle, .privacy, keywords: "app lock face id touch id optic id passcode lock"),
+            .init("Lock", .privacy, keywords: "app lock delay immediately after minutes timeout when"),
         ]
         #endif
         items += [
@@ -358,7 +371,33 @@ extension SettingsSearchItem {
             .init("About Casement", .about, keywords: "version website source code privacy policy"),
         ]
         #endif
+        items += elsewhereItems
         return items
+    }
+
+    /// What's chosen for each computer, or while connected, rather than in Settings.
+    private static var elsewhereItems: [SettingsSearchItem] {
+        #if os(iOS)
+        let session = "the session panel"
+        #else
+        let session = "the session menu"
+        #endif
+        let both = "In \(session) and Edit Computer"
+        return [
+            .init("Quality", elsewhere: both, keywords: "picture sharp text fluid balanced bitrate bit rate blurry smooth"),
+            .init("Codec", elsewhere: "In Edit Computer", keywords: "hevc h.264 h264 video encoding"),
+            .init("Curtain", elsewhere: both, keywords: "privacy black screen hide blank"),
+            .init("Mac Audio", elsewhere: both, keywords: "sound audio speakers pc audio play music volume"),
+            .init("Virtual Display", elsewhere: both, keywords: "fit display resolution betterdisplay screen size"),
+            .init("Display Size", elsewhere: "In \(session)", keywords: "larger text more space scale zoom bigger smaller"),
+            .init("Fill Windows", elsewhere: both, keywords: "window full maximize maximise"),
+            .init("Siri", elsewhere: "In \(session), for a Mac", keywords: "siri voice assistant"),
+            .init("Mac Password", elsewhere: "In Edit Computer", keywords: "log in login password account sign in screen sharing type password"),
+            .init("Private Address", elsewhere: "In Edit Computer", keywords: "vpn address ip home network wireguard"),
+            .init("Connect When Casement Opens", elsewhere: "In Edit Computer", keywords: "launch open start automatic auto connect"),
+            .init("Disconnect", elsewhere: "In \(session)", keywords: "end close leave quit session"),
+            .init("Sleep Display", elsewhere: "In \(session)", keywords: "wake sleep display screen off"),
+        ]
     }
 }
 
@@ -379,6 +418,10 @@ struct SettingsSearchResults: View {
                         if item.page == .help && item.title == "Set Up a Computer" {
                             Button(action: onSetUpComputer) { result(item) }
                                 .foregroundStyle(.primary)
+                        } else if item.elsewhere != nil {
+                            NavigationLink {
+                                HelpScreen(query: item.title)
+                            } label: { result(item) }
                         } else {
                             NavigationLink {
                                 item.page.destination
