@@ -57,6 +57,11 @@
 	     delivered once a frame: the pointer would move at half the rate an iPad's does. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- Setup says Open Tailscale or Get Tailscale depending on whether the app is installed. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tailscale</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Casement uses the microphone when you dictate text to your computer.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

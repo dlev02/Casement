@@ -33,6 +33,12 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   last screen once it has one, and Connect When Casement Opens asks `PendingConnection` once from
   the list's `.task` ([client.md](client.md)). Built unsigned only so far: not yet looked at in a
   signed Mac build.
+- **First launch** (`firstRunPresentation` on `MacRootView`): the same greeting, welcome and
+  steps as iOS ([client.md](client.md), First launch) in a 560 × 700 sheet on the main window,
+  which can't be swiped away (Later closes it); Connect opens the session window through
+  `MacWindowRouter`. Help › Set Up a Computer… and the empty detail pane reopen the steps as a
+  sheet. Built unsigned only; never run (an unsigned Mac client reads the installed app's
+  Keychain), so it still needs a look in a signed build.
 - **Routing** (`MacWindowRouter`): holds an `openWindow` from the first window root (the list
   hands it over in its `.task`, before the root's `onAppear`), so Siri/Shortcuts/Spotlight
   (`PendingConnection`), `vantage://` links, and files opened in Vantage reach a session even with
@@ -46,7 +52,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   Spotlight/Mission Control/Application Windows/Show Desktop/App Switcher (⌘Tab)/Sleep Display/Lock
   (PC ▸ Start/Search/Task View/Switch Apps/Show Desktop/Task Manager/… for a PC)
   Screen/Wake Display, Customize Control Strip…, Disconnect ⌃⌥⌘W); View adds Hide/Show Control Strip ⌃⌥⌘C,
-  Actual Size ⌃⌥⌘0, Full Screen ⌃⌥⌘F, Sort Macs By; Help › Casement Help. Session shortcuts all
+  Actual Size ⌃⌥⌘0, Full Screen ⌃⌥⌘F, Sort Macs By; Help › Casement Help, Set Up a Computer…. Session shortcuts all
   hold ⌃⌥⌘, the one chord a capturing session leaves to Vantage. Items read
   `@FocusedValue(\.screenSession)`, the front window's `ScreenSessionModel` (published with
   `focusedSceneValue`, since its AppKit view holds focus; the Session and View items are `View`s

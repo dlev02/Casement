@@ -103,6 +103,8 @@ Both devices need [Tailscale](https://tailscale.com), signed in to the same tail
 
 ## First connection
 
+The first time Casement opens, it walks you through these steps and checks each one off as it happens; Settings › Help › **Set Up a Computer** (Help › Set Up a Computer… on a Mac) brings the steps back any time.
+
 1. **Install Tailscale** on the computer and on your iPad, iPhone, Mac, or Vision Pro, and sign in to the same tailnet on both.
 2. **Start Casement Host** on the computer.
    - *Mac:* it lives in the menu bar. Choose **Allow Screen Recording** and **Allow Accessibility** in its menu, approve Casement Host in System Settings › Privacy & Security, and reopen it if macOS asks.

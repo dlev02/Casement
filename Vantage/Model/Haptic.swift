@@ -23,6 +23,8 @@ nonisolated enum Haptic: Equatable, Sendable {
     case secondaryClick
     /// An app on the computer was brought to the front from the Apps rail.
     case bringForward
+    /// A setup step finished by itself while you watched: Tailscale came on, the computer answered.
+    case stepDone
     /// Something you were waiting on worked: reconnected, a password typed, a file moved.
     case success
     /// Something needs attention but isn't over: the connection dropped and is being retried.

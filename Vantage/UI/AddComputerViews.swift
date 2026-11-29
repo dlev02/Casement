@@ -4,18 +4,24 @@ import SwiftUI
 /// computer by AirDrop, Messages or Mail.
 struct GetHostLink: View {
     var body: some View {
-        HStack(spacing: 14) {
-            Link(destination: AppInfo.hostDownloadURL) {
-                Label("Get Casement Host", systemImage: "arrow.up.right")
-                    .labelStyle(.titleAndIcon)
-            }
-            ShareLink(item: AppInfo.hostDownloadURL) {
-                Label("Send Link", systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-            .accessibilityLabel("Send the Casement Host link")
+        // Side by side where they fit; one above the other at large text sizes.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { links }
+            VStack(alignment: .leading, spacing: 10) { links }
         }
         .font(.subheadline)
+    }
+
+    @ViewBuilder private var links: some View {
+        Link(destination: AppInfo.hostDownloadURL) {
+            Label("Get Casement Host", systemImage: "arrow.up.right")
+                .labelStyle(.titleAndIcon)
+        }
+        ShareLink(item: AppInfo.hostDownloadURL) {
+            Label("Send Link", systemImage: "square.and.arrow.up")
+                .labelStyle(.titleAndIcon)
+        }
+        .accessibilityLabel("Send the Casement Host link")
     }
 }
 

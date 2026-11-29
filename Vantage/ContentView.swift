@@ -145,6 +145,8 @@ struct ContentView: View {
 
     private var deviceList: some View {
         DeviceListScreen(selectedDevice: $selectedDevice)
+            // The welcome and Set Up a Computer; Connect at the end opens the first session.
+            .firstRunPresentation { selectedDevice = $0 }
             .environment(store)
             .environment(reachability)
             .environment(tailscaleAccount)

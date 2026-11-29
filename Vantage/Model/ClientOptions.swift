@@ -65,6 +65,18 @@ enum ClientOptions {
         #endif
     }
 
+    /// `-VantageOpenScreen greeting|welcome|setup` opens the first-launch flow at that screen,
+    /// whatever has been seen before and whether or not computers are saved (nothing is written).
+    static var firstRunScreen: String? {
+        value(for: "-VantageOpenScreen").flatMap { ["greeting", "welcome", "setup"].contains($0) ? $0 : nil }
+    }
+    /// `-VantageFirstLaunch 1` forgets the welcome and setup were ever seen and starts from the
+    /// greeting, as a fresh install would (saved computers stay).
+    static var forcesFirstLaunch: Bool { value(for: "-VantageFirstLaunch") == "1" }
+    /// `-VantageTailscaleOff 1` reports Tailscale as off on this device until the app next comes
+    /// back to the front, as if it had been turned on in the Tailscale app meanwhile (setup walks).
+    static var tailscaleStartsOff: Bool { value(for: "-VantageTailscaleOff") == "1" }
+
     /// `-VantageDictationFixture listening|review|macTranscribing|macReview|failed|download` shows the
     /// dictation panel in that state once connected, without opening the microphone (screenshots).
     static var dictationFixture: String? { value(for: "-VantageDictationFixture") }

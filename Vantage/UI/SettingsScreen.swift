@@ -16,6 +16,7 @@ struct SettingsScreen: View {
             }
             #if !os(macOS) // the Mac has Help › Casement Help and Casement › About Casement windows
             Section {
+                SetUpComputerRow()
                 NavigationLink { HelpScreen() } label: { Label("Help & FAQ", systemImage: "questionmark.circle") }
                 NavigationLink { AboutScreen() } label: {
                     HStack {
@@ -28,6 +29,30 @@ struct SettingsScreen: View {
             #endif
         }
         .navigationTitle("Settings")
+    }
+}
+
+/// Settings › Help › Set Up a Computer: closes Settings and opens the setup steps over the list.
+private struct SetUpComputerRow: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button {
+            dismiss()
+            // One sheet at a time: the steps open once Settings has gone.
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                FirstRun.shared.showSetup()
+            }
+        } label: {
+            Label {
+                Text("Set Up a Computer")
+            } icon: {
+                Image(systemName: "checklist").foregroundStyle(Color.accentColor)
+            }
+        }
+        .foregroundStyle(.primary) // a row like its neighbours, not a blue link
+        .accessibilityIdentifier("settings.setUpComputer")
     }
 }
 
@@ -634,6 +659,8 @@ struct HelpScreen: View {
 
     static let sections: [FAQSection] = [
         FAQSection("Getting Connected", [
+            FAQEntry("How do I set up a computer?",
+                     "Settings › Set Up a Computer (Help › Set Up a Computer… on a Mac) walks you through it, checking each step off as it happens: install Casement Host on the Mac or PC, turn on Tailscale here, add the computer, then pair with the code Casement Host shows and connect. You can leave for Safari, the App Store or the computer at any point; setup picks up where you were."),
             FAQEntry("What do I need on the Mac?",
                      "Install Casement Host (from the Casement page on GitHub), then grant it Screen Recording and Accessibility in System Settings → Privacy & Security. The host's menu-bar icon has a button for each. Tailscale has to be running on the Mac and on this device."),
             FAQEntry("Can I control a Windows PC?",
