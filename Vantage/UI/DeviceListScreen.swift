@@ -696,7 +696,7 @@ struct AvailabilityLabel: View {
         }
         .padding(.top, 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Host status: \(status.label)")
+        .accessibilityLabel("Status: \(status.label)")
     }
 }
 

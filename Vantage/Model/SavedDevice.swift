@@ -58,7 +58,7 @@ struct ConnectionAddress: Equatable {
         case invalidHost, invalidPort
         var errorDescription: String? {
             switch self {
-            case .invalidHost: "Enter a Tailscale IP or MagicDNS name, optionally followed by :port."
+            case .invalidHost: "Enter a Tailscale name or IP address, optionally followed by :port."
             case .invalidPort: "Enter a port between 1 and 65535. Casement normally uses 47820."
             }
         }

@@ -19,7 +19,7 @@ nonisolated final class SessionInputUITests: XCTestCase {
 
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    /// `capturingShortcuts` sets "Send keyboard shortcuts to the Mac" for this launch only (the
+    /// `capturingShortcuts` sets "Send Keyboard Shortcuts" for this launch only (the
     /// argument domain), so no run leaves it changed for the next.
     @MainActor private func launchSession(capturingShortcuts: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()

@@ -41,7 +41,7 @@ struct MacCommands: Commands {
         }
 
         CommandGroup(replacing: .newItem) {
-            Button("Add Mac…") { showDeviceList { actions.showAddDevice = true } }
+            Button("Add Computer…") { showDeviceList { actions.showAddDevice = true } }
                 .keyboardShortcut("n")
             Button("Add from Tailscale…") { showDeviceList { actions.showTailscaleDevices = true } }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -61,7 +61,7 @@ struct MacCommands: Commands {
             Divider()
             SessionViewItems(session: session, windowShape: windowShape)
             Divider()
-            Picker("Sort Macs By", selection: Binding(get: { store.sort }, set: { store.sort = $0 })) {
+            Picker("Sort Computers By", selection: Binding(get: { store.sort }, set: { store.sort = $0 })) {
                 ForEach(DeviceSort.allCases) { sort in Text(sort.label).tag(sort) }
             }
         }
@@ -128,7 +128,7 @@ private struct SessionMenuItems: View {
         Button("Dictation History…") { session?.showDictationHistory() }
             .disabled(session == nil || !savesDictationHistory)
         Divider()
-        Button("Send File…") { session?.isPickingFiles = true }
+        Button("Send Files…") { session?.isPickingFiles = true }
             .keyboardShortcut("u", modifiers: MacCommands.vantageChord)
             .disabled(session?.canSendFiles != true)
         Button("Transfers…") { session?.isShowingTransfers = true }
@@ -148,7 +148,7 @@ private struct SessionMenuItems: View {
             Divider()
             Button("Sleep Display") { session?.sendHostCommand(.sleepDisplay) }
                 .disabled(!connected)
-            Button("Lock Screen") { session?.sendHostCommand(.lockScreen) }
+            Button("Lock \(hostName)") { session?.sendHostCommand(.lockScreen) }
                 .disabled(!connected)
             Button("Wake Display") { session?.wakeDisplay() }
                 .disabled(!connected)

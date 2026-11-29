@@ -122,7 +122,8 @@ _Avoid_: session controls, toolbar, dock, palette
 
 **Session menu**:
 The menu at the end of the control strip with everything else a session can do: on the Mac (also the menu bar's Session menu) and Vision Pro. On iPhone and iPad the same button opens the session panel.
-_Avoid_: more menu, overflow menu
+Its button is named Session Panel on iPhone and iPad and Session Menu elsewhere.
+_Avoid_: more menu, overflow menu, Session Options
 
 **Session panel**:
 What the control strip's session button opens on iPhone and iPad: the computer's name and how it's connected (route, round trip, encrypted, and when the computer has lowered the picture for the connection), big round toggles for the things done most (sound, microphone, touch mode, Curtain, keyboard, Disconnect), Display and Quality, then the rest of the session menu one tap down. A short sheet on an upright iPhone, glass beside the strip elsewhere. Code name: `SessionPanel`.
@@ -145,8 +146,8 @@ A session that shows the screen and sends no input.
 _Avoid_: read-only, spectator mode
 
 **Fit the display**:
-Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, a change of display mode and scale on a PC.
-_Avoid_: resize, match resolution
+Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, a change of display mode and scale on a PC. The switch is **Virtual Display** for a Mac and **Fit Display** for a PC, everywhere it appears.
+_Avoid_: resize, match resolution, "Fit the PC's display to this screen"
 
 **Quality**:
 How a session trades motion against detail, per computer: **Fluid** keeps motion smooth, **Balanced** (the default) adapts and sharpens a screen once it stops moving, **Sharp Text** keeps text crisp at some cost to motion. Code name: `QualityPreset` (`motion`, `auto`, `text`).
@@ -177,8 +178,8 @@ The last 30 dictations sent from a device, kept on that device only, to copy or 
 _Avoid_: transcript log, recents
 
 **Type Password**:
-Typing a password saved on the device into that computer, through Screen Sharing when the Mac's lock screen or a password field blocks ordinary typing.
-_Avoid_: autofill, password manager
+Typing a password saved on the device into that computer, through Screen Sharing when the Mac's lock screen or a password field blocks ordinary typing. The control strip's key button is Type Password.
+_Avoid_: autofill, password manager, key button
 
 ## Files
 
@@ -191,7 +192,7 @@ The files sent or received together since the last time nothing was moving, show
 _Avoid_: batch, queue
 
 **Receive folder**:
-Where a computer saves files that arrive: Downloads unless the person chose another folder.
+Where a computer saves files that arrive: Downloads unless the person chose another folder (Casement Host's Settings › Files › Receive Folder). Casement never says files went to Downloads, since it doesn't know which folder was chosen.
 _Avoid_: inbox, drop folder
 
 ## On the computer

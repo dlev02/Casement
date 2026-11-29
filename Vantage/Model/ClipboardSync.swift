@@ -286,7 +286,7 @@ enum ClipboardProblem: Equatable {
         switch self {
         case .empty: "The clipboard is empty."
         case .notAllowed: "Casement wasn't allowed to paste. Allow Paste from Other Apps in Casement's settings in the Settings app."
-        case .unsupported: "Send Clipboard sends text and pictures. Use Send File for files."
+        case .unsupported: "Send Clipboard sends text and pictures. Use Send Files for files."
         case .tooLarge: "That's too large to send to \(host.the)."
         case .imageLeftOut: "The picture was too large, so only its text went."
         }

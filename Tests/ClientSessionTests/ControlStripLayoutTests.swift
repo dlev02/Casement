@@ -54,7 +54,7 @@ import VantageCore
         #expect(StripItem.spotlight.detail.hasPrefix("⌘ Space") && StripItem.spotlight.detail.contains("Raycast"))
         #expect(StripItem.disconnect.category == .actions)
         #expect(StripItem.macAudio.label == "Mac Audio" && StripItem.macAudio.category == .actions)
-        #expect(StripItem.sendFile.label == "Send File" && StripItem.sendFile.symbol == "arrow.up.doc")
+        #expect(StripItem.sendFile.label == "Send Files" && StripItem.sendFile.symbol == "arrow.up.doc")
         #expect(StripItem.sendFile.category == .actions)
     }
 

@@ -11,7 +11,7 @@ enum HostAvailability: Equatable, Sendable {
         case .ready: "Available"
         case .online: "Online"
         case .pairingRequired: "Pair to connect"
-        case .needsPermission: "Mac permission needed"
+        case .needsPermission: "Permissions needed"
         case .unavailable: "Unavailable"
         case .incompatible: "Update needed"
         case .identityChanged: "Identity changed"

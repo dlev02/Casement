@@ -270,7 +270,7 @@ struct SessionPanel: View {
     private var more: some View {
         VStack(alignment: .leading, spacing: 0) {
             disclosure(.files, title: "Files & Clipboard", symbol: "doc.on.clipboard") {
-                row("Send File to \(host.name)…", symbol: StripItem.sendFile.symbol, identifier: "session.menu.sendFile",
+                row("Send Files to \(host.name)…", symbol: StripItem.sendFile.symbol, identifier: "session.menu.sendFile",
                     disabledReason: model.sendFileAction.unavailableReason) {
                     closeThen { model.sendFileAction.onSend() }
                 }

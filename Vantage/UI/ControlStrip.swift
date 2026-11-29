@@ -362,7 +362,7 @@ struct ControlStrip: View {
         .help(StripItem.sendFile.label)
         .accessibilityLabel(StripItem.sendFile.label)
         .accessibilityValue(files.progress.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
-        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.thePossessive) Downloads folder.")
+        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.the).")
         .accessibilityIdentifier("session.toolbar.sendFile")
         .contextMenu {
             Button(action: files.onSend) {
@@ -437,8 +437,8 @@ struct ControlStrip: View {
             Image(systemName: "keyboard")
         }
         .buttonStyle(StripButtonStyle())
-        .help("Toggle Keyboard")
-        .accessibilityLabel("Toggle Keyboard")
+        .help("Keyboard")
+        .accessibilityLabel("Keyboard")
     }
 
     private var collapseButton: some View {
@@ -461,8 +461,8 @@ struct ControlStrip: View {
                 Image(systemName: "ellipsis.circle")
             }
             .buttonStyle(StripButtonStyle(isActive: isShowingSessionPanel))
-            .help("Session Options")
-            .accessibilityLabel("Session Options")
+            .help("Session Panel")
+            .accessibilityLabel("Session Panel")
             .accessibilityValue(isShowingSessionPanel ? "Open" : "")
             .accessibilityIdentifier("session.toolbar.sessionPanel")
         } else {
@@ -487,8 +487,8 @@ struct ControlStrip: View {
         .menuOrder(.fixed)
         .buttonStyle(StripButtonStyle())
         .disabled(tapGuard?.isDragging == true) // a drag that starts here mustn't open the menu
-        .help("Session Options")
-        .accessibilityLabel("Session Options")
+        .help("Session Menu")
+        .accessibilityLabel("Session Menu")
     }
 
     #if os(iOS)
@@ -625,7 +625,7 @@ struct ControlStrip: View {
 
     @ViewBuilder private var fileRows: some View {
         Button(action: files.onSend) {
-            Label("Send File to \(noun.name)…", systemImage: StripItem.sendFile.symbol)
+            Label("Send Files to \(noun.name)…", systemImage: StripItem.sendFile.symbol)
         }
         .disabled(files.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.sendFile")

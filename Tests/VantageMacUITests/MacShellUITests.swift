@@ -107,7 +107,7 @@ nonisolated final class MacShellUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5), "⌘, opens Settings")
         settings.toolbars.buttons["Controls"].click()
         // A Mac form's switch carries no label of its own; its title is the text beside it.
-        XCTAssertTrue(settings.staticTexts["Send keyboard shortcuts to the Mac"].waitForExistence(timeout: 3),
+        XCTAssertTrue(settings.staticTexts["Send Keyboard Shortcuts"].waitForExistence(timeout: 3),
                       "Controls has the Mac keyboard settings")
         XCTAssertTrue(settings.staticTexts["Swap ⌘ and ⌃"].exists)
         settings.toolbars.buttons["Privacy & Security"].click()

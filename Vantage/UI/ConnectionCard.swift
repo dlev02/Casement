@@ -90,14 +90,14 @@ struct ConnectionFactRows: View {
 
             group {
                 if let size = facts.details?.pictureSize {
-                    row("Picture", value: "\(Int(size.width)) × \(Int(size.height))")
+                    row("Resolution", value: "\(Int(size.width)) × \(Int(size.height))")
                 }
                 if let stream = facts.stream {
                     row("Codec", value: stream.codec == .hevc ? "HEVC" : "H.264")
                 }
                 row("Frame Rate", value: facts.details.map { "\(Int($0.framesPerSecond.rounded())) fps" })
                 row("Bitrate", value: facts.details.map { String(format: "%.1f Mbps", $0.megabitsPerSecond) })
-                row("Dropped", value: facts.details.map { "\($0.droppedFrames)" })
+                row("Dropped Frames", value: facts.details.map { "\($0.droppedFrames)" })
                 row("Quality", value: facts.quality.label)
             }
 

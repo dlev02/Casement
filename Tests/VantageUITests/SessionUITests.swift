@@ -174,7 +174,7 @@ nonisolated final class SessionUITests: XCTestCase {
         app.launch()
         let send = app.buttons["session.toolbar.sendFile"]
         XCTAssertTrue(send.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(send.label, "Send File")
+        XCTAssertEqual(send.label, "Send Files")
         XCTAssertTrue(send.isEnabled, "the synthetic host takes files")
 
         let notice = app.descendants(matching: .any)["session.receivedNotice"]
@@ -184,12 +184,12 @@ nonisolated final class SessionUITests: XCTestCase {
                       app.debugDescription)
         screenshot("Received notice and Send File", app)
 
-        let menu = app.buttons["Session Options"]
+        let menu = app.buttons["Session Panel"]
         menu.tap()
         openPanelGroup("Files & Clipboard", app)
         let transfers = app.buttons["Transfers…"]
         XCTAssertTrue(transfers.waitForExistence(timeout: 3), app.debugDescription)
-        XCTAssertTrue(app.buttons["Send File to Mac…"].exists)
+        XCTAssertTrue(app.buttons["Send Files to Mac…"].exists)
         screenshot("Session panel with Transfers", app)
         transfers.tap()
 
@@ -488,7 +488,7 @@ nonisolated final class SessionUITests: XCTestCase {
                                "-vantage.toolbarCollapsed", "NO", "-vantage.toolbarDock", "bottomLeft", "-vantage.requireBiometrics", "NO"]
         if let size = environment["VANTAGE_TEXT_SIZE"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
-        let menu = app.buttons["Session Options"]
+        let menu = app.buttons["Session Panel"]
         let wake = app.buttons["session.wakeDisplay"]
         func sleepDisplay() {
             XCTAssertTrue(menu.waitForExistence(timeout: 20), app.debugDescription)
@@ -530,7 +530,7 @@ nonisolated final class SessionUITests: XCTestCase {
         let retry = app.buttons["session.retryScreen"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Waiting for the Mac's screen…"].exists)
-        XCTAssertTrue(app.buttons["Session Options"].exists, "still in the session")
+        XCTAssertTrue(app.buttons["Session Panel"].exists, "still in the session")
         screenshot("Waiting for the Mac's screen", app)
         retry.tap()
         XCTAssertTrue(retry.waitForNonExistence(timeout: 20), "the note should clear once frames arrive")
@@ -546,7 +546,7 @@ nonisolated final class SessionUITests: XCTestCase {
     }
 
     @MainActor private func openSessionEditor(_ app: XCUIApplication) {
-        let menu = app.buttons["Session Options"]
+        let menu = app.buttons["Session Panel"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
         openPanelGroup("Controls", app)
@@ -559,7 +559,7 @@ nonisolated final class SessionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageSeedHost", Self.host, "-vantage.requireBiometrics", "NO"]
         app.launch()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Host status: Available")).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Status: Available")).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         app.buttons["Settings"].tap()
         app.buttons["Appearance"].tap()
         XCTAssertTrue(app.buttons["Dark"].waitForExistence(timeout: 3), app.debugDescription)
