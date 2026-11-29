@@ -317,6 +317,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **Edit Computer** groups its rows: Computer (name, address, port, Connect When Casement Opens),
   Picture (quality, codec, Virtual Display or Fit Display), While Connected (sound, Curtain),
   Controls (Natural Scrolling, ⌘ Acts as Ctrl on a PC, the control strip), Mac Sign-In, Identity.
+  **What was typed stays until Save or Cancel** (2026-11-29): the fields are filled once
+  (`filledFrom`); before, `.onAppear` filled them again whenever the sheet came back into the window,
+  so a session opened over it (a widget link) and closed put the saved name back. A field not touched
+  follows a change made elsewhere meanwhile (`follow(_:)`: the session panel's sound, iCloud), and
+  Save writes over the computer as saved now, not the copy the sheet opened with (which dropped an
+  identity or platform a session had learned meanwhile). Checked on the iPhone simulator: Edit
+  Computer's name, Add Manually's name, address and port, and Settings' Report a Problem text all
+  survived a widget link's session and Disconnect.
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once

@@ -58,6 +58,10 @@ struct AddDeviceSheet: View {
     @State private var validationError: String?
     /// This device's Connect When Casement Opens choice (never synced), applied on save.
     @State private var connectsAtLaunch = false
+    /// The saved computer as the fields were last filled from it: they are filled once, and a field
+    /// left alone follows a change made elsewhere meanwhile (`follow(_:)`), so a session opening
+    /// over the sheet never puts back what was typed.
+    @State private var filledFrom: SavedDevice?
 
     var body: some View {
         NavigationStack {
@@ -83,9 +87,12 @@ struct AddDeviceSheet: View {
                 ToolbarItem(placement: .confirmationAction) { confirmButton }
             }
             .onAppear {
-                populate()
+                // Again whenever the sheet comes back into the window (a session opened over it
+                // and closed): only the first fills the fields.
+                if filledFrom == nil { populate() }
                 if let pairingLink, link == nil { use(pairingLink, animated: false) }
             }
+            .onChange(of: savedNow) { _, fresh in if let fresh { follow(fresh) } }
             .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -519,8 +526,40 @@ struct AddDeviceSheet: View {
         }
     }
 
+    /// The computer being edited as the store has it now (a session may have changed it).
+    private var savedNow: SavedDevice? {
+        existing.flatMap { existing in store.devices.first { $0.id == existing.id } }
+    }
+
+    /// A change made elsewhere while the sheet is open (the session panel's sound, a name from
+    /// iCloud) shows in every field not touched here; what was typed stays until Save or Cancel.
+    private func follow(_ fresh: SavedDevice) {
+        guard let old = filledFrom, old != fresh else { return }
+        func follow<Value: Equatable>(_ value: inout Value, _ read: (SavedDevice) -> Value) {
+            if value == read(old) { value = read(fresh) }
+        }
+        follow(&name) { $0.name }
+        follow(&host) { $0.host }
+        follow(&port) { String($0.port) }
+        follow(&codec) { $0.preferredCodec ?? .hevc }
+        follow(&quality) { $0.quality ?? .auto }
+        follow(&naturalScroll) { $0.naturalScroll }
+        follow(&initialNaturalScroll) { $0.naturalScroll }
+        follow(&useVirtualDisplay) { $0.fitsDisplay(on: $0.platform) }
+        follow(&initialUseVirtualDisplay) { $0.fitsDisplay(on: $0.platform) }
+        follow(&playAudio) { $0.playMacAudio == true }
+        follow(&curtain) { $0.curtain == true }
+        follow(&fillWindows) { $0.fillWindows == true }
+        follow(&homeAddress) { $0.homeAddress ?? "" }
+        follow(&privateAddress) { $0.privateAddress ?? "" }
+        follow(&controlStrip) { $0.controlStrip }
+        follow(&commandSendsControl) { $0.commandSendsControl ?? true }
+        filledFrom = fresh
+    }
+
     private func populate() {
-        guard let existing else { return }
+        guard let existing = savedNow ?? existing else { return }
+        filledFrom = existing
         connectsAtLaunch = ConnectAtLaunch.isChosen(existing.id)
         name = existing.name
         host = existing.host
@@ -592,7 +631,9 @@ struct AddDeviceSheet: View {
             }
             return
         }
-        var device = existing ?? SavedDevice(name: name, host: address.host, port: address.port)
+        // On top of the computer as saved now, not as the sheet opened: a session meanwhile may have
+        // learned its identity or platform.
+        var device = savedNow ?? existing ?? SavedDevice(name: name, host: address.host, port: address.port)
         device.name = name
         device.host = address.host
         device.port = address.port
