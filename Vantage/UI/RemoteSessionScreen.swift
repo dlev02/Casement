@@ -513,7 +513,7 @@ struct RemoteSessionLayout: View {
         // An iPhone held upright: the session panel comes up as a short sheet that leaves the
         // picture above it live and usable; pulled up, it shows everything.
         .sheet(isPresented: Binding(get: { model.isShowingSessionPanel && sessionPanelUsesSheet && model.isConnected },
-                                    set: { if !$0 && sessionPanelUsesSheet { model.isShowingSessionPanel = false } })) {
+                                    set: { if !$0 && Self.windowUsesPanelSheet { model.isShowingSessionPanel = false } })) {
             sessionPanel(floats: false)
                 .presentationDetents([.fraction(Self.sessionSheetFraction), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(Self.sessionSheetFraction)))
@@ -877,6 +877,16 @@ struct RemoteSessionLayout: View {
     }
 
     private static let sessionSheetFraction: CGFloat = 0.56
+
+    /// Whether the window is upright on an iPhone right now, from UIKit's live traits. The sheet's
+    /// dismissal during a turn to sideways arrives before SwiftUI's size classes change, so the
+    /// copy in the view still said "sheet" and closed the panel it should have kept as a column.
+    private static var windowUsesPanelSheet: Bool {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return true }
+        let traits = window.traitCollection
+        return traits.horizontalSizeClass == .compact && traits.verticalSizeClass == .regular
+    }
 
     /// The panel's sheet on an upright iPhone covers the strip, whose icons showed through its
     /// glass as coloured blobs, so the strip steps out while the sheet is up.

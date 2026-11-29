@@ -686,6 +686,11 @@ struct SessionPanelPlacement: Equatable {
         case (true, false): .bottomLeading
         case (false, false): .bottomTrailing
         }
+        if isPhoneLandscape, dockIsTop, let strip {
+            // Under a strip in a top corner, not over it: the column covered its leading half.
+            let y = strip.maxY + margin
+            return SessionPanelPlacement(frame: CGRect(x: x, y: y, width: width, height: max(0, bottom - y)), anchor: anchor)
+        }
         if isPhoneLandscape || strip == nil {
             return SessionPanelPlacement(frame: CGRect(x: x, y: top, width: width, height: max(0, bottom - top)), anchor: anchor)
         }
