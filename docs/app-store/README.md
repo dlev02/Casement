@@ -63,9 +63,9 @@ $ python3 -I docs/app-store/check-lengths.py
 OK  name                    24 / 30 chars
 OK  subtitle                28 / 30 chars
 OK  promotionalText        158 / 170 chars
-OK  description           3590 / 4000 chars
+OK  description           3578 / 4000 chars
 OK  keywords                99 / 100 bytes
-OK  whatsNew (1.3)         974 / 4000 chars
+OK  whatsNew (1.3)         978 / 4000 chars
 OK  alt subtitle 1          25 / 30 chars
 OK  review notes          3956 / 4000 bytes
 OK  review-notes.txt      3956 / 4000 bytes

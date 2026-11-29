@@ -98,7 +98,7 @@ Alternative, counted by `check-lengths.py`: `Your computers, privately` (25).
 
 ## Description
 
-The current text is in `metadata/version/1.3/en-US.json` (3,590 of 4,000; 1.0's is in
+The current text is in `metadata/version/1.3/en-US.json` (3,578 of 4,000; 1.0's is in
 `metadata/version/1.0/`). Plain text, "•" bullets, no emoji, hype or em dashes. It names Casement Host and where to get it (`github.com/dlev02/Casement/releases`),
 says it's free and open source, and contains no donation link. Notes:
 

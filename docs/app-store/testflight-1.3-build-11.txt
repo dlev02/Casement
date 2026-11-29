@@ -3,7 +3,7 @@ Casement 1.3 (11): iPhone, iPad, Mac, and Apple Vision Pro
 Much of what's new needs Casement Host 1.9 on the computer: https://github.com/dlev02/Casement/releases
 
 NEW IN THIS BUILD
-A session made for iPhone (the picture at the top, a shorter strip, a key row above the keyboard, a session panel), up to 120 frames a second, the Apps rail and Fill Windows, your own shortcuts and App Keys, a monitor or TV with your device as its trackpad, dictation you can mute and undo, last screens and Info in the list, pairing by QR code or Apple Account, Private Address, the clipboard offer, staying connected for a moment after leaving, and Agents. The update log has the rest.
+A session made for iPhone (the picture above a shorter strip, a key row above the keyboard, a session panel), up to 120 frames a second, the Apps rail and Fill Windows, your own shortcuts and App Keys, a monitor or TV with your device as its trackpad, dictation you can mute and undo, last screens and Info in the list, pairing by QR code or Apple Account, Private Address, the clipboard offer, staying connected for a moment after leaving, and Agents. The update log has the rest.
 
 WHAT TO TEST (most important first)
 1. Tailscale. Connect to a Mac and a PC over Tailscale, and pair a new device with the six-digit code. A new rule decides whether a connection counts as Tailscale: it should connect and pair as before. If it says the computer isn't reachable over Tailscale, or won't take the code, tell me.
@@ -12,7 +12,7 @@ WHAT TO TEST (most important first)
 4. Pairing QR code. Choose Pair a Device on the Mac and scan the QR code with the Camera app. Add Computer should open with the Mac filled in, and Pair should connect.
 5. 120 frames a second. On an iPhone Pro, iPad Pro or MacBook Pro, choose Fluid and scroll a long page or drag a window. The session panel's figures should show about 120 fps (about 90 on Vision Pro). Try a 4K Mac display too.
 6. Private Address and Local Network. Give a Mac its address on your own VPN in Edit Computer and tap Save: it should say "Reached in … ms". Turn Tailscale off and connect. Then try Local Network at home and over a cable.
-7. The upright iPhone. Tap a text field on the Mac: the keyboard should open, with the key row above it. Swipe up from the bottom for the Home Screen in Direct Touch: the Mac shouldn't get a click. Open a menu in the session: no keyboard should appear.
+7. The upright iPhone. In Direct Touch, tap the empty space above or below the picture: the Mac shouldn't get a click. Tap a text field on the Mac: the keyboard should open, with the key row above it. Swipe up from the bottom for the Home Screen in Direct Touch: the Mac shouldn't get a click. Open a menu in the session: no keyboard should appear.
 8. A monitor or TV. Plug an iPhone or iPad into a display, or use AirPlay, during a session. The computer should fill the display and your device become the trackpad; unplugging should bring the picture back. On iPad, a mouse should move the computer's pointer. On iPhone, follow Settings > Controls > Mouse > Set Up a Mouse on iPhone.
 9. Clicks the Mac treats as real. With the Casement Host 1.9 download, click a button in a Little Snitch alert, or type in a password field, from your device. It should work.
 10. Agents. Turn on Settings > Agents in Casement Host, connect Claude Code or Codex, and give it a small job in a real app. Approve and deny from your device, and touch the screen while it works: it should pause at once.
