@@ -109,3 +109,25 @@ never hands those out. quit the synthetic host afterward, or launch it with `--e
 flags (`-VantageSeedSamples 1`, `-VantageSeedHost`, `-VantageAutoConnect`, `-VantagePairingCode`)
 are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a shell function shadows
 `log` in Drew's profile).
+
+## Input paths without a device (`--input-script`)
+
+A DEBUG host plays a file of steps through a real `InputInjector` and quits
+(`InputScript`; steps in its header: `wait`, `move x y`, `down`/`up`/`click <button>`, `key <code>
+down|up`, `press <code> [modifiers]`, `type`, `scroll`). For virtual HID, re-sign a copy with
+`scripts/sign-host-with-profile.sh` first (Virtual HID in [mac-host.md](mac-host.md)); add
+`--input-path cgevent` for the other path and `--log-input-events` to log each event's path and
+what the HID and session taps saw:
+
+```
+open a throwaway window of your own at a known place, then:
+"<copy>/Casement Host.app/Contents/MacOS/Casement Host" --synthetic-capture --port <test port> \
+  --input-script steps.txt --log-input-events --exit-after 20
+```
+
+The input is real and lands on whatever is on top. **Before every run, check that your own window
+is the topmost one at every point the steps touch** (`CGWindowListCopyWindowInfo`, front to back),
+and that it's the frontmost app before any key: on 2026-11-29 a Little Snitch alert (window level
+1490) from another test had opened over the test window, the clicks landed on it, the first click
+made it key, and the keys that followed went to it. Virtual HID input is exactly what Little Snitch
+accepts, so a click there can answer it. Keep runs to a few seconds; type only harmless letters.

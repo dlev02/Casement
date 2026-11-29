@@ -173,9 +173,12 @@ private struct CurtainContent: View {
 
 /// Drops physical input while the curtain is up, on a thread of its own so a busy main thread
 /// never makes the system time the tap out. Physical events reach the HID tap first; the host
-/// posts at the session tap, after it, so its own input never passes through here (and carries
-/// `injectedEventMarker` in any case).
-/// macOS's Screen Sharing is let through, so a password typed at the lock screen reaches it.
+/// posts its CGEvents at the session tap, after it, so they never pass through here (and carry
+/// `injectedEventMarker` in any case). The session's virtual mouse and keyboard
+/// (`VirtualHIDInput`) do come through here, looking like hardware: they're told apart by their
+/// sender (CGEvent field 87, the registry ID of the event service macOS made for the device) and
+/// let through. macOS's Screen Sharing is let through too, so a password typed at the lock screen
+/// reaches it.
 nonisolated private final class InputBlocker: @unchecked Sendable {
     private var tap: CFMachPort?
     private var thread: Thread?
@@ -251,7 +254,9 @@ nonisolated private func inputBlockerCallback(_: CGEventTapProxy, type: CGEventT
         blocker.reenable()
         return Unmanaged.passUnretained(event)
     }
-    if event.getIntegerValueField(.eventSourceUserData) == VantageProtocol.injectedEventMarker || blocker.isFromScreenSharing(event) {
+    if event.getIntegerValueField(.eventSourceUserData) == VantageProtocol.injectedEventMarker
+        || VirtualHIDInput.isCasementDevice(senderID: UInt64(bitPattern: event.getIntegerValueField(VirtualHIDInput.senderField)))
+        || blocker.isFromScreenSharing(event) {
         return Unmanaged.passUnretained(event)
     }
     if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 0x25, // L

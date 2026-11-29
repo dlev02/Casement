@@ -271,7 +271,7 @@ actor HostSession {
             // No display list (that would need Screen Recording) and no capture: positions are
             // the pointer's own from here on.
             if let makeInputSink = env.makeInputSink {
-                let sink = makeInputSink(.zero)
+                let sink = makeInputSink(.zero, isLoopbackPeer)
                 sink.followPointer()
                 injector = sink
             }
@@ -518,7 +518,7 @@ actor HostSession {
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
         if let makeInputSink = env.makeInputSink {
-            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame) }
+            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame, isLoopbackPeer) }
         }
 
         let capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)

@@ -26,7 +26,7 @@ nonisolated struct HostEnvironment: Sendable {
     var makeStatusMonitor: @Sendable () -> any HostStatusMonitor
     /// One per session, for the display being streamed; nil when the host can't inject input
     /// (synthetic), and then input is counted but goes nowhere.
-    var makeInputSink: (@Sendable (_ displayFrame: CGRect) -> any InputSink)?
+    var makeInputSink: (@Sendable (_ displayFrame: CGRect, _ clientOnThisComputer: Bool) -> any InputSink)?
     /// One per session; nil when the host has no clipboard to share (synthetic): long text is
     /// then typed rather than pasted, and `clipboard` messages are ignored.
     var makeClipboard: (@Sendable () -> any HostClipboard)?

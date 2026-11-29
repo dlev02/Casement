@@ -5,6 +5,10 @@ import os
 @main
 enum HostEntry {
     static func main() {
+        // `--launch-check` (release builds too): quit at once. macOS kills an app whose
+        // entitlements its provisioning profile doesn't grant before it gets here, so an exit
+        // code of 0 says this build will launch (scripts/make-mac-release.sh).
+        if CommandLine.arguments.contains("--launch-check") { exit(0) }
         CurtainGuard.runIfAsked()
         VantageHostApp.main()
     }

@@ -163,6 +163,10 @@ final class HostController {
     func start() {
         #if DEBUG
         if HostOptions.shared.virtualHID { VirtualHIDProbe.run() }
+        if let script = HostOptions.shared.inputScript {
+            InputEventLog.startIfRequested()
+            InputScript.run(script)
+        }
         #endif
         refreshPermissions()
         refreshTailscale()

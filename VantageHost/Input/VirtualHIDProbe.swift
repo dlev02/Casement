@@ -1,14 +1,20 @@
 #if DEBUG
+import AppKit
+import CoreGraphics
 import CoreHID
 import Foundation
 import os
 
-/// DEBUG `--virtual-hid`: tries to create the two virtual HID devices native touch and game
-/// controllers would need (a five-finger touchscreen and a gamepad) and logs whether macOS
-/// allowed it. `HIDVirtualDevice(properties:)` returns nil unless the app is signed with
-/// `com.apple.developer.hid.virtual.device`, which Apple grants on request, so this is how to
-/// check that the entitlement took once it's in the provisioning profile. Nothing is sent to the
-/// devices and nothing in a session uses them yet; see docs/research/virtual-hid.md for the plan.
+/// DEBUG `--virtual-hid`: tries to create the virtual HID devices native touch and game
+/// controllers would need and logs whether macOS allowed it. `HIDVirtualDevice(properties:)`
+/// returns nil unless the app is signed with `com.apple.developer.hid.virtual.device` and a
+/// profile that grants it, so this is the check that the entitlement took.
+///
+/// Then the touch experiment (docs/research/virtual-hid.md, "Native touch"): macOS 27 only treats
+/// a digitizer as a touchscreen once it names a display (`displayUUID`), so a touchscreen is made
+/// three times, without one, with the main display's UUID as a string, and as a CFUUID, and each
+/// time every screen's `NSScreen.touchCapabilities` is read before and a second after. Nothing is
+/// ever sent to the devices: a touch that worked would land on the real desktop.
 nonisolated enum VirtualHIDProbe {
     private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "virtualhid")
     /// Kept so the devices stay registered for the life of the process (a test can look for them
@@ -17,16 +23,50 @@ nonisolated enum VirtualHIDProbe {
 
     static func run() {
         Task {
-            for (name, properties) in [("touchscreen", touchscreen), ("gamepad", gamepad)] {
-                guard let device = HIDVirtualDevice(properties: properties) else {
-                    log.error("virtual \(name, privacy: .public): refused; the build lacks com.apple.developer.hid.virtual.device")
-                    continue
-                }
-                await device.activate(delegate: Delegate())
-                devices.append(device)
-                log.info("virtual \(name, privacy: .public): created \(device.description, privacy: .public)")
+            if let gamepad = await make("gamepad", gamepad) { devices.append(gamepad) }
+            let display = CGMainDisplayID()
+            let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue()
+            let uuidString = uuid.flatMap { CFUUIDCreateString(nil, $0) as String? } ?? ""
+            log.info("touch: main display \(display) \(uuidString, privacy: .public), built-in \(CGDisplayIsBuiltin(display) != 0)")
+            let variants: [(String, [String: AnyObject]?)] = [
+                ("no displayUUID", nil),
+                ("displayUUID string", ["displayUUID": uuidString as NSString]),
+                ("displayUUID CFUUID", uuid.map { ["displayUUID": $0 as AnyObject] }),
+            ]
+            for (index, (label, extra)) in variants.enumerated() {
+                let before = await screenTouch()
+                log.info("touch \(label, privacy: .public): screens before \(before, privacy: .public)")
+                let properties = HIDVirtualDevice.Properties(
+                    descriptor: Data(touchscreenDescriptor), vendorID: vendorID, productID: 0x0001, transport: .virtual,
+                    product: "Casement Touch", manufacturer: "Casement", uniqueID: "casement-virtual-touch-\(index)",
+                    extraProperties: extra)
+                guard let device = await make("touchscreen (\(label))", properties) else { continue }
+                try? await Task.sleep(for: .seconds(1.5))
+                let after = await screenTouch()
+                log.info("touch \(label, privacy: .public): screens after \(after, privacy: .public)")
+                _ = device // released here, before the next variant
             }
+            log.info("touch: done; WindowServer's verdict is in its log (handle_digitizer_added)")
         }
+    }
+
+    private static func make(_ name: String, _ properties: HIDVirtualDevice.Properties) async -> HIDVirtualDevice? {
+        guard let device = HIDVirtualDevice(properties: properties) else {
+            log.error("virtual \(name, privacy: .public): refused; the build lacks com.apple.developer.hid.virtual.device")
+            return nil
+        }
+        await device.activate(delegate: Delegate())
+        log.info("virtual \(name, privacy: .public): created \(device.description, privacy: .public)")
+        return device
+    }
+
+    /// Each screen's touch support, as AppKit reports it.
+    @MainActor private static func screenTouch() -> String {
+        guard #available(macOS 27, *) else { return "touchCapabilities needs macOS 27" }
+        return NSScreen.screens.map { screen in
+            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+            return "\(id): \(screen.touchCapabilities.contains(.multiTouch) ? "multiTouch" : "none") (raw \(screen.touchCapabilities.rawValue))"
+        }.joined(separator: ", ")
     }
 
     /// Answers the system's get/set report requests with nothing: the probe only proves creation.
@@ -39,10 +79,6 @@ nonisolated enum VirtualHIDProbe {
 
     /// Not a real vendor: Casement's own test ID, never a Sony or Microsoft one (see the doc).
     private static let vendorID: UInt32 = 0xF0C5
-
-    private static let touchscreen = HIDVirtualDevice.Properties(
-        descriptor: Data(touchscreenDescriptor), vendorID: vendorID, productID: 0x0001, transport: .virtual,
-        product: "Casement Touch", manufacturer: "Casement", uniqueID: "casement-virtual-touch")
 
     private static let gamepad = HIDVirtualDevice.Properties(
         descriptor: Data(gamepadDescriptor), vendorID: vendorID, productID: 0x0002, transport: .virtual,

@@ -18,7 +18,12 @@ import VantageCore
 ///   saved (setup isn't marked done, Start at Login isn't changed). Screenshots.
 /// - `--open-menu`: show the menu bar popover's content in a window too (screenshots when the
 ///   menu bar is too crowded to show the item).
-/// - `--log-input-events`: log the key events reaching the session (`InputEventLog`).
+/// - `--log-input-events`: log the key and click events reaching the session (`InputEventLog`)
+///   and the path the injector sent each one by (virtual HID or CGEvent).
+/// - `--input-path hid|cgevent`: send input only through CGEvents, or say loudly when the virtual
+///   HID devices can't be made (`InputPathChoice`; on its own the host uses them when it can).
+/// - `--input-script /path`: play a file of pointer and key steps through a real injector at
+///   launch, then quit (`InputScript`): checks the input paths without a device or a session.
 /// - `--exit-after 300`: quit after that many seconds, so a test host never outlives its run.
 /// - `--display-asleep`: with `--synthetic-capture`, the pretend display (`FakeDisplay`) starts
 ///   asleep, so the synthetic host behaves like a Mac whose screen is off until something wakes it.
@@ -88,6 +93,10 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let openSetup: Bool
     /// Log key events with their flags through a listen-only tap (DEBUG only).
     let logInputEvents: Bool
+    /// `--input-path` (DEBUG only): "hid", "cgevent", or nil for the automatic choice.
+    let inputPath: String?
+    /// A file of input steps to play at launch (DEBUG only).
+    let inputScript: String?
     /// Quit this long after launch (DEBUG only).
     let exitAfterSeconds: Double?
     /// A pretend display that starts asleep (DEBUG only).
@@ -169,6 +178,16 @@ nonisolated final class HostOptions: @unchecked Sendable {
         openMenu = args.contains("--open-menu")
         openSetup = args.contains("--open-setup")
         logInputEvents = args.contains("--log-input-events")
+        if let index = args.firstIndex(of: "--input-path"), index + 1 < args.count {
+            inputPath = args[index + 1].lowercased()
+        } else {
+            inputPath = nil
+        }
+        if let index = args.firstIndex(of: "--input-script"), index + 1 < args.count {
+            inputScript = args[index + 1]
+        } else {
+            inputScript = nil
+        }
         if let index = args.firstIndex(of: "--exit-after"), index + 1 < args.count,
            let seconds = Double(args[index + 1]), seconds > 0 {
             exitAfterSeconds = seconds
@@ -235,6 +254,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
         openMenu = false
         openSetup = false
         logInputEvents = false
+        inputPath = nil
+        inputScript = nil
         exitAfterSeconds = nil
         fakeDisplaySleep = false
         captureFailsForSeconds = nil

@@ -97,9 +97,9 @@ Host (behind `HostEnvironment`, with a synthetic adapter that only counts report
   and released with the session (released devices disappear from the system at once).
 - Released on teardown and on `releaseAll`, like held keys.
 
-Signing: add `com.apple.developer.hid.virtual.device = true` to `VantageHost/VantageHost.entitlements`
-only after the App ID has it, or the Developer ID build won't sign. The Debug probe tells whether
-the profile carries it.
+Signing: the key is in `VantageHost/VantageHost-VirtualHID.entitlements`, applied only with a
+Developer ID profile that grants it (Casement Host's provisioning profile in
+[releases.md](../guide/releases.md)); never in `VantageHost.entitlements`.
 
 ## The entitlement request
 
@@ -125,3 +125,40 @@ Suggested justification:
 > Devices are created only while a paired, authenticated device is connected, carry Casement's own
 > identity (not another vendor's), are released when the session ends, and are only fed input from
 > that device. Casement Host already requires the user's Accessibility grant to post events.
+
+## Results on this Mac (2026-11-29)
+
+Checked on macOS 27.2 with a Debug host re-signed with the Developer ID identity and the
+"Casement Host Developer ID" profile (`scripts/sign-host-with-profile.sh`), as a synthetic host on
+a test port, with nothing sent to the touchscreen.
+
+- **The entitlement works.** `HIDVirtualDevice(properties:)` returned devices; `hidutil list` showed
+  each as an `IOHIDUserDevice` with an `AppleUserHIDEventService` (driver `AppleUserHIDEventDriver`)
+  under it, transport Virtual. No prompt of any kind, no TCC grant. They vanished when the process
+  quit. A release-signed copy claiming the entitlement without the profile embedded was killed at launch (exit 137).
+- **Virtual mouse and keyboard** (now used by sessions, Virtual HID in
+  [input.md](../guide/input.md)): their events reached a test window as hardware events (source
+  state 1, pid 0). CGEvent field 87 carries the registry ID of the event service that produced an
+  event, which is how the curtain lets them through. A device's reports are dropped silently until
+  macOS has made and opened its event service (28–31 ms here, but clicks sent 0.6 s after creation
+  were once lost), so the host waits for that.
+- **Native touch: macOS accepts a virtual touchscreen tied to a display.** The probe's touchscreen
+  (`touchscreenDescriptor`, five contacts) was created three times:
+  - without `displayUUID`: WindowServer logged `handle_digitizer_added: digitizer service has no
+    usable displayUUID property; treating as no digitizer added`, as reported elsewhere;
+  - with `extraProperties: ["displayUUID": <the main display's UUID string>]`: BackBoard listed the
+    service with that `displayUUID`, created a `BKDirectTouchState` (`touchScreen; accessory;
+    builtIn: NO; displayIntegrated: YES`) and WindowServer logged `handle_digitizer_added: digitizer
+    added for display`; removing the device logged `digitizer removed for display`;
+  - with a CFUUID instead of the string: also "added for display", though BackBoard logs the value
+    as not serializable; use the string.
+
+  So `displayUUID` set at creation through CoreHID's `extraProperties` does stick, and no private
+  feature flag stopped it. What isn't settled: `NSScreen.touchCapabilities` read `.multiTouch` for
+  the main display **before** any device existed, because that display was an iPad in Sidecar
+  (27.x passes Sidecar touch through), so AppKit's answer didn't distinguish anything here; and no
+  touch report was sent, because it would have landed on the desktop in use. Next step, when a
+  screen nobody is using is available (a virtual display with a throwaway window): send one contact
+  down/up and see whether the window gets a touch, then measure the same on a Mac whose only screen
+  is its built-in one. If touches arrive, the plan above (wire `touchEvent`, `VirtualTouchscreen`)
+  is buildable.
