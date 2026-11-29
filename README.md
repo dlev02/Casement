@@ -112,7 +112,7 @@ The first time Casement opens, it walks you through these steps and checks each 
 3. **Add the computer** in Casement with **+**.
    - **Add from Tailscale…** lists your tailnet's Macs and PCs, with a live check for Casement Host. It needs a read-only key from the Tailscale admin console: an API access token, or an OAuth client with the `devices:core:read` scope. The key stays in your Keychain.
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
-4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
+4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its pairing QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
 The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation, locked Macs, and restarts in more detail.
 

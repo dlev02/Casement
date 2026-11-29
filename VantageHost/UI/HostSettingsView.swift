@@ -401,7 +401,7 @@ enum PairedDeviceText {
         let paired = switch client.pairedBy {
         case .appleAccount?: String(localized: "Paired \(date) through your Apple Account")
         case .link?: String(localized: "Paired \(date) with a pairing link")
-        case .code?: String(localized: "Paired \(date) with a code")
+        case .code?: String(localized: "Paired \(date) with a pairing code")
         case nil: String(localized: "Paired \(date)")
         }
         guard let last = client.lastConnectedAt else { return paired }
@@ -417,18 +417,13 @@ enum PairedDeviceText {
         switch client.pairedBy {
         case .appleAccount?: String(localized: "Through your Apple Account")
         case .link?: String(localized: "With a pairing link")
-        case .code?: String(localized: "With a code")
+        case .code?: String(localized: "With a pairing code")
         case nil: nil
         }
     }
 
     static func route(_ client: TrustStore.TrustedClient) -> String? {
-        switch client.lastRoute {
-        case "tailnet": String(localized: "Tailscale")
-        case "localNetwork": String(localized: "Local or VPN")
-        case "loopback": String(localized: "This Mac")
-        default: nil
-        }
+        client.lastRoute.flatMap(RouteName.init(rawValue:))?.text
     }
 }
 

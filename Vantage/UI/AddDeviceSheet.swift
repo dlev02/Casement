@@ -252,7 +252,7 @@ struct AddDeviceSheet: View {
                 #if os(iOS)
                 if PairingCodeScanner.isAvailable {
                     Button { scanning = true } label: {
-                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                        Label("Scan Pairing QR Code", systemImage: "qrcode.viewfinder")
                     }
                     .accessibilityIdentifier("addComputer.scan")
                 }

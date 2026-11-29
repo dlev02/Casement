@@ -94,6 +94,27 @@ enum ConnectionHistory {
         case localNetwork
         /// Its private address, or a saved address outside Tailscale.
         case privateAddress
+
+        /// The route's name wherever one shows: cards, Info, Check Connection, the session panel
+        /// (`GLOSSARY.md`, Route). Casement Host uses the same three.
+        nonisolated var name: String {
+            switch self {
+            case .tailscale: "Tailscale"
+            case .localNetwork: "Local Network"
+            case .privateAddress: "Private Address"
+            }
+        }
+
+        /// DEBUG: a test host on this Mac (127.0.0.1, ::1) is "This Mac" wherever a route is named,
+        /// as Casement Host calls the device; release builds never reach a loopback host.
+        nonisolated static func testHostName(_ host: String) -> String? {
+            #if DEBUG
+            let bare = host.split(separator: ":").count > 2 ? host : String(host.split(separator: ":").first ?? "")
+            return ["127.0.0.1", "::1", "localhost"].contains(bare) ? "This Mac" : nil
+            #else
+            return nil
+            #endif
+        }
     }
 
     struct Entry: Codable, Equatable {

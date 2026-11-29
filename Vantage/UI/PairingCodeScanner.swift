@@ -4,7 +4,7 @@ import VantageCore
 import Vision
 import VisionKit
 
-/// Add Computer → Scan Pairing Code: the camera reads the QR code Casement Host shows and hands
+/// Add Computer → Scan Pairing QR Code: the camera reads the QR code Casement Host shows and hands
 /// back the pairing link, inside Casement, so the link can't go to another app that claims the
 /// `vantage://` scheme (as the Camera app's banner could). iPhone and iPad with a camera only
 /// (`isAvailable`); the camera runs only while this is on screen.
@@ -21,7 +21,7 @@ struct PairingCodeScanner: View {
                 dismiss()
             }
             .ignoresSafeArea()
-            .navigationTitle("Scan Pairing Code")
+            .navigationTitle("Scan Pairing QR Code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

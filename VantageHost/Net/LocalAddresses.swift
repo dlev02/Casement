@@ -67,3 +67,74 @@ nonisolated enum LocalAddresses {
         func take() -> Bool { lock.withLock { defer { done = true }; return !done } }
     }
 }
+
+/// How a device reached this Mac, in the words the device uses for it (`GLOSSARY.md`, Route):
+/// Tailscale; Local Network, an address on one of this Mac's own Wi-Fi or Ethernet networks;
+/// Private Address, any other private address (the person's VPN); This Mac, a DEBUG loopback test.
+/// The raw values are what `TrustStore` keeps as a device's last route ("localNetwork" from before
+/// VPN connections were told apart).
+nonisolated enum RouteName: String, Sendable {
+    case tailscale = "tailnet"
+    case localNetwork
+    case privateAddress
+    case thisMac = "loopback"
+
+    static func of(_ reach: PeerReach, peerHost: String) -> RouteName {
+        switch reach {
+        case .tailnet: .tailscale
+        case .loopback: .thisMac
+        case .privateNetwork: LocalAddresses.isOnThisMacsNetworks(peerHost) ? .localNetwork : .privateAddress
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .tailscale: String(localized: "Tailscale")
+        case .localNetwork: String(localized: "Local Network")
+        case .privateAddress: String(localized: "Private Address")
+        case .thisMac: String(localized: "This Mac")
+        }
+    }
+}
+
+nonisolated extension LocalAddresses {
+    /// `host` (an IP address, as the connection reported it) is on the subnet of one of this Mac's
+    /// Wi-Fi or Ethernet interfaces (`en…`, `bridge…`), rather than reached through a VPN's.
+    static func isOnThisMacsNetworks(_ host: String) -> Bool {
+        let bare = host.split(separator: "%").first.map(String.init) ?? host
+        let peer: [UInt8]
+        if let v4 = IPv4Address(bare) { peer = Array(v4.rawValue) } else if let v6 = IPv6Address(bare) { peer = Array(v6.rawValue) } else { return false }
+        if peer.count == 16, peer[0] == 0xFE, peer[1] & 0xC0 == 0x80 { return true } // link-local
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return false }
+        defer { freeifaddrs(ifaddr) }
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            defer { pointer = current.pointee.ifa_next }
+            let name = String(cString: current.pointee.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("bridge"),
+                  (current.pointee.ifa_flags & UInt32(IFF_UP)) != 0,
+                  let address = current.pointee.ifa_addr, let mask = current.pointee.ifa_netmask,
+                  let own = bytes(of: address, family: address.pointee.sa_family),
+                  let netmask = bytes(of: mask, family: address.pointee.sa_family), // a netmask's own family is often unset
+                  own.count == peer.count, netmask.count == peer.count else { continue }
+            if zip(zip(own, peer), netmask).allSatisfy({ ($0.0 & $1) == ($0.1 & $1) }) { return true }
+        }
+        return false
+    }
+
+    private static func bytes(of address: UnsafeMutablePointer<sockaddr>, family: sa_family_t) -> [UInt8]? {
+        switch Int32(family) {
+        case AF_INET:
+            return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { pointer in
+                withUnsafeBytes(of: pointer.pointee.sin_addr) { Array($0) }
+            }
+        case AF_INET6:
+            return address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { pointer in
+                withUnsafeBytes(of: pointer.pointee.sin6_addr) { Array($0) }
+            }
+        default:
+            return nil
+        }
+    }
+}

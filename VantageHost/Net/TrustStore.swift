@@ -16,7 +16,8 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
         var model: String?
         /// When a screen session from it last signed in; nil until it does (older pairings too).
         var lastConnectedAt: Date?
-        /// How it reached this Mac then: "tailnet", "localNetwork" or "loopback" (`PeerReach`).
+        /// How it reached this Mac then: `RouteName`'s raw value ("tailnet", "localNetwork",
+        /// "privateAddress", "loopback"); "localNetwork" before 2026-11-29 also meant a VPN.
         var lastRoute: String?
         /// How it paired: a code, a pairing link or the Apple Account; nil for pairings before this was kept.
         var pairedBy: PairingMethod?
@@ -120,15 +121,11 @@ nonisolated final class TrustStore: HostTrust, @unchecked Sendable {
 
     /// A screen session from this device signed in: when, and how it reached this Mac (Settings ›
     /// Devices). One Keychain write per connection.
-    func recordConnection(fingerprint: String, reach: PeerReach) {
+    func recordConnection(fingerprint: String, route: RouteName) {
         lock.lock(); defer { lock.unlock() }
         guard var clients = loadClientsLocked(), let index = clients.firstIndex(where: { $0.fingerprint == fingerprint }) else { return }
         clients[index].lastConnectedAt = Date()
-        clients[index].lastRoute = switch reach {
-        case .tailnet: "tailnet"
-        case .privateNetwork: "localNetwork" // the stored name from before VPN connections
-        case .loopback: "loopback"
-        }
+        clients[index].lastRoute = route.rawValue
         save(clients)
         onChange?()
     }

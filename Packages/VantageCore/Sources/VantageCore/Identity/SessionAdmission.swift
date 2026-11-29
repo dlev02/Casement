@@ -348,7 +348,7 @@ public enum SessionAdmission {
                 // short of a pairing falls back to what an unpaired device meets anyway (the code
                 // over Tailscale, the pairing link elsewhere), so a stale secret costs nothing.
                 let fallback = peer == .privateNetwork
-                    ? AuthResult(status: .denied, message: "Scan the pairing code on the Mac again, or pair over Tailscale.")
+                    ? AuthResult(status: .denied, message: "Scan the pairing QR code on the Mac again, or pair over Tailscale.")
                     : AuthResult(status: .pairingRequired, message: "Enter the pairing code shown on the Mac")
                 switch pairing.consumeAccountPairingProof(proof, clientPublicKey: hello.clientPublicKey, clientBytes: clientBytes) {
                 case .accepted:
@@ -382,7 +382,7 @@ public enum SessionAdmission {
                 // Off Tailscale the six-digit code is refused without being checked, so it neither
                 // burns the code on show nor counts toward the lockout: twenty bits can't survive a
                 // device in the middle there.
-                return .refused(AuthResult(status: .denied, message: "Scan the pairing code on the Mac again, or pair over Tailscale."),
+                return .refused(AuthResult(status: .denied, message: "Scan the pairing QR code on the Mac again, or pair over Tailscale."),
                                 delay: .zero)
             } else if !isPaired {
                 guard let code = auth.pairingCode else {
@@ -467,7 +467,7 @@ public enum SessionAdmission {
                 case .locked: return .refused(lockedResult)
                 default:
                     return .refused(AuthResult(status: .denied, message: hello.pairingLink == nil
-                        ? "Pair this device over Tailscale, or scan the pairing code on the Mac."
+                        ? "Pair this device over Tailscale, or scan the pairing QR code on the Mac."
                         : "That pairing code has expired. Show a new one on the Mac."))
                 }
             }

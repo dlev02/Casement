@@ -140,8 +140,9 @@ struct SessionPanel: View {
     private var isLocal: Bool { model.session.isOffTailnet == true }
 
     private var statusText: String {
-        let route = model.session.route?.kind == .privateAddress ? String(localized: "Private Address")
-            : isLocal ? String(localized: "Local Network") : "Tailscale"
+        let route = ConnectionHistory.Route.testHostName(model.device.host)
+            ?? (model.session.route?.kind == .privateAddress ? ConnectionHistory.Route.privateAddress.name
+                : isLocal ? ConnectionHistory.Route.localNetwork.name : ConnectionHistory.Route.tailscale.name)
         guard let millis = model.connectionDetails?.roundTripMillis else { return route }
         return "\(route) · \(Int(millis.rounded()))\u{00A0}ms"
     }

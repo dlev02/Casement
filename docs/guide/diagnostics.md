@@ -89,7 +89,7 @@ Bonjour names, emails, Tailscale keys, long hex and base64 keys, home folders an
 after "code". `DiagnosticsTests` (VantageCore) pin what it removes and keeps, and the file's size
 bound.
 
-- **Casement**: Settings › Help › Report a Problem (`ReportProblemScreen`; About links to it too; on
+- **Casement**: Settings › Report a Problem (`ReportProblemScreen`, a page on Settings' front page; on
   the Mac, Help › Report a Problem… opens it in a window; a failed or ended session's card has
   Report a Problem… under Retry and Close). Sections: App and device (version, model identifier, OS,
   language, Low Power Mode, thermal state), Computers and connections (each saved computer as

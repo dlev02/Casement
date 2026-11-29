@@ -363,7 +363,7 @@ struct ConnectedDeviceRow: View {
 /// The facts of a live session under its device's row: how the device reaches this Mac, the
 /// display it sees, and the video. Lined up with the row titles above.
 struct LiveSessionDetails: View {
-    let reach: PeerReach
+    let route: RouteName
     let stats: HostSessionStats?
 
     var body: some View {
@@ -371,7 +371,7 @@ struct LiveSessionDetails: View {
             GridRow {
                 label("Connection")
                 Label {
-                    Text(LiveSessionText.route(reach))
+                    Text(LiveSessionText.route(route))
                 } icon: {
                     Image(systemName: "lock.fill").font(.caption2)
                 }
@@ -405,7 +405,7 @@ struct LiveSessionDetails: View {
 
 /// The words and numbers of a live session, shared by the menu's rows.
 enum LiveSessionText {
-    /// "60 fps · 12.4 Mbit/s"; "Screen still" when nothing moved; "Measuring…" before two samples;
+    /// "60 fps · 12.4 Mbps"; "Screen still" when nothing moved; "Measuring…" before two samples;
     /// "No picture right now" while nothing streams (the display asleep, capture restarting).
     static func rates(_ stats: HostSessionStats?) -> String {
         guard let stats else { return String(localized: "No picture right now") }
@@ -415,16 +415,13 @@ enum LiveSessionText {
     }
 
     static func bitRate(_ kbps: Double) -> String {
-        kbps >= 1000 ? "\((kbps / 1000).formatted(.number.precision(.fractionLength(1)))) Mbit/s" : "\(Int(kbps.rounded())) kbit/s"
+        // Mbps and kbps, as the device's Connection details write them.
+        kbps >= 1000 ? "\((kbps / 1000).formatted(.number.precision(.fractionLength(1)))) Mbps" : "\(Int(kbps.rounded())) kbps"
     }
 
-    /// Both routes are encrypted: Tailscale by WireGuard, the local network by Casement.
-    static func route(_ reach: PeerReach) -> String {
-        switch reach {
-        case .tailnet: String(localized: "Tailscale · Encrypted")
-        case .privateNetwork: String(localized: "Local or VPN · Encrypted")
-        case .loopback: String(localized: "This Mac · Encrypted")
-        }
+    /// Every route is encrypted: Tailscale by WireGuard, the rest by Casement.
+    static func route(_ route: RouteName) -> String {
+        String(localized: "\(route.text) · Encrypted")
     }
 
     /// "2732 × 2048 · Fitted" for a display made for the device, else its size and name.

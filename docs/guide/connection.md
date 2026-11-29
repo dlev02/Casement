@@ -125,7 +125,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   else requires the host's key share and a key already on record (or from a pairing link). A public
   address is refused before anything is sent ("That address is on the internet…"). A never-paired
   computer saved at a LAN address or a home DNS name is therefore not contacted off Tailscale at all
-  (no trust on first use there): the session says to pair over Tailscale or scan the pairing code,
+  (no trust on first use there): the session says to pair over Tailscale or scan the pairing QR code,
   the availability check reads it as needing pairing. The file channel goes to the session's resolved remote endpoint, since its token is
   bound to the peer address. Tests: `SessionEncryptionTests` (VantageCore: sealed traffic both ways
   over loopback TCP, tamper, replay, downgrade, a swapped share, local refusals, file keys).
@@ -177,7 +177,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   presents it from UIKit over whatever is in front, once the app is unlocked: the greeting, welcome
   and setup, a sheet such as Settings, a session. Until 2026-11-29 it was a sheet on the list, so
   during first-run setup, with a sheet up or under a session it waited unseen until those closed.
-  Checked on the iPhone simulator in each of those states), or in Add Computer Scan Pairing Code (VisionKit, iPhone
+  Checked on the iPhone simulator in each of those states), or in Add Computer Scan Pairing QR Code (VisionKit, iPhone
   and iPad with a camera only; the in-app path can't be intercepted by another app claiming
   `vantage://`) or the Pairing Link row's Paste button (all platforms; Universal Clipboard for Mac
   and Vision Pro). Pair saves the computer with the link's key (or updates the one saved under it;
@@ -193,7 +193,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   / `-VantageLoopbackIsPrivate 1` (`simctl openurl` of the link from `--print-pairing-link`): a
   tampered secret is refused and burns the link, the real link then reads expired, a fresh one pairs
   ("paired a device with the pairing link", sealed). **Needs hands**: scanning the QR with a real
-  iPhone's Camera app and with Scan Pairing Code (the simulator has no camera), Copy Link → Paste on a
+  iPhone's Camera app and with Scan Pairing QR Code (the simulator has no camera), Copy Link → Paste on a
   Mac and a Vision Pro.
 - **Apple Account pairing** (`AccountPairing`, `AccountPairingSecret`, `AccountPairingGate`,
   `AccountPairingKeeper`, `AccountPairingKeychain` in VantageCore; `AccountPairingHost`, `TrustStore`

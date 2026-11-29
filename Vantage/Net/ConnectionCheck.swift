@@ -32,14 +32,18 @@ final class ConnectionCheck {
         var outcome: Outcome = .checking
         /// The address the step tried, when it's worth showing (the private address).
         var detail: String?
+        /// DEBUG: "This Mac" for a test host on loopback (`ConnectionHistory.Route.testHostName`).
+        var testHostName: String?
         var id: Kind { kind }
 
         var title: String {
-            switch kind {
-            case .localNetwork: "Local Network"
-            case .privateAddress: "Private Address"
-            case .tailscale: "Tailscale"
-            case .savedAddress: "Saved Address"
+            if let testHostName { return testHostName }
+            return switch kind {
+            case .localNetwork: ConnectionHistory.Route.localNetwork.name
+            case .privateAddress: ConnectionHistory.Route.privateAddress.name
+            case .tailscale: ConnectionHistory.Route.tailscale.name
+            // A saved address outside Tailscale is a private address too.
+            case .savedAddress: ConnectionHistory.Route.privateAddress.name
             case .screenSharing: "Screen Sharing"
             case .screenSharingHome: "Screen Sharing at Home"
             }
@@ -91,7 +95,8 @@ final class ConnectionCheck {
             plan.append(Step(kind: .privateAddress,
                              detail: privateAddress.port == device.port ? privateAddress.host : device.privateAddress))
         }
-        plan.append(Step(kind: savedRoute.looksPrivate ? .savedAddress : .tailscale))
+        plan.append(Step(kind: savedRoute.looksPrivate ? .savedAddress : .tailscale,
+                         testHostName: ConnectionHistory.Route.testHostName(device.host)))
         if device.platform != .windows {
             plan.append(Step(kind: .screenSharing))
             if home != nil { plan.append(Step(kind: .screenSharingHome)) }
@@ -138,7 +143,7 @@ final class ConnectionCheck {
     nonisolated private static func outcome(_ availability: HostAvailability, time: Duration?, host: HostNoun) -> Outcome {
         switch availability {
         case .ready, .online: .passed(time)
-        case .pairingRequired: .warning("Pair to connect", time)
+        case .pairingRequired: .warning("Needs pairing", time)
         case .needsPermission: .warning("\(host.name) permission needed", time)
         case .incompatible: .warning("Update Casement Host", time)
         case .identityChanged: .failed("Different identity")
@@ -190,7 +195,7 @@ final class ConnectionCheck {
         let casement: Outcome? = order.first(where: reached).flatMap { results[$0] }
         if routeName == nil, reached(.privateAddress), let casement {
             switch casement {
-            case .warning(let note, _) where note == "Pair to connect":
+            case .warning(let note, _) where note == "Needs pairing":
                 return "Casement Host is answering at its private address. Pair this device over Tailscale or with the pairing code first."
             case .warning(let note, _) where note == "Update Casement Host":
                 return "Casement Host is answering at its private address but needs an update."
@@ -205,8 +210,8 @@ final class ConnectionCheck {
                 return "Reachable over \(routeName), but not at its private address. Turn on your VPN, or check the address in Edit."
             }
             switch casement {
-            case .warning(let note, _) where note == "Pair to connect":
-                return "Casement Host is answering over \(routeName). Pair to connect."
+            case .warning(let note, _) where note == "Needs pairing":
+                return "Casement Host is answering over \(routeName). It needs pairing."
             case .warning(let note, _) where note == "Update Casement Host":
                 return "Casement Host is answering over \(routeName) but needs an update."
             case .warning:
