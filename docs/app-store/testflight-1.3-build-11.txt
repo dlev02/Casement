@@ -12,12 +12,13 @@ WHAT TO TEST (most important first)
 4. Pairing QR code. Choose Pair a Device on the Mac and scan the QR code with the Camera app. Add Computer should open with the Mac filled in, and Pair should connect.
 5. 120 frames a second. On an iPhone Pro, iPad Pro or MacBook Pro, choose Fluid and scroll a long page or drag a window. The session panel's figures should show about 120 fps (about 90 on Vision Pro). Try a 4K Mac display too.
 6. Private Address and Local Network. Give a Mac its address on your own VPN in Edit Computer and tap Save: it should say "Reached in … ms". Turn Tailscale off and connect. Then try Local Network at home and over a cable.
-7. The upright iPhone. In Direct Touch, tap the empty space above or below the picture: the Mac shouldn't get a click. Tap a text field on the Mac: the keyboard should open, with the key row above it. Swipe up from the bottom for the Home Screen in Direct Touch: the Mac shouldn't get a click. Open a menu in the session: no keyboard should appear.
+7. The upright iPhone. In Direct Touch, tap the empty space above or below the picture: the Mac shouldn't get a click. Tap a text field on the Mac: the keyboard should open, with the key row above it. Swipe up for the Home Screen: no click either. Open a menu in the session: no keyboard should appear.
 8. A monitor or TV. Plug an iPhone or iPad into a display, or use AirPlay, during a session. The computer should fill the display and your device become the trackpad; unplugging should bring the picture back. On iPad, a mouse should move the computer's pointer. On iPhone, follow Settings > Controls > Mouse > Set Up a Mouse on iPhone.
 9. Clicks the Mac treats as real. With the Casement Host 1.9 download, click a button in a Little Snitch alert, or type in a password field, from your device. It should work.
 10. Agents. Turn on Settings > Agents in Casement Host, connect Claude Code or Codex, and give it a small job in a real app. Approve and deny from your device, and touch the screen while it works: it should pause at once.
 11. Dictation. Dictate, mute and unmute, switch language, then Send and Undo within five seconds. The text should come back into the panel.
-12. The clipboard. Copy something in Safari, come back to a session, and tap Paste on the offer. If Send Clipboard says Casement wasn't allowed to paste without iOS ever asking, tell me.
-13. Log In. Restart a Mac and connect at its login window. Log In should type your password through Screen Sharing and connect.
+12. The clipboard. Copy something in Safari, come back to a session, and tap Paste on the offer. With Paste from Other Apps on Ask, iOS should show Allow Paste; if it never asks, tell me.
+13. Log In. Restart a Mac and connect at its login window. Log In should type your password through Screen Sharing and connect. Then quit Casement Host 1.9 on a logged-in Mac: the card shouldn't offer Log In.
+14. A reinstalled host. Reinstall Casement Host on a Mac and connect: the card should say Identity changed. Scan the Mac's new QR code and choose Replace Identity and Pair.
 
 Report anything broken from Settings > Report a Problem. Names and addresses are left out of the report.

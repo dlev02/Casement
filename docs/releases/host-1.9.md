@@ -76,8 +76,10 @@ click, type and open apps, while you watch and approve from the Mac or a connect
 The Mac lists its open apps for the Apps rail, brings them forward, hides or quits them, fills
 windows to the screen and puts them back, and says when you tap into a text field. It starts Siri,
 stops sending picture and sound while a device holds a session in the background, and tells your
-devices its model. And a Mac that's already locked when you connect shows as locked, with Unlock,
-instead of asking you to approve a secure text field.
+devices its model. A Mac that's already locked when you connect shows as locked, with Unlock,
+instead of asking you to approve a secure text field. And when Casement Host quits, restarts or
+logs out, it tells connected devices which, so Casement offers Log In with Screen Sharing only when
+logging in would help.
 
 ## Safer connections and a steadier clipboard
 
