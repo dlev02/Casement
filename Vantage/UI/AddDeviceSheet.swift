@@ -69,6 +69,7 @@ struct AddDeviceSheet: View {
                 switch linkMatch {
                 case .known(let device) where existing == nil: knownComputerForm(device)
                 case .identityChanged(let device) where existing == nil: changedIdentityForm(device)
+                case .unpaired(let device) where existing == nil: unpairedComputerForm(device)
                 default: computerForm
                 }
             }
@@ -108,7 +109,7 @@ struct AddDeviceSheet: View {
     private var title: String {
         if existing != nil { return "Edit Computer" }
         switch linkMatch {
-        case .known(let device), .identityChanged(let device): return device.name
+        case .known(let device), .identityChanged(let device), .unpaired(let device): return device.name
         case .new: return "Add Computer"
         }
     }
@@ -127,7 +128,8 @@ struct AddDeviceSheet: View {
     private var sessionEndingNote: String {
         guard existing == nil, link != nil, let open = openSessionDevice else { return "" }
         switch linkMatch {
-        case .known(let device) where device.id == open.id, .identityChanged(let device) where device.id == open.id: return ""
+        case .known(let device) where device.id == open.id, .identityChanged(let device) where device.id == open.id,
+             .unpaired(let device) where device.id == open.id: return ""
         default: return "Ends your session with \(open.name)"
         }
     }
@@ -142,6 +144,8 @@ struct AddDeviceSheet: View {
             }
         case .identityChanged where existing == nil:
             EmptyView() // the form's own button: replacing an identity is never the default action
+        case .unpaired(let device) where existing == nil:
+            Button(openSessionDevice == nil || openSessionDevice?.id == device.id ? "Pair" : "Pair and Connect") { pairSaved(device) }
         default:
             Button(link == nil ? "Save" : openSessionDevice == nil ? "Pair" : "Pair and Connect") { save() }
                 .disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
@@ -165,6 +169,38 @@ struct AddDeviceSheet: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("addComputer.alreadyAdded")
+            }
+            if let link, let address = PairingLinkMatch.newPrivateAddress(in: link, for: device) {
+                Section {
+                    Toggle(isOn: $addsPrivateAddress) {
+                        Text("Add Private Address")
+                        Text(address)
+                    }
+                    .accessibilityIdentifier("addComputer.addPrivateAddress")
+                }
+            }
+        }
+    }
+
+    /// A link for a computer already saved at the link's address that has never connected: pairing
+    /// gives it the link's identity and keeps its name and choices, rather than adding another card.
+    private func unpairedComputerForm(_ device: SavedDevice) -> some View {
+        Form {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Verified from the pairing link")
+                        if let link {
+                            Text(DeviceIdentity.fingerprint(of: link.hostPublicKey))
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("addComputer.pairsSaved")
             }
             if let link, let address = PairingLinkMatch.newPrivateAddress(in: link, for: device) {
                 Section {
@@ -722,6 +758,25 @@ extension AddDeviceSheet {
             PairingLinkInbox.shared.remember(link, for: device.id)
             PendingConnection.shared.requestedMacID = device.id
         }
+        dismiss()
+    }
+
+    /// A link for a saved computer that never connected: it takes the link's identity (and, if the
+    /// person said so, its private address) and keeps its name, addresses and choices; the
+    /// connection then pairs by proving the link.
+    fileprivate func pairSaved(_ device: SavedDevice) {
+        guard let link else { return }
+        var updated = store.devices.first { $0.id == device.id } ?? device
+        guard updated.hostPublicKey == nil else { return } // paired meanwhile: never across identities
+        updated.hostPublicKey = link.hostPublicKey
+        updated.os = link.platform.savedOS
+        if addsPrivateAddress, let address = PairingLinkMatch.newPrivateAddress(in: link, for: updated) {
+            updated.privateAddress = address
+        }
+        store.update(updated)
+        PairingLinkInbox.shared.remember(link, for: updated.id)
+        if openSessionDevice?.id == updated.id { PendingConnection.shared.restartsOpenSession = true }
+        PendingConnection.shared.requestedMacID = updated.id
         dismiss()
     }
 
