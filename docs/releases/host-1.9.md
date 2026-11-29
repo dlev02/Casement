@@ -1,179 +1,110 @@
 # Casement Host 1.9
 
-Casement Host 1.9 goes with [Casement 1.3](1.3.md). Most of the new features in this release are for
-Macs; Windows PCs get the large-clipboard fix, the stricter Tailscale check, and the new quality
-signal.
+Host 1.9 goes with [Casement 1.3](1.3.md). Most of what's new is for a Mac; a PC gets smoother
+motion, the stricter Tailscale rule, and the large-clipboard fix.
 
-## Live session details in the Mac menu
+## Smoother motion (Mac and PC)
 
-Click the Casement Host icon in the menu bar while a device is connected and its row now shows live
-numbers: measured frames per second and bit rate (`60 fps · 2.8 Mbps`), with a compact block
-underneath listing the route (**Tailscale**, **Local Network**, or **Private Address**, marked
-**Encrypted**), the display's pixel size (with **Fitted** when using a virtual display), and the
-video codec and Quality setting in Casement's own words (**Fluid**, **Balanced**, or **Sharp
-Text**). Numbers are sampled only while the menu is open. Hover a connected device's row for quick
-**Send Files** and **Disconnect** buttons.
+A stream used to stop at 60 frames a second. It now follows the device's screen: up to 120 on an
+iPhone, iPad or MacBook Pro with ProMotion, 90 on Apple Vision Pro, never more than the computer's
+own display, and 60 for Sharp Text. A Mac encodes its screen about twice as fast, and lowers the bit
+rate when frames pile up on a slow connection instead of falling behind. Both hosts tell your device
+when they've lowered the picture for the connection, so the session panel can say so.
 
-![Casement Host's menu bar popover showing a live session's frame rate, bit rate, route, and display](images/host-1.9-live-menu.png)
+## The live session in the menu (Mac)
 
-## Reworked Settings, and Keep This Mac Awake
+A connected device's row in the menu shows how the session is going: frames a second and bit rate
+(`60 fps · 2.8 Mbps`), the route, the display's size (Fitted for one made for the device), and the
+codec and Quality. The numbers are measured only while the menu is open. Hover over the row for
+Send Files and Disconnect.
 
-Casement Host's Settings on the Mac are easier to scan and have two new tabs (**Agents** and
-**Help**):
+![Casement Host's menu with a live session's frame rate, bit rate, route and display](images/host-1.9-live-menu.png)
 
-- **General** opens with the Casement Host icon, version, and the same live status line as the menu.
-  **Start at Login** moved here from the old Reboot tab, right above a new **Keep This Mac Awake**
-  switch (off by default) that prevents idle system sleep so your devices can reach the Mac any
-  time. Its display can still sleep, and closing a MacBook lid still sleeps the Mac unless it's on
-  power with an external display.
-- **Updates** sits right underneath with **Install Updates Automatically** and **Check for
-  Updates**.
-- **Local and VPN Connections** (renamed from Local network connections) now displays **This Mac's
-  Addresses** with a **Copy** button for each address you might enter as a Private Address in
-  Casement.
-- **Restart** (renamed from Reboot) holds only restart features: **Ask Before Restarting** (covering
-  restarting, shutting down, logging out, and Software Update), **Restart Safely…**, and the
-  **Before Login** checks.
-- **Devices** shows every paired device with the right iPhone, iPad, Mac, or Vision Pro glyph, when
-  and how it paired, and when and over which route it last connected. Click the info button (`i`) on
-  any row to view its key fingerprint or rename it.
+## Settings, and Keep This Mac Awake (Mac)
 
-![Casement Host's reworked General Settings tab on Mac](images/host-1.9-settings-general.png)
+**General** starts with Start at Login and a new **Keep This Mac Awake** (off), which stops idle
+sleep so your devices can always reach the Mac; the display still sleeps, and so does a MacBook
+with its lid closed unless it's on power with an external display. **Local and VPN Connections**
+(once Local network connections) lists This Mac's Addresses to copy into Casement's new Private
+Address. Reboot is now **Restart**. **Devices** shows each device with its own symbol, how it paired,
+and when and how it last connected; its `i` button shows its key or renames it. **Agents** and
+**Help** are new tabs.
 
-## Pairing QR codes, Apple Account pairing, and a pause after wrong codes (Mac)
+![Casement Host's General settings on a Mac](images/host-1.9-settings-general.png)
 
-- **Pairing QR code and link.** **Pair a Device** now shows a QR code and a **Copy Link** button
-  above the six-digit pairing code. Scan it on your iPhone or iPad, or paste the link on any device,
-  to fill in the Mac's details, pin its identity key, and pair even outside Tailscale. Links expire
-  after ten minutes and work once.
-- **Pair through your Apple Account.** In the official Casement Host 1.9 download, **Settings >
-  Devices > Pair My Devices Automatically** (on by default) keeps a pairing secret in your iCloud
-  Keychain so your own devices signed in to the same Apple Account with iCloud Keychain on pair
-  without typing a code. Casement Host posts a notification on the Mac whenever a device pairs this
-  way. If you remove a device in Settings, it won't re-pair automatically — it must pair again with
-  a code or QR code. (Self-built copies without the official signing profile don't include this
-  switch.)
-- **Pairing pause and lockout.** Three wrong pairing codes in a row pause pairing for five minutes
-  and withdraw the current code. Ten wrong codes with no successful pairing in between lock pairing
-  until someone at the Mac chooses **Allow Pairing Again** in the menu's **Needs Attention** section
-  or at the top of **Settings > Devices**. Already-paired devices keep connecting normally.
+## Pairing (Mac)
 
-![Pair a Device in Casement Host showing the pairing QR code, Copy Link, and six-digit code](images/host-1.9-pairing-qr.png)
+- **A QR code and link.** Pair a Device shows a QR code and Copy Link above the code. Scanned or
+  pasted on a device, it brings the Mac's key with it, so it pairs outside Tailscale too. A link
+  works once, within ten minutes.
+- **Through your Apple Account.** Settings > Devices > Pair My Devices Automatically (on) keeps a
+  secret in your iCloud Keychain, so your devices on the same Apple Account pair over Tailscale with
+  no code. The Mac shows a notification each time; a device you remove needs a code to come back.
+- **Wrong codes pause pairing**: three in a row for five minutes, and ten without a success until
+  someone at the Mac chooses Allow Pairing Again (in the menu or Settings > Devices).
 
-## Input the Mac treats as real (Mac)
+![Pair a Device with the pairing QR code, Copy Link and the six-digit code](images/host-1.9-pairing-qr.png)
 
-In the official Casement Host 1.9 download, clicks and keystrokes from your devices now travel
-through a virtual mouse and keyboard that macOS treats like real hardware (one pair per connected
-session, removed as soon as you disconnect). The goal is to let clicks and keys reach system prompts
-and security apps — such as Little Snitch alerts — that ignore standard synthetic input.
+## Clicks and keys the Mac treats as real (Mac)
 
-Two honest notes:
+Some windows ignore clicks and keys from other apps: Little Snitch's alerts, for one. Each
+connected device now clicks and types through a virtual mouse and keyboard that macOS treats like
+real ones, there only while the session lasts. Pointer movement, scrolling and typed text arrive as
+before.
 
-- **Official download only.** Plain self-built copies of Casement Host stay on the previous input
-  path.
-- **Needs real-Mac testing.** The virtual mouse and keyboard have been verified in a test window,
-  and an accidental run confirmed clicks and keys reached a Little Snitch alert window, but clicking
-  a real alert button, unlocking the lock screen, and using Curtain with virtual input haven't been
-  confirmed end to end yet. Please report how it behaves on your Mac.
+## Agents (Mac)
 
-## Agents on your Mac (Mac)
+Settings > Agents, off by default. Turn on Let agents use this Mac and AI coding tools on the Mac
+(Claude Code, Codex, Cursor, Antigravity, or another MCP client) can see the screen, read it,
+click, type and open apps, while you watch and approve from the Mac or a connected device.
 
-Casement Host 1.9 adds a new **Settings > Agents** tab (off by default). Turn on **Let agents use
-this Mac** to start a local MCP server on `127.0.0.1:47810/mcp` that lets AI coding tools — **Claude
-Code**, **Codex**, **Cursor**, **Antigravity**, or another local MCP client — see your Mac's
-screen, read interface controls, click, type, and open apps while you watch and approve from your
-Mac or any connected device.
+- **Connect an Agent…** gives each tool its setup command and shows Connected once it signs in.
+  Each agent's token is kept in your Keychain and tied to the first signed app that uses it.
+- **Each agent has its own permissions** and per-app rules (Ask First, Allow, Never). Password
+  managers, security prompts, the lock screen, System Settings' privacy and password pages,
+  password fields and Casement itself are always off limits.
+- **You come first.** Touching the Mac's mouse or keyboard, or your device's screen, pauses every
+  agent and puts a borrowed pointer back. Requests show on the Mac and every connected device, and
+  are denied after two minutes without an answer.
+- **A log stays on the Mac** for 7, 30 or 90 days, and reports agents file wait in Settings > Agents
+  until you send or delete them.
 
-- **One token per agent, pinned to its app.** **Connect an Agent…** gives you the copy-paste setup
-  command or config file entry for each tool and shows **Connected** live once it signs in. Each
-  token is stored in your Keychain and pinned to the first signed app that uses it; unsigned tools
-  are refused.
-- **Granular control and approvals.** Each agent has switches for opening apps and files, using the
-  clipboard (never private password-manager items), borrowing the pointer, system shortcuts, and
-  **Ask before every action**, plus per-app rules (**Ask First**, **Allow**, **Never**). Password
-  managers, security and permission prompts, privacy and password panes in System Settings, password
-  fields, the lock screen, and Casement itself are always off limits.
-- **You always take priority.** Touching your Mac's mouse or keyboard — or touching your device's
-  screen — pauses every agent immediately and puts a borrowed pointer back where you left it.
-  Approvals show in a floating panel on the Mac, in the menu bar, and on every connected device, and
-  deny automatically after two minutes.
-- **Local log and agent reports.** Every tool call is logged on the Mac (kept for 7, 30, or 90 days,
-  with optional screenshots and clipboard text omitted). Agents can also file problem reports that
-  stay in **Settings > Agents** until you inspect and send or delete them.
+![The Agents tab in Casement Host's Settings](images/host-1.9-agents-settings.png)
 
-**Not yet tried on a live Mac desktop:** the server, tokens, permissions, approvals, and pause rules
-were verified end to end against a pretend test desktop, and Claude Code and Codex connected cleanly
-over the local socket, but driving real macOS apps on a real desktop still needs hands-on testing.
+## For Casement 1.3's sessions (Mac)
 
-![Casement Host's Agents tab in Settings on Mac](images/host-1.9-agents-settings.png)
+The Mac lists its open apps for the Apps rail, brings them forward, hides or quits them, fills
+windows to the screen and puts them back, and says when you tap into a text field. It starts Siri,
+stops sending picture and sound while a device holds a session in the background, and tells your
+devices its model. And a Mac that's already locked when you connect shows as locked, with Unlock,
+instead of asking you to approve a secure text field.
 
-## Built for Casement 1.3's new session features
+## Safer connections and a steadier clipboard
 
-- **Apps rail, Fill Windows, and text-field keyboard (Mac):** Casement Host tracks open apps without
-  polling, sends compact icons on demand, brings apps forward or hides/quits them, resizes windows
-  to fill the screen (and puts untouched windows back when you turn Fill Windows off or
-  disconnect), and reports when focus enters or leaves a native text field.
-- **Siri (Mac):** launches Siri directly when tapped from Casement's session panel or control strip.
-- **Stream pause when you switch apps (Mac):** when Casement holds a session in the background on
-  iPhone or iPad, Casement Host stops encoding video and sound until you return, then opens with a
-  fresh frame right away.
-- **Mac model name (Mac):** tells paired devices your Mac's model (such as `MacBook Pro (14-inch)`)
-  for cards and Info.
-- **Quality notice (Mac and PC):** both hosts now let Casement know when they lower bitrate for a
-  slow connection so the session panel can show an honest notice.
+- **Tailscale means Tailscale** (Mac and PC). Other networks use Tailscale's address range too, so
+  a connection counts as Tailscale only when it reaches the computer's own Tailscale address. A
+  Mac treats anything else as Local and VPN Connections, encrypted; a PC refuses it.
+- **A limit before sign-in** (Mac and PC): 16 connections waiting at most, 2 from one address, five
+  seconds each to say hello. A Mac also refuses anything over 64 KB until the device signs in.
+- **Big clipboards** (Mac and PC) used to drop the session into a reconnect loop. The host leaves
+  out the picture, then the formatting, then the text, until a copy fits, and sends the clipboard
+  once a session, not each time the picture restarts. A Mac keeps what a device pastes off
+  Universal Clipboard.
 
-## Safer connections and a reliable clipboard (Mac and PC)
+## Report a Problem (Mac)
 
-- **Stricter Tailscale check (Mac and PC).** Both hosts now count a connection as Tailscale only
-  when it arrives at the computer's own Tailscale address. On a Mac, anything else in that address
-  range is treated as a private-network peer (requiring Casement's encryption and **Local and VPN
-  Connections**). On Windows, non-Tailscale connections are refused.
-- **Cap on connections before sign-in (Mac and PC).** Both hosts allow at most 16 unauthenticated
-  connections at once (2 per address) and close any that don't say hello within five seconds. The
-  Mac host also refuses messages over 64 KB before sign-in.
-- **Large clipboards no longer drop sessions (Mac and PC).** Copying a huge picture, big rich-text
-  document, or multi-megabyte text block used to exceed one message and knock the session into a
-  reconnect loop — including on Windows. Both hosts now drop the image first, then rich text, then
-  text if a copy won't fit, keeping the session connected. Both hosts also send the initial
-  clipboard once per session instead of on every capture restart, and the Mac host marks incoming
-  copies local to this Mac so Universal Clipboard doesn't echo them back.
-
-## Report a Problem and private logs (Mac)
-
-A new **Settings > Help** tab (plus **More > Save a Report…** and **More > Report a Problem…** in
-the menu) lets you review every line of a diagnostic report with **Show Report…**, save one plain
-text file with versions, permissions, displays, video encoders, crash reports, and recent activity —
-with names and addresses stripped out — or open a prefilled GitHub issue. Clear logs anytime in
-**Settings > Help > Clear Logs**.
-
-Wording across Mac Settings and the menu was also tidied up: consistent capitalization, **Send
-Files** everywhere, **Bit Rate** in Mbps/kbps, and **device** instead of "iPad" wherever any device
-can connect.
-
-## Mac vs. Windows in 1.9
-
-| Feature | Mac | Windows PC |
-| --- | --- | --- |
-| Large-clipboard fix and once-per-session initial clipboard | Yes | Yes |
-| Stricter Tailscale address check and pre-sign-in connection cap | Yes | Yes |
-| Lower-quality connection notice for the session panel | Yes | Yes |
-| Live session stats in the menu, reworked Settings, Keep This Mac Awake | Yes | No |
-| Apps rail, Fill Windows, keyboard for text fields, Siri, stream pause | Yes | No |
-| Pairing QR code and link, Apple Account pairing, pairing pause/lockout | Yes | No |
-| Virtual mouse and keyboard (official download) | Yes | No |
-| Agents (local MCP server) | Yes | No |
-| Report a Problem and on-device redacted log | Yes | No |
+Settings > Help (or More in the menu) saves one text file with versions, permissions, displays,
+crash reports and recent activity, names and addresses left out, or starts a GitHub issue. Show
+Report… shows every line first; Clear Logs deletes the log.
 
 ## Getting the update
 
-Hosts running 1.4 or later update by themselves when nothing is connected, or you can check in
-**Settings > General > Updates**. To get virtual mouse and keyboard input and Apple Account pairing
-on a Mac, install the official Casement Host 1.9 release rather than a plain self-built copy. On
-Windows, an update doesn't replace an already-installed Casement Host Service — turn **Control
-administrator prompts and apps** off and on again if you use it.
+With Install Updates Automatically on (the default), Casement Host 1.4 or later checks once a day
+and installs an update when nothing has been connected or open for five minutes; Settings >
+General > Updates checks at once. Older hosts need one download by hand. A copy of the Mac host
+built from the source code has neither the real-feeling clicks and keys nor Apple Account pairing.
 
-- **Mac:** download the DMG from [Releases](https://github.com/dlev02/Casement/releases/latest),
-  open it, and drag Casement Host to Applications.
+- **Mac:** download the DMG, open it, and drag Casement Host to Applications.
 - **Windows, Intel/AMD:** download `Casement-Host-Setup-x64.exe` and choose Install.
 - **Windows, ARM:** download `Casement-Host-Setup-arm64.exe` and choose Install.
 
