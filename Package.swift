@@ -65,6 +65,17 @@ let package = Package(
         .target(name: "VantageHostClipboard", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/System", sources: ["ClipboardBridge.swift"]),
         .testTarget(name: "HostClipboardTests", dependencies: ["VantageHostClipboard", .product(name: "VantageCore", package: "VantageCore")],
-                    path: "Tests/HostClipboardTests")
+                    path: "Tests/HostClipboardTests"),
+        // Agents: the local MCP endpoint's security gate and both protocol eras, the policy that
+        // keeps agents out of security UI, the hub (pause, approvals, the lease), the tool runner,
+        // the log and reports, and the pretend desktop a synthetic host gives agents. Nothing here
+        // touches the real screen, input, Keychain or network.
+        .target(name: "VantageHostAgents", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
+                path: "VantageHost/Agents",
+                sources: ["MCPTypes.swift", "HTTPMessage.swift", "MCPEndpoint.swift", "AgentRecord.swift", "AgentDesktop.swift",
+                          "AgentKeys.swift", "AgentPolicy.swift", "AgentTools.swift", "AgentHub.swift", "AgentRunner.swift",
+                          "AgentLog.swift", "AgentReports.swift", "SyntheticAgentDesktop.swift"]),
+        .testTarget(name: "HostAgentsTests", dependencies: ["VantageHostAgents", .product(name: "VantageCore", package: "VantageCore")],
+                    path: "Tests/HostAgentsTests")
     ]
 )

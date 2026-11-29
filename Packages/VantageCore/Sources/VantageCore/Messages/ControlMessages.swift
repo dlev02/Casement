@@ -248,12 +248,15 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host can say when the front app's focus enters or leaves a text field (`textFocus`).
     /// Nil from older hosts and the Windows host.
     public var textFocus: Bool?
+    /// Casement Host lets agents on the computer use it and reports them (`agentState`), and
+    /// takes `agentControl`. Nil from older hosts, the Windows host, and a Mac with agents off.
+    public var agents: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
-                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil) {
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, agents: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -273,6 +276,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.apps = apps
         self.windowFill = windowFill
         self.textFocus = textFocus
+        self.agents = agents
     }
 }
 

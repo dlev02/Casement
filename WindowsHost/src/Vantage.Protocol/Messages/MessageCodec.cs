@@ -75,6 +75,8 @@ public static class MessageCodec
         MessageKind.AppList => FromJson(payload, Json.AppList),
         MessageKind.AppIcon => FromJson(payload, Json.AppIcon),
         MessageKind.TextFocus => FromJson(payload, Json.TextFocus),
+        MessageKind.AgentControl => FromJson(payload, Json.AgentControl),
+        MessageKind.AgentState => FromJson(payload, Json.AgentState),
         MessageKind.DictationControl => FromJson(payload, Json.DictationControl),
         MessageKind.CursorShape => FromJson(payload, Json.CursorShape),
         MessageKind.VideoConfig => FromJson(payload, Json.VideoConfig),

@@ -125,6 +125,8 @@ public sealed record ClientFeatures
     /// so the client hangs up.
     /// </summary>
     [JsonPropertyName("inputOnly")] public bool? InputOnly { get; init; }
+    /// <summary>The client understands <see cref="AgentState"/>. This host never sends it.</summary>
+    [JsonPropertyName("agents")] public bool? Agents { get; init; }
 }
 
 public sealed record Hello : IMessage
@@ -233,6 +235,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("windowFill")] public bool? WindowFill { get; init; }
     /// <summary><see cref="TextFocus"/> reports (the Mac host only).</summary>
     [JsonPropertyName("textFocus")] public bool? TextFocus { get; init; }
+    /// <summary>Agents on the computer (<see cref="AgentControl"/>, <see cref="AgentState"/>; the Mac host only).</summary>
+    [JsonPropertyName("agents")] public bool? Agents { get; init; }
 }
 
 public sealed record HostReadiness

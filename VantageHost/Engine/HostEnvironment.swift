@@ -56,6 +56,8 @@ nonisolated struct HostEnvironment: Sendable {
     var apps: (any HostApps)? = nil
     /// Fill Windows and text-field focus; nil when `apps` is nil.
     var windows: (any HostWindowAssist)? = nil
+    /// Agents on this computer (Settings → Agents); nil on a host without them.
+    var agents: (any HostAgents)? = nil
 }
 
 /// Displays and the frames captured from them.
@@ -169,6 +171,18 @@ nonisolated protocol HostWindowAssist: Sendable {
     func clicked(_ holder: ObjectIdentifier)
     /// The session ended: windows it filled go back where they were if nobody else wants them filled.
     func sessionEnded(_ holder: ObjectIdentifier) async
+}
+
+/// Agents using this computer, as a session sees them: input from the device pauses them, the
+/// device hears what they're doing (`agentState`) and answers their approvals (`agentControl`).
+nonisolated protocol HostAgents: Sendable {
+    /// Agents are on: advertise `HostCapabilities.agents`.
+    var isOn: Bool { get }
+    /// The person touched, clicked or typed on a device. Cheap enough for every event.
+    func humanInput()
+    func subscribe(_ holder: ObjectIdentifier, send: @escaping @Sendable (AgentState) -> Void) async
+    func unsubscribe(_ holder: ObjectIdentifier) async
+    func control(_ control: AgentControl, from device: String) async
 }
 
 /// Dictation on the computer.

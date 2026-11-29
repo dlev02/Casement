@@ -38,6 +38,9 @@ struct HostSettingsView: View {
             DictationSettingsTab(parakeet: ParakeetModel.shared)
                 .tabItem { Label("Dictation", systemImage: "waveform") }
                 .tag("dictation")
+            AgentsSettingsTab(agents: controller.agents)
+                .tabItem { Label("Agents", systemImage: "cursorarrow.rays") }
+                .tag("agents")
         }
         .frame(width: 500, height: 570)
     }

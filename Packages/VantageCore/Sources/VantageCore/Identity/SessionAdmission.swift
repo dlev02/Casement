@@ -246,10 +246,12 @@ public enum SessionAdmission {
         public var streamPause: Bool
         /// The Apps rail, Fill Windows and text focus (`apps`, `windowFill`, `textFocus`).
         public var appsAndWindows: Bool
+        /// Agents are on (`agents`; Casement Host for Mac with Let Agents Use This Mac on).
+        public var agents: Bool
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
-                    streamPause: Bool = false, appsAndWindows: Bool = false) {
+                    streamPause: Bool = false, appsAndWindows: Bool = false, agents: Bool = false) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -259,6 +261,7 @@ public enum SessionAdmission {
             self.inputOnlyAndStylus = inputOnlyAndStylus
             self.streamPause = streamPause
             self.appsAndWindows = appsAndWindows
+            self.agents = agents
         }
     }
 
@@ -425,7 +428,7 @@ public enum SessionAdmission {
                                     inputOnlySessions: host.inputOnlyAndStylus ? true : nil, stylus: host.inputOnlyAndStylus ? true : nil,
                                     streamPause: host.streamPause ? true : nil,
                                     apps: host.appsAndWindows ? true : nil, windowFill: host.appsAndWindows ? true : nil,
-                                    textFocus: host.appsAndWindows ? true : nil)
+                                    textFocus: host.appsAndWindows ? true : nil, agents: host.agents ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,

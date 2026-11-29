@@ -45,6 +45,10 @@ public enum Message: Sendable {
     case appList(AppList)
     case appIcon(AppIcon)
     case textFocus(TextFocus)
+    /// Capability-gated: only sent to hosts whose capabilities say `agents`.
+    case agentControl(AgentControl)
+    /// Only sent to clients that said `ClientFeatures.agents`.
+    case agentState(AgentState)
     case audioConfig(AudioConfig)
     case audioPacket(AudioPacket)
     case fileOffer(FileOffer)
@@ -98,6 +102,8 @@ public enum Message: Sendable {
         case .appList: .appList
         case .appIcon: .appIcon
         case .textFocus: .textFocus
+        case .agentControl: .agentControl
+        case .agentState: .agentState
         case .audioConfig: .audioConfig
         case .audioPacket: .audioPacket
         case .fileOffer: .fileOffer
@@ -182,6 +188,8 @@ extension Message {
         case .appList(let value): try Self.json(value)
         case .appIcon(let value): try Self.json(value)
         case .textFocus(let value): try Self.json(value)
+        case .agentControl(let value): try Self.json(value)
+        case .agentState(let value): try Self.json(value)
         case .audioConfig(let value): try Self.json(value)
         case .audioPacket(let value): value.encode()
         case .fileOffer(let value): try Self.json(value)
@@ -241,6 +249,8 @@ extension Message {
         case .appList: .appList(try decodeJSON(AppList.self, payload))
         case .appIcon: .appIcon(try decodeJSON(AppIcon.self, payload))
         case .textFocus: .textFocus(try decodeJSON(TextFocus.self, payload))
+        case .agentControl: .agentControl(try decodeJSON(AgentControl.self, payload))
+        case .agentState: .agentState(try decodeJSON(AgentState.self, payload))
         case .audioConfig: .audioConfig(try decodeJSON(AudioConfig.self, payload))
         case .audioPacket: .audioPacket(try AudioPacket.decode(payload))
         case .fileOffer: .fileOffer(try decodeJSON(FileOffer.self, payload))

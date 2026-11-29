@@ -45,6 +45,8 @@ namespace Vantage.Protocol.Messages;
 [JsonSerializable(typeof(AppList))]
 [JsonSerializable(typeof(AppIcon))]
 [JsonSerializable(typeof(TextFocus))]
+[JsonSerializable(typeof(AgentControl))]
+[JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DictationControl))]
 [JsonSerializable(typeof(CursorShape))]
 [JsonSerializable(typeof(VideoConfig))]

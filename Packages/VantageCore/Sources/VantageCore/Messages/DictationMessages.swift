@@ -65,9 +65,11 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
     /// as one waiting for a display; the client checks `HostCapabilities.inputOnlySessions` and
     /// hangs up if it's missing.
     public var inputOnly: Bool?
+    /// The client understands `agentState` (and shows agents working on the computer).
+    public var agents: Bool?
 
     public init(dictation: Bool? = nil, macAudio: Bool? = nil, fileTransfer: Bool? = nil, filesOnly: Bool? = nil, localCursor: Bool? = nil, curtain: Bool? = nil,
-                inputOnly: Bool? = nil) {
+                inputOnly: Bool? = nil, agents: Bool? = nil) {
         self.dictation = dictation
         self.macAudio = macAudio
         self.fileTransfer = fileTransfer
@@ -75,6 +77,7 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
         self.localCursor = localCursor
         self.curtain = curtain
         self.inputOnly = inputOnly
+        self.agents = agents
     }
 }
 
