@@ -19,6 +19,8 @@ Casement stores the following on your devices to work. None of it is sent to the
 - In the Keychain: this device's identity key, used to prove to your computers that it's really this device. If you choose to add them, it also holds your Tailscale API token or OAuth client, and the account name and password for each Mac you saved one for.
 - The last 30 dictations you sent, so you can copy or send one again. They stay on that device, are never synced or backed up, and are deleted when you turn off **Save Dictation History** in Settings › Controls.
 - The Parakeet speech model, if you choose to download it for dictation on your device.
+- A small picture of each computer's screen as you last saw it, shown in your list of computers. Each stays on that device: it's protected while the device is locked, never synced or backed up, and never shown in widgets. Turning off **Show Last Screen** in Settings › Privacy & Security deletes them all; removing a computer deletes its picture.
+- Which computer to open when Casement starts, if you choose one, and the route and date of each computer's connections from that device, for its Info sheet. They stay on that device and aren't synced.
 - Files you receive, in the app's own folder (on iPhone and iPad, Files › On My iPhone/iPad › Casement › Received; on a Mac, your Downloads folder).
 
 **In Casement Host:**
@@ -28,7 +30,7 @@ Casement stores the following on your devices to work. None of it is sent to the
 - Files you send to the computer, saved to Downloads or the folder you choose.
 - On a PC with **Control administrator prompts and apps** on: Casement Host Service's key (proving the service to Casement Host) and its logs, in `C:\ProgramData\Casement Host Service`, readable only by Windows and administrators. Turning the setting off deletes them.
 
-Removing a device in Casement deletes the secrets saved for it. Deleting the app deletes its data, though Apple's Keychain items can outlive the app on some devices.
+Removing a computer in Casement deletes the secrets and the picture saved for it. Deleting the app deletes its data, though Apple's Keychain items can outlive the app on some devices.
 
 ## What goes over the network
 
@@ -39,7 +41,7 @@ Casement connects only to the places below, and only when you use the matching f
 | Your own computers, over Tailscale | When you connect, check availability, transfer files, or dictate | The session itself: screen video, sound, input, clipboard content, files, and dictation audio |
 | Your own computers, over your local network or a cable | Only if you turn on **Local network connections** in Casement Host and **Local Network** in Casement, for a computer this device has already paired with | The same session, encrypted end to end by Casement |
 | Your local network (Bonjour) | While those settings are on: Casement Host announces itself, and Casement looks for it | Casement Host announces the Mac's name, Casement's port, and a short fingerprint of the Mac's public identity key to devices on the same network. Casement only listens |
-| Your Mac's built-in Screen Sharing (port 5900) | Only when you use Type Password or Log In with Screen Sharing | Your saved Mac account name and password, to type them at the Mac |
+| Your Mac's built-in Screen Sharing (port 5900) | When you use Type Password or Log In with Screen Sharing, and when you tap **Check Connection** in a Mac's Info, which only opens and closes a connection to see whether it answers | Your saved Mac account name and password, to type them at the Mac (Check Connection sends nothing) |
 | `api.tailscale.com` | Only if you add a Tailscale key, to list your tailnet's devices | Your Tailscale key. Tailscale returns your device list, which stays on your device |
 | Hugging Face | Only if you turn on the built-in Parakeet dictation model in Casement Host, or choose **Download** for Parakeet in Casement's own Settings › Controls on an iPhone, iPad, or Mac | A download request for the model files (about 490 MB). Hugging Face sees your IP address, as with any download |
 | GitHub | Casement Host for Mac and Windows, about once a day, while **Install updates automatically** is on (it is by default), or when you choose **Check for updates** | A download request for the latest release's update information and, when there's a newer version, the update itself. GitHub sees your computer's IP address and Casement Host's version, as with any download. Nothing about you or your devices is sent, and the developer can't see these requests |

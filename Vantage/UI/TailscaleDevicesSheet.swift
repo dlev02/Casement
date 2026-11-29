@@ -42,6 +42,7 @@ struct TailscaleDevicesSheet: View {
             }
             .task { if account.isSignedIn || ClientOptions.tailscaleFixture != nil { await load() } }
         }
+        .offersHostDownloadThroughHandoff()
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 540, minHeight: 440, idealHeight: 560)
         #endif
@@ -49,7 +50,13 @@ struct TailscaleDevicesSheet: View {
 
     @ViewBuilder private var deviceList: some View {
         if isLoading && devices.isEmpty {
-            ProgressView("Loading your tailnet…")
+            VStack(spacing: 18) {
+                ComputerSearchAnimation()
+                Text("Looking for computers…")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage, devices.isEmpty {
             ContentUnavailableView {
                 Label("Couldn't Load Devices", systemImage: "exclamationmark.triangle")
@@ -61,6 +68,15 @@ struct TailscaleDevicesSheet: View {
             }
         } else {
             List {
+                if isChecking {
+                    Section {
+                        ComputerSearchAnimation(accessibilityText: "Checking for Casement Host")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .listRowBackground(Color.clear)
+                    }
+                    .transition(.opacity)
+                }
                 if !addedJustNow.isEmpty {
                     Section {
                         ForEach(addedJustNow) { device in nextStepRow(device) }
@@ -80,7 +96,10 @@ struct TailscaleDevicesSheet: View {
                     } header: {
                         Text("Macs and PCs")
                     } footer: {
-                        Text("To control a Mac or PC, install Casement Host on it and pair once with the code it shows. On a Mac, also grant Screen Recording and Accessibility.")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("To control a Mac or PC, install Casement Host on it and pair once with the code it shows. On a Mac, also grant Screen Recording and Accessibility.")
+                            GetHostLink()
+                        }
                     }
                 }
                 if !unsupported.isEmpty {
@@ -94,6 +113,7 @@ struct TailscaleDevicesSheet: View {
                 }
             }
             .refreshable { await load() }
+            .animation(.smooth(duration: 0.35), value: isChecking)
         }
     }
 
@@ -126,6 +146,9 @@ struct TailscaleDevicesSheet: View {
         }
         .padding(.vertical, 4)
     }
+
+    /// Casement Host is being looked for on any computer listed.
+    private var isChecking: Bool { macs.contains { probes[$0.id] == .checking } }
 
     /// Computers added in this sheet, in the order they're listed.
     private var addedJustNow: [TailscaleDevice] { macs.filter { justAdded.contains($0.id) } }

@@ -47,6 +47,9 @@ config. The only hard-coded URLs are in the table above.
 - The device identity key (Ed25519), the Tailscale key, and Mac passwords: Keychain. Optional
   iCloud Keychain sync is Apple's end-to-end-encrypted service, so the developer can't read it.
   Data synced by the user's own iCloud isn't "collected" by the developer.
+- Each computer's last screen (Settings › Privacy & Security › Show Last Screen): a small HEIC
+  in Application Support, complete file protection, excluded from backups, never synced or put
+  in the widget catalog. Turning the setting off deletes them.
 - Dictation audio is transcribed on the device (SpeechAnalyzer) or sent to the user's own
   computer, and isn't kept.
 - Logs use `os.Logger`. Transcripts are `.private` (`docs/guide/dictation-and-audio.md`, Dictation) and nothing is

@@ -44,6 +44,8 @@ final class DeviceStore {
             guard let self else { return }
             DeviceSecrets.fillInOnce(devices)
         }
+        // A picture finished after its computer was removed isn't kept.
+        LastScreenStore.isListed = { [weak self] id in self?.devices.contains { $0.id == id } ?? false }
         cloud.onRemoteDevices = { [weak self] devices, tombstones in self?.merge(remote: devices, tombstones: tombstones) }
         if cloud.shouldTurnOnByDefault {
             setCloudSync(true)
@@ -74,6 +76,7 @@ final class DeviceStore {
             if let index = devices.firstIndex(where: { $0.id == id }),
                (devices[index].updatedAt ?? .distantPast) < date {
                 DeviceSecrets.removeAll(for: devices.remove(at: index))
+                forgetOnThisDevice(id)
                 changed = true
             }
         }
@@ -149,7 +152,16 @@ final class DeviceStore {
         devices.removeAll { $0.id == device.id }
         tombstones[device.id] = Date()
         DeviceSecrets.removeAll(for: device, sharedNames: !cloud.isEnabled || cloud.deviceListAvailability == .available)
+        forgetOnThisDevice(device.id)
         save()
+    }
+
+    /// What only this device kept about a computer that's gone: its last screen, its connection
+    /// history, and Connect When Casement Opens.
+    private func forgetOnThisDevice(_ id: UUID) {
+        LastScreenStore.shared.remove(id)
+        ConnectionHistory.remove(id)
+        ConnectAtLaunch.set(false, for: id)
     }
 
     func markConnected(_ device: SavedDevice) {

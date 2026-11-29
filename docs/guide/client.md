@@ -35,7 +35,62 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   steps (install Casement Host, add the computer, pair) with a link to the download, then Add
   from Tailscale… and Add Manually… as two equal bordered buttons, side by side where they fit.
   It is the setup guide for a two-part product, so the steps stay spelled out; buttons in a
-  window's content are bordered, not glass (`CODING_STANDARDS.md`).
+  window's content are bordered, not glass (`CODING_STANDARDS.md`). Its picture is
+  `ComputerSearchAnimation` (this device, travelling dots, a computer, rings spreading from the
+  device; `TimelineView` at 30 fps only while on screen, still under Reduce Motion, one VoiceOver
+  element), which Add from Tailscale also shows while it loads the tailnet and while any computer
+  is still being checked for Casement Host. "Get Casement Host" has a Send Link `ShareLink` beside
+  it (`GetHostLink`, also in Add from Tailscale's footer), and while the empty list, Add from
+  Tailscale or Add Computer is up the app publishes an `NSUserActivityTypeBrowsingWeb` activity for
+  the download page (`offersHostDownloadThroughHandoff` in `AddComputerViews.swift`, iOS only), so a Mac on the same iCloud
+  account offers it in its Dock; the empty list says so in one line. Handoff itself needs two real
+  devices and hasn't been seen working yet.
+- **Last screen** (`LastScreenStore`, `LastScreenRecorder`, `LastScreenThumbnail`, 2026-11-28):
+  each card and row shows a small picture of what the computer showed when this device last saw
+  it. Settings → Privacy & Security → Show Last Screen (`vantage.lastScreenPreviews`, on by
+  default); off deletes every picture at once, and removing a computer deletes its own
+  (`DeviceStore.forgetOnThisDevice`, also when iCloud removes it). Files are
+  `Application Support/Vantage/previews/<device id>`: HEIC (JPEG fallback), ≤ 800 px on the long
+  side, a few KB to tens of KB, complete file protection on iOS and visionOS, excluded from
+  backups, never synced, never in `DeviceCatalog`, never logged. The session model owns a
+  recorder while the picture is live (never in Trackpad & Keyboard): it captures in `stop()`,
+  on `willResignActive` (before the switcher's snapshot and `suspend()`), and at most once a
+  minute. The picture is `AVSampleBufferVideoRenderer.displayedPixelBuffer()` (iOS 17.4+; the
+  Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
+  (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
+  no second decoder. Once any computer has a picture every card and row makes room for one (the
+  glyph stands in for the rest), and the grid goes two across on a phone (`minimum: 160`). The
+  frame is 16:10; a picture more than 20 % off that (a display fitted to an upright phone) shows
+  whole over a blur of itself instead of cropped. Over a picture the platform and time are white
+  on a top dim. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
+  app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
+  switcher). The Mac client shows it in the selected computer's header. Test:
+  `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
+- **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac): read-only, with
+  the last screen or glyph, the name and a live availability check, then Address, Route or Last
+  Route, Paired, Encryption, Identity (fingerprint, Copy), Synced, Platform, Last Connected, and
+  Edit opens the usual sheet over it. Route, Paired's date and Encryption come from
+  `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
+  and whether the last went over the local network, written in
+  `ScreenSessionModel.connectionStateChanged`); without it, Paired says what the availability
+  check shows. Loopback test hosts read as Tailscale there (DEBUG only). **Check Connection**
+  (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
+  time the TCP connection took to open (one round trip): the local route when Local Network is on
+  and the computer is advertising under its key, the saved address through the signed
+  availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
+  Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
+  sentence (`ConnectionCheck.summary`), and a row when Tailscale isn't up on this device. No new
+  destinations: only the computer's own addresses.
+- **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
+  `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a
+  second and, if no widget, Siri, link or opened file filled `PendingConnection` and no
+  `-VantageAutoConnect` is set, puts the computer there, so it opens once App Lock clears, as Siri
+  does. Taken once per process, so a failed connection or a Disconnect never tries again;
+  choosing a computer replaces the last; removing it clears it. Checked on the iPhone simulator:
+  a plain relaunch opened the synthetic host's session.
+- **Edit Computer** groups its rows: Computer (name, address, port, Connect When Casement Opens),
+  Picture (quality, codec, Virtual Display or Fit Display), While Connected (sound, Curtain),
+  Controls (Natural Scrolling, ⌘ Acts as Ctrl on a PC, the control strip), Mac Sign-In, Identity.
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once
