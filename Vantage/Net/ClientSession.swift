@@ -90,7 +90,8 @@ final class ClientSession {
     /// Where the current connection actually goes (Tailscale, a private network, …); nil until one is open.
     private(set) var path: HostRoute.PathReach?
     /// The connection is outside Tailscale: the local network, a cable or the person's own VPN.
-    var isOffTailnet: Bool? { path.map { $0 != .tailnet } }
+    /// (`-VantageDemoRoutes 1` counts a DEBUG test host on loopback as Tailscale, for pictures.)
+    var isOffTailnet: Bool? { path.map { $0 != .tailnet && !($0 == .loopback && ClientOptions.demoRoutes) } }
     /// The address the current connection reached, as the path resolved it (an IP for a name or a
     /// Bonjour service); nil until one is open.
     private(set) var remoteAddress: String?
@@ -198,12 +199,18 @@ final class ClientSession {
     /// What the Mac shows for this device ("iPad" on iOS, which hides the user's device name;
     /// the computer name from Sharing settings on a Mac).
     static var localDeviceName: String {
+        #if DEBUG
+        // `-VantageDeviceName <name>`: what the Mac shows for this device. A simulator gives its own
+        // name ("Casement Dec iPad") where a real iPad gives "iPad" (update-log pictures).
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-VantageDeviceName"), index + 1 < args.count { return args[index + 1] }
+        #endif
         #if canImport(UIKit)
-        UIDevice.current.name
+        return UIDevice.current.name
         #elseif os(macOS)
-        MacComputer.name
+        return MacComputer.name
         #else
-        "iPad"
+        return "iPad"
         #endif
     }
 

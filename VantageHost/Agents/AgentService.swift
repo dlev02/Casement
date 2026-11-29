@@ -199,6 +199,14 @@ final class AgentService {
 
     var isEnabled: Bool { snapshot.book.enabled }
     var address: String { "127.0.0.1:\(port)" }
+    /// The address Settings shows. `--agents-demo` shows the default port, so pictures taken
+    /// from a test host on another port read as a real Mac's (copying still gives the real one).
+    var shownAddress: String {
+        #if DEBUG
+        if HostOptions.shared.agentsDemo { return "127.0.0.1:\(Self.defaultPort)" }
+        #endif
+        return address
+    }
     var endpointURL: String { "http://\(address)/mcp" }
 
     func setEnabled(_ on: Bool) {
@@ -331,6 +339,12 @@ enum AgentDemo {
             else if let added = await hub.addAgent(kind: .claudeCode, name: "Claude Code", token: token) { id = added.id }
             else { return }
             await hub.updateAgent(id) { $0.appRules["com.example.casementtest"] = .allow }
+            // A second, idle agent, so Settings › Agents shows a list as a real Mac's would.
+            let idle = "cas_demo-agent-token-not-a-secret-0000000000001"
+            if await !hub.book.agents.contains(where: { $0.token == idle }),
+               let added = await hub.addAgent(kind: .codex, name: "Codex", token: idle) {
+                await hub.updateAgent(added.id) { $0.lastSeen = Date().addingTimeInterval(-4 * 60) }
+            }
             var round = 0
             while !Task.isCancelled {
                 round += 1

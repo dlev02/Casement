@@ -102,6 +102,24 @@ picture's size at 2x (a 2752 × 2064 picture fills a 13" iPad in landscape). The
 use it with the made-up desktops in `docs/images/source/` (HTML, rendered with headless Chrome:
 `"Google Chrome" --headless=new --force-device-scale-factor=2 --window-size=1376,1032
 --screenshot=out.png file://…/mac-desktop.html`); never screenshot a real desktop for the README.
+Render the desktop at the shape of the session area so the picture fills it: upright on an iPhone
+18 Pro that's 402 × 670 pt above the strip (`--window-size=536,893`, which takes the page's
+portrait layout), sideways 732 × 402 pt (`--window-size=1311,720`).
+
+**Update-log pictures** (DEBUG, 2026-11-29): the client's `-VantageDemoRoutes 1` names a loopback
+test host by the route it stands for (Tailscale, with `100.64.0.10` in the connection figures and
+Check Connection's Tailscale row) instead of "This Mac"; `-VantageAddressTestFixture <ms>` makes
+Edit Computer's Private Address test answer "Reached in <ms> ms" without the network and stay on
+it; `-VantageDemoICloud 1` has Settings' header say "Synced with iCloud"; `-VantageDeviceName <name>`
+is what the Mac shows for the device (a simulator otherwise sends its own name, where a real iPad
+sends "iPad"); `-VantageLogInFixture 1` also makes Check Connection's Screen Sharing row pass
+without trying port 5900; and `-VantageIgnoreHardwareKeyboard 1` also brings back the deck's keys
+and mode switch. On the host, `--demo-routes` names a loopback device's route Tailscale in the
+menu, `--show-pairing-code` opens Pair a Device at launch with a real code, countdown and QR code,
+`--preview-update uptodate` fills General's Updates section, and `--agents-demo` adds an idle Codex
+and shows Settings › Agents' address as `127.0.0.1:47810` whatever `--agents-port` is. A synthetic
+host's per-port suite keeps a paired device's name from its first pairing; `defaults delete
+com.benjaminlevinson.vantage.synthetic.<port>` and pair again to change it.
 
 To test against the **real** host (display capture + CGEvent input) from the simulator, launch the
 Debug host with `--pairing-code 246810` and no `--synthetic-capture`, then auto-connect the

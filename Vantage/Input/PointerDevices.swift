@@ -30,7 +30,8 @@ final class ConnectedInputDevices {
 
     private func refresh() {
         let pointer = !GCMouse.mice().isEmpty
-        let keyboard = GCKeyboard.coalesced != nil
+        // A simulator always reports the Mac's keyboard; `-VantageIgnoreHardwareKeyboard 1` hides it here too.
+        let keyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
         if pointer != hasPointer { hasPointer = pointer }
         if keyboard != hasKeyboard { hasKeyboard = keyboard }
     }

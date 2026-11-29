@@ -107,8 +107,10 @@ enum ConnectionHistory {
 
         /// DEBUG: a test host on this Mac (127.0.0.1, ::1) is "This Mac" wherever a route is named,
         /// as Casement Host calls the device; release builds never reach a loopback host.
+        /// `-VantageDemoRoutes 1` names the route as a real computer's would (update-log pictures).
         nonisolated static func testHostName(_ host: String) -> String? {
             #if DEBUG
+            if ClientOptions.demoRoutes { return nil }
             let bare = host.split(separator: ":").count > 2 ? host : String(host.split(separator: ":").first ?? "")
             return ["127.0.0.1", "::1", "localhost"].contains(bare) ? "This Mac" : nil
             #else

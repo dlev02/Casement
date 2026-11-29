@@ -842,7 +842,8 @@ struct RemoteSessionLayout: View {
 
     private var connectionFacts: ConnectionCard.Facts {
         ConnectionCard.Facts(details: model.connectionDetails, stream: session.activeConfig, quality: model.quality,
-                             isLocal: session.isOffTailnet, address: session.remoteAddress ?? (session.route == nil ? nil : device.host),
+                             isLocal: session.isOffTailnet,
+                             address: ClientOptions.shownAddress(session.remoteAddress ?? (session.route == nil ? nil : device.host)),
                              host: host)
     }
 
