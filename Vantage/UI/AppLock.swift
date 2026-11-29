@@ -191,6 +191,7 @@ struct LockOverlay: View {
                         .frame(minWidth: 140)
                 }
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             }

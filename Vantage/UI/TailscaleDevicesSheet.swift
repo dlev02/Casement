@@ -64,7 +64,7 @@ struct TailscaleDevicesSheet: View {
             } description: {
                 Text(errorMessage)
             } actions: {
-                Button("Try Again") { Task { await load() } }.buttonStyle(.onCardProminent)
+                Button("Try Again") { Task { await load() } }.buttonStyle(.onCardProminent).prominentFill()
                 Button("Sign Out") { account.signOut() }
             }
         } else {
@@ -147,6 +147,7 @@ struct TailscaleDevicesSheet: View {
                     .buttonStyle(.bordered) // a glass button in every row of a sheet is a lot of glass
                     #else
                     .buttonStyle(.glassProminent)
+                    .prominentFill()
                     #endif
                     .controlSize(.small)
                     .accessibilityLabel("Add \(device.displayName)")

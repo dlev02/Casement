@@ -131,6 +131,7 @@ struct WelcomeCard: View {
                 Text("Continue").frame(maxWidth: .infinity)
             }
             .buttonStyle(.onCardProminent)
+            .prominentFill()
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .frame(maxWidth: 460)

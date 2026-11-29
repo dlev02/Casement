@@ -34,6 +34,7 @@ struct TransfersView: View {
                     if canSend {
                         Button("Send Files…") { showImporter = true }
                             .buttonStyle(.onCardProminent)
+                            .prominentFill()
                     }
                 }
             } else {

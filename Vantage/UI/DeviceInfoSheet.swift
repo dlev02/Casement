@@ -150,6 +150,7 @@ struct DeviceInfoSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
+                    .tint(item.isProminent ? Color("ProminentFill") : .accentColor)
                     .accessibilityIdentifier(item.identifier)
                 }
             }

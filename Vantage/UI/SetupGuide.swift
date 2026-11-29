@@ -202,6 +202,7 @@ struct SetupGuide: View {
             VStack(alignment: .leading, spacing: 14) {
                 Button(tailscaleInstalled ? "Open Tailscale" : "Get Tailscale") { TailscaleReachability.openTailscaleApp() }
                     .buttonStyle(.onCardProminent)
+                    .prominentFill()
                 tailscaleKeyRow
             }
         case .computer:
@@ -251,6 +252,7 @@ struct SetupGuide: View {
             Text("Add from Tailscale…").fixedSize(horizontal: !wraps, vertical: true)
         }
         .buttonStyle(.onCardProminent)
+        .prominentFill()
         .accessibilityIdentifier("setup.addFromTailscale")
         Button { showsAddManually = true } label: {
             Text("Add Manually…").fixedSize(horizontal: !wraps, vertical: true)
@@ -281,6 +283,7 @@ struct SetupGuide: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .controlSize(.large)
                 .disabled(!progress.canConnect)
                 .accessibilityIdentifier("setup.connect")
