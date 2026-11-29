@@ -275,9 +275,11 @@ import Testing
     }
 
     @Test func thePersonsInputPausesAgentsAndStalesTheirScreenshots() async throws {
+        // The person stays "active" for a second so the calls below, which take real time on a
+        // slow machine, all land inside it (300 ms was too tight for CI).
         var timing = AgentHub.Timing()
-        timing.resumeAfter = .milliseconds(300)
-        timing.idleBefore = .milliseconds(400)
+        timing.resumeAfter = .milliseconds(1000)
+        timing.idleBefore = .milliseconds(1100)
         timing.callWait = .milliseconds(200)
         let rig = await Self.rig(timing: timing)
         _ = await rig.callTool("screenshot")
@@ -294,7 +296,7 @@ import Testing
         #expect(paused?["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("\"status\":\"paused\"") == true)
         #expect(await rig.hub.snapshot().live[rig.agentID]?.state == .pausedForYou)
         // Once they've stopped long enough, the same click goes through and the pointer goes back.
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(for: .milliseconds(1200))
         let before = await rig.desktop.pointerLocation()
         let clicked = await rig.callTool("click", ["coordinate": [500, 300]])
         #expect(clicked?["isError"] == false)
