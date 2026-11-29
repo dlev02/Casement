@@ -113,6 +113,8 @@ import Testing
                                                       blockedAdminApp: "Task Manager"))),
         ("hostStatusSecureDesktop", .hostStatus(HostStatus(isScreenLocked: true, isSecureInputActive: false, inputPath: .native,
                                                            message: "The PC is locked", controlsSecureDesktop: true))),
+        ("hostStatusGoingAway", .hostStatus(HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native,
+                                                       goingAway: .quitting))),
         ("fileOffer", .fileOffer(FileOffer(id: id, name: "Quarterly Report.pdf", byteCount: 70_000_000_000,
                                            modified: Date(timeIntervalSinceReferenceDate: 780_000_000.5), uti: "com.adobe.pdf"))),
         ("fileAccept", .fileAccept(FileAccept(id: id, resumeOffset: 1_048_576))),

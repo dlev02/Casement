@@ -1342,7 +1342,8 @@ final class ScreenSessionModel {
 
     private func connectionStateChanged(_ state: ClientSession.State) {
         logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
-                                     platform: { [weak self] in self?.hostPlatform ?? .macOS })
+                                     platform: { [weak self] in self?.hostPlatform ?? .macOS },
+                                     goingAway: { [weak self] in self?.session.goingAway })
         if state == .connected {
             sentWindowOptions = nil
             sendWindowOptions()

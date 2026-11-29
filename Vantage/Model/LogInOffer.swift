@@ -15,6 +15,11 @@ import VantageCore
 /// nothing is offered. A restart to the login window takes longer than that, so the offer still
 /// comes for one. (Screen Sharing's handshake before signing in looked no help: a logged-in Mac
 /// offers security types 30, 33, 36 and 35, and the login window's list hasn't been seen.)
+///
+/// Casement Host also says why it's going away when it can (`HostStatus.goingAway`): after
+/// "quitting" (quit by hand, or relaunching for an update) the Mac stays logged in, so nothing is
+/// offered for that outage at all. "Restarting" or "logging out", or nothing said (a crash or a
+/// power cut looks the same), keep the rule above.
 @MainActor @Observable
 final class LogInOffer {
     enum Offer: Equatable { case logIn, savePassword }
@@ -39,7 +44,8 @@ final class LogInOffer {
 
     /// The connection's state changed. `device` and `platform` are read when the check runs.
     func connectionChanged(_ state: ClientSession.State, device: @escaping @MainActor () -> SavedDevice,
-                           platform: @escaping @MainActor () -> HostPlatform) {
+                           platform: @escaping @MainActor () -> HostPlatform,
+                           goingAway: @escaping @MainActor () -> HostGoingAway? = { nil }) {
         if state == .connected || wasConnected { hostLastSeen = .now }
         wasConnected = state == .connected
         switch state {
@@ -52,7 +58,11 @@ final class LogInOffer {
                     guard platform() != .windows else { return }
                     let computer = device()
                     let seenAgo = self?.hostLastSeen.map { ContinuousClock.now - $0 }
-                    if !Self.offers(hostSeenAgo: seenAgo) {
+                    if goingAway() == .quitting {
+                        // Casement Host said it was quitting: the Mac is logged in, whatever Screen Sharing says.
+                        if !saidWhy { self?.log.info("not offering Log In: Casement Host said it was quitting") }
+                        saidWhy = true
+                    } else if !Self.offers(hostSeenAgo: seenAgo) {
                         // Logged in moments ago: Casement Host quit or is restarting, not the login window.
                         if !saidWhy { self?.log.info("not offering Log In: Casement Host answered \(Int(seenAgo?.components.seconds ?? 0)) s ago") }
                         saidWhy = true

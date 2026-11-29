@@ -98,6 +98,10 @@ final class ClientSession {
     /// keyboard, and nothing asks for a picture.
     private(set) var isInputOnly = false
     private(set) var hostStatus: HostStatus?
+    /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
+    /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
+    /// power cut looks the same), and again once a connection is open.
+    private(set) var goingAway: HostGoingAway?
 
     private var channel: MessageChannel?
     private var device: SavedDevice?
@@ -653,6 +657,7 @@ final class ClientSession {
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
+                goingAway = nil
                 state = .connected
                 hasConnected = true
                 lastFailure = nil
@@ -941,7 +946,12 @@ final class ClientSession {
             default: break
             }
             #endif
-            hostStatus = status
+            if let reason = status.goingAway {
+                goingAway = reason
+                log.notice("the computer is going away: \(reason.rawValue, privacy: .public)")
+            } else {
+                hostStatus = status
+            }
         case .curtainStatus(let status):
             curtainStatus = status
         case .appList, .appIcon, .textFocus:

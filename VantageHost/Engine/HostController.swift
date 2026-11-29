@@ -255,6 +255,32 @@ final class HostController {
         startListener()
     }
 
+    /// The sessions to tell why Casement Host is going away (`sayGoingAway(_:to:)`).
+    var sessionsToSayGoodbyeTo: [HostSession] { sessions }
+
+    /// Tells every screen session why Casement Host is going away, waiting at most half a second:
+    /// the app is quitting, and a dead connection mustn't hold the quit up. Off the main actor:
+    /// while AppKit waits for `terminateLater`'s answer it runs a modal loop that doesn't run
+    /// main-actor work.
+    nonisolated static func sayGoingAway(_ reason: HostGoingAway, to sessions: [HostSession]) async {
+        guard !sessions.isEmpty else { return }
+        Log(.controller).info("going away: \(reason.rawValue, privacy: .public); telling \(sessions.count) session(s)")
+        let once = OSAllocatedUnfairLock(initialState: false)
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            let finish: @Sendable () -> Void = { if once.withLock({ let first = !$0; $0 = true; return first }) { finished.resume() } }
+            Task.detached {
+                await withTaskGroup(of: Void.self) { group in
+                    for session in sessions { group.addTask { await session.sayGoingAway(reason) } }
+                }
+                finish()
+            }
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(500))
+                finish()
+            }
+        }
+    }
+
     func stop() {
         agents.stop()
         keepAwake.release()

@@ -133,17 +133,39 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let reason = RestartGuard.systemQuitReason(),
-              RestartGuard.isEnabled,
-              controller.hasConnectedClients,
-              !controller.safeRestartStaged
-        else { return .terminateNow }
+        let systemReason = RestartGuard.systemQuitReason()
+        guard controller.hasConnectedClients else { return .terminateNow }
+        // Devices hear why before the connection closes: after a plain quit (or an update's
+        // relaunch) the Mac stays logged in, so they don't offer Log In for it.
+        let goingAway: HostGoingAway = switch systemReason {
+        case .restart?: .restarting
+        case .shutDown?: .shuttingDown
+        case .logOut?: .loggingOut
+        case nil: .quitting
+        }
+        let sessions = controller.sessionsToSayGoodbyeTo
+        // AppKit answers `terminateLater` in a modal loop that runs no main-actor work, so the
+        // goodbye goes off it and the answer comes back through the run loop in that mode.
+        let quitAfterGoodbye = {
+            Task.detached {
+                await HostController.sayGoingAway(goingAway, to: sessions)
+                RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+                    MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        }
+        guard let reason = systemReason, RestartGuard.isEnabled, !controller.safeRestartStaged else {
+            quitAfterGoodbye()
+            return .terminateLater
+        }
         // Answer later so loginwindow waits for the prompt instead of timing the restart out.
         let fileVaultOn = controller.readiness?.fileVaultOn
         let canRestartSafely = controller.readiness?.authRestartSupported == true
         DispatchQueue.main.async {
             let proceed = RestartGuard.confirm(reason, fileVaultOn: fileVaultOn, canRestartSafely: canRestartSafely)
-            sender.reply(toApplicationShouldTerminate: proceed)
+            guard proceed else { return sender.reply(toApplicationShouldTerminate: false) }
+            quitAfterGoodbye()
         }
         return .terminateLater
     }

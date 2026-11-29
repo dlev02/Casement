@@ -1101,6 +1101,15 @@ actor HostSession {
         await teardown()
     }
 
+    /// Casement Host is on its way out: tell a screen session why, so the device knows whether
+    /// the Mac stays logged in. The connection closes as the app quits.
+    func sayGoingAway(_ reason: HostGoingAway) async {
+        guard state == .streaming else { return }
+        var status = lifecycle.lastSentStatus ?? HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native)
+        status.goingAway = reason
+        try? await channel.send(.hostStatus(status))
+    }
+
     /// Disconnect in the menu: tell the device and end the session.
     func endFromThisMac() async {
         guard state != .closed else { return }

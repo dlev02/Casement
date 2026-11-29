@@ -216,6 +216,10 @@ public class GoldenVectorTests
             IsScreenLocked = true, IsSecureInputActive = false, InputPath = HostInputPath.Native, Message = "The PC is locked",
             ControlsSecureDesktop = true,
         }),
+        ("hostStatusGoingAway", new HostStatus
+        {
+            IsScreenLocked = false, IsSecureInputActive = false, InputPath = HostInputPath.Native, GoingAway = "quitting",
+        }),
         ("fileOffer", new FileOffer
         {
             Id = Id, Name = "Quarterly Report.pdf", ByteCount = 70_000_000_000,
