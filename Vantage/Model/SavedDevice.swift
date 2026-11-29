@@ -37,6 +37,23 @@ struct ConnectionAddress: Equatable {
         self.port = number
     }
 
+    /// Why `text` can't be a private address, or nil when it can (a VPN or home-network IP, or a
+    /// name that isn't Tailscale's, which is checked once it resolves).
+    static func privateAddressProblem(_ text: String, port: UInt16) -> String? {
+        guard let address = try? ConnectionAddress(host: text, port: String(port)) else {
+            return "Enter an IP address or name, optionally followed by :port."
+        }
+        let host = NWEndpoint.Host(address.host)
+        if VantageNetwork.isTailscaleAddress(host) { return "That's a Tailscale address. Put it in Tailscale Address." }
+        if VantageNetwork.addressBytes(of: host) != nil, !VantageNetwork.isLocalNetworkAddress(host) {
+            #if DEBUG
+            if VantageNetwork.isLoopback(host) { return nil } // a test host on this machine
+            #endif
+            return "That address is on the internet. Use your VPN's address."
+        }
+        return nil
+    }
+
     enum AddressError: LocalizedError {
         case invalidHost, invalidPort
         var errorDescription: String? {
@@ -102,6 +119,19 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// devices saved by earlier builds decode; nil until the first connection with a host that
     /// proves its identity. Syncs with the entry.
     var hostPublicKey: Data?
+    /// Where Casement Host answers without Tailscale: the computer's address on the person's own
+    /// VPN (WireGuard, ZeroTier, a work VPN) or home network, an IP or name with an optional
+    /// `:port` (the computer's port otherwise). Tried after the Bonjour route and before Tailscale,
+    /// always with Casement's own encryption and only against `hostPublicKey`, so it does nothing
+    /// until this device has paired. Not `homeAddress`, which is where Screen Sharing answers at the
+    /// login window. Optional so devices saved by earlier builds decode; syncs with the entry.
+    var privateAddress: String?
+
+    /// The private address as host and port, nil when none is saved or it doesn't parse.
+    var privateEndpoint: ConnectionAddress? {
+        guard let privateAddress, !privateAddress.isEmpty else { return nil }
+        return try? ConnectionAddress(host: privateAddress, port: String(port))
+    }
 
     /// What the device runs, from `os` (recorded from the host itself once it has answered).
     var platform: HostPlatform { HostPlatform(savedOS: os) }
@@ -124,7 +154,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -142,6 +172,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.playMacAudio = playMacAudio
         self.commandSendsControl = commandSendsControl
         self.hostPublicKey = hostPublicKey
+        self.privateAddress = privateAddress
     }
 }
 

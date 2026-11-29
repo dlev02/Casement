@@ -1,7 +1,8 @@
 import SwiftUI
 import VantageCore
 
-/// Adds or edits a device by MagicDNS name or Tailscale IP. No credentials required for v1.
+/// Adds or edits a device by MagicDNS name or Tailscale IP, and optionally the private address
+/// where it answers on the person's own VPN or home network (tested on Save).
 ///
 /// A PC (known once its host has answered) gets "⌘ Acts as Ctrl" instead of the Mac-only
 /// settings: the codec (its host sends H.264) and the saved password, which types through macOS
@@ -31,6 +32,10 @@ struct AddDeviceSheet: View {
     @State private var saveError: String?
     @State private var username = ""
     @State private var homeAddress = ""
+    /// Where Casement Host answers without Tailscale (`SavedDevice.privateAddress`).
+    @State private var privateAddress = ""
+    /// Save tests a new private address first (`PrivateAddressTest`).
+    @State private var addressTest: AddressTest = .idle
     @State private var commandSendsControl = true
     /// Save clears the remembered host key.
     @State private var forgetsIdentity = false
@@ -46,12 +51,12 @@ struct AddDeviceSheet: View {
                 // What the computer is and how to reach it.
                 Section("Computer") {
                     TextField("Name", text: $name)
-                    TextField("MagicDNS name or Tailscale IP", text: $host)
-                        #if canImport(UIKit)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        #endif
+                    // Two addresses now, so each row says which it is, as Wi-Fi's manual IP rows do.
+                    addressField("Tailscale Address", text: $host, prompt: "MagicDNS name or IP")
+                    addressField("Private Address", text: $privateAddress, prompt: "Optional")
+                        .accessibilityIdentifier("editComputer.privateAddress")
+                        .onChange(of: privateAddress) { addressTest = .idle }
+                    privateAddressStatus
                     TextField("Port", text: $port)
                         #if canImport(UIKit)
                         .keyboardType(.numberPad)
@@ -150,7 +155,7 @@ struct AddDeviceSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(name.isEmpty || host.isEmpty)
+                    Button("Save") { save() }.disabled(name.isEmpty || host.isEmpty || addressTest == .testing)
                 }
             }
             .onAppear(perform: populate)
@@ -164,6 +169,55 @@ struct AddDeviceSheet: View {
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 520, minHeight: 520, idealHeight: 640)
         #endif
+    }
+
+    private func addressField(_ title: LocalizedStringKey, text: Binding<String>, prompt: LocalizedStringKey) -> some View {
+        TextField(title, text: text, prompt: Text(prompt))
+            #if canImport(UIKit)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
+            .multilineTextAlignment(.trailing)
+            .labeledRow(title)
+            #endif
+    }
+
+    enum AddressTest: Equatable {
+        case idle, testing
+        case reached(Duration)
+        case failed(String)
+    }
+
+    /// Under the private address: what Save's test found, or that there's nothing to test it
+    /// against until this device has paired.
+    @ViewBuilder private var privateAddressStatus: some View {
+        let typed = !privateAddress.trimmingCharacters(in: .whitespaces).isEmpty
+        switch addressTest {
+        case .idle:
+            if typed, existing?.hostPublicKey == nil {
+                Text("Pair first").foregroundStyle(.secondary)
+                    .accessibilityIdentifier("editComputer.addressStatus")
+            }
+        case .testing:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Testing…").foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("editComputer.addressStatus")
+        case .reached(let time):
+            Label("Reached in \(max(1, Int((time / .milliseconds(1)).rounded()))) ms", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityIdentifier("editComputer.addressStatus")
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: 8) {
+                Label(reason, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.orange)
+                Button("Save Anyway") { save(testingPrivateAddress: false) }
+                    .accessibilityIdentifier("editComputer.saveAnyway")
+            }
+            .accessibilityIdentifier("editComputer.addressStatus")
+        }
     }
 
     /// What the device runs, as far as Vantage knows (a new device counts as a Mac until its host
@@ -214,16 +268,47 @@ struct AddDeviceSheet: View {
         savedPassword = password
         username = DeviceSecrets.username(for: existing) ?? ""
         homeAddress = existing.homeAddress ?? ""
+        privateAddress = existing.privateAddress ?? ""
         controlStrip = existing.controlStrip
         commandSendsControl = existing.commandSendsControl ?? true
     }
 
-    private func save() {
+    private func save(testingPrivateAddress: Bool = true) {
         let address: ConnectionAddress
         do {
             address = try ConnectionAddress(host: host, port: port)
         } catch {
             validationError = error.localizedDescription
+            return
+        }
+        let privateText = privateAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !privateText.isEmpty, let problem = ConnectionAddress.privateAddressProblem(privateText, port: address.port) {
+            validationError = problem
+            return
+        }
+        validationError = nil
+        // A new private address is tried before it's kept: reached, it saves; not, it says why and
+        // offers Save Anyway (the VPN may simply be off). Nothing to try it against before pairing.
+        if testingPrivateAddress, !privateText.isEmpty, privateText != (existing?.privateAddress ?? ""), var probed = existing,
+           probed.hostPublicKey != nil, !forgetsIdentity {
+            guard addressTest != .testing else { return }
+            addressTest = .testing
+            probed.port = address.port
+            Task {
+                let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+                let result = await PrivateAddressTest.run(privateText, for: probed, identity: identity)
+                guard addressTest == .testing, privateAddress.trimmingCharacters(in: .whitespacesAndNewlines) == privateText else { return }
+                switch result {
+                case .reached(let time):
+                    addressTest = .reached(time)
+                    try? await Task.sleep(for: .milliseconds(700)) // long enough to read
+                    save(testingPrivateAddress: false)
+                case .pairFirst:
+                    save(testingPrivateAddress: false)
+                case .failed(let reason):
+                    addressTest = .failed(reason)
+                }
+            }
             return
         }
         var device = existing ?? SavedDevice(name: name, host: address.host, port: address.port)
@@ -242,6 +327,7 @@ struct AddDeviceSheet: View {
         device.curtain = curtain ? true : nil
         let home = homeAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         device.homeAddress = home.isEmpty ? nil : home
+        device.privateAddress = privateText.isEmpty ? nil : privateText
         device.controlStrip = controlStrip
         if isPC { device.commandSendsControl = commandSendsControl }
         if forgetsIdentity { device.hostPublicKey = nil }
@@ -266,6 +352,16 @@ struct AddDeviceSheet: View {
         dismiss()
     }
 }
+
+#if canImport(UIKit)
+private extension View {
+    /// A form row with `title` leading and this field trailing (on the Mac, the grouped form labels
+    /// a titled field itself).
+    func labeledRow(_ title: LocalizedStringKey) -> some View {
+        LabeledContent { self } label: { Text(title) }
+    }
+}
+#endif
 
 /// A Mac password field with an eye button that shows what was typed.
 struct PasswordField: View {

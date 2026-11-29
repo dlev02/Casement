@@ -75,6 +75,8 @@ struct HostRoute: Sendable, CustomStringConvertible {
     enum Kind: Sendable, Equatable {
         /// The computer's Bonjour service on the local network, found by the key this device paired with.
         case bonjour
+        /// The computer's private address (`SavedDevice.privateAddress`): its own VPN or home network.
+        case privateAddress
         /// The computer's saved address: usually Tailscale; what it really is shows once the
         /// connection is open (`PathReach`).
         case saved
@@ -86,6 +88,7 @@ struct HostRoute: Sendable, CustomStringConvertible {
     var description: String {
         switch kind {
         case .bonjour: "local network"
+        case .privateAddress: "private address"
         case .saved: "saved address"
         }
     }
@@ -173,16 +176,31 @@ struct HostRoute: Sendable, CustomStringConvertible {
         }
     }
 
-    /// The computer's local service when it's advertising there under the key this device paired
-    /// with, then its saved address. A computer this device hasn't connected to yet (no key on
-    /// record) is only ever reached at its saved address.
-    static func candidates(for device: SavedDevice, port: NWEndpoint.Port, discovery: LocalDiscovery = .shared) -> [HostRoute] {
+    /// The ways to reach a saved computer, in order: its local service when it's advertising there
+    /// under the key this device paired with, its private address, then its saved (Tailscale)
+    /// address. The first two need that key: a computer this device hasn't paired with is only
+    /// reached at its saved address. A Tailscale address is left out when Tailscale isn't up on
+    /// this device and another route is there to try.
+    static func candidates(for device: SavedDevice, port: NWEndpoint.Port, discovery: LocalDiscovery = .shared,
+                           tailscaleActive: Bool = !VantageNetwork.localTailscaleAddresses().isEmpty) -> [HostRoute] {
         var routes: [HostRoute] = []
         if let key = device.hostPublicKey, let local = discovery.endpoint(forHostKey: key) {
             routes.append(HostRoute(endpoint: local, kind: .bonjour))
         }
-        routes.append(saved(host: device.host, port: port))
+        if device.hostPublicKey != nil, let address = device.privateEndpoint, let privatePort = NWEndpoint.Port(rawValue: address.port),
+           !(DeviceMerge.normalizedHost(address.host) == DeviceMerge.normalizedHost(device.host) && address.port == port.rawValue) {
+            routes.append(HostRoute(endpoint: .hostPort(host: NWEndpoint.Host(address.host), port: privatePort), kind: .privateAddress))
+        }
+        let saved = saved(host: device.host, port: port)
+        if tailscaleActive || routes.isEmpty || !VantageNetwork.isTailscaleAddress(NWEndpoint.Host(device.host)) {
+            routes.append(saved)
+        }
         return routes
+    }
+
+    /// The private address on its own (Test on save, Check Connection), whether or not a key is on record.
+    static func privateRoute(_ address: ConnectionAddress) -> HostRoute? {
+        NWEndpoint.Port(rawValue: address.port).map { HostRoute(endpoint: .hostPort(host: NWEndpoint.Host(address.host), port: $0), kind: .privateAddress) }
     }
 
     /// The saved address. What it reaches decides its rules once the connection is open.
@@ -192,9 +210,10 @@ struct HostRoute: Sendable, CustomStringConvertible {
 
     /// How long a route gets to answer before the next is tried: a local service that went away
     /// a moment ago shouldn't hold up the Tailscale route for long.
-    var connectTimeout: Duration {
+    nonisolated var connectTimeout: Duration {
         switch kind {
         case .bonjour: .seconds(4)
+        case .privateAddress: .seconds(3)
         case .saved: .seconds(15)
         }
     }
@@ -204,6 +223,65 @@ struct HostRoute: Sendable, CustomStringConvertible {
     var looksPrivate: Bool {
         guard case let .hostPort(host, _) = endpoint else { return false }
         return VantageNetwork.isLocalNetworkAddress(host)
+    }
+}
+
+extension HostRoute {
+    /// Opens the first of `routes` to connect. Route n+1's TCP connect starts when route n hasn't
+    /// connected within `stagger` or has failed, so a VPN that's switched off (whose address
+    /// usually times out rather than refusing) doesn't hold up Tailscale for its whole timeout.
+    /// The first to connect wins and the rest are closed; only the TCP connect races, so the
+    /// computer never sees two sign-ins. Nil when none connected within its `connectTimeout`.
+    static func connectFirst(_ routes: [HostRoute], label: String,
+                             stagger: Duration = .milliseconds(750)) async -> (index: Int, channel: MessageChannel)? {
+        let channels = routes.map { MessageChannel(connection: NWConnection(to: $0.endpoint, using: VantageNetwork.tcpParameters()), label: label) }
+        enum Event: Sendable { case connected(Int), failed(Int), tick(after: Int) }
+        let winner: Int? = await withTaskGroup(of: Event.self) { group in
+            var launched = 0
+            var failed = 0
+            func launch() {
+                let index = launched
+                launched += 1
+                let channel = channels[index], limit = routes[index].connectTimeout
+                group.addTask {
+                    let timer = Task {
+                        do { try await Task.sleep(for: limit) } catch { return }
+                        await channel.close()
+                    }
+                    defer { timer.cancel() }
+                    do {
+                        try await channel.start()
+                        return .connected(index)
+                    } catch {
+                        return .failed(index)
+                    }
+                }
+                if launched < routes.count {
+                    group.addTask {
+                        try? await Task.sleep(for: stagger)
+                        return .tick(after: index)
+                    }
+                }
+            }
+            launch()
+            var winner: Int?
+            for await event in group {
+                switch event {
+                case .connected(let index):
+                    winner = index
+                case .failed:
+                    failed += 1
+                    if failed == launched, launched < routes.count { launch() }
+                case .tick(let after):
+                    if launched == after + 1 { launch() }
+                }
+                if winner != nil || failed == routes.count { break }
+            }
+            group.cancelAll()
+            for (index, channel) in channels.enumerated() where index != winner { await channel.close() }
+            return winner
+        }
+        return winner.map { ($0, channels[$0]) }
     }
 }
 

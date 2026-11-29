@@ -519,40 +519,39 @@ final class ClientSession {
                 state = .failed("Invalid port")
                 return
             }
-            let routes = HostRoute.candidates(for: device, port: port)
-            var channel = MessageChannel(connection: NWConnection(to: routes[0].endpoint, using: VantageNetwork.tcpParameters()),
-                                         label: "vantage.client.session")
+            var remaining = HostRoute.candidates(for: device, port: port)
+            var channel: MessageChannel?
             var timeout: Task<Void, Never>?
             do {
-                // The local network first when the computer is advertising there; anything going
-                // wrong on it (gone a moment ago, Local Network off on the computer, a device that
-                // can't prove the key) falls through to Tailscale at once.
+                // The local service, then the private address, then Tailscale, each started if the
+                // one before hasn't connected in a moment (`HostRoute.connectFirst`); a handshake
+                // that goes wrong on any but the last (gone a moment ago, Local and VPN Connections
+                // off on the computer, a device that can't prove the key) falls through to the next.
                 var opened: (authenticated: Bool, fileToken: Data?, keys: SessionKeys?)?
-                for (index, candidate) in routes.enumerated() {
-                    if index > 0 {
-                        channel = MessageChannel(connection: NWConnection(to: candidate.endpoint, using: VantageNetwork.tcpParameters()),
-                                                 label: "vantage.client.session")
+                while opened == nil, !remaining.isEmpty {
+                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session") else {
+                        throw ChannelError.connectionFailed("No route to \(device.name) answered.")
                     }
-                    self.channel = channel
+                    let candidate = remaining[index]
+                    channel = connected
+                    self.channel = connected
+                    guard connectionID == id, !Task.isCancelled else { await connected.close(); return }
                     // Also bound the handshake: an accepted socket need not send a challenge.
-                    timeout = Task { [channel] in
+                    timeout = Task {
                         do { try await Task.sleep(for: candidate.connectTimeout) } catch { return }
-                        await channel.close()
+                        await connected.close()
                     }
                     do {
-                        try await channel.start()
-                        guard connectionID == id, !Task.isCancelled else {
-                            timeout?.cancel(); await channel.close(); return
-                        }
-                        opened = try await handshake(channel: channel, viewport: viewport, id: id, route: candidate)
+                        opened = try await handshake(channel: connected, viewport: viewport, id: id, route: candidate)
                         route = candidate
-                        break
-                    } catch where index + 1 < routes.count && connectionID == id && !Task.isCancelled {
+                    } catch where index + 1 < remaining.count && connectionID == id && !Task.isCancelled {
                         timeout?.cancel()
-                        await channel.close()
+                        await connected.close()
                         log.info("\(candidate, privacy: .public) route didn't work (\(error.localizedDescription, privacy: .public)); trying the next")
+                        remaining.removeFirst(index + 1)
                     }
                 }
+                guard let channel else { throw ClientHandshakeError.badHandshake }
                 guard let opened else { throw ClientHandshakeError.badHandshake }
                 let (authenticated, fileToken, keys) = opened
                 timeout?.cancel()
@@ -585,6 +584,7 @@ final class ClientSession {
                     }
                 }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
+                log.info("signed in over the \(self.route.map(String.init(describing:)) ?? "?", privacy: .public) route (\(self.path.map(String.init(describing:)) ?? "?", privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 state = .connected
                 connectedAt = .now
                 if !isInputOnly {
@@ -611,7 +611,7 @@ final class ClientSession {
                 }
             } catch let error as ProtocolErrorMessage {
                 timeout?.cancel()
-                await channel.close()
+                await channel?.close()
                 guard connectionID == id, !Task.isCancelled else { return }
                 self.channel = nil
                 fileLink.screenDidEnd()
@@ -621,7 +621,7 @@ final class ClientSession {
                 log.error("connection error: \(error.localizedDescription)")
             }
             timeout?.cancel()
-            await channel.close()
+            await channel?.close()
             guard connectionID == id, !Task.isCancelled else { return }
             self.channel = nil
             route = nil
