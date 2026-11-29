@@ -180,7 +180,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Checked on the iPhone simulator in each of those states), or in Add Computer Scan Pairing QR Code (VisionKit, iPhone
   and iPad with a camera only; the in-app path can't be intercepted by another app claiming
   `vantage://`) or the Pairing Link row's Paste button (all platforms; Universal Clipboard for Mac
-  and Vision Pro). Pair saves the computer with the link's key (or updates the one saved under it;
+  and Vision Pro). Pair saves the computer with the link's key and the form's choices (picture, sound, Curtain, controls, Connect When Casement Opens, a Mac's sign-in; before 2026-11-29 a link's computer was saved without them), in the words of the platform the link names (`os=windows`: Fit Display, PC Audio, a PC's window in the pictures) (or updates the one saved under it;
   one saved at that address under another key keeps it and shows Identity changed), keeps the link
   in memory for that computer and opens it; `ClientSession.handshake` sends the proof unless the
   person typed a code. **Which saved computer a link is for** (`PairingLinkMatch`, 2026-11-29): one
