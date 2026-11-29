@@ -497,6 +497,7 @@ public sealed class HostSessionCore
             }
             video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
                                       error => CaptureStoppedAsync(capture, "encoder failed: " + error.Message), _log);
+            video.BitrateChanged = stats => _connection.Post(stats);
             video.Start();
         }
         catch
@@ -651,6 +652,8 @@ public sealed class HostSessionCore
             case HostCommand.RestoreDisplays:
                 await RestoreDisplaysAsync().ConfigureAwait(false);
                 break;
+            case HostCommand.OpenSiri:
+                break; // a Mac's; this host never advertises it
         }
     }
 

@@ -77,7 +77,7 @@ enum ClientOptions {
     /// back to the front, as if it had been turned on in the Tailscale app meanwhile (setup walks).
     static var tailscaleStartsOff: Bool { value(for: "-VantageTailscaleOff") == "1" }
 
-    /// `-VantageDictationFixture listening|review|macTranscribing|macReview|failed|download` shows the
+    /// `-VantageDictationFixture listening|paused|review|sent|sentReturn|macTranscribing|macReview|failed|download` shows the
     /// dictation panel in that state once connected, without opening the microphone (screenshots).
     static var dictationFixture: String? { value(for: "-VantageDictationFixture") }
     /// `-VantageDictationSpeak "text"` dictates synthesized speech to the Mac engine once connected.
@@ -104,6 +104,10 @@ enum ClientOptions {
     /// `-VantageHapticProbe 1` lists the haptics played so far as the value of an invisible
     /// `session.hapticProbe` element. Pair it with `-VantageForceHaptics 1` on iPad.
     static var hapticProbe: Bool { value(for: "-VantageHapticProbe") == "1" }
+    /// `-VantageReportLoss <seconds>`: the session reports a lost frame in every feedback window for
+    /// that long after connecting, so the host lowers the picture as it would on a bad link and the
+    /// session panel's status line can be seen saying so, then clearing.
+    static var reportLossSeconds: Int? { value(for: "-VantageReportLoss").flatMap(Int.init) }
     /// `-VantageSkipPasswordConfirmation 1` types saved passwords without asking for Face ID
     /// (simulators and UI tests, which can't answer the prompt).
     /// `-VantageHostStatus locked` (or `secure`) shows every status the host sends as a lock screen

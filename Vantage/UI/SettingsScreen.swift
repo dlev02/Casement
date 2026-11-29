@@ -384,6 +384,9 @@ struct ConnectionSettings: View {
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
     @AppStorage(LocalDiscovery.enabledKey) private var localNetwork = false
     @AppStorage(ScreenSessionModel.backgroundGraceKey) private var backgroundGrace = ScreenSessionModel.standardBackgroundGrace
+    #if os(iOS)
+    @AppStorage(ClipboardOffer.settingKey) private var offersClipboard = true
+    #endif
 
     var body: some View {
         Form {
@@ -452,6 +455,32 @@ struct ConnectionSettings: View {
                     get: { backgroundGrace != 0 },
                     set: { backgroundGrace = $0 ? ScreenSessionModel.standardBackgroundGrace : 0 }))
                     .accessibilityIdentifier("settings.backgroundGrace")
+            }
+
+            Section {
+                Toggle("Offer to Send What I Copy", isOn: $offersClipboard)
+                    .accessibilityIdentifier("settings.offerClipboard")
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                } label: {
+                    HStack {
+                        Text("Paste from Other Apps")
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        Text("Settings")
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up.forward")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityHint("Opens Casement's page in the Settings app.")
+                .accessibilityIdentifier("settings.pasteFromOtherApps")
+            } header: {
+                Text("Clipboard")
+            } footer: {
+                Text("When you come back from another app with something new copied, a button by the control strip sends it to the computer. iOS asks before Casement reads it; set Paste from Other Apps to Allow on Casement's page in Settings and it won't.")
             }
             #endif
 
@@ -798,7 +827,7 @@ extension HelpScreen {
     private static let listMenuGesture = "long-press"
     #endif
     private static let sendFilesAnswer = "Use Send File in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the session menu shows their progress."
-    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. To send this device's clipboard, use Send Clipboard in the control strip or session menu; Casement never reads your clipboard without you asking. If iOS asks whether Casement may paste, allow it (Paste from Other Apps in Casement's settings in the Settings app). Text, rich text, and images are supported; files go through Send File instead."
+    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, come back to Casement after copying something in another app and a button by the control strip offers to send it (Send, or Paste to paste it on the computer too); it goes away by itself. Or use Send Clipboard in the control strip or the session panel. Casement only reads what you copied when you tap one of those. iOS asks before Casement reads another app's copy; to stop it asking, set Settings → Apps → Casement → Paste from Other Apps to Allow (Settings → Connection in Casement has a shortcut). Turn the offer off in Settings → Connection → Offer to Send What I Copy. Text, rich text, and images are supported; files go through Send File instead."
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []
     #else
@@ -829,9 +858,11 @@ extension HelpScreen {
                 FAQEntry("How does the key button type into password fields?",
                          "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, the key button signs in to the Mac's built-in Screen Sharing over Tailscale, types the password and Return, then disconnects — the same way Screens does it. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
-                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want. To give one Mac its own set, open Customize Control Strip… from the session menu, or the Controls row in that Mac's settings. The red button ends the session; reconnecting is one tap."),
+                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. The red button ends the session; reconnecting is one tap."),
+                FAQEntry("What's in the session panel?",
+                         "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, the microphone, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
                 FAQEntry("Can I dictate to the Mac?",
-                         "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Controls (handy for a PC, which has no engine of its own). Pause holds the recording while you think and Resume carries on. Choose the Mac or this device in Settings → Controls. Audio is only used for that one transcript and isn't kept."),
+                         "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Controls (handy for a PC, which has no engine of its own). The microphone button on the dictation panel mutes and unmutes without losing your words, the language button picks what you're speaking (remembered on this device), and Undo, right after Send, takes the text back off the computer and back into the panel to fix. Choose the Mac or this device in Settings → Controls. Audio is only used for that one transcript and isn't kept."),
                 dictationHistoryEntry,
     ]
     #endif

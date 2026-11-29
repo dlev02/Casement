@@ -96,6 +96,61 @@ enum ClipboardSync {
 
     /// Bigger than this (about 40 MP) a picture isn't converted at all: its PNG wouldn't fit.
     static let maxImagePixels: CGFloat = 40_000_000
+
+    /// The pasteboard's change count as of Casement's own last read or write.
+    static var ownChangeCount: Int { lastChangeCount }
+}
+
+/// "Offer to Send What I Copy": something copied in another app while Casement was away is
+/// offered once the session is back on screen. Only the change count and the kinds the pasteboard
+/// says it holds are read, which iOS allows without asking; the content is read only when the
+/// person taps the offer. A copy is offered once, however often the app comes and goes.
+@MainActor
+struct ClipboardOffer {
+    /// Settings → Connection → Offer to Send What I Copy (`vantage.offerClipboard`, on by default).
+    static let settingKey = "vantage.offerClipboard"
+    /// Set once the one-time note about Paste from Other Apps has shown.
+    static let noteShownKey = "vantage.clipboard.pasteNoteShown"
+    /// A read of another app's copy that took this long waited on iOS's paste prompt.
+    static let promptedReadTime: Duration = .milliseconds(350)
+    /// Coming back later than this after the session went live doesn't offer any more.
+    static let lateness: Duration = .seconds(15)
+
+    private var leftAt: Int?
+    private var offered: Int?
+    private var cameBackAt: ContinuousClock.Instant?
+
+    /// The app is going to the background.
+    mutating func leaving() {
+        leftAt = UIPasteboard.general.changeCount
+        cameBackAt = nil
+    }
+
+    /// The app is in front again.
+    mutating func cameBack(at now: ContinuousClock.Instant) {
+        guard leftAt != nil else { return }
+        cameBackAt = now
+    }
+
+    /// Casement read the clipboard itself (Send Clipboard): that copy needs no offer.
+    mutating func noteRead() {
+        offered = UIPasteboard.general.changeCount
+    }
+
+    /// What to offer now, if a copy made while away hasn't been offered yet; taken once.
+    mutating func takeOffer(at now: ContinuousClock.Instant) -> ClipboardOfferKind? {
+        guard let leftAt, let cameBackAt, now - cameBackAt <= Self.lateness else { return nil }
+        let board = UIPasteboard.general
+        let count = board.changeCount
+        self.leftAt = nil
+        self.cameBackAt = nil
+        guard count != leftAt, count != offered, count != ClipboardSync.ownChangeCount else { return nil }
+        offered = count
+        if board.hasImages { return .picture }
+        if board.hasURLs { return .link }
+        if board.hasStrings { return .text }
+        return nil
+    }
 }
 #elseif os(macOS)
 import AppKit

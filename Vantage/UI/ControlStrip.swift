@@ -44,6 +44,12 @@ struct ControlStrip: View {
     var files = SendFileAction()
     /// The Apps rail and Fill Windows (iPhone and iPad, a Mac host).
     var apps = AppsAction()
+    /// Starts Siri on the computer; the session leaves the item out where the host can't.
+    var onOpenSiri: () -> Void = {}
+    /// Opens the session panel in place of the session menu (iPhone and iPad); nil keeps the menu
+    /// (the Mac, visionOS, the editor's preview).
+    var onShowSessionPanel: (() -> Void)?
+    var isShowingSessionPanel = false
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
@@ -262,7 +268,19 @@ struct ControlStrip: View {
         case .keyboard: keyboardButton
         case .disconnect: disconnectButton
         case .apps: appsButton
+        case .siri: siriButton
         }
+    }
+
+    private var siriButton: some View {
+        Button { guarded(onOpenSiri) } label: {
+            Image(systemName: StripItem.siri.symbol)
+        }
+        .buttonStyle(StripButtonStyle())
+        .help("Siri")
+        .accessibilityLabel("Siri")
+        .accessibilityHint("Starts Siri on \(noun.the).")
+        .accessibilityIdentifier("session.toolbar.siri")
     }
 
     /// The front apps' icons fanned like a small deck; it opens the Apps rail, and the icons fly
@@ -437,7 +455,22 @@ struct ControlStrip: View {
         .accessibilityHint("Drag the controls to move them to another corner.")
     }
 
-    private var sessionMenu: some View {
+    @ViewBuilder private var sessionMenu: some View {
+        if let onShowSessionPanel {
+            Button { guarded(onShowSessionPanel) } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .buttonStyle(StripButtonStyle(isActive: isShowingSessionPanel))
+            .help("Session Options")
+            .accessibilityLabel("Session Options")
+            .accessibilityValue(isShowingSessionPanel ? "Open" : "")
+            .accessibilityIdentifier("session.toolbar.sessionPanel")
+        } else {
+            systemSessionMenu
+        }
+    }
+
+    private var systemSessionMenu: some View {
         Menu {
             #if os(iOS)
             if usesShortMenu {

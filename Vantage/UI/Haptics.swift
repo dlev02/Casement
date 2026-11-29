@@ -163,6 +163,12 @@ extension Haptic {
         case .bringForward: .impact(weight: .light, intensity: 0.5)
         case .stepDone: .impact(weight: .light, intensity: 0.8)
         case .keyPress: .impact(weight: .light, intensity: 0.45)
+        case .switchedOn: .impact(flexibility: .rigid, intensity: 0.6)
+        case .switchedOff: .impact(flexibility: .soft, intensity: 0.45)
+        case .changeApplied: .impact(weight: .light, intensity: 0.55)
+        case .muted: .impact(weight: .light, intensity: 0.7)
+        case .unmuted: .impact(weight: .medium, intensity: 0.8)
+        case .tookBack: .impact(flexibility: .soft, intensity: 0.7)
         case .success: .success
         case .warning: .warning
         case .error: .error
@@ -183,6 +189,12 @@ extension Haptic {
         case .bringForward: (.light, 0.5)
         case .stepDone: (.light, 0.8)
         case .keyPress: (.light, 0.45)
+        case .switchedOn: (.rigid, 0.6)
+        case .switchedOff: (.soft, 0.45)
+        case .changeApplied: (.light, 0.55)
+        case .muted: (.light, 0.7)
+        case .unmuted: (.medium, 0.8)
+        case .tookBack: (.soft, 0.7)
         case .success, .warning, .error: (.medium, 1)
         }
     }

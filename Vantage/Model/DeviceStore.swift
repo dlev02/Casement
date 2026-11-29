@@ -215,6 +215,13 @@ final class DeviceStore {
         save()
     }
 
+    func setDisplaySize(_ size: DisplaySize, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].displaySize ?? .standard) != size else { return }
+        devices[index].displaySize = size == .standard ? nil : size
+        devices[index].updatedAt = Date()
+        save()
+    }
+
     func setQuality(_ preset: QualityPreset, for id: UUID) {
         guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].quality ?? .auto) != preset else { return }
         devices[index].quality = preset == .auto ? nil : preset

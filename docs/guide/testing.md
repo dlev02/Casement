@@ -74,6 +74,9 @@ xcrun simctl launch <sim> me.drewlevinson.casement -VantageAutoConnect 127.0.0.1
 
 `--synthetic-capture` streams a rendered test pattern and never touches ScreenCaptureKit, so the
 whole encode → transport → decode → display path runs without Screen Recording access.
+`--synthetic-fits-display` (DEBUG) has a synthetic host offer to fit its pretend display to the
+device (Virtual Display and Display Size). The client's `-VantageReportLoss <seconds>` reports lost
+frames for that long after connecting, so the host lowers the picture and the session panel says so.
 `--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
 (`SyntheticApps`, drawn icons) change which is in front that often while a device watches the Apps
 rail, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused

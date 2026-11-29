@@ -58,6 +58,8 @@ public enum HostCommand
     [JsonStringEnumMemberName("releaseAllInput")] ReleaseAllInput,
     [JsonStringEnumMemberName("refreshDisplays")] RefreshDisplays,
     [JsonStringEnumMemberName("restoreDisplays")] RestoreDisplays,
+    /// <summary>Starts Siri on a Mac; only sent to a host whose capabilities say <c>siri</c>, which this host never does.</summary>
+    [JsonStringEnumMemberName("openSiri")] OpenSiri,
 }
 
 /// <summary>Modifier bits (an OptionSet in Swift), sent as a plain JSON number and as a u32 in binary.</summary>
@@ -243,6 +245,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("windowFill")] public bool? WindowFill { get; init; }
     /// <summary><see cref="TextFocus"/> reports (the Mac host only).</summary>
     [JsonPropertyName("textFocus")] public bool? TextFocus { get; init; }
+    /// <summary>Starts Siri (<see cref="HostCommand.OpenSiri"/>; the Mac host only).</summary>
+    [JsonPropertyName("siri")] public bool? Siri { get; init; }
 }
 
 public sealed record HostReadiness
@@ -340,7 +344,7 @@ public sealed record RequestKeyframe : IMessage
     MessageKind IMessage.Kind => MessageKind.RequestKeyframe;
 }
 
-/// <summary>Never sent by a host (the client ignores it); decodable for completeness.</summary>
+/// <summary>Kind 22: sent whenever the stream's bitrate moves; <c>targetBitrateKbps</c> is what the stream started at.</summary>
 public sealed record StreamStats : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.StreamStats;

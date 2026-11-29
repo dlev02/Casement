@@ -94,6 +94,15 @@ public class GoldenVectorTests
                 StreamPause = true,
             },
         }),
+        ("authResultSiri", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                Siri = true,
+            },
+        }),
         ("authResultOk", new AuthResult
         {
             Status = AuthStatus.Ok, SessionToken = Token, Displays = [Display],
@@ -138,6 +147,12 @@ public class GoldenVectorTests
         ("textFocus", new TextFocus { IsTextField = true }),
         ("clipboard", new ClipboardPayload { Text = "Line one\nLíne two ✓", ImagePNG = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE], Rtf = Encoding.UTF8.GetBytes("{\\rtf1 hi}") }),
         ("hostCommand", new HostCommandMessage { Command = HostCommand.SleepDisplay }),
+        ("hostCommandOpenSiri", new HostCommandMessage { Command = HostCommand.OpenSiri }),
+        ("streamStats", new StreamStats
+        {
+            CaptureFPS = 59.5, EncodeMillis = 4.25, BitrateKbps = 8_400, TargetBitrateKbps = 20_000,
+            FramesSent = 9_007_199_254_740_993, FramesSkipped = 12,
+        }),
         ("ping", new Ping { SentAtNanos = 18_446_744_073_709_551_615 }),
         ("pong", new Pong { EchoNanos = 9_007_199_254_740_993 }),
         ("disconnect", new DisconnectMessage { Reason = "The PC ended the session." }),

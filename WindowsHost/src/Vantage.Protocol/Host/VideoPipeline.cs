@@ -96,6 +96,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _log = log;
         _currentFps = targetFps;
         _currentMaxQP = adaptive.MaxQP;
+        _startBitrate = adaptive.BitrateKbps;
         _stall = time.CreateTimer(_ =>
         {
             var encodeId = Volatile.Read(ref _stallArmedFor);
@@ -113,6 +114,26 @@ internal sealed class VideoPipeline : IAsyncDisposable
 
     /// <summary>The adaptive controller's current target.</summary>
     public int BitrateKbps => _adaptive.BitrateKbps;
+
+    /// <summary>
+    /// Called on the queue with a <see cref="StreamStats"/> whenever the bitrate moves (frames lost,
+    /// the lane backed up, a quality change moved its floor), measured against the stream's starting
+    /// bitrate, so the device can say when the picture is held back for the connection. Devices
+    /// before this ignore the kind, which they have always decoded.
+    /// </summary>
+    public Action<StreamStats>? BitrateChanged { get; set; }
+
+    private int? _startBitrate;
+
+    private void SetBitrate(int kbps)
+    {
+        _encoder.SetBitrate(kbps);
+        BitrateChanged?.Invoke(new StreamStats
+        {
+            CaptureFPS = _currentFps, EncodeMillis = 0, BitrateKbps = kbps, TargetBitrateKbps = _startBitrate ?? kbps,
+            FramesSent = _framesSent, FramesSkipped = 0,
+        });
+    }
 
     /// <summary>The <c>videoFrame.sequence</c> the next frame gets; the next pipeline starts here.</summary>
     public ulong NextSequence => _sequence;
@@ -180,7 +201,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>The device picked another quality preset: rates and ceilings follow from the next frame, a raised floor at once.</summary>
     public void SetQuality(QualityPreset preset)
     {
-        if (_adaptive.SetPreset(preset) is { } bitrate) _encoder.SetBitrate(bitrate);
+        if (_adaptive.SetPreset(preset) is { } bitrate) SetBitrate(bitrate);
         var fps = Math.Min(_adaptive.Fps, _targetFps);
         if (fps != _currentFps)
         {
@@ -198,7 +219,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>The client's <c>qualityFeedback</c>: a bitrate change goes to the encoder at once.</summary>
     public void ApplyFeedback(QualityFeedback feedback)
     {
-        if (_adaptive.Apply(feedback) is { } bitrate) _encoder.SetBitrate(bitrate);
+        if (_adaptive.Apply(feedback) is { } bitrate) SetBitrate(bitrate);
     }
 
     /// <summary>Stops: no more output is taken, the latest frame and the encoder are released.</summary>
@@ -391,7 +412,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
         // The link is behind: this P-frame is gone, so the picture needs an IDR once it catches up.
         _needsKeyframe = true;
-        if (_adaptive.NoteBacklog() is { } bitrate) _encoder.SetBitrate(bitrate);
+        if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
     }
 
     /// <summary>

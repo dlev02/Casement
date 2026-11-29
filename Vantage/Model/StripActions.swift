@@ -89,6 +89,28 @@ extension QualityPreset {
     }
 }
 
+/// What the device's clipboard holds, as far as iOS says without reading it (no paste prompt):
+/// the offer names it ("Send Link to Studio").
+nonisolated enum ClipboardOfferKind: Equatable, Sendable {
+    case text, link, picture
+
+    var noun: String {
+        switch self {
+        case .text: String(localized: "Text")
+        case .link: String(localized: "Link")
+        case .picture: String(localized: "Picture")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .text: "text.page"
+        case .link: "link"
+        case .picture: "photo"
+        }
+    }
+}
+
 /// What the strip needs for Send File and the Transfers list.
 struct SendFileAction {
     /// Nil when the Mac can take files; otherwise why Send File is dimmed.

@@ -257,12 +257,15 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host can say when the front app's focus enters or leaves a text field (`textFocus`).
     /// Nil from older hosts and the Windows host.
     public var textFocus: Bool?
+    /// The host starts Siri on its computer (`HostCommand.openSiri`). Nil from older hosts and the
+    /// Windows host, which would drop the session on that command.
+    public var siri: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
-                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil) {
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -282,6 +285,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.apps = apps
         self.windowFill = windowFill
         self.textFocus = textFocus
+        self.siri = siri
     }
 }
 
@@ -477,6 +481,9 @@ public enum HostCommand: String, Codable, Sendable {
     case releaseAllInput
     case refreshDisplays
     case restoreDisplays
+    /// Starts Siri on the Mac, as if its own Siri key were pressed. Only sent to a host whose
+    /// capabilities say `siri`: an older host, or a PC, would fail to decode it and drop the session.
+    case openSiri
 }
 
 public struct HostCommandMessage: Codable, Sendable {

@@ -4,10 +4,42 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 
 - **Dictation** (`Vantage/Dictation`, `VantageHost/Dictation`, design in
   `docs/research/audio-dictation-files.md` §B/§D): the strip's mic button (hold to talk, tap to
-  toggle) opens `DictationPanel`. Its header is the status and clock on the left and, on the
-  right, History (a clock), Pause or Resume, and Stop; the engine's name shows only once there is
-  text and only when it says something (the Mac's engine, or this device's Parakeet), never
-  while recording (Drew: "On this iPhone" beside Stop was clutter). "On this iPad" runs `SpeechAnalyzer` (`LiveTranscriber`,
+  toggle) opens `DictationPanel` (redrawn 2026-11-29): the words are the card (`.title3`, `.title2`
+  on a regular-width iPad), live as recognised with a one-line prompt before the first, editable
+  in review; a slim top line (status, the clock, the engine's name once there is text and only
+  when it says something, History) and under the words compact round glass buttons: Cancel,
+  the microphone, the language, then Undo, Send + Return and Send. The glass button style pads
+  its label, so `RoundButton.side` is 30 for a ~46 pt circle; the row falls back to tighter
+  spacing (`ViewThatFits`) on a narrow phone (at 46 + 10 it overflowed an upright iPhone and
+  pushed the strip off screen). A tap on the live words stops listening and opens them for
+  editing (also an Edit accessibility action). **Mute** is Pause/Resume as one button where Drew
+  drew it: `mic.fill` with a red ring that follows the level while listening (none with Reduce
+  Motion), `mic.slash.fill` while paused ("Muted"), `mic` after listening (tap starts again,
+  adding to the words); `.muted`/`.unmuted` haptics. **Language** (`DictationLanguage`,
+  `vantage.dictationLanguage`, a locale identifier for this device, empty = the device's
+  language): the button shows the code ("EN") and opens a popover (`DictationLanguagePicker`,
+  `.presentationCompactAdaptation(.popover)`, no system menu): this device's language, its other
+  preferred languages the engine takes, then All Languages. Apple's list is
+  `SpeechTranscriber.supportedLocales` (`DictationTranscriber`'s where SpeechTranscriber isn't
+  offered, as `LiveTranscriber` does); MacWhisper takes Whisper's codes and Parakeet its 25
+  (`DictationLanguage.codes(for:)`); an unknown Mac engine says it picks the language itself.
+  The choice reaches `LiveTranscriber.make(locale:)`, the Mac's `DictationControl.language` and
+  Parakeet's `language`. Changed mid-recording (`DictationController.languageChanged`): nothing
+  said yet starts over; otherwise the stretch finishes (its words kept) and listening carries on
+  in the new language. Checked in the simulator: FR showed and listening restarted, but the
+  French model couldn't download (simulator apps here have no internet), and that failure shows
+  the system's raw message ("assistant.fr_FR asset unavailable…"), which predates this change.
+  **Sent and Undo**: after Send the card stays (`Phase.sent`, 5 s, 15 with VoiceOver; a click,
+  key or typing on the computer closes it at once) saying "Sent to Mac" with the text dimmed and
+  Undo, which takes the text back off the computer (`ScreenSessionModel.undoDictation`, rule in
+  `DictationUndo`: the host types up to 16 UTF-16 units, so one Backspace per character, and
+  pastes longer text, so ⌘Z on a Mac or Ctrl Z on a PC, sent as written through `tapChord`; a
+  PC that types long text because another app holds its clipboard undoes that with Ctrl Z too)
+  and puts it back in review to fix and send again (`.tookBack` haptic). Undo is dimmed, with the
+  reason as its hint, after Send + Return, once anything else reached the computer, and in every
+  other phase. Checked against the PC synthetic host's input log: "Hi there" then Undo arrived as
+  8 Backspaces; a 41-character text was pasted (Ctrl V) and undone with Ctrl Z; after Send +
+  Return Undo was dimmed. `DictationUndoTests` pins the rule. "On this iPad" runs `SpeechAnalyzer` (`LiveTranscriber`,
   downloads the locale model via `AssetInventory`); "On the Mac (MacWhisper)" streams 16 kHz PCM16
   as `micAudio` (123) between `dictationControl` (64) begin/commit, and the host writes a temp WAV,
   runs `mw transcribe --language xx`, deletes the WAV, and answers `dictationResult` (74), falling
@@ -30,7 +62,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   end-of-stream (a 48→16 kHz converter holds ~30 ms); the host appends 0.5 s of silence before any
   engine (`HostTranscriber.paddedForTranscription`). Tests:
   `Tests/HostDictationTests` (stub `mw`; `VANTAGE_TEST_REAL_MW=1` runs real MacWhisper and Apple on
-  `say` speech).
+  `say` speech). Fixtures (`-VantageDictationFixture`) add `sent` (with Undo possible) and
+  `sentReturn`.
   **Built-in Parakeet** (optional, off by default): Casement Host → Settings → Dictation toggles
   `ParakeetModel` (`VantageHost/Parakeet`, FluidAudio 0.16.x, Parakeet TDT v3 on Core ML). Turning it on downloads ~490 MB to
   `~/Library/Application Support/Vantage Host/Models/parakeet-tdt-0.6b-v3` (Remove deletes it and

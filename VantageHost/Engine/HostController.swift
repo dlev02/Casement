@@ -104,7 +104,7 @@ final class HostController {
             return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform,
                                                  display: FakeDisplay(asleep: options.fakeDisplaySleep),
                                                  picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage),
-                                                 refreshRate: options.syntheticRefresh,
+                                                 refreshRate: options.syntheticRefresh, fitsDisplay: options.syntheticFitsDisplay,
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                                                  captureFailsFor: captureFailsFor,
                                                  apps: SyntheticApps(cycleEvery: options.syntheticAppCycleSeconds.map { .seconds($0) }),

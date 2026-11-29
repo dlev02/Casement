@@ -113,6 +113,10 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// Fluid, Balanced or Sharp Text (`QualityPreset`); nil is Balanced. Optional so devices saved
     /// by earlier builds decode; syncs with the rest of the entry.
     var quality: QualityPreset?
+    /// How much fits on the computer's display while it is fitted to this device (the session
+    /// panel's Display Size); nil is Default. Optional so devices saved by earlier builds decode;
+    /// syncs with the rest of the entry.
+    var displaySize: DisplaySize?
     /// On a PC, the keyboard's ⌘ presses Ctrl (and Control the Windows key), so ⌘C copies as it
     /// does on a Mac (`KeyRemap`). Nil means on for a PC; a Mac ignores it. Optional so devices
     /// saved by earlier builds decode.
@@ -176,6 +180,42 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.commandSendsControl = commandSendsControl
         self.hostPublicKey = hostPublicKey
         self.privateAddress = privateAddress
+    }
+}
+
+/// Display Size: the computer's display, fitted to this device, with fewer points (everything
+/// larger) or more (more room). The device asks for its own size in points scaled by `factor` and
+/// the pixels it shows divided by it, so the picture keeps every pixel of the screen.
+nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case larger
+    case standard
+    case moreSpace
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .larger: String(localized: "Larger Text")
+        case .standard: String(localized: "Default")
+        case .moreSpace: String(localized: "More Space")
+        }
+    }
+
+    /// Points asked for, against this device's own.
+    var factor: Double {
+        switch self {
+        case .larger: 0.8
+        case .standard: 1
+        case .moreSpace: 1.25
+        }
+    }
+
+    /// `viewport` as the computer is asked to fit it: points times `factor`, scale divided by it,
+    /// so the pixels stay the same.
+    func applied(to viewport: Viewport) -> Viewport {
+        guard self != .standard else { return viewport }
+        return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
+                        scale: viewport.scale / factor)
     }
 }
 

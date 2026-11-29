@@ -12,19 +12,20 @@ import os
 /// Tests build one with a fake clock and a temp folder.
 nonisolated enum SyntheticHostEnvironment {
     static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, display: FakeDisplay = FakeDisplay(),
-                     picture: CGImage? = nil, refreshRate: Double = 60, fileDestination: @escaping @Sendable () -> FileDestination,
+                     picture: CGImage? = nil, refreshRate: Double = 60, fitsDisplay: Bool = false, fileDestination: @escaping @Sendable () -> FileDestination,
                      resumeFolder: @escaping @Sendable (UUID) -> URL? = { _ in nil },
                      captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock(),
                      apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist()) -> HostEnvironment {
         HostEnvironment(hostName: hostName, platform: platform,
-                        screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate),
+                        screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate, canManageVirtualDisplay: fitsDisplay),
                         screenRecordingGranted: { true }, accessibilityGranted: { true },
                         makePower: { SyntheticPower(display: display) },
                         makeStatusMonitor: { SyntheticStatusMonitor(display: display) },
                         makeInputSink: nil, makeClipboard: nil,
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
                         fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
-                        apps: apps, windows: windows)
+                        apps: apps, windows: windows,
+                        openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") })
     }
 
     /// Where a synthetic host keeps what is its own (its identity), beside the real host's folder
@@ -208,9 +209,11 @@ nonisolated struct SyntheticScreen: HostScreen {
     let display: FakeDisplay
     let picture: CGImage?
     var refreshRate: Double = 60
+    /// `--synthetic-fits-display`: offers to fit the pretend display to the device's viewport,
+    /// which it already does for every `fitViewport` request.
+    var canManageVirtualDisplay = false
 
     var canRestartByDisplayID: Bool { false }
-    var canManageVirtualDisplay: Bool { false }
 
     func displays() async throws -> [DisplayInfo] {
         if let picture {

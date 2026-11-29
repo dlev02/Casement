@@ -112,6 +112,8 @@ nonisolated struct VideoPacer {
     }
 
     var bitrateKbps: Int { adaptive.bitrateKbps }
+    /// The frame rate capture and the encoder run at now.
+    var frameRate: Int { currentFPS }
 
     /// The encode in flight and the moment to call `encodeTimedOut` for it; nil when the encoder
     /// owes nothing.
