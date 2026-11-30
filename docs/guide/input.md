@@ -123,11 +123,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   is unchanged). **Direct Touch with a Mouse or Trackpad** (`vantage.directTouchWithPointer`, on):
   while `ConnectedInputDevices.hasPointer` (any `GCMouse`, which includes a Magic Keyboard's
   trackpad), fingers on the picture point directly whatever the touch mode; the deck's trackpad is
-  always relative. **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
+  always relative. **One-Finger Scroll in Direct Touch** (`vantage.directTouchOneFingerScroll`, on;
+  iPhone and iPad only, never visionOS): in Direct Touch (and for fingers beside a connected
+  pointer) a one-finger swipe moves the pointer once to the touch and emits continuous phased scroll
+  events + momentum through `InputController.touchScroll` instead of dragging with the left button
+  (which highlighted items and drew selection boxes in Finder and browsers); `Touch and Hold`
+  (`.drag`), Apple Pencil, and turning the switch off still drag, and two-finger scroll still works
+  everywhere. Both one-finger and two-finger continuous touch scrolls share
+  `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`), matching the Mac and
+  Windows hosts' negation of continuous deltas so swiping a finger up (`translation.y < 0`) sends
+  positive wire `deltaY` and moves content up (revealing items below) when Natural Scrolling is on.
+  **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
   away from 1× whole lines and pixels carry their fraction to the next event, because the host
-  rounds each scroll (`MouseInputTests`). All three are read with the other pointer settings
+  rounds each scroll (`MouseInputTests`). All four are read with the other pointer settings
   (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
 - **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
   first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with

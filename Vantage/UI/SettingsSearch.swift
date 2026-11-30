@@ -280,6 +280,7 @@ extension SettingsSearchItem {
             .init("Computer List", .appearance, keywords: "grid list layout cards rows"),
             .init("Touch", .controls, keywords: "direct trackpad mode finger pointer tap click"),
             .init("Direct Touch with a Mouse or Trackpad", .controls, section: "Touch", keywords: "mouse trackpad pointer"),
+            .init("One-Finger Scroll in Direct Touch", .controls, section: "Touch", keywords: "scroll swipe finger drag direct touch"),
             .init("Three-Finger Swipes", .controls, section: "Touch", keywords: "spaces desktops mission control task view gestures"),
             .init("Touch and Hold", .controls, keywords: "drag secondary click right click long press hold"),
             .init("Tracking Speed", .controls, section: "Trackpad", keywords: "sensitivity pointer speed fast slow"),

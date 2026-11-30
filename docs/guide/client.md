@@ -692,8 +692,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
   agent banner and dictation history (another workstream's) still use the plain accent.
 - **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
-  Trackpad) and Touch and Hold (Drag or Secondary Click) are chosen from small phone pictures
-  (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps
+  Trackpad), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
+  default; swiping with one finger scrolls in Direct Touch while Touch and Hold and Apple Pencil
+  still drag), Three-Finger Swipes, and Touch and Hold (Drag or Secondary Click) are chosen from
+  small phone pictures (`PictureChoice`, like the system's Light and Dark) and toggles, each picture
+  one `Canvas` on a 30 fps
   `TimelineView` that pauses outside the active scene and shows a still under Reduce Motion; a
   `List` drops off-screen rows, so they cost nothing there. Tracking Speed and Scrolling Speed are
   `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks); Reset

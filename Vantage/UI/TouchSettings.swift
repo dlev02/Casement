@@ -7,6 +7,7 @@ import VantageCore
 struct TouchSettingsSections: View {
     @AppStorage(ScreenSessionModel.touchModeKey) private var touchMode = InputController.TouchMode.trackpad
     @AppStorage(PointerPreferences.directTouchWithPointerKey) private var directWithPointer = true
+    @AppStorage(PointerPreferences.directTouchOneFingerScrollKey) private var directTouchOneFingerScroll = true
     @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
     @AppStorage(TouchAndHold.defaultsKey) private var touchAndHold = TouchAndHold.drag
     @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = 1.5
@@ -31,13 +32,16 @@ struct TouchSettingsSections: View {
             Toggle("Direct Touch with a Mouse or Trackpad", isOn: $directWithPointer)
                 .accessibilityIdentifier("settings.directTouchWithPointer")
                 .settingsAnchor("Direct Touch with a Mouse or Trackpad")
+            Toggle("One-Finger Scroll in Direct Touch", isOn: $directTouchOneFingerScroll)
+                .accessibilityIdentifier("settings.directTouchOneFingerScroll")
+                .settingsAnchor("One-Finger Scroll in Direct Touch")
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
                 .settingsAnchor("Three-Finger Swipes")
         } header: {
             Text("Touch")
         } footer: {
-            Text("While a mouse or trackpad is connected, it points and your fingers touch the computer directly.")
+            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly.")
         }
 
         Section {

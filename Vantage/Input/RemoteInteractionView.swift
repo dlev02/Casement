@@ -475,7 +475,22 @@ final class RemoteInteractionView: UIView {
         }
     }
 
+    private enum PanAction {
+        case relativeMove, directDrag, directScroll
+    }
+
+    private var panAction: PanAction = .relativeMove
     private var lastPanPoint: CGPoint = .zero
+
+    /// In Direct Touch (or fingers beside a connected pointer), a one-finger swipe scrolls what's
+    /// under the finger instead of dragging. Apple Pencil and visionOS look-and-pinch always drag.
+    private var scrollsWithOneFinger: Bool {
+        #if os(iOS)
+        pointsAbsolutely && !isPencilTouch && input.preferences.directTouchOneFingerScroll
+        #else
+        false
+        #endif
+    }
 
     /// A drag that started at the screen's top or bottom edge and hasn't pressed the button yet.
     /// Swiping up for Home or the app switcher, or down for Control Center, starts as an ordinary
@@ -509,35 +524,64 @@ final class RemoteInteractionView: UIView {
         case .began:
             lastPanPoint = location
             pendingEdgePress = nil
-            if pointsAbsolutely {
+            if scrollsWithOneFinger {
+                panAction = .directScroll
+                let translation = recognizer.translation(in: self)
+                input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
+                input.touchScroll(translation: CGSize(width: translation.x, height: translation.y),
+                                  phase: .began, modifiers: heldModifiers)
+            } else if pointsAbsolutely {
+                panAction = .directDrag
                 if startsAtSystemEdge(location) {
                     pendingEdgePress = (location, .now)
                 } else {
                     input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
                 }
+            } else {
+                panAction = .relativeMove
             }
         case .changed:
-            if pointsAbsolutely {
+            switch panAction {
+            case .directScroll:
+                let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
+                lastPanPoint = location
+                guard translation != .zero else { return }
+                input.touchScroll(translation: translation, phase: .changed, modifiers: heldModifiers)
+            case .directDrag:
                 guard pressPendingEdgeDrag(force: false) else { return }
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
-            } else {
+            case .relativeMove:
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
                 input.moveRelative(translation: translation, action: .move, modifiers: heldModifiers)
                 lastPanPoint = location
             }
         case .ended:
-            if pointsAbsolutely {
+            switch panAction {
+            case .directScroll:
+                let velocity = recognizer.velocity(in: self)
+                input.touchScroll(translation: .zero, velocity: CGSize(width: velocity.x, height: velocity.y),
+                                  phase: .ended, momentum: .began, modifiers: heldModifiers)
+            case .directDrag:
                 _ = pressPendingEdgeDrag(force: true) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
+            case .relativeMove:
+                break
             }
         case .cancelled:
-            // A system gesture took the touch. Nothing pressed yet: nothing to send, so no click.
-            // Otherwise let go where the pointer is rather than trusting a touch that's gone.
-            if pendingEdgePress != nil {
-                pendingEdgePress = nil
-                return
+            switch panAction {
+            case .directScroll:
+                input.touchScroll(translation: .zero, phase: .cancelled, modifiers: heldModifiers)
+            case .directDrag:
+                // A system gesture took the touch. Nothing pressed yet: nothing to send, so no click.
+                // Otherwise let go where the pointer is rather than trusting a touch that's gone.
+                if pendingEdgePress != nil {
+                    pendingEdgePress = nil
+                    return
+                }
+                input.release(modifiers: heldModifiers)
+            case .relativeMove:
+                break
             }
-            if pointsAbsolutely { input.release(modifiers: heldModifiers) }
         default:
             break
         }
@@ -564,20 +608,20 @@ final class RemoteInteractionView: UIView {
     private static let pointsPerScrollLine: Double = 10
 
     @objc private func handleScroll(_ recognizer: UIPanGestureRecognizer) {
-
         let translation = recognizer.translation(in: self)
         let velocity = recognizer.velocity(in: self)
-        let sign: Double = input.naturalScroll ? 1 : -1
         switch recognizer.state {
         case .began:
-            input.scroll(deltaX: Double(translation.x) * sign, deltaY: Double(translation.y) * sign, phase: .began, continuous: true)
+            input.touchScroll(translation: CGSize(width: translation.x, height: translation.y), phase: .began, modifiers: heldModifiers)
+            recognizer.setTranslation(.zero, in: self)
         case .changed:
-            input.scroll(deltaX: Double(translation.x) * sign, deltaY: Double(translation.y) * sign, phase: .changed, continuous: true)
+            input.touchScroll(translation: CGSize(width: translation.x, height: translation.y), phase: .changed, modifiers: heldModifiers)
             recognizer.setTranslation(.zero, in: self)
         case .ended:
-            input.scroll(deltaX: 0, deltaY: 0, phase: .ended, momentum: .began, continuous: true, velocity: CGSize(width: velocity.x * sign, height: velocity.y * sign))
+            input.touchScroll(translation: .zero, velocity: CGSize(width: velocity.x, height: velocity.y),
+                              phase: .ended, momentum: .began, modifiers: heldModifiers)
         case .cancelled:
-            input.scroll(deltaX: 0, deltaY: 0, phase: .cancelled, continuous: true)
+            input.touchScroll(translation: .zero, phase: .cancelled, modifiers: heldModifiers)
         default:
             break
         }

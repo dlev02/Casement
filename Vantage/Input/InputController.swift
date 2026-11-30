@@ -59,7 +59,8 @@ final class InputController {
     var mouseButtonActions: [PointerButton: MouseButtonAction] = [:]
     /// Buttons whose press went out as a shortcut, so their release sends nothing.
     private var buttonsSentAsShortcuts: Set<PointerButton> = []
-    /// Touch and Hold, Direct Touch with a Mouse or Trackpad, and Scrolling Speed (Settings → Controls).
+    /// Touch and Hold, Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch,
+    /// and Scrolling Speed (Settings → Controls).
     var preferences = PointerPreferences()
     /// What `ScrollSpeed.scaled` carries to the next scroll, per axis.
     private var scrollRemainder = (x: 0.0, y: 0.0)
@@ -234,6 +235,26 @@ final class InputController {
     }
 
     // MARK: Scroll
+
+    /// Sign turning a UIKit pan's screen-space translation or velocity (+y down) into a continuous
+    /// wire scroll delta. Both hosts negate continuous deltas (`InputInjector.postScroll`,
+    /// `WindowsInputTranslator.Scroll`), so positive wire `deltaY` reveals what's below (content
+    /// moves up) and negative reveals what's above: with Natural Scrolling on, swiping up
+    /// (`translation.y < 0`) multiplies by `-1` to send positive `deltaY`.
+    nonisolated static func continuousTouchScrollSign(naturalScroll: Bool) -> Double {
+        naturalScroll ? -1 : 1
+    }
+
+    /// Sends one step of a continuous touch scroll (one-finger Direct Touch swipe or two-finger
+    /// scroll) from UIKit screen-space translation and velocity, applying `naturalScroll`.
+    func touchScroll(translation: CGSize, velocity: CGSize = .zero, phase: ScrollPhase,
+                     momentum: MomentumPhase = .none, modifiers: KeyModifiers = []) {
+        let sign = Self.continuousTouchScrollSign(naturalScroll: naturalScroll)
+        scroll(deltaX: Double(translation.width) * sign, deltaY: Double(translation.height) * sign,
+               phase: phase, momentum: momentum, continuous: true,
+               velocity: CGSize(width: velocity.width * sign, height: velocity.height * sign),
+               modifiers: modifiers)
+    }
 
     /// Every client's scrolls end here, so Scrolling Speed applies to all of them: deltas and the
     /// flick's velocity are multiplied by it (`ScrollSpeed`).
