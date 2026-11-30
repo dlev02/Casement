@@ -740,6 +740,11 @@ final class ScreenSessionModel {
                              hasAccountName: hasSavedAccountName, isTyping: screenSharingTyping == .typing || confirmationTask != nil)
     }
 
+    /// The Mac's lock screen or a secure field is dropping ordinary typing.
+    private var isTypingBlocked: Bool {
+        session.hostStatus.map { $0.isScreenLocked || $0.isSecureInputActive } ?? false
+    }
+
     func refreshSavedSignIn() {
         let device = savedDevice
         hasSavedPassword = DeviceSecrets.password(for: device) != nil
@@ -839,16 +844,20 @@ final class ScreenSessionModel {
         return nil
     }
 
+    /// The status banner shows the typing in place of its button (`HostStatusBanner`). "Password
+    /// sent" stays until the Mac stops blocking typing (the host-status watcher clears it), or for
+    /// a few seconds if it still blocks, when the button comes back for another try.
     private func typeThroughScreenSharing() {
         guard screenSharingTyping != .typing else { return }
         stickyModifiers = []
         screenSharingTyping = .typing
+        let atLockScreen = session.hostStatus?.isScreenLocked == true
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device)
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen)
                 guard let self, !Task.isCancelled else { return }
                 screenSharingTyping = .sent
-                try? await Task.sleep(for: .seconds(1.6))
+                try? await Task.sleep(for: isTypingBlocked ? .seconds(3.5) : .seconds(1.6))
                 guard !Task.isCancelled else { return }
                 if screenSharingTyping == .sent { screenSharingTyping = nil }
             } catch {
@@ -1302,7 +1311,11 @@ final class ScreenSessionModel {
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
-        watch({ $0.session.hostStatus }) { model, _ in model.refreshSavedSignIn() }
+        watch({ $0.session.hostStatus }) { model, _ in
+            model.refreshSavedSignIn()
+            // The password went in and the Mac took it: the banner goes, and its "Password sent" with it.
+            if model.screenSharingTyping == .sent, !model.isTypingBlocked { model.screenSharingTyping = nil }
+        }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }

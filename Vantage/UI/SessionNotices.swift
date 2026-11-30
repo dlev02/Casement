@@ -5,13 +5,18 @@ import VantageCore
 
 /// Explains why input may be ignored: the host is locked, a secure field has focus, or (on a PC)
 /// the app in front runs as administrator. On a Mac its button types the saved password through
-/// Screen Sharing after Face ID (`HostUnlockOffer`), or saves one first. A locked PC can't be
-/// unlocked from here (there's no saved password to type), so it says where to go.
+/// Screen Sharing after Face ID (`HostUnlockOffer`), or saves one first; while that runs the
+/// button turns into its progress ("Unlocking…", then "Password sent") in the same capsule, so
+/// no second badge stacks under it. A locked PC can't be unlocked from here (there's no saved
+/// password to type), so it says where to go.
 struct HostStatusBanner: View {
     let status: HostStatus
     var host = HostNoun.mac
     var offer: HostUnlockOffer?
+    /// Screen Sharing typing the password, shown in place of the button.
+    var typingState: ScreenSharingTypingState?
     var onUnlock: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Whether there's anything to explain. A PC whose host controls the secure desktop shows its
     /// lock screen in the picture and takes the PIN from here, so its lock needs no banner.
@@ -36,6 +41,18 @@ struct HostStatusBanner: View {
         return "key.fill"
     }
 
+    private var typingText: String? {
+        switch typingState {
+        case .typing?: status.isScreenLocked ? String(localized: "Unlocking…") : String(localized: "Typing password…")
+        case .sent?: String(localized: "Password sent")
+        case nil: nil
+        }
+    }
+
+    /// The button's place holds either the button or the typing; the button keeps its size while
+    /// hidden, so the capsule doesn't jump between them.
+    private var showsButton: Bool { offer != nil && typingState == nil }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
@@ -43,30 +60,66 @@ struct HostStatusBanner: View {
             Text(text)
                 .font(.callout)
             Spacer(minLength: 0)
-            if let offer {
-                Button(action: onUnlock) {
-                    if offer.isBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(offer.title(confirmation: PasswordConfirmation.willAsk ? PasswordConfirmation.biometryName : nil),
-                              systemImage: offer.symbol)
+            if offer != nil || typingState != nil {
+                ZStack(alignment: .trailing) {
+                    if let offer {
+                        unlockButton(offer)
+                            .opacity(showsButton ? 1 : 0)
+                            .accessibilityHidden(!showsButton)
+                            .allowsHitTesting(showsButton)
+                    }
+                    if let typingState, let typingText {
+                        typingProgress(typingState, typingText)
+                            .transition(.opacity)
                     }
                 }
-                .font(.callout.weight(.semibold))
-                .buttonStyle(.onCardProminent)
-                .prominentFill()
-                .disabled(offer.isBusy)
-                .accessibilityIdentifier("session.unlock")
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: typingState)
+                .layoutPriority(1) // the status wraps before the button's place does
             }
         }
         .foregroundStyle(.primary)
         .padding(.leading, 14)
-        .padding(.trailing, offer == nil ? 14 : 6)
-        .padding(.vertical, offer == nil ? 10 : 6)
+        .padding(.trailing, offer == nil && typingState == nil ? 14 : 6)
+        .padding(.vertical, offer == nil && typingState == nil ? 10 : 6)
         .platformGlass(in: .capsule)
         .frame(maxWidth: 560)
-        .accessibilityElement(children: offer == nil ? .combine : .contain)
-        .announcing(text)
+        .accessibilityElement(children: showsButton ? .contain : .combine)
+        .announcing(typingText ?? text)
+    }
+
+    private func unlockButton(_ offer: HostUnlockOffer) -> some View {
+        Button(action: onUnlock) {
+            // Face ID is up. While Screen Sharing types, the hidden button keeps its title so the
+            // capsule's size holds from Unlock through "Password sent".
+            if offer.isBusy && typingState == nil {
+                ProgressView().controlSize(.small)
+            } else {
+                Label(offer.title(confirmation: PasswordConfirmation.willAsk ? PasswordConfirmation.biometryName : nil),
+                      systemImage: offer.symbol)
+            }
+        }
+        .font(.callout.weight(.semibold))
+        .buttonStyle(.onCardProminent)
+        .prominentFill()
+        .disabled(offer.isBusy)
+        .accessibilityIdentifier("session.unlock")
+    }
+
+    private func typingProgress(_ state: ScreenSharingTypingState, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            if state == .typing {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+            }
+            Text(label)
+                .contentTransition(.opacity)
+        }
+        .font(.callout.weight(.semibold))
+        .padding(.horizontal, 10)
+        .accessibilityIdentifier("session.unlock.progress")
     }
 }
 
@@ -197,6 +250,8 @@ struct SessionHintNotice: View {
     }
 }
 
+/// Screen Sharing typing the password when no status banner is up to show it (a sleeping Mac's
+/// display hides the banner); otherwise the banner shows it in place of its button.
 struct ScreenSharingTypingBadge: View {
     let state: ScreenSharingTypingState
 

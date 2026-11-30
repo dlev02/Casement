@@ -232,9 +232,9 @@ struct RemoteSessionLayout: View {
                 }
                 #endif
                 // A sleeping Mac also reports its lock screen; the asleep note says enough.
-                if let status = session.hostStatus, !session.isDisplayAsleep,
-                   HostStatusBanner.isShown(for: status) {
-                    HostStatusBanner(status: status, host: host, offer: model.unlockOffer) { model.typePassword() }
+                if let status = shownHostStatus {
+                    HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
+                                     typingState: model.screenSharingTyping) { model.typePassword() }
                         .padding(.top, 12)
                         .transition(bannerTransition)
                 }
@@ -248,7 +248,8 @@ struct RemoteSessionLayout: View {
                         .onDisappear { agentBannerBottom = nil }
                         #endif
                 }
-                if let screenSharingTyping = model.screenSharingTyping {
+                // The status banner shows the typing itself when it's up.
+                if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
                     ScreenSharingTypingBadge(state: screenSharingTyping)
                         .padding(.top, 8)
                         .transition(bannerTransition)
@@ -1128,6 +1129,12 @@ struct RemoteSessionLayout: View {
     /// from before the fit, or a display changing shape, never shows.
     private var pictureCover: some View {
         Color.black.opacity(model.hasPicture ? 0 : 1).allowsHitTesting(false)
+    }
+
+    /// The host's status, when its banner is up (`HostStatusBanner.isShown`).
+    private var shownHostStatus: HostStatus? {
+        guard let status = session.hostStatus, !session.isDisplayAsleep, HostStatusBanner.isShown(for: status) else { return nil }
+        return status
     }
 
     private var connectionOverlay: some View {

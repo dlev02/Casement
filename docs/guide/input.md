@@ -263,7 +263,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Approve**: while a Mac reports a locked screen or Secure Event Input, `HostStatusBanner` carries a
   button (`HostUnlockOffer`): "Unlock with Face ID" / "Approve with Face ID" types through Screen
   Sharing; without a saved password or account name it reads "Save Password…" / "Add Account
-  Name…" and opens the password sheet. What's saved is read when the session starts, when the host
+  Name…" and opens the password sheet. While Screen Sharing types, the button's place in the same
+  capsule shows "Unlocking…" (lock screen) or "Typing password…" (a field or dialog), then a green
+  "Password sent"; no second badge stacks under the banner (`ScreenSharingTypingBadge` shows only
+  when the banner isn't up, as when the display sleeps). "Password sent" goes as soon as the Mac
+  stops reporting the lock or secure input, or after 3.5 s if it still does, so the button is back
+  for another try. What's saved is read when the session starts, when the host
   status changes and after saving, not on every redraw. `-VantageHostStatus locked|secure` (DEBUG)
   shows a synthetic host's status as locked or secure, and `-VantageSkipPasswordConfirmation 1`
   skips the prompt (simulators). The Unlock path with a real Mac still needs a device check. When
@@ -271,7 +276,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Screen Sharing (`ScreenSharingTyper` in VantageCore: RFB 3.889, ARD auth type 30 — DH with a
   256-bit exponent over the server's 4096-bit prime, MD5, AES-128-ECB — then KeyEvents only, no
   framebuffer) directly at `<device.host>:5900` and types there; screensharingd is exempt from
-  Secure Input. Shifted characters get an explicit Shift_L. The live handshake test is opt-in:
+  Secure Input. Shifted characters get an explicit Shift_L. **Pacing** (`ScreenSharingTyper.plan`,
+  `Pace`): keys sent the instant ServerInit arrived were dropped and a lock screen swallowed the
+  first key waking its field, so an unlock took two or three taps. Now the run waits 200 ms after
+  ServerInit, sends one character per write 20 ms apart, waits 40 ms before Return and 350 ms
+  before closing. At the lock screen and the login window (`wakeLockScreen`: the Mac reports
+  `isScreenLocked`, and every Log In) it first taps Shift and waits 250 ms for the password field,
+  then ⌘A and Backspace and 80 ms, clearing what an earlier try left. Never in a field or dialog
+  in the session, and never Escape. screensharingd reads **Super_L (0xFFEB) as Command** and
+  Meta_L (0xFFE7) as Option; if ⌘ didn't take, the stray "a" is what the Backspace deletes. Every
+  key pressed is released in the same write. Each run logs (`login`) how long connecting, signing
+  in and typing took, or the stage it failed at; never the password or its length. The live handshake test is opt-in:
   `VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore` (a bogus
   account, expects a clean rejection). A real sign-in still needs a device check.
 - **Virtual HID** (Casement Host for Mac, `VirtualHIDInput`, 2026-11-29): when the host is signed

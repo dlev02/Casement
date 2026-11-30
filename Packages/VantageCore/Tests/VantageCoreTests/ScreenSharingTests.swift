@@ -66,6 +66,41 @@ private let sharedSecret = hex("b9eed156440f5df8963e176a83e0b61cd885198a8deb8316
     #expect(ScreenSharingTyper.keysym(for: "€") == 0x0100_20AC)
 }
 
+/// The lock screen run: settle, Shift to wake the field, Command(Super_L)-A and Backspace to clear
+/// it, one character per write, Return, then a wait before the socket closes. Every key and
+/// modifier pressed is released again, so nothing stays held on the Mac.
+@Test func lockScreenPlanWakesClearsAndPacesKeys() {
+    typealias Step = ScreenSharingTyper.Step
+    let pace = ScreenSharingTyper.Pace.self
+    let steps = ScreenSharingTyper.plan(for: "aB", pressReturn: true, wakeLockScreen: true)
+    let keys: (Step) -> [(UInt32, Bool)]? = { if case .keys(let events) = $0 { events.map { ($0.keysym, $0.down) } } else { nil } }
+    #expect(steps.first == .pause(pace.afterSignIn))
+    #expect(keys(steps[1])?.map(\.0) == [0xFFE1, 0xFFE1])
+    #expect(steps[2] == .pause(pace.afterWake))
+    #expect(keys(steps[3])?.map(\.0) == [0xFFEB, 0x61, 0x61, 0xFFEB, 0xFF08, 0xFF08])
+    #expect(keys(steps[3])?.map(\.1) == [true, true, false, false, true, false])
+    #expect(steps[4] == .pause(pace.afterClear))
+    #expect(keys(steps[5])?.map(\.0) == [0x61, 0x61])
+    #expect(steps[6] == .pause(pace.betweenCharacters))
+    #expect(keys(steps[7])?.map(\.0) == [0xFFE1, 0x42, 0x42, 0xFFE1])
+    #expect(steps[8] == .pause(pace.beforeReturn))
+    #expect(keys(steps[9])?.map(\.0) == [0xFF0D, 0xFF0D])
+    #expect(steps.last == .pause(pace.beforeClosing))
+    #expect(steps.count == 11)
+
+    var held: [UInt32: Int] = [:]
+    for case .keys(let events) in steps {
+        for event in events { held[event.keysym, default: 0] += event.down ? 1 : -1; #expect(held[event.keysym]! >= 0) }
+    }
+    #expect(held.values.allSatisfy { $0 == 0 })
+
+    // In the session (a password field or dialog) nothing comes before the password, and a
+    // credentials check sends nothing at all.
+    let inSession = ScreenSharingTyper.plan(for: "a", pressReturn: true, wakeLockScreen: false)
+    #expect(inSession.compactMap(keys).flatMap { $0 }.map(\.0) == [0x61, 0x61, 0xFF0D, 0xFF0D])
+    #expect(ScreenSharingTyper.plan(for: "", pressReturn: false, wakeLockScreen: true).isEmpty)
+}
+
 /// Talks to this Mac's real screensharingd with a bogus account; expects a clean auth rejection.
 /// Opt-in: VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore
 @Test(.enabled(if: ProcessInfo.processInfo.environment["VANTAGE_LIVE_SCREEN_SHARING"] == "1"))
