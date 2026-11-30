@@ -414,6 +414,22 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   sends `disconnect` (`disconnect(endingSession: true)`), so a PC puts its mode back at once; a
   dropped connection or the app going to the background doesn't, and the PC holds the fitted mode
   for a reconnect (`DisplayHolds`, [windows-host.md](windows-host.md)).
+- **Local Tailscale detection** (`VantageNetwork.localTailscaleStatus`, `LocalTailscaleStatus`,
+  `TailscaleReachability`): commercial WireGuard VPNs (Windscribe, Mullvad), Cloudflare WARP and
+  cellular carriers also hand out `100.64.0.0/10` IPv4 addresses, and enabling another VPN on
+  iOS/iPadOS disconnects Tailscale's tunnel while leaving a `100.64.0.0/10` address on its own
+  `utun*` (or a stale down `utun*`). `VantageNetwork.localTailscaleStatus()` therefore groups active
+  non-loopback interfaces (`IFF_UP | IFF_RUNNING`, `!IFF_LOOPBACK`) by interface name and confirms
+  Tailscale only when an active interface carries Tailscale's exclusive IPv6 ULA prefix
+  (`fd7a:115c:a1e0::/48`, `.connected`), returning `.ambiguousCGNAT(addresses:hasOtherVPN:)` when
+  only `100.64.0.0/10` is present and `.disconnected(otherVPNActive:)` otherwise (`otherVPNActive`
+  checks for any active `utun*`/`ipsec*`/`ppp*` tunnel interface carrying a routable, non-link-local
+  IPv4 or IPv6 address). `VantageNetwork.localTailscaleAddresses()` requires `IFF_UP | IFF_RUNNING`
+  and prefers confirmed Tailscale interfaces over CGNAT fallback so `PeerReach` on the host keeps
+  working. On the client, `TailscaleReachability.isActive` is true only for `.connected`, exposes
+  `otherVPNActive`, and refreshes on foreground/active notifications in addition to `NWPathMonitor`
+  so VPN switches made outside Casement are caught even while a session cover is up. Tests:
+  `LocalTailscaleStatusTests` (VantageCore), `ConnectionCheckTests` (ClientSessionTests).
 - **Tailscale account**: `TailscaleAccount` (client) talks read-only to `api.tailscale.com`
   (`GET /api/v2/tailnet/-/devices`) with either an API access token or an OAuth client
   (`client_credentials` at `/api/v2/oauth/token`, tokens cached ~1 h). Tailscale has no end-user

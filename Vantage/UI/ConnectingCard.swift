@@ -80,6 +80,7 @@ struct ConnectingCard<LogInOffer: View>: View {
         .animation(.smooth(duration: 0.3), value: showsCheck)
         .animation(.smooth(duration: 0.3), value: check.steps)
         .haptic(trigger: phase == .notAnswering) { old, new in new && !old ? .warning : nil }
+        .onAppear { reachability?.refresh() }
         .task(id: session.state) {
             isSlow = false
             guard session.state == .connecting || session.state == .reconnecting else { return }
@@ -218,7 +219,9 @@ struct ConnectingCard<LogInOffer: View>: View {
         }
         if case .failed(let message) = session.state { return message }
         if tailscaleIsOff, usesTailscale {
-            return "Tailscale isn't connected on \(LocalDevice.this)."
+            return otherVPNActive
+                ? "Tailscale isn't connected on \(LocalDevice.this). Another VPN is active and may have disconnected it."
+                : "Tailscale isn't connected on \(LocalDevice.this)."
         }
         guard phase == .notAnswering, let failure = session.lastFailure else { return routeLine }
         // Never "Casement Host isn't running" beside a Log In button without saying why logging in helps.
@@ -260,6 +263,7 @@ struct ConnectingCard<LogInOffer: View>: View {
     }
 
     private var tailscaleIsOff: Bool { reachability.map { !$0.isActive } ?? false }
+    private var otherVPNActive: Bool { reachability?.otherVPNActive ?? false }
 
     // MARK: Ways forward
 
@@ -386,7 +390,8 @@ struct ConnectingCard<LogInOffer: View>: View {
 
     private func runCheck() async {
         reachability?.refresh()
-        await check.run(device, tailscaleActive: reachability?.isActive ?? true)
+        await check.run(device, tailscaleActive: reachability?.isActive ?? true,
+                        otherVPNActive: reachability?.otherVPNActive ?? false)
     }
 
     private var checkResults: some View {

@@ -287,7 +287,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
   Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
   sentence (`ConnectionCheck.summary`), a header naming the network it ran on ("Checked on Wi-Fi"),
-  and a row when Tailscale isn't up on this device. No new
+  and a row when Tailscale isn't up on this device (noting when another VPN is active on this device
+  and may have disconnected Tailscale; both `Info` and `ConnectingCard` refresh `TailscaleReachability`
+  before running the check). No new
   destinations: only the computer's own addresses.
 - **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1): until the picture
   arrives the session shows one dark glass card (360 pt) over the computer's last screen blurred
@@ -299,7 +301,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `HostRoute.connectFirst(…, refused:)` tells a refusal from silence), or 8 s into failing
   reconnects (`failingSince`), it becomes "⟨name⟩ isn't answering" ("isn't ready" when it refused)
   with an orange dot, the reason in plain words (asleep or off; Casement Host not running; Tailscale
-  off on this device, with Open Tailscale), a small "Still trying…", and Try Again (the one
+  off on this device — calling out when another VPN is active — with Open Tailscale; the session
+  cover and visionOS session window receive `TailscaleReachability` in their environment), a small "Still trying…", and Try Again (the one
   prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
   offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
   entering that state. Attempts carry on with the usual backoff and the first that gets through

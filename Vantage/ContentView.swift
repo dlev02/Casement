@@ -5,9 +5,9 @@ import VantageCore
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(visionOS)
-    // Sessions open in windows of their own, so the list and every session share one store and lock.
+    // Sessions open in windows of their own, so the list and every session share one store, reachability and lock.
     @State private var store = DeviceStore.shared
-    @State private var reachability = TailscaleReachability()
+    @State private var reachability = TailscaleReachability.shared
     @Environment(\.openWindow) private var openWindow
     #else
     @State private var store = DeviceStore()
@@ -60,7 +60,9 @@ struct ContentView: View {
         .sessionCover(item: $selectedDevice) { device in
             // The session stays up under the lock, as on the Mac: `AppPresence`'s curtain covers it
             // (and takes every touch and key) until Face ID clears, then it's there, already connected.
-            RemoteSessionScreen(device: device).environment(store)
+            RemoteSessionScreen(device: device)
+                .environment(store)
+                .environment(reachability)
                 .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark))
         }
         #endif
@@ -327,6 +329,7 @@ struct SessionWindow: View {
         .scrollInputBehavior(.enabled, for: .look) // the session menu, Transfers, and other sheets
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                TailscaleReachability.shared.refresh()
                 lock.appWillReturn()
                 lock.authenticate()
             }
@@ -336,7 +339,11 @@ struct SessionWindow: View {
 
     @ViewBuilder private var content: some View {
         if let device = store.devices.first(where: { $0.id == deviceID }) {
-            RemoteSessionScreen(device: device).environment(store)
+            RemoteSessionScreen(device: device)
+                .environment(store)
+                #if os(visionOS)
+                .environment(TailscaleReachability.shared)
+                #endif
         } else {
             ContentUnavailableView("Mac Not Found", systemImage: "display.trianglebadge.exclamationmark",
                                    description: Text("This Mac is no longer in your list of computers."))

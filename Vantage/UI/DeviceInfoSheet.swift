@@ -204,7 +204,7 @@ struct DeviceInfoSheet: View {
 
     private func runCheck(_ device: SavedDevice) async {
         reachability.refresh()
-        await check.run(device, tailscaleActive: reachability.isActive)
+        await check.run(device, tailscaleActive: reachability.isActive, otherVPNActive: reachability.otherVPNActive)
         await refreshStatus()
     }
 
@@ -214,7 +214,10 @@ struct DeviceInfoSheet: View {
         Section {
             if check.tailscaleIsOff {
                 HStack {
-                    Label("Tailscale isn't connected on \(LocalDevice.this)", systemImage: "network.slash")
+                    Label(check.otherVPNActive
+                          ? "Tailscale isn't connected on \(LocalDevice.this) (another VPN is active)"
+                          : "Tailscale isn't connected on \(LocalDevice.this)",
+                          systemImage: "network.slash")
                     Spacer()
                     Button("Open") { TailscaleReachability.openTailscaleApp() }
                         .buttonStyle(.borderless)

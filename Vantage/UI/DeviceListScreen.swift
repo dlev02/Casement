@@ -297,6 +297,7 @@ extension View {
 private struct DeviceActionPresentations: ViewModifier {
     @Bindable var actions: DeviceActions
     @Environment(DeviceStore.self) private var store
+    @Environment(TailscaleReachability.self) private var reachability
     private let transfers = FileTransferCenter.shared
     private let logIn = ScreenSharingLogIn.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -309,7 +310,9 @@ private struct DeviceActionPresentations: ViewModifier {
             #if os(iOS)
             // From UIKit, so an iPad's mouse can drive the computer through pointer lock (`SessionCover`).
             .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false) { device in
-                RemoteSessionScreen(device: device, inputOnly: true).environment(store)
+                RemoteSessionScreen(device: device, inputOnly: true)
+                    .environment(store)
+                    .environment(reachability)
             }
             #endif
             .sheet(isPresented: $actions.showSettings) {
@@ -536,7 +539,8 @@ struct TailscaleBanner: View {
             HStack(spacing: 8) {
                 Image(systemName: "network.slash")
                     .accessibilityHidden(true)
-                Text("Tailscale isn’t connected")
+                Text(reachability.otherVPNActive ? "Tailscale isn’t connected (another VPN is active)" : "Tailscale isn’t connected")
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Open") { TailscaleReachability.openTailscaleApp() }
                     .buttonStyle(.borderless)

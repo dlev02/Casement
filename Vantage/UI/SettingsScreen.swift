@@ -456,7 +456,7 @@ struct ConnectionSettings: View {
                 LabeledContent("Tailscale") {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(reachability.isActive ? Color.green : Color.secondary)
+                            .fill(reachability.isActive ? Color.green : (reachability.otherVPNActive ? Color.orange : Color.secondary))
                             .frame(width: 8, height: 8)
                             .accessibilityHidden(true)
                         Text(reachability.isActive ? "Connected" : "Not Connected")
@@ -482,6 +482,10 @@ struct ConnectionSettings: View {
                 #endif
             } header: {
                 Text("Network")
+            } footer: {
+                if !reachability.isActive && reachability.otherVPNActive {
+                    Text("Another VPN is active on \(LocalDevice.this) and may have disconnected Tailscale.")
+                }
             }
 
             Section {
@@ -543,6 +547,7 @@ struct ConnectionSettings: View {
                 Text("Shows whether each saved computer is reachable while the list is open, without capturing its screen.")
             }
         }
+        .onAppear { reachability.refresh() }
         .settingsSearchLanding()
         .navigationTitle("Connection")
     }
