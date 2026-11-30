@@ -263,7 +263,9 @@ enum HostDiagnostics {
                          "Peers: \(peers.count), \(peers.filter { $0.online == true }.count) online, \(peers.filter { $0.relay?.isEmpty == false && $0.curAddr?.isEmpty != false }.count) relayed"]
             return .init(title: "Tailscale", summary: "Tailscale", lines: lines)
         } catch {
-            return .init(title: "Tailscale", summary: "Tailscale (couldn't read its state)", lines: ["tailscale status failed: \(String(describing: error))"])
+            return .init(title: "Tailscale", summary: "Tailscale (couldn't read its state)",
+                         lines: ["tailscale status failed: \(String(describing: error))",
+                                 "Tailscale address on this Mac: \(TailscaleCLI.hasTailscaleAddress() ? "yes" : "no")"])
         }
     }
 

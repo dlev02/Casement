@@ -109,7 +109,9 @@ bound.
   (Screen Recording, Accessibility, Notifications, read without prompting), Displays (pixels, points,
   refresh, main, built-in, asleep, mirrored), Video encoder (hardware HEVC and H.264), Tailscale
   (state, whether this Mac is online, peers and how many are online or relayed; names go into the
-  redaction terms instead), Paired devices ("Device N": model, paired, last connected and route),
+  redaction terms instead; when `tailscale status --json` can't be read, the CLI's first line and
+  whether a utun interface holds a Tailscale address, which is also what `TailscaleCLI.isRunning`
+  falls back to: issue #27, where the Mac app's binary printed a message with exit status 0), Paired devices ("Device N": model, paired, last connected and route),
   Settings, Crash and hang reports, Log.
 
 ## Debug flags
