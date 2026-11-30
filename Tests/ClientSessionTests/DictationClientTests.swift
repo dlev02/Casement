@@ -44,8 +44,65 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     }
 }
 
+/// Hears one word per second of audio it's given ("w0 w1 …"), each word filling the middle of
+/// its second, the way Parakeet's preview pass answers with word timings.
+private struct WordPerSecondEngine: OnDeviceSpeechEngine {
+    func prepare() async {}
+    func transcribe(samples: Data, language: String?) async throws -> String { "" }
+    func preview(samples: Data, language: String?) async throws -> LiveClipPreview.Pass? {
+        let seconds = samples.count / LiveClipPreview.bytesPerSecond
+        let words = (0..<seconds).map { LiveClipPreview.Word(text: "w\($0)", start: Double($0) + 0.2, end: Double($0) + 0.8) }
+        return LiveClipPreview.Pass(text: words.map(\.text).joined(separator: " "), words: words)
+    }
+}
+
+private struct WholeClipEngine: OnDeviceSpeechEngine {
+    func prepare() async {}
+    func transcribe(samples: Data, language: String?) async throws -> String { "" }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 struct DictationClientTests {
+    @Test func parakeetPreviewUpdatesAsTheClipGrowsOnePassAtATime() async throws {
+        let engine = WordPerSecondEngine()
+        var preview = LiveClipPreview()
+        let start = ContinuousClock.now
+        let second = LiveClipPreview.bytesPerSecond
+
+        // Not enough audio yet, then a pass over all of it.
+        #expect(preview.nextWindow(clipBytes: second / 2, now: start) == nil)
+        let due = preview.nextWindow(clipBytes: 3 * second, now: start)
+        let first = try #require(due)
+        #expect(first == 0..<3 * second)
+        // A pass in flight is skipped, never queued; so is one sooner than the interval.
+        #expect(preview.nextWindow(clipBytes: 4 * second, now: start + .seconds(2)) == nil)
+        preview.finish(try await engine.preview(samples: Data(count: first.count), language: nil), window: first)
+        #expect(preview.text == "w0 w1 w2")
+        #expect(preview.nextWindow(clipBytes: 4 * second, now: start + .milliseconds(500)) == nil)
+
+        // A long clip settles its early words, so each pass re-reads only the recent audio.
+        var clock = start
+        var clip = 3 * second
+        var longest = 0
+        for _ in 0..<40 {
+            clock += .seconds(1)
+            clip += second
+            guard let window = preview.nextWindow(clipBytes: clip, now: clock) else { continue }
+            longest = max(longest, window.count)
+            preview.finish(try await engine.preview(samples: Data(count: window.count), language: nil), window: window)
+        }
+        #expect(clip == 43 * second)
+        #expect(Double(longest) / Double(second) <= LiveClipPreview.windowLimit + 1)
+        #expect(preview.windowStart > 0)
+        #expect(!preview.settled.isEmpty)
+        // Every second of the clip heard exactly once across settled and latest text: nothing
+        // dropped or repeated where a window was cut.
+        #expect(preview.text.split(separator: " ").count == 43)
+
+        // An engine that only transcribes whole clips gives no preview.
+        #expect(try await WholeClipEngine().preview(samples: Data(count: second), language: nil) == nil)
+    }
+
     @Test func routeUsesTheMacOnlyWhenMacWhisperIsAdvertised() {
         #expect(DictationRoute.resolve(preference: .mac, hostEngines: [.macWhisper, .apple]) == .mac(.macWhisper))
         #expect(DictationRoute.resolve(preference: .mac, hostEngines: nil) == .iPad)      // older host
