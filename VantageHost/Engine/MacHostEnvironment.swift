@@ -5,8 +5,8 @@ import ScreenCaptureKit
 import VantageCore
 import os
 
-/// The real Mac behind a `HostSession`: ScreenCaptureKit displays and capture, a BetterDisplay
-/// virtual display, the power assertion and `pmset`, the lock monitor, virtual HID and CGEvent input, the
+/// The real Mac behind a `HostSession`: ScreenCaptureKit displays and capture, a virtual display
+/// (`VirtualDisplayManager`), the power assertion and `pmset`, the lock monitor, virtual HID and CGEvent input, the
 /// pasteboard, the Mac's sound, the curtain, dictation engines and the Tailscale CLI.
 nonisolated enum MacHostEnvironment {
     static func make(hostName: String, platform: HostPlatform, allowsSelfCurtain: Bool,
@@ -66,49 +66,56 @@ nonisolated struct MacScreen: HostScreen {
     private static let log = Log(.session)
 
     var canRestartByDisplayID: Bool { true }
-    var canManageVirtualDisplay: Bool { VirtualDisplayManager().isAvailable }
+    var canManageVirtualDisplay: Bool { VirtualDisplayManager.isAvailable }
 
     func displays() async throws -> [DisplayInfo] {
         try await DisplayEnumerator.shareableDisplays().map(\.info)
     }
 
-    func resolve(_ select: SelectDisplay) async throws -> DisplayInfo {
+    func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo {
         let all = try await DisplayEnumerator.shareableDisplays()
         let mainID = CGMainDisplayID()
         if all.isEmpty { Self.log.error("ScreenCaptureKit lists no displays (main \(mainID), asleep \(DisplayPower.isAsleep()))") }
+        let manager = VirtualDisplayManager.shared
         switch select.selection {
         case .display(let id):
+            await manager.release(holder)
             guard let match = all.first(where: { $0.info.id == id }) else { throw CaptureError.displayNotFound }
             return match.info
         case .fitViewport(let viewport):
             // Only provision a virtual display when the client asked for one. The default path
-            // must never wait on BetterDisplay: it costs the whole connect time.
-            var virtualMatch: DisplayInfo?
+            // must never wait on one: it costs the whole connect time.
             if select.useVirtualDisplay == true {
-                // A display that already matches the viewport (for example a BetterDisplay screen
-                // the user set up by hand) is used as-is; only otherwise ask the CLI.
-                let wantedWidth = Int(viewport.widthPoints.rounded()), wantedHeight = Int(viewport.heightPoints.rounded())
-                if let existing = all.first(where: { !$0.info.isBuiltIn && $0.info.pointWidth == wantedWidth && $0.info.pointHeight == wantedHeight }) {
-                    virtualMatch = existing.info
+                // The viewport's own shape, at least `shortSideFloor` points on its short side so
+                // macOS gives it a 2× mode (a phone, Larger Text).
+                let wanted = VirtualDisplayGeometry.normalized(pointWidth: viewport.widthPoints, pointHeight: viewport.heightPoints)
+                // A physical display that already matches (one the person set up by hand) is used
+                // as it is.
+                if let existing = all.first(where: { !$0.info.isBuiltIn && !VirtualDisplayManager.owns($0.info.id)
+                    && $0.info.pointWidth == wanted.width && $0.info.pointHeight == wanted.height }) {
                     Self.log.info("using existing display \(existing.info.id) that already matches the viewport")
+                    await manager.release(holder)
+                    return existing.info
                 }
-                let vdm = VirtualDisplayManager()
-                if virtualMatch != nil {
-                    // Nothing to provision.
-                } else if vdm.isAvailable {
+                if VirtualDisplayManager.isAvailable {
                     let started = MonotonicClock.nanos()
-                    if let virtualID = try? await vdm.provision(pointWidth: wantedWidth, pointHeight: wantedHeight),
+                    let refresh = VirtualDisplayGeometry.refreshHz(forTargetFPS: select.targetFPS)
+                    if let virtualID = try? await manager.provision(wanted, refreshHz: refresh, for: holder),
                        let match = try? await DisplayEnumerator.shareableDisplays().first(where: { $0.info.id == virtualID }) {
-                        virtualMatch = match.info
-                    } else {
-                        Self.log.error("virtual display unavailable after \((MonotonicClock.nanos() - started) / 1_000_000) ms; using the main display")
+                        return match.info
                     }
+                    Self.log.error("virtual display unavailable after \((MonotonicClock.nanos() - started) / 1_000_000) ms; using the main display")
                 } else {
-                    Self.log.info("virtual display requested but BetterDisplay CLI is not installed; using the main display")
+                    Self.log.info("virtual display requested but this Mac can't make one; using the main display")
                 }
             }
-            if let virtualMatch { return virtualMatch }
-            if let match = all.first(where: { $0.info.id == mainID }) ?? all.first { return match.info }
+            await manager.release(holder)
+            // Casement's own display is never the fallback: it's about to go (it may still be main
+            // while Virtual Display turns off).
+            let candidates = all.filter { !VirtualDisplayManager.owns($0.info.id) }
+            if let match = candidates.first(where: { $0.info.id == mainID }) ?? candidates.first(where: { $0.info.isBuiltIn }) ?? candidates.first ?? all.first {
+                return match.info
+            }
             throw CaptureError.displayNotFound
         }
     }
@@ -125,7 +132,11 @@ nonisolated struct MacScreen: HostScreen {
     }
 
     func restoreDisplays() async {
-        VirtualDisplayManager().disconnect()
+        await VirtualDisplayManager.shared.disconnect()
+    }
+
+    func sessionEnded(_ holder: ObjectIdentifier) async {
+        await VirtualDisplayManager.shared.release(holder)
     }
 }
 

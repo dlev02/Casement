@@ -964,7 +964,7 @@ final class ScreenSessionModel {
             unavailableReason: isConnected && !session.hostOffersDisplayFitting
                 ? (host.isWindows
                     ? "Turn on \"Let devices change this PC's display mode\" in Casement Host on \(device.name)."
-                    : "Install BetterDisplay on \(device.name) to use a virtual display.")
+                    : "Update Casement Host on \(device.name) to use a virtual display.")
                 : nil,
             onToggle: { [weak self] in self?.toggleFitDisplay() })
     }

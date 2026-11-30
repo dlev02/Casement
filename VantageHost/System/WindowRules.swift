@@ -30,10 +30,12 @@ nonisolated enum WindowFillRule {
         CGRect(x: visible.minX, y: mainDisplayHeight - visible.maxY, width: visible.width, height: visible.height)
     }
 
-    /// The screen a window is on: the one it overlaps most, else the one nearest its centre.
+    /// The screen a window fills: `preferred` when given (Casement's virtual display, the one a
+    /// device is watching), else the one it overlaps most, else the one nearest its centre.
     /// Frames are all in the same coordinates. Nil only when there are no screens.
-    static func screen(for window: CGRect, among screens: [CGRect]) -> Int? {
+    static func screen(for window: CGRect, among screens: [CGRect], preferring preferred: Int? = nil) -> Int? {
         guard !screens.isEmpty else { return nil }
+        if let preferred, screens.indices.contains(preferred) { return preferred }
         let overlaps = screens.map { screen -> CGFloat in
             let shared = screen.intersection(window)
             return shared.isNull ? 0 : shared.width * shared.height
@@ -59,11 +61,16 @@ nonisolated enum WindowFillRule {
 
 /// The windows Fill Windows changed, so it fills each one once and can put them back. A window
 /// the person moves or resizes after it was filled is theirs: it's never filled again while the
-/// option stays on, and it isn't put back when the option goes off.
+/// option stays on, and it isn't put back when the option goes off, unless the screen it was
+/// filled to changes shape or goes (`refits`).
 nonisolated struct WindowFillLedger<Key: Hashable> {
     struct Entry: Equatable {
+        /// Where the window was before Fill Windows first moved it, put back when it goes off.
         var original: CGRect
+        /// Where the window ended up (an app may stop short of the target).
         var filled: CGRect
+        /// The visible frame it was filled to.
+        var target: CGRect
     }
 
     /// Windows remembered at most, oldest forgotten first (an app that opens and closes windows
@@ -79,13 +86,41 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
     /// A window that hasn't been filled while the option was on.
     func shouldFill(_ key: Key) -> Bool { entries[key] == nil }
 
-    /// The window was moved from `original` to `filled` (or was already there).
-    mutating func recordFill(_ key: Key, original: CGRect, filled: CGRect) {
+    /// The window was moved from `original` to `filled` (or was already there), aiming for
+    /// `target` (`filled` when not given).
+    mutating func recordFill(_ key: Key, original: CGRect, filled: CGRect, target: CGRect? = nil) {
         if entries[key] == nil { order.append(key) }
-        entries[key] = Entry(original: original, filled: filled)
+        entries[key] = Entry(original: original, filled: filled, target: target ?? filled)
         while order.count > limit {
             entries[order.removeFirst()] = nil
         }
+    }
+
+    /// The screens changed (a rotated device, a new Display Size, the virtual display made again
+    /// or gone): the filled windows to fill again, each with its frame now and its new target,
+    /// given the screens' visible frames now (and the one to prefer, as `WindowFillRule.screen`).
+    /// A window whose screen changed shape or went is filled again wherever macOS put it. One whose
+    /// screen is still there is filled again only if it's still where it was put and now belongs
+    /// on another screen (the virtual display arrived); otherwise it's the person's. A window gone
+    /// (`currentFrame` nil) is skipped.
+    func refits(currentFrame: (Key) -> CGRect?, screens: [CGRect], preferring preferred: Int? = nil)
+        -> [(key: Key, frame: CGRect, target: CGRect)] {
+        order.compactMap { key in
+            guard let entry = entries[key], let now = currentFrame(key),
+                  let index = WindowFillRule.screen(for: now, among: screens, preferring: preferred) else { return nil }
+            let wanted = screens[index]
+            guard !WindowFillRule.isSame(wanted, entry.target) else { return nil }
+            let screenRemains = screens.contains { WindowFillRule.isSame($0, entry.target) }
+            guard !screenRemains || WindowFillRule.isSame(now, entry.filled) else { return nil }
+            return (key, now, wanted)
+        }
+    }
+
+    /// A filled window was filled again: it keeps the frame it had before the first fill, to go
+    /// back to.
+    mutating func refilled(_ key: Key, filled: CGRect, target: CGRect) {
+        entries[key]?.filled = filled
+        entries[key]?.target = target
     }
 
     /// The window closed (or its app quit).

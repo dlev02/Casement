@@ -57,6 +57,51 @@ import Testing
         #expect(ledger.shouldFill("a")) // on again later: a fresh start
     }
 
+    @Test func screensChangingFillWindowsAgainButLeaveThePersonsAlone() {
+        let landscape = CGRect(x: 0, y: 33, width: 1210, height: 801)
+        let other = CGRect(x: 1210, y: 0, width: 1512, height: 949)
+        var ledger = WindowFillLedger<String>()
+        ledger.recordFill("filled", original: CGRect(x: 100, y: 100, width: 800, height: 600), filled: landscape)
+        ledger.recordFill("resized", original: CGRect(x: 20, y: 40, width: 500, height: 400), filled: landscape)
+        ledger.recordFill("onOther", original: CGRect(x: 1300, y: 100, width: 600, height: 400), filled: other)
+        ledger.recordFill("gone", original: .zero, filled: landscape)
+
+        // Nothing changed shape: nothing to do, even for the window the person resized.
+        var now: [String: CGRect] = ["filled": landscape, "resized": CGRect(x: 50, y: 60, width: 640, height: 480), "onOther": other]
+        #expect(ledger.refits(currentFrame: { now[$0] }, screens: [landscape, other]).isEmpty)
+
+        // The device turned to portrait: the virtual display's frame changed, and macOS squeezed
+        // both its windows onto it. Both fill the new frame; the other screen's window stays.
+        let portrait = CGRect(x: 0, y: 33, width: 560, height: 1185)
+        now["filled"] = CGRect(x: 0, y: 33, width: 560, height: 801)
+        now["resized"] = CGRect(x: 0, y: 60, width: 560, height: 480)
+        let refits = ledger.refits(currentFrame: { now[$0] }, screens: [portrait, other])
+        #expect(refits.map(\.key) == ["filled", "resized"])
+        #expect(refits.allSatisfy { $0.target == portrait })
+        for refit in refits { ledger.refilled(refit.key, filled: refit.target, target: refit.target) }
+
+        // Still the frame from before the first fill to go back to.
+        now["filled"] = portrait
+        now["resized"] = portrait
+        let restored = ledger.takeRestorations { now[$0] }
+        #expect(restored.first { $0.key == "filled" }?.frame == CGRect(x: 100, y: 100, width: 800, height: 600))
+        #expect(restored.first { $0.key == "resized" }?.frame == CGRect(x: 20, y: 40, width: 500, height: 400))
+    }
+
+    @Test func virtualDisplayArrivingTakesOnlyUntouchedWindows() {
+        let builtIn = CGRect(x: 0, y: 33, width: 1512, height: 879)
+        let virtual = CGRect(x: -1210, y: 33, width: 1210, height: 801)
+        var ledger = WindowFillLedger<String>()
+        ledger.recordFill("untouched", original: CGRect(x: 10, y: 50, width: 700, height: 500), filled: builtIn)
+        ledger.recordFill("moved", original: CGRect(x: 10, y: 50, width: 700, height: 500), filled: builtIn)
+        let now = ["untouched": builtIn, "moved": CGRect(x: 200, y: 200, width: 600, height: 400)]
+        let refits = ledger.refits(currentFrame: { now[$0] }, screens: [builtIn, virtual], preferring: 1)
+        #expect(refits.map(\.key) == ["untouched"])
+        #expect(refits.first?.target == virtual)
+        #expect(WindowFillRule.screen(for: builtIn, among: [builtIn, virtual], preferring: 1) == 1)
+        #expect(WindowFillRule.screen(for: builtIn, among: [builtIn, virtual], preferring: 5) == 0) // no such screen
+    }
+
     @Test func ledgerStaysBounded() {
         var ledger = WindowFillLedger<Int>(limit: 3)
         for window in 0..<5 { ledger.recordFill(window, original: .zero, filled: .zero) }

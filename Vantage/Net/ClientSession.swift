@@ -493,7 +493,7 @@ final class ClientSession {
         }
     }
 
-    /// The host can fit its display to this device's screen (BetterDisplay on a Mac, mode and
+    /// The host can fit its display to this device's screen (a virtual display on a Mac, mode and
     /// scale fitting on a PC).
     var hostOffersDisplayFitting: Bool { capabilities?.canManageVirtualDisplay == true }
     /// Whether this session wants the host's display fitted to this view. Survives reconnects,

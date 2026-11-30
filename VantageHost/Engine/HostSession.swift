@@ -522,7 +522,7 @@ actor HostSession {
         // is no credit to this one.
         _ = lifecycle.handle(.captureAttemptBegan, now: now)
         if let captureFailsUntil, now < captureFailsUntil { throw CaptureError.displayNotFound }
-        let chosen = try await env.screen.resolve(select)
+        let chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
         guard state == .streaming else { throw SessionError.closed } // ended while displays were listed
 
         let codec: VideoCodec = select.preferredCodec ?? .hevc
@@ -1158,6 +1158,7 @@ actor HostSession {
             dictationClips.removeAll()
             await stopAudio()
             await stopStreaming()
+            await env.screen.sessionEnded(ObjectIdentifier(self))
         }
         onEnded(self)
     }

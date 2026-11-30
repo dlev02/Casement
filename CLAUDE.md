@@ -219,10 +219,12 @@ decode, input, or Tailscale code.
   Windows-L, the guard's lock path, click-through on Windows, and what the PC's panel shows. No real
   iPad has connected with it yet.
 
-- Virtual-display provisioning is wired but falls back to the main display if BetterDisplay's CLI
-  isn't available. Real Mac video, pointer, clicks and software-keyboard typing are verified on a
-  physical iPad; BetterDisplay and biometric session recovery still need device checks (the
-  topic guides name what else does).
+- Virtual display (2026-11-29): Casement Host makes its own through `CGVirtualDisplay` in a helper
+  process (BetterDisplay only as a fallback); the helper, its 2× modes and its teardown were checked
+  on this Mac, but making it main, the mirror guard, a rotation and the 60 s release still need a
+  device session (Virtual display in `connection.md`). Real Mac video, pointer, clicks and
+  software-keyboard typing are verified on a physical iPad; biometric session recovery still needs
+  a device check (the topic guides name what else does).
 - Windows host (1.3, 2026-11-04): the lock screen, UAC prompts and administrator apps need the opt-in
   Casement Host Service (2026-11-22, ADR 0006), whose live checks are in `windows-host.md`. HEVC, the PC's
   sound, display fitting and the restart guard were checked on the test PC with the console host and a

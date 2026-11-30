@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -199,27 +200,69 @@ import os
     /// open one. Since macOS 14 an app in the background (as this one always is) can't make
     /// another app active with `activate`, which is cooperative and silently ignored; Launch
     /// Services opening the running app is allowed, activates it and sends it the reopen event
-    /// that makes it show a window (`kAEReopenApplication`, the same as a Dock click).
+    /// that makes it show a window (`kAEReopenApplication`, the same as a Dock click). Some apps
+    /// (browsers among them) come forward with every window still minimized, or behind another
+    /// app's, so the host then also asks for every window and, through Accessibility, brings a
+    /// minimized window back and raises the main one (`raiseWindow`).
     private func activate(_ app: NSRunningApplication) {
         if app.isHidden { app.unhide() }
+        let name = app.localizedName ?? "app"
         guard let url = app.bundleURL else {
             app.activate(options: [.activateAllWindows])
+            raiseWindow(of: app, name: name)
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.addsToRecentItems = false
         let started = Date()
-        let name = app.localizedName ?? "app"
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [log] opened, error in
             let millis = Int(Date().timeIntervalSince(started) * 1000)
             if let error {
                 log.error("activating \(name, privacy: .public) failed after \(millis) ms: \(error.localizedDescription, privacy: .public); trying activate")
-                Task { @MainActor in app.activate(options: [.activateAllWindows]) }
             } else {
                 log.info("activated \(name, privacy: .public) (pid \(opened?.processIdentifier ?? 0)) in \(millis) ms")
             }
+            Task { @MainActor [weak self] in
+                app.activate(options: [.activateAllWindows])
+                self?.raiseWindow(of: app, name: name)
+            }
         }
+    }
+
+    /// Brings the app's window to the front through Accessibility (the grant the host has for
+    /// input; without it this does nothing): when every window is minimized the first comes
+    /// back, then the main window (else the first one showing) is raised and the app made
+    /// frontmost. Answers within a quarter second or not at all, so a hung app can't hold the host.
+    private func raiseWindow(of app: NSRunningApplication, name: String) {
+        guard AXIsProcessTrusted(), !app.isTerminated else { return }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement], !windows.isEmpty else { return }
+        func isMinimized(_ window: AXUIElement) -> Bool {
+            var minimized: CFTypeRef?
+            AXUIElementSetMessagingTimeout(window, 0.25)
+            return AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success
+                && (minimized as? Bool) == true
+        }
+        var target: AXUIElement?
+        if windows.allSatisfy(isMinimized) {
+            target = windows[0]
+            let result = AXUIElementSetAttributeValue(windows[0], kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            log.info("\(name, privacy: .public) had only minimized windows; brought one back (\(result.rawValue))")
+        } else {
+            var main: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXMainWindowAttribute as CFString, &main) == .success, let main,
+               CFGetTypeID(main) == AXUIElementGetTypeID() {
+                target = (main as! AXUIElement) // swiftlint:disable:this force_cast (type checked above)
+            } else {
+                target = windows.first { !isMinimized($0) }
+            }
+        }
+        if let target { AXUIElementPerformAction(target, kAXRaiseAction as CFString) }
+        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 }
 

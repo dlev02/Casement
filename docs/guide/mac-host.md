@@ -177,8 +177,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   reached 19 KB), at most 48 kept. **Activating**: since macOS 14 `NSRunningApplication.activate` from
   a background app is cooperative and may be ignored, so the host unhides the app and opens it
   through Launch Services (`NSWorkspace.openApplication(at:configuration:)`, `activates`), which
-  brings it forward and sends the reopen event a Dock click sends, so an app with no window makes one;
-  `activate(options:)` is only the fallback for an app without a bundle. Hide is `hide()`; Quit is
+  brings it forward and sends the reopen event a Dock click sends, so an app with no window makes one.
+  Some apps came forward with nothing showing (a browser reported from the Apps rail, 2026-11-29),
+  so once Launch Services answers (or at once for an app without a bundle) the host also calls
+  `activate(options: [.activateAllWindows])` and, with Accessibility, reads the app's
+  `AXWindows`: when every window is minimized the first is brought back (`AXMinimized` false),
+  then the main window (else the first one showing) gets `AXRaise` and the app `AXFrontmost`, each
+  with a 0.25 s messaging limit. Not yet checked against the browser that showed it. Hide is `hide()`; Quit is
   `terminate()`, which lets the app ask to save. Checked on this Mac with a throwaway command-line
   tool and TextEdit (launched hidden in the background, then brought forward in 58 ms by the same
   calls); never yet from a device on a real host.
@@ -189,7 +194,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   focused window to its screen's `visibleFrame` (converted to Accessibility's top-left coordinates;
   the screen it overlaps most) when it's an ordinary window (`AXWindow`/`AXStandardWindow`, movable,
   resizable, not full screen, minimized or modal), once per window (`WindowFillLedger`, 256 at most),
-  so a window the person resizes afterwards stays as they left it. When the last session wanting it
+  so a window the person resizes afterwards stays as they left it. While Casement's virtual display
+  is up, windows fill it rather than the screen they're on (it's the one the device sees).
+  **Screens changing** (`didChangeScreenParametersNotification`, watched only while Fill Windows is
+  on, settled for 400 ms because a display being remade sends a burst and macOS moves windows after
+  each): filled windows are filled again (`WindowFillLedger.refits`) when the screen they were
+  filled to changed shape or went (a rotated iPhone, a new Display Size, the virtual display made
+  again), wherever macOS moved them, and when they're still where they were put but now belong on
+  another screen (the virtual display arrived); a window the person moved while its screen stayed
+  is left alone. Each keeps the frame it had before the first fill to go back to. When the last session wanting it
   turns it off or ends, windows still where they were put go back. With Stage Manager on, the visible
   frame is the intended result. An app's open panel at launch is a standard window too, so it fills.
   Text focus counts text fields, text areas, search fields, combo boxes, secure fields and a web

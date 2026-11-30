@@ -336,8 +336,9 @@ nonisolated struct TestScreen: HostScreen {
     var canRestartByDisplayID: Bool { inner.canRestartByDisplayID }
     var canManageVirtualDisplay: Bool { inner.canManageVirtualDisplay }
     func displays() async throws -> [DisplayInfo] { try await inner.displays() }
-    func resolve(_ select: SelectDisplay) async throws -> DisplayInfo { try await inner.resolve(select) }
+    func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo { try await inner.resolve(select, for: holder) }
     func restoreDisplays() async { await inner.restoreDisplays() }
+    func sessionEnded(_ holder: ObjectIdentifier) async { await inner.sessionEnded(holder) }
 
     func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool) -> any FrameSource {
         let source = TestFrameSource(source: SyntheticFrameSource(pixelWidth: display.pixelWidth, pixelHeight: display.pixelHeight, fps: fps),

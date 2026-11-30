@@ -82,7 +82,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// The person set Natural Scrolling for this computer, so what the computer reports no longer
     /// changes it. Optional so devices saved by earlier builds decode; nil means not set.
     var naturalScrollChosen: Bool?
-    /// Fit the computer's display to this device: a BetterDisplay virtual display on a Mac, the
+    /// Fit the computer's display to this device: a virtual display on a Mac, the
     /// display mode and scale on a PC. Optional so devices saved by earlier builds still decode.
     /// Read it through `fitsDisplay(on:)`: until the person chooses (`fitDisplayChosen`), a PC
     /// fits and a Mac doesn't, whatever an earlier build wrote here.
@@ -170,7 +170,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
 
     /// The person's choice once made; until then a PC fits (its host matches the mode and Windows
     /// scale to the device, which fills the screen at a readable size) and a Mac fits only if an
-    /// earlier build saved it on (a Mac's virtual display needs BetterDisplay).
+    /// earlier build saved it on (a Mac's virtual display once needed BetterDisplay).
     nonisolated static func fitsDisplay(saved: Bool?, chosen: Bool?, platform: HostPlatform) -> Bool {
         if chosen == true { return saved == true }
         return platform == .windows || saved == true

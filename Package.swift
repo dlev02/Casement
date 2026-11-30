@@ -49,6 +49,9 @@ let package = Package(
         // Fill Windows' and text focus's rules: which windows, filling once, putting back.
         .target(name: "VantageHostWindows", path: "VantageHost/System", sources: ["WindowRules.swift"]),
         .testTarget(name: "HostWindowTests", dependencies: ["VantageHostWindows"], path: "Tests/HostWindowTests"),
+        // The virtual display's shape: the device's exact aspect, the 2× floor, the mode list.
+        .target(name: "VantageHostDisplays", path: "VantageHost/System", sources: ["VirtualDisplayGeometry.swift"]),
+        .testTarget(name: "HostDisplayTests", dependencies: ["VantageHostDisplays"], path: "Tests/HostDisplayTests"),
         .testTarget(name: "HostInputTests", dependencies: ["VantageHostInput", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostInputTests"),
         .testTarget(name: "HostDictationTests", dependencies: ["VantageHostDictation", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],

@@ -41,14 +41,17 @@ nonisolated enum DisplayEnumerator {
         )
     }
 
-    /// A display with no serial and no vendor is almost certainly a synthesized/virtual one.
+    /// Casement's own virtual display, or one with no serial and no vendor (almost certainly
+    /// another app's synthesized display).
     static func isVirtual(_ id: CGDirectDisplayID) -> Bool {
-        CGDisplayIsBuiltin(id) == 0 && CGDisplaySerialNumber(id) == 0 && CGDisplayVendorNumber(id) == 0xFFFFFFFF
+        VirtualDisplayManager.owns(id)
+            || (CGDisplayIsBuiltin(id) == 0 && CGDisplaySerialNumber(id) == 0 && CGDisplayVendorNumber(id) == 0xFFFFFFFF)
     }
 
     static func displayName(_ id: CGDirectDisplayID) -> String? {
         // CoreDisplay/IODisplay localized names are private; fall back to a stable descriptive name.
         if CGDisplayIsBuiltin(id) != 0 { return "Built-in Display" }
+        if VirtualDisplayManager.owns(id) { return NativeVirtualDisplay.displayName }
         return nil
     }
 }

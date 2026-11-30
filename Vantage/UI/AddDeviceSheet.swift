@@ -6,8 +6,8 @@ import VantageCore
 ///
 /// A PC (known once its host has answered) gets "⌘ Acts as Ctrl" instead of the Mac-only
 /// settings: the codec (its host sends H.264) and the saved password, which types through macOS
-/// Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a BetterDisplay virtual
-/// screen on a Mac, a matching display mode on a PC.
+/// Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a virtual
+/// display on a Mac, a matching display mode on a PC.
 struct AddDeviceSheet: View {
     @Environment(DeviceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -307,7 +307,7 @@ struct AddDeviceSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(isPC
                          ? "The PC's display goes back to how it was when you leave."
-                         : "Virtual Display needs BetterDisplay on the Mac. Off shows the Mac's main display, which connects fastest.")
+                         : "Off shows the Mac's main display, which connects fastest.")
                     Text(quality.summary)
                     if !isPC, codec == .h264 {
                         Text("HEVC looks sharper on the same connection; use H.264 only if the screen doesn't show.")
