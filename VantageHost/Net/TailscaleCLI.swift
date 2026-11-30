@@ -51,13 +51,79 @@ nonisolated enum TailscaleCLI {
         }
     }
 
+    /// Whether Tailscale is up. The CLI's own state wins when it answers; when it can't be read (not
+    /// installed where we look, timed out, or printing a message instead of JSON, as the Mac app's
+    /// binary does with "The Tailscale CLI failed to start: …" and exit status 0), a Tailscale
+    /// address on one of this Mac's tunnel interfaces says it's running.
     static func isRunning() -> Bool {
-        (try? status())?.backendState == "Running"
+        do {
+            return try status().backendState == "Running"
+        } catch {
+            let present = hasTailscaleAddress()
+            noteFallback("\(error)", present: present)
+            return present
+        }
     }
 
     static func status() throws -> Status {
         let data = try run(["status", "--json", "--peers"])
-        return try JSONDecoder().decode(Status.self, from: data)
+        do {
+            return try JSONDecoder().decode(Status.self, from: data)
+        } catch {
+            throw TailscaleError.unreadable(firstLine(of: data))
+        }
+    }
+
+    /// The first line the CLI printed, short enough for a log line or a report.
+    static func firstLine(of data: Data) -> String {
+        let text = String(decoding: data.prefix(400), as: UTF8.self)
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "(nothing)" : String(trimmed.prefix(160))
+    }
+
+    /// An interface that's up and holds an address in Tailscale's ranges (100.64.0.0/10, or
+    /// fd7a:115c:a1e0::/48): what Tailscale's tunnel looks like whichever app variant runs it.
+    static func hasTailscaleAddress() -> Bool {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return false }
+        defer { freeifaddrs(ifaddr) }
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            defer { pointer = current.pointee.ifa_next }
+            guard String(cString: current.pointee.ifa_name).hasPrefix("utun"),
+                  (current.pointee.ifa_flags & UInt32(IFF_UP)) != 0,
+                  let address = current.pointee.ifa_addr else { continue }
+            switch Int32(address.pointee.sa_family) {
+            case AF_INET:
+                let bytes = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { pointer in
+                    withUnsafeBytes(of: pointer.pointee.sin_addr) { Array($0) }
+                }
+                if bytes[0] == 100, bytes[1] & 0xC0 == 64 { return true }
+            case AF_INET6:
+                let bytes = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { pointer in
+                    withUnsafeBytes(of: pointer.pointee.sin6_addr) { Array($0) }
+                }
+                if bytes.starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]) { return true }
+            default:
+                continue
+            }
+        }
+        return false
+    }
+
+    private static let fallbackLock = NSLock()
+    nonisolated(unsafe) private static var lastFallback: String?
+
+    /// Logs the CLI failing once per distinct failure, not on every refresh.
+    private static func noteFallback(_ reason: String, present: Bool) {
+        let entry = "\(reason) \(present)"
+        let isNew = fallbackLock.withLock {
+            defer { lastFallback = entry }
+            return lastFallback != entry
+        }
+        guard isNew else { return }
+        log.error("tailscale status unreadable (\(reason, privacy: .public)); Tailscale address on this Mac: \(present ? "yes" : "no", privacy: .public)")
     }
 
     private static let whoisLock = NSLock()
@@ -129,8 +195,19 @@ nonisolated enum TailscaleCLI {
     static let adminConsoleURL = URL(string: "https://login.tailscale.com/admin/machines")!
 }
 
-enum TailscaleError: Error {
+enum TailscaleError: Error, CustomStringConvertible {
     case notInstalled
     case timedOut
     case exit(Int32)
+    /// The CLI exited cleanly but printed something other than JSON: its first line.
+    case unreadable(String)
+
+    var description: String {
+        switch self {
+        case .notInstalled: "Tailscale's command-line tool wasn't found"
+        case .timedOut: "the command timed out"
+        case .exit(let status): "the command exited with status \(status)"
+        case .unreadable(let line): "the command printed \"\(line)\" instead of JSON"
+        }
+    }
 }
