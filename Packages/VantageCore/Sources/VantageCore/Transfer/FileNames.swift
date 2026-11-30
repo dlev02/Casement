@@ -14,24 +14,28 @@ public enum FileNames {
     public static let fallback = "Untitled"
 
     public static func sanitize(_ raw: String) -> String {
-        let normalized = raw.precomposedStringWithCanonicalMapping
+        // By Unicode scalar throughout, never by Character: "/" followed by a joiner or a combining
+        // mark is one Character that isn't "/", so a name split by Character kept those slashes,
+        // and "../<joiner>../<joiner>Library/x" left the folder once the joiners were dropped.
+        let scalars = raw.precomposedStringWithCanonicalMapping.unicodeScalars
         // Only the last path component counts, whichever separator the sender used.
-        let components = normalized.split(whereSeparator: { $0 == "/" || $0 == "\\" })
-        var name = String(components.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "")
-
-        name = String(String.UnicodeScalarView(name.unicodeScalars.filter { scalar in
+        let components = scalars.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        let last = components.last(where: { !$0.allSatisfy(\.properties.isWhitespace) }).map(Array.init) ?? []
+        var name: [Unicode.Scalar] = last.filter { scalar in
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .unassigned: false
             default: true
             }
-        }))
+        }
         // A colon is the path separator underneath Finder.
-        name = name.replacingOccurrences(of: ":", with: "-")
-        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let first = name.first, first == "." || first.isWhitespace { name.removeFirst() }
-        while let last = name.last, last == "." || last.isWhitespace { name.removeLast() }
+        name = name.map { $0 == ":" ? "-" : $0 }
+        func isEdge(_ scalar: Unicode.Scalar) -> Bool { scalar == "." || scalar.properties.isWhitespace }
+        while let first = name.first, isEdge(first) { name.removeFirst() }
+        while let last = name.last, isEdge(last) { name.removeLast() }
         guard !name.isEmpty else { return fallback }
-        return truncated(name)
+        var result = String.UnicodeScalarView()
+        result.append(contentsOf: name)
+        return truncated(String(result))
     }
 
     /// Shortens the base name (never the extension, when it is a sensible length) to fit.
