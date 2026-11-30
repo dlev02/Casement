@@ -629,7 +629,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps
   `TimelineView` that pauses outside the active scene and shows a still under Reduce Motion; a
   `List` drops off-screen rows, so they cost nothing there. Tracking Speed and Scrolling Speed are
-  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks). Natural
+  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks); Reset
+  Speeds beneath them puts both back (1.5× tracking, `ScrollSpeed.standard`) and is dimmed while
+  they already are. Natural
   Scrolling stays per computer; Controls links to `NaturalScrollingSettings`, which edits each saved
   computer's own setting. On iPhone, Mouse has Set Up a Mouse on iPhone (`MouseSetupScreen`): the
   four AssistiveTouch switches with a drawn picture each, Open Settings (only Casement's own page

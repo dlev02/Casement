@@ -12,6 +12,12 @@ struct TouchSettingsSections: View {
     @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = 1.5
     @AppStorage(ScrollSpeed.defaultsKey) private var scrollSpeed = ScrollSpeed.standard
 
+    private static let defaultSensitivity = 1.5
+
+    private var speedsAreDefault: Bool {
+        abs(sensitivity - Self.defaultSensitivity) < 0.01 && abs(scrollSpeed - ScrollSpeed.standard) < 0.01
+    }
+
     var body: some View {
         Section {
             PictureChoice(selection: $touchMode, options: [
@@ -60,6 +66,13 @@ struct TouchSettingsSections: View {
                         spokenValue: "\(scrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
                 .accessibilityIdentifier("settings.scrollingSpeed")
                 .settingsAnchor("Scrolling Speed")
+            Button("Reset Speeds") {
+                sensitivity = Self.defaultSensitivity
+                scrollSpeed = ScrollSpeed.standard
+            }
+            .disabled(speedsAreDefault)
+            .accessibilityIdentifier("settings.resetTrackpadSpeeds")
+            .settingsAnchor("Reset Speeds")
             NavigationLink { NaturalScrollingSettings() } label: { Text("Natural Scrolling") }
                 .settingsAnchor("Natural Scrolling")
         } header: {

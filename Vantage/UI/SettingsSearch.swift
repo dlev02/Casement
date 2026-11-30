@@ -284,6 +284,7 @@ extension SettingsSearchItem {
             .init("Touch and Hold", .controls, keywords: "drag secondary click right click long press hold"),
             .init("Tracking Speed", .controls, section: "Trackpad", keywords: "sensitivity pointer speed fast slow"),
             .init("Scrolling Speed", .controls, section: "Trackpad", keywords: "scroll wheel fast slow"),
+            .init("Reset Speeds", .controls, section: "Trackpad", keywords: "reset default tracking scrolling speed sensitivity"),
             .init("Natural Scrolling", .controls, section: "Trackpad", keywords: "scroll direction reverse"),
         ]
         #elseif os(visionOS)
