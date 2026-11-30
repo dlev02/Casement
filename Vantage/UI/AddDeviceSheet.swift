@@ -6,8 +6,8 @@ import VantageCore
 ///
 /// A PC (known once its host has answered) gets "⌘ Acts as Ctrl" instead of the Mac-only
 /// settings: the codec (its host sends H.264) and the saved password, which types through macOS
-/// Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a BetterDisplay virtual
-/// screen on a Mac, a matching display mode on a PC.
+/// Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a virtual
+/// display on a Mac, a matching display mode on a PC.
 struct AddDeviceSheet: View {
     @Environment(DeviceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -62,6 +62,8 @@ struct AddDeviceSheet: View {
     /// left alone follows a change made elsewhere meanwhile (`follow(_:)`), so a session opening
     /// over the sheet never puts back what was typed.
     @State private var filledFrom: SavedDevice?
+    /// The cover picker over this sheet (an existing computer only; it saves on its own Done).
+    @State private var choosingCover = false
 
     var body: some View {
         NavigationStack {
@@ -94,6 +96,9 @@ struct AddDeviceSheet: View {
                 if let pairingLink, link == nil { use(pairingLink, animated: false) }
             }
             .onChange(of: savedNow) { _, fresh in if let fresh { follow(fresh) } }
+            .sheet(isPresented: $choosingCover) {
+                if let device = savedNow ?? existing { ComputerCoverPicker(device: device) }
+            }
             .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -284,6 +289,18 @@ struct AddDeviceSheet: View {
                     .accessibilityIdentifier("editComputer.connectAtLaunch")
             }
 
+            if let device = savedNow ?? existing {
+                // How the computer looks in the list.
+                Section("Appearance") {
+                    Button { choosingCover = true } label: {
+                        LabeledContent("Cover", value: (device.cover ?? .lastScreen).label)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editComputer.cover")
+                }
+            }
+
             // What Casement shows of the computer, and how.
             Section {
                 DisplayFitPicture(isOn: useVirtualDisplay, host: hostNoun)
@@ -307,7 +324,7 @@ struct AddDeviceSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(isPC
                          ? "The PC's display goes back to how it was when you leave."
-                         : "Virtual Display needs BetterDisplay on the Mac. Off shows the Mac's main display, which connects fastest.")
+                         : "Off shows the Mac's main display, which connects fastest.")
                     Text(quality.summary)
                     if !isPC, codec == .h264 {
                         Text("HEVC looks sharper on the same connection; use H.264 only if the screen doesn't show.")

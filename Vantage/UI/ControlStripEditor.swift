@@ -438,7 +438,8 @@ extension StripItem {
         switch category {
         case .modifiers: return .indigo
         case .keys: return .gray
-        case .shortcuts: return .blue
+        case .navigation: return .blue
+        case .shortcuts: return .purple
         case .actions: return .orange
         }
     }

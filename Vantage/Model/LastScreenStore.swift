@@ -153,9 +153,14 @@ nonisolated enum LastScreenEncoder {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
     static func encode(_ pixelBuffer: CVPixelBuffer) -> Data? {
+        scaledImage(pixelBuffer, longSide: longSide).flatMap { encode($0) }
+    }
+
+    /// `pixelBuffer` scaled down (never up) to at most `longSide` pixels on its longer side.
+    static func scaledImage(_ pixelBuffer: CVPixelBuffer, longSide: CGFloat) -> CGImage? {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let extent = image.extent
-        guard extent.width > 0, extent.height > 0 else { return nil }
+        guard extent.width > 0, extent.height > 0, longSide > 0 else { return nil }
         let scale = min(1, longSide / max(extent.width, extent.height))
         var scaled = image
         if scale < 1, let filter = CIFilter(name: "CILanczosScaleTransform") {
@@ -167,7 +172,7 @@ nonisolated enum LastScreenEncoder {
         let rect = scaled.extent.integral
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let cgImage = context.createCGImage(scaled, from: rect, format: .RGBA8, colorSpace: space) else { return nil }
-        return encode(cgImage)
+        return cgImage
     }
 
     static func encode(_ image: CGImage) -> Data? {

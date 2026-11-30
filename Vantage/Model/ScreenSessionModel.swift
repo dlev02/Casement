@@ -135,7 +135,10 @@ final class ScreenSessionModel {
         didSet {
             guard isShowingSessionPanel != oldValue else { return }
             if !isShowingSessionPanel { isShowingConnection = false }
-            if isShowingSessionPanel { isShowingAppKeys = false } // both sit by the strip
+            if isShowingSessionPanel {
+                isShowingAppKeys = false // both sit by the strip
+                textFocusKeyboard.clearPress()
+            }
             measuringChanged()
         }
     }
@@ -318,22 +321,24 @@ final class ScreenSessionModel {
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
-        var unavailable = StripItem.unavailable(on: hostPlatform)
-        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
-        if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
-        if appKeysHaveNothing { unavailable.insert(.appKeys) }
-        return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
+        (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: stripUnavailable)
     }
 
     /// `stripItems` with your own shortcuts in their places: those this device knows
     /// (`ShortcutLibrary`); one it doesn't is skipped, never removed.
     var stripEntries: [StripEntry] {
-        var unavailable = StripItem.unavailable(on: hostPlatform)
-        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
-        if !isSiriAvailable { unavailable.insert(.siri) }
-        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         let known = Set(shortcutLibrary.shortcuts.map(\.id))
-        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: stripUnavailable, known: known)
+    }
+
+    /// What this session's strip leaves out, beyond what the device and host can't use.
+    private var stripUnavailable: Set<StripItem> {
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
+        if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
+        if isInputOnly { unavailable.insert(.touchMode) } // the whole screen is the trackpad
+        return unavailable
     }
 
     /// Trackpad & Keyboard on a Mac knows no front app, so App Keys could hold only your shortcuts
@@ -740,6 +745,11 @@ final class ScreenSessionModel {
                              hasAccountName: hasSavedAccountName, isTyping: screenSharingTyping == .typing || confirmationTask != nil)
     }
 
+    /// The Mac's lock screen or a secure field is dropping ordinary typing.
+    private var isTypingBlocked: Bool {
+        session.hostStatus.map { $0.isScreenLocked || $0.isSecureInputActive } ?? false
+    }
+
     func refreshSavedSignIn() {
         let device = savedDevice
         hasSavedPassword = DeviceSecrets.password(for: device) != nil
@@ -839,16 +849,20 @@ final class ScreenSessionModel {
         return nil
     }
 
+    /// The status banner shows the typing in place of its button (`HostStatusBanner`). "Password
+    /// sent" stays until the Mac stops blocking typing (the host-status watcher clears it), or for
+    /// a few seconds if it still blocks, when the button comes back for another try.
     private func typeThroughScreenSharing() {
         guard screenSharingTyping != .typing else { return }
         stickyModifiers = []
         screenSharingTyping = .typing
+        let atLockScreen = session.hostStatus?.isScreenLocked == true
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device)
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen)
                 guard let self, !Task.isCancelled else { return }
                 screenSharingTyping = .sent
-                try? await Task.sleep(for: .seconds(1.6))
+                try? await Task.sleep(for: isTypingBlocked ? .seconds(3.5) : .seconds(1.6))
                 guard !Task.isCancelled else { return }
                 if screenSharingTyping == .sent { screenSharingTyping = nil }
             } catch {
@@ -955,7 +969,7 @@ final class ScreenSessionModel {
             unavailableReason: isConnected && !session.hostOffersDisplayFitting
                 ? (host.isWindows
                     ? "Turn on \"Let devices change this PC's display mode\" in Casement Host on \(device.name)."
-                    : "Install BetterDisplay on \(device.name) to use a virtual display.")
+                    : "Update Casement Host on \(device.name) to use a virtual display.")
                 : nil,
             onToggle: { [weak self] in self?.toggleFitDisplay() })
     }
@@ -1032,6 +1046,7 @@ final class ScreenSessionModel {
     /// Opens or closes the row by the strip; it shares that place with the Apps rail and the
     /// session panel, so opening it closes them.
     func toggleAppKeys() {
+        textFocusKeyboard.clearPress()
         isShowingAppKeys.toggle()
         if isShowingAppKeys {
             apps.isRailOpen = false
@@ -1068,6 +1083,7 @@ final class ScreenSessionModel {
     /// Opens or closes the rail.
     func toggleAppsRail() {
         guard isAppsAvailable || apps.isRailOpen else { return }
+        textFocusKeyboard.clearPress()
         apps.isRailOpen.toggle()
         if apps.isRailOpen { isShowingAppKeys = false }
     }
@@ -1075,6 +1091,7 @@ final class ScreenSessionModel {
     /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
     /// is what the person wanted to get back to.
     func bringForward(_ app: RunningApp) {
+        textFocusKeyboard.clearPress()
         apps.activate(app)
         apps.isRailOpen = false
     }
@@ -1302,7 +1319,11 @@ final class ScreenSessionModel {
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
-        watch({ $0.session.hostStatus }) { model, _ in model.refreshSavedSignIn() }
+        watch({ $0.session.hostStatus }) { model, _ in
+            model.refreshSavedSignIn()
+            // The password went in and the Mac took it: the banner goes, and its "Password sent" with it.
+            if model.screenSharingTyping == .sent, !model.isTypingBlocked { model.screenSharingTyping = nil }
+        }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }

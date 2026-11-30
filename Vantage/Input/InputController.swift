@@ -59,7 +59,8 @@ final class InputController {
     var mouseButtonActions: [PointerButton: MouseButtonAction] = [:]
     /// Buttons whose press went out as a shortcut, so their release sends nothing.
     private var buttonsSentAsShortcuts: Set<PointerButton> = []
-    /// Touch and Hold, Direct Touch with a Mouse or Trackpad, and Scrolling Speed (Settings → Controls).
+    /// Touch and Hold, Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch,
+    /// and Scrolling Speed (Settings → Controls).
     var preferences = PointerPreferences()
     /// What `ScrollSpeed.scaled` carries to the next scroll, per axis.
     private var scrollRemainder = (x: 0.0, y: 0.0)
@@ -83,8 +84,53 @@ final class InputController {
     var pictureArea: CGRect?
     var pictureAlignsTop = false
     var picturePanY: CGFloat = 0
+    /// What the keyboard and the controls leave in sight (`PictureLayout.visible`), set with the area.
+    var pictureVisible: CGRect?
+    /// Where the person put the picture with the minimap; nil while it follows the pointer
+    /// (`PicturePan.resolve` decides when that ends).
+    var manualPanY: CGFloat?
     /// After every pointer position this controller sends, so the view can keep it in sight.
     var onPointerMoved: (() -> Void)?
+    /// The minimap moved the picture (`manualPanY`): the view puts it there at once, unanimated.
+    var onPictureScrubbed: (() -> Void)?
+    /// What the minimap shows; `updateViewport()` keeps it current.
+    let viewport = ViewportPanState()
+
+    /// Where the picture is drawn before any pan.
+    var unpannedPictureRect: CGRect {
+        var mapping = pointerMapping
+        mapping.panY = 0
+        return mapping.videoRect
+    }
+
+    /// Moves the picture so `fraction` of its height (0 its top, 1 its bottom) is in the middle
+    /// of what's in sight, for the minimap. It stays there until the keyboard goes down or a
+    /// pointer move leaves the pointer out of sight.
+    func scrubPicture(toCenterFraction fraction: CGFloat) {
+        let picture = unpannedPictureRect
+        guard let visible = pictureVisible, PicturePan.isPannable(picture: picture, visible: visible) else { return }
+        manualPanY = PicturePan.panY(forCenterFraction: fraction, picture: picture, visible: visible)
+        onPictureScrubbed?()
+    }
+
+    /// VoiceOver's swipe up or down on the minimap: most of a screenful at a time.
+    func stepPicture(down: Bool) {
+        guard let range = viewport.visibleRange else { return }
+        let span = range.upperBound - range.lowerBound
+        let middle = (range.lowerBound + range.upperBound) / 2
+        scrubPicture(toCenterFraction: middle + (down ? 1 : -1) * span * 0.75)
+    }
+
+    /// Works out what the minimap shows from the picture as it's placed now.
+    func updateViewport() {
+        let picture = unpannedPictureRect
+        var range: ClosedRange<CGFloat>?
+        if let visible = pictureVisible, PicturePan.isPannable(picture: picture, visible: visible) {
+            range = PicturePan.visibleFractionRange(picture: picture, visible: visible, panY: picturePanY)
+        }
+        let aspect = displayPointSize.height > 0 ? displayPointSize.width / displayPointSize.height : 0
+        viewport.update(visibleRange: range, aspectRatio: aspect)
+    }
 
     /// Current cursor position in display points (trackpad mode maintains this).
     private(set) var cursorPoint: CGPoint = CGPoint(x: 605, y: 417)
@@ -189,6 +235,26 @@ final class InputController {
     }
 
     // MARK: Scroll
+
+    /// Sign turning a UIKit pan's screen-space translation or velocity (+y down) into a continuous
+    /// wire scroll delta. Both hosts negate continuous deltas (`InputInjector.postScroll`,
+    /// `WindowsInputTranslator.Scroll`), so positive wire `deltaY` reveals what's below (content
+    /// moves up) and negative reveals what's above: with Natural Scrolling on, swiping up
+    /// (`translation.y < 0`) multiplies by `-1` to send positive `deltaY`.
+    nonisolated static func continuousTouchScrollSign(naturalScroll: Bool) -> Double {
+        naturalScroll ? -1 : 1
+    }
+
+    /// Sends one step of a continuous touch scroll (one-finger Direct Touch swipe or two-finger
+    /// scroll) from UIKit screen-space translation and velocity, applying `naturalScroll`.
+    func touchScroll(translation: CGSize, velocity: CGSize = .zero, phase: ScrollPhase,
+                     momentum: MomentumPhase = .none, modifiers: KeyModifiers = []) {
+        let sign = Self.continuousTouchScrollSign(naturalScroll: naturalScroll)
+        scroll(deltaX: Double(translation.width) * sign, deltaY: Double(translation.height) * sign,
+               phase: phase, momentum: momentum, continuous: true,
+               velocity: CGSize(width: velocity.width * sign, height: velocity.height * sign),
+               modifiers: modifiers)
+    }
 
     /// Every client's scrolls end here, so Scrolling Speed applies to all of them: deltas and the
     /// flick's velocity are multiplied by it (`ScrollSpeed`).

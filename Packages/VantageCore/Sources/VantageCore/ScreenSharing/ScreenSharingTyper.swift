@@ -24,30 +24,50 @@ public enum ScreenSharingTyper {
     }
 
     /// Connects, authenticates, types `text` (plus Return if asked), and disconnects.
+    ///
+    /// `wakeLockScreen` is for the lock screen and the login window: a Shift tap first wakes the
+    /// password field (the first key at a sleeping lock screen only brings the field up), then
+    /// ⌘A and Backspace clear whatever an earlier try left in it. Never for a password field or
+    /// dialog in the session, where a stray key could reach the wrong place.
     public static func type(_ text: String, pressReturn: Bool, host: String, port: UInt16 = defaultPort,
-                            username: String, password: String, timeout: Duration = .seconds(12)) async throws {
-        let events = keyEvents(for: text, pressReturn: pressReturn)
+                            username: String, password: String, wakeLockScreen: Bool = false,
+                            timeout: Duration = .seconds(12)) async throws {
+        let steps = plan(for: text, pressReturn: pressReturn, wakeLockScreen: wakeLockScreen)
         let session = RFBConnection(host: host, port: port)
         defer { session.close() }
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                try await session.open()
-                try await session.handshakeAndAuthenticate(username: username, password: password)
-                for chunk in events.chunked(into: 16) {
-                    try await session.send(Data(chunk.flatMap(\.bytes)))
-                    try await Task.sleep(for: .milliseconds(15))
-                }
-                // Let the server consume the last events before the socket closes.
-                try await Task.sleep(for: .milliseconds(150))
-            }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                session.close() // fails any read still waiting on the socket
-                throw TypeError.timedOut
-            }
-            try await group.next()
-            group.cancelAll()
+        // Closing the socket fails any read still waiting on it.
+        let expired = OnceFlag()
+        let watchdog = Task {
+            try await Task.sleep(for: timeout)
+            if expired.claim() { session.close() }
         }
+        defer { watchdog.cancel() }
+        let clock = ContinuousClock()
+        let started = clock.now
+        var stage = "connecting"
+        var timings: [String] = []
+        do {
+            try await session.open()
+            timings.append("connected \((clock.now - started).milliseconds) ms")
+            stage = "signing in"
+            try await session.handshakeAndAuthenticate(username: username, password: password)
+            timings.append("signed in \((clock.now - started).milliseconds) ms")
+            stage = "typing"
+            for step in steps {
+                switch step {
+                case .keys(let events): try await session.send(Data(events.flatMap(\.bytes)))
+                case .pause(let pause): try await Task.sleep(for: pause)
+                }
+            }
+            timings.append("typed \((clock.now - started).milliseconds) ms")
+        } catch {
+            // The watchdog got there first: the error is only the socket it closed.
+            let failure: any Error = expired.claim() ? error : TypeError.timedOut
+            log.warning("Screen Sharing at \(host, privacy: .private(mask: .hash)) failed while \(stage, privacy: .public) after \((clock.now - started).milliseconds) ms: \(failure)")
+            throw failure
+        }
+        _ = expired.claim()
+        log.info("Screen Sharing at \(host, privacy: .private(mask: .hash)): \(timings.joined(separator: ", "), privacy: .public); lock screen wake \(wakeLockScreen)")
     }
 
     /// Checks the credentials without typing anything.
@@ -69,6 +89,10 @@ public enum ScreenSharingTyper {
     static let shiftKeysym: UInt32 = 0xFFE1
     static let returnKeysym: UInt32 = 0xFF0D
     static let tabKeysym: UInt32 = 0xFF09
+    static let backspaceKeysym: UInt32 = 0xFF08
+    /// Super_L. Apple's screensharingd reads Super as Command and Meta_L (0xFFE7) as Option, unlike
+    /// the X11 servers that treat Meta as Alt; Alt_L is Option too.
+    static let commandKeysym: UInt32 = 0xFFEB
     /// Characters that need Shift on a US keyboard. screensharingd maps a keysym to a key code and
     /// types it with whatever modifiers are held, so Shift has to be pressed explicitly.
     static let shiftedCharacters = Set(#"ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:"<>?"#.unicodeScalars.map(\.value))
@@ -82,21 +106,66 @@ public enum ScreenSharingTyper {
         }
     }
 
+    /// One character's events: a press and release, inside Shift when the character needs it.
+    static func keyEvents(for scalar: Unicode.Scalar) -> [KeyEvent] {
+        let sym = keysym(for: scalar)
+        let press = tap(sym)
+        return shiftedCharacters.contains(scalar.value) ? [KeyEvent(keysym: shiftKeysym, down: true)] + press
+            + [KeyEvent(keysym: shiftKeysym, down: false)] : press
+    }
+
     static func keyEvents(for text: String, pressReturn: Bool) -> [KeyEvent] {
-        var events: [KeyEvent] = []
-        for scalar in text.unicodeScalars {
-            let sym = keysym(for: scalar)
-            let shifted = shiftedCharacters.contains(scalar.value)
-            if shifted { events.append(KeyEvent(keysym: shiftKeysym, down: true)) }
-            events.append(KeyEvent(keysym: sym, down: true))
-            events.append(KeyEvent(keysym: sym, down: false))
-            if shifted { events.append(KeyEvent(keysym: shiftKeysym, down: false)) }
+        text.unicodeScalars.flatMap(keyEvents(for:)) + (pressReturn ? tap(returnKeysym) : [])
+    }
+
+    static func tap(_ keysym: UInt32) -> [KeyEvent] {
+        [KeyEvent(keysym: keysym, down: true), KeyEvent(keysym: keysym, down: false)]
+    }
+
+    // MARK: Pacing
+
+    /// One step of a typing run: keys sent as one write, or a wait.
+    enum Step: Equatable {
+        case keys([KeyEvent])
+        case pause(Duration)
+    }
+
+    /// screensharingd drops keys that arrive the moment ServerInit is out, before its input sink
+    /// is attached, and a lock screen loses keys sent faster than it takes them; so the run waits
+    /// first, sends one character per write, and waits before Return and before disconnecting.
+    enum Pace {
+        static let afterSignIn: Duration = .milliseconds(200)
+        static let afterWake: Duration = .milliseconds(250)
+        static let afterClear: Duration = .milliseconds(80)
+        static let betweenCharacters: Duration = .milliseconds(20)
+        static let beforeReturn: Duration = .milliseconds(40)
+        /// The socket closing can drop keys screensharingd hasn't handled yet.
+        static let beforeClosing: Duration = .milliseconds(350)
+    }
+
+    /// What `type` sends after signing in. Nothing to type means nothing at all (`verify`).
+    static func plan(for text: String, pressReturn: Bool, wakeLockScreen: Bool) -> [Step] {
+        let characters = text.unicodeScalars.map(keyEvents(for:))
+        guard !characters.isEmpty || pressReturn else { return [] }
+        var steps: [Step] = [.pause(Pace.afterSignIn)]
+        if wakeLockScreen {
+            // Shift alone types nothing and dismisses nothing; it brings the password field up.
+            steps += [.keys(tap(shiftKeysym)), .pause(Pace.afterWake)]
+            // Select all, then delete: if Command didn't take, the "a" is deleted instead.
+            steps += [.keys([KeyEvent(keysym: commandKeysym, down: true)] + tap(0x61)
+                            + [KeyEvent(keysym: commandKeysym, down: false)] + tap(backspaceKeysym)),
+                      .pause(Pace.afterClear)]
+        }
+        for (index, events) in characters.enumerated() {
+            if index > 0 { steps.append(.pause(Pace.betweenCharacters)) }
+            steps.append(.keys(events))
         }
         if pressReturn {
-            events.append(KeyEvent(keysym: returnKeysym, down: true))
-            events.append(KeyEvent(keysym: returnKeysym, down: false))
+            if !characters.isEmpty { steps.append(.pause(Pace.beforeReturn)) }
+            steps.append(.keys(tap(returnKeysym)))
         }
-        return events
+        steps.append(.pause(Pace.beforeClosing))
+        return steps
     }
 
     // MARK: ARD authentication (security type 30)
@@ -261,8 +330,8 @@ private final class OnceFlag: @unchecked Sendable {
     }
 }
 
-private extension Array {
-    func chunked(into size: Int) -> [[Element]] {
-        stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
-    }
+private let log = Log(.login)
+
+private extension Duration {
+    var milliseconds: Int { Int(components.seconds) * 1000 + Int(components.attoseconds / 1_000_000_000_000_000) }
 }

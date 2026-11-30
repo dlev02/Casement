@@ -9,9 +9,10 @@ import VantageCore
 import os
 
 /// One dictation at a time for a session: records the mic, transcribes on this device (Apple's
-/// model as you speak, or the optional Parakeet download once you stop) or streams the audio to
-/// the Mac (MacWhisper or the host's built-in Parakeet), and holds the text for review until Send
-/// or Cancel. Listening can be paused and picked up again: the clip and the transcript stay open.
+/// model as you speak, or the optional Parakeet download, which previews as you speak and writes
+/// the final text once you stop) or streams the audio to the Mac (MacWhisper or the host's
+/// built-in Parakeet), and holds the text for review until Send or Cancel. Listening can be
+/// paused and picked up again: the clip and the transcript stay open.
 ///
 /// The Mac path only ever runs when the host advertised a Mac engine (`DictationRoute.resolve`),
 /// so an older host never sees `dictationControl` or `micAudio`. Transcript text is never
@@ -83,7 +84,8 @@ final class DictationController {
     private(set) var elapsedBeforePause: TimeInterval = 0
     /// The engine that produced the text under review (the Mac may fall back to Apple's).
     private(set) var resultEngine: DictationEngineID?
-    /// A live on-iPad transcript shown while the Mac engine records, when the model is installed.
+    /// A live transcript is on screen while a clip engine records: Apple's model on this device
+    /// when it's allowed and installed, else this device's Parakeet (`LiveClipPreview`).
     private(set) var hasLivePreview = false
     /// What was last sent, shown dimmed while `.sent`.
     private(set) var sentText = ""
@@ -141,6 +143,15 @@ final class DictationController {
     /// Mac engine: uplink audio recorded while the preview is getting ready, replayed into it
     /// when it attaches so it doesn't miss the first words.
     private var previewBacklog = Data()
+    /// This device's Parakeet previewing the clip as it's recorded: always on its own route, and
+    /// on the Mac's when Apple's model isn't allowed or installed here.
+    private var parakeetPreview: LiveClipPreview?
+    private var parakeetPreviewEngine: (any OnDeviceSpeechEngine)?
+    private var parakeetPreviewTask: Task<Void, Never>?
+    /// Mac engine: the audio the Parakeet preview reads, from `parakeetPreviewBase` bytes into
+    /// the clip (the part already settled is let go). Parakeet's own route reads `localClip`.
+    private var parakeetPreviewAudio = Data()
+    private var parakeetPreviewBase = 0
     /// The press that is down began this dictation (hold to talk vs tap to toggle).
     private var pressStartedDictation = false
     /// The language changed while recording: once this stretch has its text, listening starts
@@ -399,11 +410,15 @@ final class DictationController {
                 send?(.dictationControl(DictationControl(action: .begin, id: id, engine: engine,
                                                          language: DictationLanguage.code(), format: .pcm16LE16k)))
                 try await startCapture(transcriber: nil, uplink: true)
-                if SFSpeechRecognizer.authorizationStatus() == .authorized { attachPreview() }
+                if SFSpeechRecognizer.authorizationStatus() == .authorized {
+                    attachPreview()
+                } else {
+                    startParakeetPreview()
+                }
             case .onDeviceParakeet:
-                // Parakeet transcribes the whole clip once it ends, like the Mac's engines, so
-                // the mic opens at once; its model loads while you speak, and Apple's live
-                // preview joins when it can.
+                // Parakeet writes the final text over the whole clip once it ends, like the Mac's
+                // engines, so the mic opens at once; its model loads while you speak, and it
+                // previews what it hears as you go, with no speech-recognition permission.
                 guard let engine = onDeviceParakeet() else {
                     fail(Failure(title: "Parakeet Isn't Ready", message: "Download Parakeet again in Settings → Dictation, or turn it off to use Apple's speech recognition."))
                     return
@@ -412,7 +427,7 @@ final class DictationController {
                 localClip = Data()
                 Task { await engine.prepare() }
                 try await startCapture(transcriber: nil, uplink: true)
-                if SFSpeechRecognizer.authorizationStatus() == .authorized { attachPreview() }
+                startParakeetPreview(engine)
             }
             logStage("listening")
         } catch is CancellationError {
@@ -445,8 +460,12 @@ final class DictationController {
             do {
                 transcriber = try await LiveTranscriber.make(locale: DictationLanguage.locale, allowDownload: false) { _ in }
             } catch {
-                // No model on this device (or not now): record without a preview.
-                self?.dropPreview(attempt: attempt)
+                // No Apple model on this device (or not now): Parakeet previews if it's here,
+                // starting from what was already said; otherwise record without a preview.
+                guard let self, attempt == self.attempt else { return }
+                let said = self.previewBacklog
+                self.dropPreview(attempt: attempt)
+                if self.phase == .listening { self.startParakeetPreview(replaying: said) }
                 return
             }
             guard let self, attempt == self.attempt, self.phase == .listening, self.previewTask != nil else {
@@ -483,6 +502,63 @@ final class DictationController {
         previewTask?.cancel()
         previewTask = nil
         previewBacklog = Data()
+    }
+
+    /// Starts this device's Parakeet previewing the clip (`engine`, or the installed one), from
+    /// the audio already `replaying` when it joins late. No-op without Parakeet.
+    private func startParakeetPreview(_ engine: (any OnDeviceSpeechEngine)? = nil, replaying said: Data = Data()) {
+        guard parakeetPreview == nil, let engine = engine ?? onDeviceParakeet() else { return }
+        parakeetPreviewEngine = engine
+        parakeetPreview = LiveClipPreview()
+        parakeetPreviewAudio = localClip == nil ? said : Data()
+        parakeetPreviewBase = 0
+        hasLivePreview = true
+        if localEngine == nil { Task { await engine.prepare() } }
+        log.info("dictation preview: Parakeet on \(LocalDevice.noun, privacy: .public)")
+    }
+
+    /// Runs a Parakeet preview pass over the clip so far when one is due (`LiveClipPreview`
+    /// decides; a pass still running means this one is skipped). Called as audio arrives.
+    private func previewWithParakeetIfDue() {
+        guard phase == .listening, let engine = parakeetPreviewEngine, var preview = parakeetPreview else { return }
+        let audio = localClip ?? parakeetPreviewAudio
+        let base = localClip == nil ? parakeetPreviewBase : 0
+        guard let window = preview.nextWindow(clipBytes: base + audio.count, now: .now) else { return }
+        parakeetPreview = preview
+        let from = audio.startIndex + window.lowerBound - base
+        let samples = Data(audio[from..<from + window.count])
+        let language = DictationLanguage.code()
+        let attempt = self.attempt
+        parakeetPreviewTask = Task { [weak self] in
+            let pass = try? await engine.preview(samples: samples, language: language)
+            guard let self, attempt == self.attempt, var preview = self.parakeetPreview else { return }
+            preview.finish(pass, window: window)
+            self.parakeetPreview = preview
+            self.parakeetPreviewTask = nil
+            guard !Task.isCancelled, pass != nil else { return }
+            // Settled words read as heard; the window still being re-read stays a guess.
+            self.transcript.finalized = preview.settled
+            self.transcript.volatile = preview.latest
+            self.releaseSettledPreviewAudio(upTo: preview.windowStart)
+        }
+    }
+
+    /// Mac engine: lets go of preview audio before the current window once there's a second of it.
+    private func releaseSettledPreviewAudio(upTo windowStart: Int) {
+        guard localClip == nil else { return }
+        let settled = windowStart - parakeetPreviewBase
+        guard settled >= LiveClipPreview.bytesPerSecond, settled <= parakeetPreviewAudio.count else { return }
+        parakeetPreviewAudio = Data(parakeetPreviewAudio.dropFirst(settled))
+        parakeetPreviewBase = windowStart
+    }
+
+    private func stopParakeetPreview() {
+        parakeetPreviewTask?.cancel()
+        parakeetPreviewTask = nil
+        parakeetPreview = nil
+        parakeetPreviewEngine = nil
+        parakeetPreviewAudio = Data()
+        parakeetPreviewBase = 0
     }
 
     private func startCapture(transcriber: LiveTranscriber?, uplink: Bool) async throws {
@@ -550,6 +626,11 @@ final class DictationController {
         } else if previewTask != nil {
             previewBacklog.append(samples)
             if previewBacklog.count > Self.previewBacklogLimit { dropPreview(attempt: attempt) }
+        } else if parakeetPreview != nil {
+            if localClip == nil, parakeetPreviewBase + parakeetPreviewAudio.count + samples.count <= Self.localClipLimit {
+                parakeetPreviewAudio.append(samples)
+            }
+            previewWithParakeetIfDue()
         }
     }
 
@@ -576,9 +657,11 @@ final class DictationController {
             complete()
         case .mac:
             // A preview that never got ready is no longer wanted; it stays prepared for next time.
+            // Parakeet's preview stops where it got to, its last words kept on screen.
             previewTask?.cancel()
             previewTask = nil
             previewBacklog = Data()
+            stopParakeetPreview()
             // Drain audio still queued behind the tap so the commit follows the last packet.
             uplink?.finish()
             uplink = nil
@@ -608,6 +691,8 @@ final class DictationController {
             previewTask?.cancel()
             previewTask = nil
             previewBacklog = Data()
+            // A preview pass in flight is dropped; the final pass reads the whole clip.
+            stopParakeetPreview()
             uplink?.finish()
             uplink = nil
             await uplinkTask?.value
@@ -619,11 +704,6 @@ final class DictationController {
             let language = DictationLanguage.code()
             let work = Task { try await engine.transcribe(samples: samples, language: language) }
             localTranscription = work
-            // The preview's final words are the fallback if Parakeet can't finish.
-            if let transcriber {
-                await transcriber.finish()
-                if attempt == self.attempt { self.transcriber = nil }
-            }
             let result = await work.result
             guard attempt == self.attempt, phase == .transcribing else { return }
             localTranscription = nil
@@ -635,14 +715,15 @@ final class DictationController {
                 complete()
             case .failure(let error):
                 log.error("on-device Parakeet failed: \(error.localizedDescription, privacy: .public)")
-                if self.transcript.finalized.isEmpty {
+                let heard = DictationTranscript.join(self.transcript.finalized, self.transcript.volatile)
+                if heard.isEmpty {
                     let keep = self.transcript.prefix
                     phase = .failed(Failure(title: "Transcription Failed",
                                             message: "Parakeet couldn't transcribe the recording on \(LocalDevice.this). Try again, or turn Parakeet off in Settings → Dictation."))
                     text = keep
                 } else {
-                    // Apple's model heard it too: use that.
-                    text = self.transcript.committed
+                    // The live preview heard it: use that.
+                    text = self.transcript.display
                     complete()
                 }
             }
@@ -711,6 +792,7 @@ final class DictationController {
         previewTask?.cancel()
         previewTask = nil
         previewBacklog = Data()
+        stopParakeetPreview()
         resultTimeout?.cancel()
         resultTimeout = nil
         pauseTask?.cancel()
@@ -852,7 +934,11 @@ final class DictationController {
         phase = .listening
         // Exercises the preview's cold start too (its stage timings land in the log), without
         // the speech-permission gate the simulator can't grant.
-        attachPreview()
+        if route == .onDeviceParakeet {
+            startParakeetPreview(localEngine)
+        } else {
+            attachPreview()
+        }
         Task {
             let samples = await SyntheticSpeech.render(phrase)
             log.info("synthetic dictation: \(samples.count, privacy: .public) bytes of speech")

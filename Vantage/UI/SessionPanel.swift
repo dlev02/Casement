@@ -4,7 +4,7 @@ import VantageCore
 
 /// The session panel (iPhone and iPad): what the control strip's session button opens in place of
 /// a long menu. The computer and how it's connected at the top (a tap folds the Connection
-/// figures out), the things done most as big round toggles, Display and Quality, then the rest of
+/// figures out), the things done most as tiles, Display and Quality, then the rest of
 /// what the menu held, one tap down. A short sheet on an iPhone held upright; elsewhere glass
 /// beside the strip. The Mac's menu bar and visionOS keep the system menu.
 struct SessionPanel: View {
@@ -111,7 +111,7 @@ struct SessionPanel: View {
             }
             statusLine
             if model.isPictureHeldBack {
-                Label("Picture quality is lower until the connection improves", systemImage: "exclamationmark.triangle.fill")
+                Label("Picture quality is lower until the connection improves", systemImage: "wifi.exclamationmark")
                     .font(.footnote)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -186,60 +186,73 @@ struct SessionPanel: View {
 
     // MARK: Toggles
 
+    /// Three tiles across, edge to edge with the header and Display, each row as tall as its
+    /// tallest name. At accessibility sizes one column of rows (the circle, then its name), as
+    /// Control Center's own lists do: two across broke "Disconnect" inside the word.
     private var toggles: some View {
-        // At accessibility sizes one column of rows (the circle, then its name), as Control
-        // Center's own lists do: two across broke "Disconnect" inside the word.
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 1 : 3)
-        return LazyVGrid(columns: columns, alignment: .center, spacing: 14) {
-            // Trackpad & Keyboard has no picture or sound: Audio, Touch and Curtain are left out
-            // rather than shown dimmed.
-            if !model.isInputOnly {
-                let audio = model.macAudioToggle
-                PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
-                            symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
-                            isOn: audio.isOn, unavailableReason: audio.unavailableReason,
-                            identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
-            }
-
-            PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
-                        isOn: model.dictation.isListening, unavailableReason: nil,
-                        identifier: "session.panel.microphone") {
-                let on = model.dictation.isListening
-                model.dictationPressed(.toggle)
-                switched = ModifierTap(count: switched.count + 1, latched: !on)
-                if !on { close() } // the dictation panel takes its place
-            }
-
-            if !model.isInputOnly {
-                PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
-                            isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
-                            identifier: "session.panel.touch") {
-                    let direct = model.touchMode == .direct
-                    withAnimation(.snappy(duration: 0.2)) { model.touchMode = direct ? .trackpad : .direct }
-                    switched = ModifierTap(count: switched.count + 1, latched: !direct)
+        Group(subviews: toggleItems) { tiles in
+            let perRow = dynamicTypeSize.isAccessibilitySize ? 1 : 3
+            Grid(horizontalSpacing: 8, verticalSpacing: dynamicTypeSize.isAccessibilitySize ? 14 : 8) {
+                ForEach(Array(stride(from: 0, to: tiles.count, by: perRow)), id: \.self) { start in
+                    GridRow {
+                        ForEach(tiles[start..<min(start + perRow, tiles.count)]) { $0 }
+                    }
                 }
-                .accessibilityValue(model.touchMode.label)
-                .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
             }
+            // Its rows as tall as their tiles need, never stretched to the column's height.
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-            if !model.isInputOnly {
-                let curtain = model.curtainToggle
-                PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
-                            isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
-                            identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
-            }
+    @ViewBuilder private var toggleItems: some View {
+        // Trackpad & Keyboard has no picture or sound: Audio, Touch and Curtain are left out
+        // rather than shown dimmed.
+        if !model.isInputOnly {
+            let audio = model.macAudioToggle
+            PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
+                        symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
+                        isOn: audio.isOn, unavailableReason: audio.unavailableReason,
+                        identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
+        }
 
-            PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
-                        identifier: "session.panel.keyboard") {
-                onToggleKeyboard()
-                close()
-            }
+        PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
+                    isOn: model.dictation.isListening, unavailableReason: nil,
+                    identifier: "session.panel.microphone") {
+            let on = model.dictation.isListening
+            model.dictationPressed(.toggle)
+            switched = ModifierTap(count: switched.count + 1, latched: !on)
+            if !on { close() } // the dictation panel takes its place
+        }
 
-            PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, showsState: false, tint: .red,
-                        identifier: "session.panel.disconnect") {
-                close()
-                model.disconnect()
+        if !model.isInputOnly {
+            PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
+                        isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
+                        identifier: "session.panel.touch") {
+                let direct = model.touchMode == .direct
+                withAnimation(.snappy(duration: 0.2)) { model.touchMode = direct ? .trackpad : .direct }
+                switched = ModifierTap(count: switched.count + 1, latched: !direct)
             }
+            .accessibilityValue(model.touchMode.label)
+            .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+        }
+
+        if !model.isInputOnly {
+            let curtain = model.curtainToggle
+            PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
+                        isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
+                        identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
+        }
+
+        PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
+                    identifier: "session.panel.keyboard") {
+            onToggleKeyboard()
+            close()
+        }
+
+        PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, showsState: false, tint: .red,
+                    identifier: "session.panel.disconnect") {
+            close()
+            model.disconnect()
         }
     }
 
@@ -514,8 +527,9 @@ struct SessionPanel: View {
     }
 }
 
-/// One of the panel's big round toggles: the symbol in a circle, its name under it. On is filled
-/// with the accent colour; dimmed, with the reason as its VoiceOver hint, when it can't be used.
+/// One of the panel's toggles: a tile filling its column, the symbol over its name, like Control
+/// Center's. On is filled with the accent colour; dimmed, with the reason as its VoiceOver hint,
+/// when it can't be used. At accessibility sizes a row: the symbol in a circle, its name beside it.
 private struct PanelToggle: View {
     let title: String
     let symbol: String
@@ -529,32 +543,16 @@ private struct PanelToggle: View {
     let action: () -> Void
 
     @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 58
+    @ScaledMetric(relativeTo: .caption) private var tileHeight: CGFloat = 66
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var isRow: Bool { dynamicTypeSize.isAccessibilitySize }
-    private var side: CGFloat { isRow ? min(scaledSide, 64) : scaledSide }
+    private var side: CGFloat { min(scaledSide, 64) }
+    private var lit: Bool { showsState && isOn }
+    private static let tileShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
     var body: some View {
         Button(action: action) {
-            let layout = isRow ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 6))
-            layout {
-                Image(systemName: symbol)
-                    .font(.title3.weight(.medium))
-                    .contentTransition(.symbolEffect(.replace))
-                    .foregroundStyle(showsState && isOn ? Color.white : (tint ?? Color.primary))
-                    .frame(width: side, height: side)
-                    .background {
-                        Circle().fill(showsState && isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09)))
-                    }
-                Text(title)
-                    .font(isRow ? .body : .caption)
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(isRow ? .leading : .center)
-                    .lineLimit(isRow ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if isRow { Spacer(minLength: 0) }
-            }
-            .frame(maxWidth: .infinity, alignment: isRow ? .leading : .center)
-            .contentShape(.rect)
+            if isRow { row } else { tile }
         }
         .buttonStyle(PanelPressStyle())
         .disabled(unavailableReason != nil)
@@ -565,6 +563,51 @@ private struct PanelToggle: View {
         .accessibilityAddTraits(showsState && isOn ? .isSelected : [])
         .accessibilityHint(unavailableReason ?? "")
         .accessibilityIdentifier(identifier)
+    }
+
+    private var fill: AnyShapeStyle {
+        lit ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09))
+    }
+
+    private var glyph: some View {
+        Image(systemName: symbol)
+            .font(.title3.weight(.medium))
+            .contentTransition(.symbolEffect(.replace))
+            .foregroundStyle(lit ? Color.white : (tint ?? Color.primary))
+    }
+
+    private var tile: some View {
+        VStack(spacing: 5) {
+            glyph
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(lit ? Color.white : Color.primary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: tileHeight, maxHeight: .infinity)
+        .background(Self.tileShape.fill(fill))
+        .contentShape(.hoverEffect, Self.tileShape)
+        .contentShape(Self.tileShape)
+    }
+
+    private var row: some View {
+        HStack(spacing: 14) {
+            glyph
+                .frame(width: side, height: side)
+                .background(Circle().fill(fill))
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
     }
 }
 

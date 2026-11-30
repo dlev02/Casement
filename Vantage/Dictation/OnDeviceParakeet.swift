@@ -240,8 +240,9 @@ final class OnDeviceParakeet {
     }
 }
 
-/// Owns the loaded model. An actor, so loading and inference stay off the main actor; FluidAudio's
-/// `AsrManager` is an actor too and takes one clip at a time.
+/// Owns the loaded model. An actor, so loading and inference stay off the main actor. One pass
+/// uses FluidAudio's `AsrManager` at a time: a live preview pass is skipped while the model is
+/// busy, and the final pass waits for a preview pass to end.
 actor OnDeviceParakeetRuntime: OnDeviceSpeechEngine {
     /// How long a clip waits for a model that is still loading. After the first load Core ML has
     /// it compiled and this takes about a second; the wait covers a cold device.
@@ -255,6 +256,9 @@ actor OnDeviceParakeetRuntime: OnDeviceSpeechEngine {
     private var loadError: (any Error)?
     private var idleTask: Task<Void, Never>?
     private var clipsInFlight = 0
+    /// A pass is using the model. `AsrManager` suspends inside `transcribe`, so two calls on it
+    /// could interleave; one pass at a time keeps its state whole.
+    private var managerBusy = false
     /// Bumped on unload so a load that finishes afterwards is discarded.
     private var generation = 0
 
@@ -294,13 +298,44 @@ actor OnDeviceParakeetRuntime: OnDeviceSpeechEngine {
         } catch is TimeoutError {
             throw Failure(errorDescription: "Parakeet was still loading.")
         }
-        var floats = Self.floatSamples(samples)
+        // A preview pass may still hold the model; the final pass waits for it, never the reverse.
+        while managerBusy { try await Task.sleep(for: .milliseconds(10)) }
+        managerBusy = true
+        defer { managerBusy = false }
+        let result = try await Self.run(manager, samples: samples, language: language)
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A live preview pass. Returns nil at once rather than waiting: while the model is still
+    /// loading or another pass holds it, the next tick tries again.
+    func preview(samples: Data, language: String?) async throws -> LiveClipPreview.Pass? {
+        guard let manager, !managerBusy else {
+            startLoading()
+            return nil
+        }
+        try Task.checkCancellation()
+        clipsInFlight += 1
+        managerBusy = true
+        defer {
+            managerBusy = false
+            clipsInFlight -= 1
+            unloadWhenIdle()
+        }
+        idleTask?.cancel()
+        let result = try await Self.run(manager, samples: samples, language: language)
+        let words = buildWordTimings(from: result.tokenTimings ?? []).map {
+            LiveClipPreview.Word(text: $0.word, start: $0.startTime, end: $0.endTime)
+        }
+        return LiveClipPreview.Pass(text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), words: words)
+    }
+
+    private nonisolated static func run(_ manager: AsrManager, samples: Data, language: String?) async throws -> ASRResult {
+        var floats = floatSamples(samples)
         // FluidAudio rejects clips under 0.3 s; pad very short ones with silence.
         if floats.count < 16_000 { floats += [Float](repeating: 0, count: 16_000 - floats.count) }
         var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(floats, decoderState: &decoderState,
-                                                  language: language.flatMap { Language(rawValue: $0) })
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await manager.transcribe(floats, decoderState: &decoderState,
+                                            language: language.flatMap { Language(rawValue: $0) })
     }
 
     func unload() async {

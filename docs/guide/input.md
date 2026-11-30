@@ -123,11 +123,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   is unchanged). **Direct Touch with a Mouse or Trackpad** (`vantage.directTouchWithPointer`, on):
   while `ConnectedInputDevices.hasPointer` (any `GCMouse`, which includes a Magic Keyboard's
   trackpad), fingers on the picture point directly whatever the touch mode; the deck's trackpad is
-  always relative. **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
+  always relative. **One-Finger Scroll in Direct Touch** (`vantage.directTouchOneFingerScroll`, on;
+  iPhone and iPad only, never visionOS): in Direct Touch (and for fingers beside a connected
+  pointer) a one-finger swipe moves the pointer once to the touch and emits continuous phased scroll
+  events + momentum through `InputController.touchScroll` instead of dragging with the left button
+  (which highlighted items and drew selection boxes in Finder and browsers); `Touch and Hold`
+  (`.drag`), Apple Pencil, and turning the switch off still drag, and two-finger scroll still works
+  everywhere. Both one-finger and two-finger continuous touch scrolls share
+  `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`), matching the Mac and
+  Windows hosts' negation of continuous deltas so swiping a finger up (`translation.y < 0`) sends
+  positive wire `deltaY` and moves content up (revealing items below) when Natural Scrolling is on.
+  **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
   away from 1× whole lines and pixels carry their fraction to the next event, because the host
-  rounds each scroll (`MouseInputTests`). All three are read with the other pointer settings
+  rounds each scroll (`MouseInputTests`). All four are read with the other pointer settings
   (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
 - **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
   first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with
@@ -144,7 +154,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   computer. `SessionHostingController.present` posts `somethingCameInFront`, and the picture lets go
   on the computer of every key it sent down (a ⌘ held as a sheet arrives used to stay down until its
   key-up). UIKit hands first responder back when the sheet closes, so the keyboard returns only if it
-  was up. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
+  was up. When the person hides the keyboard directly while the session is in front (iPadOS's
+  hide-keyboard key or swipe down), `RemoteKeyboardView.resignFirstResponder()` syncs `isPresented`
+  back to false (holding `hasPendingDismiss` until the async callback clears it), so the next
+  SwiftUI update — tapping Apps or any control on the strip — doesn't call `becomeFirstResponder()`
+  and raise the keyboard again; opening the Apps rail, switching apps there, opening App Keys or
+  opening the session panel also clears `TextFocusKeyboard`'s pending tap window. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
   keyboard and over one raised by `--synthetic-text-focus` (the Name field edits, the host logs no
   key, Cancel brings the keyboard and key row back, Pair and Connect opens the PC); with a hardware
   keyboard (`xcui key 227 --duration 6` held through the link: ⌘ up logged as the sheet arrived;
@@ -180,7 +195,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `TextFocusKeyboardTests`) decides: a focus change counts only within 1 s of the person's own press
   on the picture (a `pointerEvent` down passing through `InputController.send`), never with a
   hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
-  closes only a keyboard it opened when focus leaves after the next press. The model publishes a
+  closes only a keyboard it opened when focus leaves after the next press. One press opens it at
+  most once, so a keyboard the person closes stays closed until their next tap. On the Mac host
+  (`TextFocusRule`, `WindowRulesTests`) a text field counts only when it can take typing: its
+  `AXValue` is settable and it isn't disabled, so a read-only text view (a transcript, a log, a
+  `readonly` textarea) doesn't; terminals (`TextFocusRule.terminals`) are the exception, since
+  Terminal's text area reports its value as unsettable exactly like a read-only one. Within 1.2 s of
+  a press (`HostWindowAssist.clicked(_:at:)`, the display's origin plus the event's display points,
+  which is Accessibility's space) a field counts only if the press landed inside its frame, give or
+  take 12 pt (a web group's editable ancestor's frame; with no frame, `AXUIElementCopyElementAtPosition`
+  decides), so a Copy or toolbar button that hands focus back to a chat's composer doesn't bring the
+  keyboard up. Each press also looks at focus again 150 ms later and sends `true` once even when
+  nothing changed, so tapping the field that already has focus reopens a keyboard the person closed.
+  Checked against real Accessibility reads on macOS 27.2 (TextEdit, Terminal, a WebKit page with a
+  composer, a `readonly` textarea and a Copy button that refocuses the composer); not yet from a
+  device. The model publishes a
   `KeyboardRequest`; the layout applies it and reports the keyboard's state back. Each decision is
   logged (`session` category) with what decided it. The simulator reports the Mac's keyboard as
   attached, so check it there with `-VantageIgnoreHardwareKeyboard 1` and a synthetic host started
@@ -263,7 +292,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Approve**: while a Mac reports a locked screen or Secure Event Input, `HostStatusBanner` carries a
   button (`HostUnlockOffer`): "Unlock with Face ID" / "Approve with Face ID" types through Screen
   Sharing; without a saved password or account name it reads "Save Password…" / "Add Account
-  Name…" and opens the password sheet. What's saved is read when the session starts, when the host
+  Name…" and opens the password sheet. While Screen Sharing types, the button's place in the same
+  capsule shows "Unlocking…" (lock screen) or "Typing password…" (a field or dialog), then a green
+  "Password sent"; no second badge stacks under the banner (`ScreenSharingTypingBadge` shows only
+  when the banner isn't up, as when the display sleeps). "Password sent" goes as soon as the Mac
+  stops reporting the lock or secure input, or after 3.5 s if it still does, so the button is back
+  for another try. What's saved is read when the session starts, when the host
   status changes and after saving, not on every redraw. `-VantageHostStatus locked|secure` (DEBUG)
   shows a synthetic host's status as locked or secure, and `-VantageSkipPasswordConfirmation 1`
   skips the prompt (simulators). The Unlock path with a real Mac still needs a device check. When
@@ -271,7 +305,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Screen Sharing (`ScreenSharingTyper` in VantageCore: RFB 3.889, ARD auth type 30 — DH with a
   256-bit exponent over the server's 4096-bit prime, MD5, AES-128-ECB — then KeyEvents only, no
   framebuffer) directly at `<device.host>:5900` and types there; screensharingd is exempt from
-  Secure Input. Shifted characters get an explicit Shift_L. The live handshake test is opt-in:
+  Secure Input. Shifted characters get an explicit Shift_L. **Pacing** (`ScreenSharingTyper.plan`,
+  `Pace`): keys sent the instant ServerInit arrived were dropped and a lock screen swallowed the
+  first key waking its field, so an unlock took two or three taps. Now the run waits 200 ms after
+  ServerInit, sends one character per write 20 ms apart, waits 40 ms before Return and 350 ms
+  before closing. At the lock screen and the login window (`wakeLockScreen`: the Mac reports
+  `isScreenLocked`, and every Log In) it first taps Shift and waits 250 ms for the password field,
+  then ⌘A and Backspace and 80 ms, clearing what an earlier try left. Never in a field or dialog
+  in the session, and never Escape. screensharingd reads **Super_L (0xFFEB) as Command** and
+  Meta_L (0xFFE7) as Option; if ⌘ didn't take, the stray "a" is what the Backspace deletes. Every
+  key pressed is released in the same write. Each run logs (`login`) how long connecting, signing
+  in and typing took, or the stage it failed at; never the password or its length. The live handshake test is opt-in:
   `VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore` (a bogus
   account, expects a clean rejection). A real sign-in still needs a device check.
 - **Virtual HID** (Casement Host for Mac, `VirtualHIDInput`, 2026-11-29): when the host is signed

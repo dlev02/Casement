@@ -57,6 +57,51 @@ import Testing
         #expect(ledger.shouldFill("a")) // on again later: a fresh start
     }
 
+    @Test func screensChangingFillWindowsAgainButLeaveThePersonsAlone() {
+        let landscape = CGRect(x: 0, y: 33, width: 1210, height: 801)
+        let other = CGRect(x: 1210, y: 0, width: 1512, height: 949)
+        var ledger = WindowFillLedger<String>()
+        ledger.recordFill("filled", original: CGRect(x: 100, y: 100, width: 800, height: 600), filled: landscape)
+        ledger.recordFill("resized", original: CGRect(x: 20, y: 40, width: 500, height: 400), filled: landscape)
+        ledger.recordFill("onOther", original: CGRect(x: 1300, y: 100, width: 600, height: 400), filled: other)
+        ledger.recordFill("gone", original: .zero, filled: landscape)
+
+        // Nothing changed shape: nothing to do, even for the window the person resized.
+        var now: [String: CGRect] = ["filled": landscape, "resized": CGRect(x: 50, y: 60, width: 640, height: 480), "onOther": other]
+        #expect(ledger.refits(currentFrame: { now[$0] }, screens: [landscape, other]).isEmpty)
+
+        // The device turned to portrait: the virtual display's frame changed, and macOS squeezed
+        // both its windows onto it. Both fill the new frame; the other screen's window stays.
+        let portrait = CGRect(x: 0, y: 33, width: 560, height: 1185)
+        now["filled"] = CGRect(x: 0, y: 33, width: 560, height: 801)
+        now["resized"] = CGRect(x: 0, y: 60, width: 560, height: 480)
+        let refits = ledger.refits(currentFrame: { now[$0] }, screens: [portrait, other])
+        #expect(refits.map(\.key) == ["filled", "resized"])
+        #expect(refits.allSatisfy { $0.target == portrait })
+        for refit in refits { ledger.refilled(refit.key, filled: refit.target, target: refit.target) }
+
+        // Still the frame from before the first fill to go back to.
+        now["filled"] = portrait
+        now["resized"] = portrait
+        let restored = ledger.takeRestorations { now[$0] }
+        #expect(restored.first { $0.key == "filled" }?.frame == CGRect(x: 100, y: 100, width: 800, height: 600))
+        #expect(restored.first { $0.key == "resized" }?.frame == CGRect(x: 20, y: 40, width: 500, height: 400))
+    }
+
+    @Test func virtualDisplayArrivingTakesOnlyUntouchedWindows() {
+        let builtIn = CGRect(x: 0, y: 33, width: 1512, height: 879)
+        let virtual = CGRect(x: -1210, y: 33, width: 1210, height: 801)
+        var ledger = WindowFillLedger<String>()
+        ledger.recordFill("untouched", original: CGRect(x: 10, y: 50, width: 700, height: 500), filled: builtIn)
+        ledger.recordFill("moved", original: CGRect(x: 10, y: 50, width: 700, height: 500), filled: builtIn)
+        let now = ["untouched": builtIn, "moved": CGRect(x: 200, y: 200, width: 600, height: 400)]
+        let refits = ledger.refits(currentFrame: { now[$0] }, screens: [builtIn, virtual], preferring: 1)
+        #expect(refits.map(\.key) == ["untouched"])
+        #expect(refits.first?.target == virtual)
+        #expect(WindowFillRule.screen(for: builtIn, among: [builtIn, virtual], preferring: 1) == 1)
+        #expect(WindowFillRule.screen(for: builtIn, among: [builtIn, virtual], preferring: 5) == 0) // no such screen
+    }
+
     @Test func ledgerStaysBounded() {
         var ledger = WindowFillLedger<Int>(limit: 3)
         for window in 0..<5 { ledger.recordFill(window, original: .zero, filled: .zero) }
@@ -68,11 +113,29 @@ import Testing
     @Test func textInputRoles() {
         for (role, subrole) in [("AXTextField", nil), ("AXTextArea", nil), ("AXComboBox", nil), ("AXTextField", "AXSecureTextField"),
                                 ("AXTextField", "AXSearchField")] as [(String, String?)] {
-            #expect(TextFocusRule.isTextInput(role: role, subrole: subrole), "\(role) \(subrole ?? "")")
+            #expect(TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: true), "\(role) \(subrole ?? "")")
+            // Read-only (a transcript, a log, a readonly textarea) or disabled: nothing to type into.
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: false), "read-only \(role)")
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: true, isEnabled: false), "disabled \(role)")
         }
         for role in ["AXButton", "AXWindow", "AXStaticText", "AXWebArea", "AXGroup"] {
-            #expect(!TextFocusRule.isTextInput(role: role, subrole: nil), "\(role)")
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: nil, isValueSettable: true), "\(role)")
         }
-        #expect(TextFocusRule.isTextInput(role: "AXGroup", subrole: nil, isEditable: true))
+        #expect(TextFocusRule.isTextInput(role: "AXGroup", subrole: nil, isEditable: true, isValueSettable: false))
+        // A terminal's text area can't be set through Accessibility but takes typing; its other fields follow the rule.
+        #expect(TextFocusRule.isTextInput(role: "AXTextArea", subrole: nil, isValueSettable: false, isTerminal: true))
+        #expect(!TextFocusRule.isTextInput(role: "AXTextField", subrole: nil, isValueSettable: false, isTerminal: true))
+    }
+
+    /// A Copy or toolbar button that hands focus back to a chat's composer must not count as
+    /// clicking the composer.
+    @Test func focusAfterAClickCountsOnlyWhereTheClickLanded() {
+        let composer = CGRect(x: 193, y: 600, width: 400, height: 60)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: composer) == .inside)
+        #expect(TextFocusRule.match(click: CGPoint(x: 190, y: 665), fieldFrame: composer) == .inside) // its padding
+        #expect(TextFocusRule.match(click: CGPoint(x: 220, y: 420), fieldFrame: composer) == .outside) // Copy, above it
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 680), fieldFrame: composer) == .outside)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: nil) == .unknown)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: CGRect(x: 300, y: 630, width: 0, height: 0)) == .unknown)
     }
 }

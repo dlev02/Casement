@@ -296,7 +296,7 @@ private struct MacDeviceDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
-                if LastScreenStore.shared.hasPicture(device.id) {
+                if DevicePicture.isShown(for: device) {
                     LastScreenThumbnail(device: device, cornerRadius: 10, glyphSize: 30)
                         .frame(width: 128)
                 } else {

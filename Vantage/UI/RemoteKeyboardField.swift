@@ -19,12 +19,14 @@ struct RemoteKeyboardField: UIViewRepresentable {
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
-        view.wantsKeyboard = isPresented
-        if isPresented, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
+        if !isPresented { view.clearPendingDismiss() }
+        view.wantsKeyboard = isPresented && !view.hasPendingDismiss
+        if view.wantsKeyboard, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
         else if !isPresented, view.isFirstResponder { view.resignFirstResponder() }
     }
 
     static func dismantleUIView(_ view: RemoteKeyboardView, coordinator: ()) {
+        view.prepareForRemoval()
         view.resignFirstResponder()
     }
 }
@@ -34,14 +36,49 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
     var onKey: ((UInt16) -> Void)?
     var onDismiss: (() -> Void)?
     var wantsKeyboard = false
+    /// Set between UIKit resigning this view on a user hide (iPadOS's hide-keyboard key) and the
+    /// async `onDismiss` flipping `isPresented`, so an intervening SwiftUI update can't raise it again.
+    private(set) var hasPendingDismiss = false
     override var canBecomeFirstResponder: Bool { true }
+
+    func clearPendingDismiss() { hasPendingDismiss = false }
+
+    func prepareForRemoval() {
+        wantsKeyboard = false
+        hasPendingDismiss = false
+        onDismiss = nil
+    }
 
     /// Never over a sheet, cover or alert in front of the session (`SessionKeyboardGate`): this is
     /// asked again on every update of the session's view, and took the keyboard back from a field
     /// in a pairing link's Add Computer, so typing went to the computer.
+    @discardableResult
     override func becomeFirstResponder() -> Bool {
         guard SessionKeyboardGate.isInFront(self) else { return false }
         return super.becomeFirstResponder()
+    }
+
+    /// When the person hides the keyboard through the system (iPadOS's hide-keyboard key or a swipe
+    /// down), UIKit resigns this view without going through `isPresented`. Sync `isPresented` back
+    /// to false so the next SwiftUI update (tapping Apps or any control on the strip) doesn't call
+    /// `becomeFirstResponder()` and bring the keyboard back. Leave `isPresented` alone while a
+    /// sheet or cover is in front (`!SessionKeyboardGate.isInFront(self)`) so UIKit still restores
+    /// the keyboard when that sheet closes.
+    @discardableResult
+    override func resignFirstResponder() -> Bool {
+        let wasWanted = wantsKeyboard
+        let inFront = window != nil && SessionKeyboardGate.isInFront(self)
+        let resigned = super.resignFirstResponder()
+        if resigned, wasWanted, inFront {
+            wantsKeyboard = false
+            hasPendingDismiss = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.hasPendingDismiss else { return }
+                self.hasPendingDismiss = false
+                self.onDismiss?()
+            }
+        }
+        return resigned
     }
 
     override func didMoveToWindow() {
@@ -108,7 +145,12 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
         }
         return true
     }
-    @objc private func dismissKeyboard() { resignFirstResponder(); onDismiss?() }
+    @objc private func dismissKeyboard() {
+        wantsKeyboard = false
+        hasPendingDismiss = false
+        resignFirstResponder()
+        onDismiss?()
+    }
 }
 
 #if !os(visionOS)

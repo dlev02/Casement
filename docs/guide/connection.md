@@ -322,10 +322,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host and a real device (sync delay, iCloud Keychain off, a second Apple Account), the deletion
   reaching the device when the switch goes off, the notification, the Mac client and Vision Pro reading
   the group in signed builds, and a release build of the host through `make-mac-release.sh --hid-profile`.
-- **Virtual display**: `VirtualDisplayManager` provisions a BetterDisplay virtual display sized to
-  the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays get
-  the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen; behind a protocol so
-  `CGVirtualDisplay` can replace it later). It is opt-in per saved Mac and on by default for a PC
+- **Virtual display**: `VirtualDisplayManager` (an actor, one per Mac) gives the Mac a display shaped
+  like the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays
+  get the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen). It is opt-in per saved Mac and on by default for a PC
   (`SavedDevice.fitsDisplay(on:)`: the person's choice once `fitDisplayChosen` is set, else on for
   a PC, off for a Mac unless an earlier build saved it on; earlier builds wrote `false` on every
   Edit save, so a stored `false` alone isn't a choice. `ClientSession.wantsFitDisplay` reads it for
@@ -334,19 +333,53 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   session menu, the Mac's Session menu and detail pane, and the Edit sheet, where a PC shows it as
   "Fit the PC's display to this screen"). Turning it off mid-session sends
   `selectDisplay(useVirtualDisplay: false)` first (switching capture back to the main display; a PC
-  restores its mode and scale on that alone) and on a Mac host follows with `restoreDisplays` to
-  disconnect the virtual display. The
-  default path streams the main display immediately; never put BetterDisplay's CLI back on the
-  connect path unconditionally — on the development Mac it answers "Failed." to everything and the old
-  15 s poll made every connect take 16 s. When the toggle is on, a connected non-built-in display
-  whose point size already matches the viewport is reused without touching the CLI (so a reconnect
-  or the same window size again switches nothing; a Mac host also leaves its virtual display
-  connected when a session ends). Otherwise `provision` waits (≤ 4 s) until CoreGraphics shows the
-  requested mode, then `layoutSettle` (500 ms) for the window server to move and redraw windows,
-  before capture starts: capture is stopped across the whole switch, so the device sees the old
-  picture or the connecting overlay, never the layout shifting; the screen-parameter changes the
-  switch causes land while the start is under way or inside `restartDebounce` and restart nothing.
-  A display that never reaches the mode is streamed as it is, after the 4 s.
+  restores its mode and scale on that alone) and on a Mac host follows with `restoreDisplays`, which
+  removes the virtual display unless another session still streams it. The
+  default path streams the main display immediately; never put a virtual display back on the
+  connect path unconditionally.
+  - **Shape** (`VirtualDisplayGeometry`, `HostDisplayTests`): the viewport's exact aspect, so the
+    device shows no bars, in even points, grown until the short side is at least 560 pt (macOS
+    refuses a 2× mode under 526 pt, research §2.3 rule 4: an iPhone at 402 × 874 gets 560 × 1218)
+    and shrunk until the long side fits 5120 px at 2×. On an iPhone every Display Size lands on
+    the floor, so all three look the same there; on an iPad they differ as before.
+  - **Native backend** (2026-11-29, macOS 26+): CoreGraphics' private `CGVirtualDisplay` classes,
+    found by name and every selector checked first (`NativeVirtualDisplay.missing`), in a helper
+    copy of Casement Host (`--virtual-display-helper <pt wide> <pt high> <Hz>`,
+    `VirtualDisplayHelper`, run first thing in `HostEntry.main`, before anything looks at
+    displays). The helper declares the 2× pixel mode first and largest (`maxPixels` match it),
+    smaller modes of the same shape (0.8, 0.75, 0.625, 0.5), 254 ppi (`sizeInMillimeters` =
+    pixels ÷ 10) and a product number hashed from the shape and rate, prints the display id, and
+    lives until `SIGTERM` or its standard input closes, so the display goes with the host even
+    on a crash. 120 Hz when the device streams above 60 fps. Casement Host then: switches to
+    the 2× twin if macOS chose 1× (it does for portrait shapes), waits for the mode (≤ 4 s), makes
+    the display main (origins moved so it's at 0, 0, `.forSession`) and never a mirror's
+    secondary (ScreenCaptureKit drops those; a reconfiguration callback undoes a mirror macOS adds
+    later), waits for ScreenCaptureKit to list it (≤ 6 s), then `layoutSettle` (500 ms). The same
+    shape again returns at once; a smaller size of the same shape (Larger Text) switches mode in
+    place; any other shape (a rotation, More Space) starts a new helper and stops the old one only
+    once the new display is main, so the windows on it land on the new display, not the built-in.
+    The display goes `releaseGrace` (60 s) after the last session using it ends (`HostScreen.
+    sessionEnded`), and the display that was main before is main again. `DisplayEnumerator`
+    marks it virtual and names it "Casement Virtual". Measured on this Mac (macOS 27.2): the
+    helper's display is up in 0.4–1.2 s; 1210 × 834 came up at 2× on its own, 560 × 1218 at 1×
+    with its 2× twin listed; a parent-side switch to the twin worked; the display was gone when the
+    helper's input closed, mode switched or not. `CGDisplayIsOnline` answers -1 (true) for a
+    display that has gone, so check the online list instead. **Needs a device check**: making it
+    main and restoring the old main, the auto-mirror guard, a rotation's make-before-break with
+    windows on the display, the 60 s release, and a second display at the desk.
+  - **BetterDisplay fallback**: only when the native classes are missing (or fail) and
+    `/opt/homebrew/bin/betterdisplaycli` exists. Its virtual screen "Casement Virtual" gets the
+    shape in points (`aspectWidth`/`aspectHeight` from the size's ratio, `resolutionList`, HiDPI
+    on) and `set -type=Display -resolution=W×H -hiDPI=on`; earlier builds passed 2× pixels as the
+    resolution, which made a 16:9 default screen. Every CLI call has a 3 s limit (it hangs on
+    arguments it doesn't like); on the development Mac it answered "Failed." to everything and the
+    old 15 s poll made every connect take 16 s. A BetterDisplay display stays connected when a
+    session ends.
+  A connected physical display whose point size already matches the normalized shape is used as it
+  is. Capture is stopped across the whole switch, so the device sees the old picture or the
+  connecting overlay, never the layout shifting; the screen-parameter changes the switch causes
+  land while the start is under way or inside `restartDebounce` and restart nothing. A display that
+  never reaches the mode is streamed as it is, after the 4 s.
 - **External display viewport** (client, iOS): while the picture is on a connected display
   (`ExternalDisplay`, [client.md](client.md)) the viewport is that display's size in points at its
   own scale, not the device's (`RemoteSessionLayout.measuredViewport`); the iPhone Duo fold is
@@ -381,6 +414,22 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   sends `disconnect` (`disconnect(endingSession: true)`), so a PC puts its mode back at once; a
   dropped connection or the app going to the background doesn't, and the PC holds the fitted mode
   for a reconnect (`DisplayHolds`, [windows-host.md](windows-host.md)).
+- **Local Tailscale detection** (`VantageNetwork.localTailscaleStatus`, `LocalTailscaleStatus`,
+  `TailscaleReachability`): commercial WireGuard VPNs (Windscribe, Mullvad), Cloudflare WARP and
+  cellular carriers also hand out `100.64.0.0/10` IPv4 addresses, and enabling another VPN on
+  iOS/iPadOS disconnects Tailscale's tunnel while leaving a `100.64.0.0/10` address on its own
+  `utun*` (or a stale down `utun*`). `VantageNetwork.localTailscaleStatus()` therefore groups active
+  non-loopback interfaces (`IFF_UP | IFF_RUNNING`, `!IFF_LOOPBACK`) by interface name and confirms
+  Tailscale only when an active interface carries Tailscale's exclusive IPv6 ULA prefix
+  (`fd7a:115c:a1e0::/48`, `.connected`), returning `.ambiguousCGNAT(addresses:hasOtherVPN:)` when
+  only `100.64.0.0/10` is present and `.disconnected(otherVPNActive:)` otherwise (`otherVPNActive`
+  checks for any active `utun*`/`ipsec*`/`ppp*` tunnel interface carrying a routable, non-link-local
+  IPv4 or IPv6 address). `VantageNetwork.localTailscaleAddresses()` requires `IFF_UP | IFF_RUNNING`
+  and prefers confirmed Tailscale interfaces over CGNAT fallback so `PeerReach` on the host keeps
+  working. On the client, `TailscaleReachability.isActive` is true only for `.connected`, exposes
+  `otherVPNActive`, and refreshes on foreground/active notifications in addition to `NWPathMonitor`
+  so VPN switches made outside Casement are caught even while a session cover is up. Tests:
+  `LocalTailscaleStatusTests` (VantageCore), `ConnectionCheckTests` (ClientSessionTests).
 - **Tailscale account**: `TailscaleAccount` (client) talks read-only to `api.tailscale.com`
   (`GET /api/v2/tailnet/-/devices`) with either an API access token or an OAuth client
   (`client_credentials` at `/api/v2/oauth/token`, tokens cached ~1 h). Tailscale has no end-user
@@ -500,7 +549,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **Display Size** (session panel; `DisplaySize`): while fitting, the viewport asked for is the
   device's points × 0.8 (Larger Text) or × 1.25 (More Space), scale ÷ the same, so pixels stay put
   (`ScreenSessionModel.requestedViewport`, sent at connect and through `updateViewport` on a
-  change). A Mac's virtual display takes the points; a PC chooses its mode and scale from them.
+  change). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
+  Virtual display); a PC chooses its mode and scale from them.
   `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
 - **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,
   `authResultSiri`): the Mac host advertises it to screen and input-only sessions when its

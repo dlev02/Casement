@@ -456,7 +456,7 @@ struct ConnectionSettings: View {
                 LabeledContent("Tailscale") {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(reachability.isActive ? Color.green : Color.secondary)
+                            .fill(reachability.isActive ? Color.green : (reachability.otherVPNActive ? Color.orange : Color.secondary))
                             .frame(width: 8, height: 8)
                             .accessibilityHidden(true)
                         Text(reachability.isActive ? "Connected" : "Not Connected")
@@ -482,6 +482,10 @@ struct ConnectionSettings: View {
                 #endif
             } header: {
                 Text("Network")
+            } footer: {
+                if !reachability.isActive && reachability.otherVPNActive {
+                    Text("Another VPN is active on \(LocalDevice.this) and may have disconnected Tailscale.")
+                }
             }
 
             Section {
@@ -543,6 +547,7 @@ struct ConnectionSettings: View {
                 Text("Shows whether each saved computer is reachable while the list is open, without capturing its screen.")
             }
         }
+        .onAppear { reachability.refresh() }
         .settingsSearchLanding()
         .navigationTitle("Connection")
     }
@@ -624,15 +629,14 @@ struct SecuritySettings: View {
             ))
             .accessibilityIdentifier("settings.iCloudSync")
             .settingsAnchor("Sync with iCloud")
-            if cloud.isEnabled, let explanation = cloud.explanation {
-                Label(explanation, systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         } header: {
             Text("iCloud")
         } footer: {
-            Text("Keeps your saved computers, their passwords, your shortcuts and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
+            if cloud.isEnabled, let explanation = cloud.explanation {
+                Text("\(explanation) The app lock and the rest of Settings stay with each device.")
+            } else {
+                Text("Keeps your saved computers, their passwords, your shortcuts and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
+            }
         }
     }
 }
@@ -779,9 +783,9 @@ struct HelpScreen: View {
             FAQEntry("HEVC or H.264?",
                      "HEVC looks better at the same bandwidth and is the default. Choose H.264 only if something in the path can't decode HEVC."),
             FAQEntry("What does Virtual Display do?",
-                     "It asks the Mac for a BetterDisplay virtual screen shaped like this device, so the Mac's windows fit your screen instead of being letterboxed. With it off, Casement streams the Mac's main display, which connects fastest."),
+                     "Casement Host adds a display to the Mac shaped exactly like this device and makes it the Mac's main display, so the Mac's windows fit your screen instead of being letterboxed. It goes a minute after you leave. With it off, Casement streams the Mac's main display, which connects fastest. Older versions of Casement Host need BetterDisplay for it."),
             FAQEntry("Do I need BetterDisplay or MacWhisper?",
-                     "No. Without BetterDisplay, Casement streams the Mac's main display. Without MacWhisper, dictation is transcribed on this device, or on the Mac by Casement Host's optional built-in Parakeet model. Both are optional extras that Casement uses when they're there."),
+                     "No. Casement Host makes its own virtual display. Without MacWhisper, dictation is transcribed on this device, or on the Mac by Casement Host's optional built-in Parakeet model."),
             FAQEntry("The picture went soft for a moment.",
                      "Casement drops detail before it drops smoothness when the network narrows, then sharpens again within a second or two. Still images sharpen fastest because nothing is moving."),
         ]),
@@ -912,7 +916,7 @@ extension HelpScreen {
     #else
     private static let touchEntries: [FAQEntry] = [
                 FAQEntry("Trackpad or Direct Touch?",
-                         "Trackpad moves the pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap. Switch with Touch in the session panel or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
+                         "Trackpad moves the pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap; swipe with one finger to scroll, or touch and hold to drag (turn off One-Finger Scroll in Direct Touch to drag with a swipe instead). Switch with Touch in the session panel or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
                 FAQEntry("How do I right-click or middle-click?",
                          "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control."),
                 FAQEntry("How do I switch apps on the Mac?",

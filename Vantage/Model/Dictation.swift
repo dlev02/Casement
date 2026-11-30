@@ -76,13 +76,104 @@ nonisolated enum DictationRoute: Equatable {
 }
 
 /// A speech engine on this device that transcribes a whole clip once it ends (the optional
-/// Parakeet download). The app's implementation links FluidAudio, which the root package and the
-/// visionOS build leave out, so the dictation controller only knows this.
+/// Parakeet download), and can give a quick pass over the audio recorded so far for the live
+/// preview. The app's implementation links FluidAudio, which the root package and the visionOS
+/// build leave out, so the dictation controller only knows this.
 nonisolated protocol OnDeviceSpeechEngine: Sendable {
     /// Starts loading the model, so it's ready by the time the clip ends.
     func prepare() async
     /// Transcribes 16 kHz mono PCM16.
     func transcribe(samples: Data, language: String?) async throws -> String
+    /// A quick pass over part of a clip still being recorded (16 kHz mono PCM16), with when each
+    /// word starts and ends. Nil when there's no pass to give right now: the model is still
+    /// loading, the final pass has it, or the engine has no live preview at all.
+    func preview(samples: Data, language: String?) async throws -> LiveClipPreview.Pass?
+}
+
+extension OnDeviceSpeechEngine {
+    func preview(samples: Data, language: String?) async throws -> LiveClipPreview.Pass? { nil }
+}
+
+/// The live preview an on-device engine that only transcribes whole clips (Parakeet) gives while
+/// you speak: it runs that engine again and again over the audio recorded so far, one pass at a
+/// time and no more often than `interval`, and shows the latest answer. A pass still running when
+/// the next is due means the next is skipped, never queued, so a slow device just updates less
+/// often.
+///
+/// A long clip would make each pass slower, so once the audio being re-read passes `windowLimit`
+/// the words that ended more than `keptTail` before its end are settled: they stay as they are
+/// and the next pass starts where the last of them ended. Each pass then reads little more than
+/// `windowLimit` of audio, inside Parakeet's single-chunk limit of 15 seconds, so it takes the
+/// same short time however long the clip runs. The final transcript is still one clean pass over the whole clip.
+nonisolated struct LiveClipPreview: Equatable {
+    struct Word: Equatable, Sendable {
+        var text: String
+        /// Seconds from the start of the audio the pass read.
+        var start: TimeInterval
+        var end: TimeInterval
+    }
+
+    struct Pass: Equatable, Sendable {
+        var text: String
+        var words: [Word]
+    }
+
+    /// 16 kHz mono PCM16.
+    static let bytesPerSecond = 32_000
+    /// No pass until this much new audio is there (FluidAudio pads anything shorter).
+    static let minimumAudio: TimeInterval = 0.6
+    static let interval: Duration = .milliseconds(800)
+    static let windowLimit: TimeInterval = 12
+    static let keptTail: TimeInterval = 4
+
+    /// Words settled out of earlier windows.
+    private(set) var settled = ""
+    /// The latest pass over the current window.
+    private(set) var latest = ""
+    /// Where the current window starts in the clip, in bytes.
+    private(set) var windowStart = 0
+    private(set) var isRunning = false
+    private var lastStarted: ContinuousClock.Instant?
+
+    /// Everything the preview has heard so far.
+    var text: String { DictationTranscript.join(settled, latest) }
+
+    /// The bytes of the clip to read now, or nil when no pass is due (one is running, the last
+    /// began less than `interval` ago, or there isn't enough new audio). A range it returns
+    /// counts as running until `finish`.
+    mutating func nextWindow(clipBytes: Int, now: ContinuousClock.Instant) -> Range<Int>? {
+        let end = clipBytes & ~1
+        guard !isRunning, end - windowStart >= Self.bytes(Self.minimumAudio) else { return nil }
+        if let lastStarted, now - lastStarted < Self.interval { return nil }
+        isRunning = true
+        lastStarted = now
+        return windowStart..<end
+    }
+
+    /// The answer for a window `nextWindow` gave (nil when the engine had none, or it failed).
+    mutating func finish(_ pass: Pass?, window: Range<Int>) {
+        isRunning = false
+        guard let pass, window.lowerBound == windowStart else { return }
+        latest = pass.text
+        let duration = Double(window.count) / Double(Self.bytesPerSecond)
+        guard duration > Self.windowLimit else { return }
+        let cut = duration - Self.keptTail
+        let done = pass.words.prefix { $0.end <= cut }
+        if let last = done.last {
+            settled = DictationTranscript.join(settled, done.map(\.text).joined(separator: " "))
+            latest = pass.words.dropFirst(done.count).map(\.text).joined(separator: " ")
+            windowStart += Self.bytes(last.end)
+        } else {
+            // Nothing said in the first part of the window (a long silence): skip past it.
+            let resume = pass.words.first.map { max(0, $0.start - 0.2) } ?? cut
+            windowStart += Self.bytes(min(resume, cut))
+        }
+    }
+
+    /// Seconds of audio as a whole number of samples' bytes.
+    static func bytes(_ seconds: TimeInterval) -> Int {
+        Int(seconds * Double(bytesPerSecond)) & ~1
+    }
 }
 
 /// The on-device engines that are ready to use right now.

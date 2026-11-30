@@ -34,7 +34,7 @@ import VantageCore
 /// - `--synthetic-refresh 120`: a synthetic host's pretend display refreshes that many times a
 ///   second instead of 60, so a stream can run above 60 fps without a real display.
 /// - `--synthetic-fits-display`: a synthetic host offers to fit its pretend display to the device
-///   (`canManageVirtualDisplay`), as a Mac with BetterDisplay does, so Virtual Display and Display
+///   (`canManageVirtualDisplay`), as a real Mac does, so Virtual Display and Display
 ///   Size can be tried without one.
 /// - `--virtual-hid`: try to create a virtual touchscreen and gamepad (`VirtualHIDProbe`) and log
 ///   whether the build's entitlement allows it.

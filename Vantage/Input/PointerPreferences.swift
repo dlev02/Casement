@@ -21,15 +21,20 @@ nonisolated struct PointerPreferences: Equatable, Sendable {
     /// While a mouse or trackpad is connected, fingers touch the computer directly whatever the
     /// touch mode says: the pointer device already does the pointing.
     var directTouchWithPointer = true
+    /// In Direct Touch, a one-finger swipe scrolls what's under the finger instead of dragging;
+    /// Touch and Hold and Apple Pencil still drag.
+    var directTouchOneFingerScroll = true
     /// Multiplies every scroll (`ScrollSpeed`).
     var scrollSpeed = ScrollSpeed.standard
 
     static let directTouchWithPointerKey = "vantage.directTouchWithPointer"
+    static let directTouchOneFingerScrollKey = "vantage.directTouchOneFingerScroll"
 
     static func read(from defaults: UserDefaults) -> PointerPreferences {
         PointerPreferences(
             touchAndHold: defaults.string(forKey: TouchAndHold.defaultsKey).flatMap(TouchAndHold.init(rawValue:)) ?? .drag,
             directTouchWithPointer: defaults.object(forKey: directTouchWithPointerKey) as? Bool ?? true,
+            directTouchOneFingerScroll: defaults.object(forKey: directTouchOneFingerScrollKey) as? Bool ?? true,
             scrollSpeed: ScrollSpeed.clamped(defaults.object(forKey: ScrollSpeed.defaultsKey) as? Double ?? ScrollSpeed.standard))
     }
 }

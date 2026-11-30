@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 import VantageCore
 @testable import VantageClientLogic
@@ -104,5 +105,44 @@ import VantageCore
         #expect(ScrollSpeed.speed(forSliderValue: 0.03) == 1)
         #expect(ScrollSpeed.speed(forSliderValue: 1) == 2)
         #expect(ScrollSpeed.speed(forSliderValue: -5) == 0.5)
+    }
+
+    /// One-Finger Scroll in Direct Touch defaults on and reads live from UserDefaults.
+    @Test func directTouchOneFingerScrollDefaultsOn() throws {
+        #expect(PointerPreferences().directTouchOneFingerScroll)
+        let suite = "vantage.tests.pointer.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(PointerPreferences.read(from: defaults).directTouchOneFingerScroll)
+        defaults.set(false, forKey: PointerPreferences.directTouchOneFingerScrollKey)
+        #expect(!PointerPreferences.read(from: defaults).directTouchOneFingerScroll)
+    }
+
+    /// Continuous touch scrolls (one-finger Direct Touch and two-finger scroll) turn UIKit's
+    /// +y-down translation into the wire sign both hosts expect: both hosts negate continuous
+    /// deltas, so swiping a finger up (`height < 0`) with Natural Scrolling on sends positive
+    /// `deltaY` (which posts negative wheel pixels, moving content up to reveal items below).
+    @Test func continuousTouchScrollDirectionMatchesBothHosts() throws {
+        let (input, sent) = controller(relativeOnly: false)
+        input.viewSize = CGSize(width: 1000, height: 800)
+        input.naturalScroll = true
+        input.moveAbsolute(viewPoint: CGPoint(x: 300, y: 400), action: .move)
+        input.touchScroll(translation: CGSize(width: -12, height: -24), phase: .began)
+        input.touchScroll(translation: CGSize(width: 0, height: -18), phase: .changed)
+        input.touchScroll(translation: .zero, velocity: CGSize(width: -100, height: -600), phase: .ended, momentum: .began)
+        #expect(sent.pointers.map(\.action) == [.move])
+        #expect(sent.scrolls.map(\.phase) == [.began, .changed, .ended])
+        #expect(sent.scrolls.allSatisfy { $0.isContinuous && $0.x == 300 && $0.y == 400 })
+        #expect(sent.scrolls[0].deltaX == 12 && sent.scrolls[0].deltaY == 24)
+        #expect(sent.scrolls[1].deltaX == 0 && sent.scrolls[1].deltaY == 18)
+        #expect(sent.scrolls[2].momentum == .began && sent.scrolls[2].velocityX == 100 && sent.scrolls[2].velocityY == 600)
+
+        sent.messages.removeAll()
+        input.naturalScroll = false
+        input.touchScroll(translation: CGSize(width: -12, height: -24), phase: .began)
+        input.touchScroll(translation: .zero, velocity: CGSize(width: -100, height: -600), phase: .ended, momentum: .began)
+        let began = try #require(sent.scrolls.first), ended = try #require(sent.scrolls.last)
+        #expect(began.deltaX == -12 && began.deltaY == -24)
+        #expect(ended.velocityX == -100 && ended.velocityY == -600)
     }
 }

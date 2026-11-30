@@ -189,33 +189,204 @@ public enum VantageNetwork {
         return (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || (b[0] & 0xFE) == 0xFC // fe80::/10, fc00::/7
     }
 
-    /// Enumerates local interface addresses that fall inside Tailscale's ranges.
-    public static func localTailscaleAddresses() -> [String] {
-        var addresses: [String] = []
+    /// A snapshot of one local network interface's flags and IP addresses, used to inspect
+    /// Tailscale and VPN state without touching live system interfaces in tests.
+    public struct NetworkInterfaceSnapshot: Sendable, Equatable {
+        public let name: String
+        public let isUp: Bool
+        public let isRunning: Bool
+        public let isLoopback: Bool
+        public let ipv4Addresses: [IPv4Address]
+        public let ipv6Addresses: [IPv6Address]
+
+        public init(name: String, isUp: Bool = true, isRunning: Bool = true, isLoopback: Bool = false,
+                    ipv4Addresses: [IPv4Address] = [], ipv6Addresses: [IPv6Address] = []) {
+            self.name = name
+            self.isUp = isUp
+            self.isRunning = isRunning
+            self.isLoopback = isLoopback
+            self.ipv4Addresses = ipv4Addresses
+            self.ipv6Addresses = ipv6Addresses
+        }
+
+        /// Active (`IFF_UP | IFF_RUNNING`) and not loopback.
+        public var isActiveNonLoopback: Bool { isUp && isRunning && !isLoopback }
+
+        /// A VPN tunnel interface on Apple platforms (`utun*`, `ipsec*`, `ppp*`).
+        public var isTunnel: Bool {
+            name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp")
+        }
+    }
+
+    /// What this device's active interfaces say about local Tailscale connectivity and other VPNs.
+    public enum LocalTailscaleStatus: Sendable, Equatable {
+        /// At least one UP+RUNNING interface carries Tailscale's exclusive IPv6 ULA
+        /// (`fd7a:115c:a1e0::/48`); `addresses` lists its `100.64.0.0/10` IPv4 and
+        /// `fd7a:115c:a1e0::/48` IPv6 addresses.
+        case connected(addresses: [String])
+        /// No UP+RUNNING interface carries `fd7a:115c:a1e0::/48`, but one carries a
+        /// `100.64.0.0/10` IPv4 address (e.g. another WireGuard VPN such as Windscribe or Mullvad,
+        /// Cloudflare WARP, cellular CGNAT, or IPv6-disabled Headscale).
+        case ambiguousCGNAT(addresses: [String], hasOtherVPN: Bool)
+        /// No Tailscale or CGNAT address on any active interface; `otherVPNActive` is true when
+        /// an active `utun*`/`ipsec*`/`ppp*` tunnel interface carries a routable address.
+        case disconnected(otherVPNActive: Bool)
+
+        /// True only when an active interface carries Tailscale's exclusive IPv6 ULA prefix.
+        public var isConnected: Bool {
+            if case .connected = self { return true }
+            return false
+        }
+
+        /// True when Tailscale isn't confirmed connected and another VPN tunnel interface is active.
+        public var otherVPNActive: Bool {
+            switch self {
+            case .connected: false
+            case .ambiguousCGNAT(_, let hasOtherVPN): hasOtherVPN
+            case .disconnected(let otherVPNActive): otherVPNActive
+            }
+        }
+
+        /// The confirmed Tailscale addresses, or empty when Tailscale isn't confirmed connected.
+        public var connectedAddresses: [String] {
+            if case .connected(let addresses) = self { return addresses }
+            return []
+        }
+    }
+
+    static func isRoutableIPv4(_ address: IPv4Address) -> Bool {
+        let b = [UInt8](address.rawValue)
+        guard b.count == 4 else { return false }
+        if b[0] == 0 || b[0] == 127 { return false } // 0.0.0.0/8, 127.0.0.0/8
+        if b[0] == 169 && b[1] == 254 { return false } // 169.254.0.0/16 link-local
+        if (b[0] & 0xF0) == 0xE0 { return false } // 224.0.0.0/4 multicast
+        if b == [255, 255, 255, 255] { return false }
+        return true
+    }
+
+    static func isRoutableIPv6(_ address: IPv6Address) -> Bool {
+        let b = [UInt8](address.rawValue)
+        guard b.count == 16 else { return false }
+        if let v4 = address.asIPv4 { return isRoutableIPv4(v4) }
+        if address == .loopback || b.allSatisfy({ $0 == 0 }) { return false } // ::1, ::
+        if b[0] == 0xFE && (b[1] & 0xC0) == 0x80 { return false } // fe80::/10 link-local
+        if b[0] == 0xFF { return false } // ff00::/8 multicast
+        return true
+    }
+
+    private static func hasRoutableAddress(_ interface: NetworkInterfaceSnapshot) -> Bool {
+        interface.ipv4Addresses.contains(where: isRoutableIPv4) || interface.ipv6Addresses.contains(where: isRoutableIPv6)
+    }
+
+    /// Classifies local Tailscale and other-VPN state from a set of interface snapshots.
+    public static func localTailscaleStatus(interfaces: [NetworkInterfaceSnapshot]) -> LocalTailscaleStatus {
+        var confirmedAddresses: [String] = []
+        var cgnatAddresses: [String] = []
+        var hasOtherVPN = false
+
+        for iface in interfaces where iface.isActiveNonLoopback {
+            let tsV6 = iface.ipv6Addresses.filter(isTailscaleIPv6)
+            let tsV4 = iface.ipv4Addresses.filter(isTailscaleIPv4)
+            if !tsV6.isEmpty {
+                confirmedAddresses.append(contentsOf: tsV4.map(\.debugDescription))
+                confirmedAddresses.append(contentsOf: tsV6.map(\.debugDescription))
+            } else {
+                if !tsV4.isEmpty {
+                    cgnatAddresses.append(contentsOf: tsV4.map(\.debugDescription))
+                }
+                if iface.isTunnel, hasRoutableAddress(iface) {
+                    hasOtherVPN = true
+                }
+            }
+        }
+
+        if !confirmedAddresses.isEmpty {
+            return .connected(addresses: confirmedAddresses)
+        }
+        if !cgnatAddresses.isEmpty {
+            return .ambiguousCGNAT(addresses: cgnatAddresses, hasOtherVPN: hasOtherVPN)
+        }
+        return .disconnected(otherVPNActive: hasOtherVPN)
+    }
+
+    /// Inspects this device's active local interfaces for Tailscale and other VPN tunnels.
+    public static func localTailscaleStatus() -> LocalTailscaleStatus {
+        localTailscaleStatus(interfaces: localInterfaceSnapshots())
+    }
+
+    static func localInterfaceSnapshots() -> [NetworkInterfaceSnapshot] {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
         defer { freeifaddrs(ifaddr) }
+
+        struct Accumulator {
+            let name: String
+            let isUp: Bool
+            let isRunning: Bool
+            let isLoopback: Bool
+            var ipv4: [IPv4Address] = []
+            var ipv6: [IPv6Address] = []
+        }
+
+        var order: [String] = []
+        var byName: [String: Accumulator] = [:]
+
         var pointer: UnsafeMutablePointer<ifaddrs>? = first
         while let current = pointer {
             defer { pointer = current.pointee.ifa_next }
+            guard let rawName = current.pointee.ifa_name else { continue }
+            let name = String(cString: rawName)
+            let flags = current.pointee.ifa_flags
+            if byName[name] == nil {
+                order.append(name)
+                byName[name] = Accumulator(
+                    name: name,
+                    isUp: (flags & UInt32(IFF_UP)) != 0,
+                    isRunning: (flags & UInt32(IFF_RUNNING)) != 0,
+                    isLoopback: (flags & UInt32(IFF_LOOPBACK)) != 0
+                )
+            }
             guard let sa = current.pointee.ifa_addr else { continue }
             let family = Int32(sa.pointee.sa_family)
             if family == AF_INET {
                 var addr = sockaddr_in()
                 memcpy(&addr, sa, MemoryLayout<sockaddr_in>.size)
                 let raw = withUnsafeBytes(of: &addr.sin_addr) { Data($0) }
-                if let v4 = IPv4Address(raw), isTailscaleIPv4(v4) {
-                    addresses.append(v4.debugDescription)
+                if let v4 = IPv4Address(raw) {
+                    byName[name]?.ipv4.append(v4)
                 }
             } else if family == AF_INET6 {
                 var addr = sockaddr_in6()
                 memcpy(&addr, sa, MemoryLayout<sockaddr_in6>.size)
                 let raw = withUnsafeBytes(of: &addr.sin6_addr) { Data($0) }
-                if let v6 = IPv6Address(raw), isTailscaleIPv6(v6) {
-                    addresses.append(v6.debugDescription)
+                if let v6 = IPv6Address(raw) {
+                    byName[name]?.ipv6.append(v6)
                 }
             }
         }
-        return addresses
+
+        return order.compactMap { name in
+            byName[name].map {
+                NetworkInterfaceSnapshot(
+                    name: $0.name, isUp: $0.isUp, isRunning: $0.isRunning, isLoopback: $0.isLoopback,
+                    ipv4Addresses: $0.ipv4, ipv6Addresses: $0.ipv6
+                )
+            }
+        }
+    }
+
+    /// Enumerates active (`IFF_UP | IFF_RUNNING`) local interface addresses inside Tailscale's
+    /// ranges, preferring interfaces confirmed by Tailscale's exclusive IPv6 ULA (`fd7a:115c:a1e0::/48`).
+    public static func localTailscaleAddresses(interfaces: [NetworkInterfaceSnapshot]) -> [String] {
+        switch localTailscaleStatus(interfaces: interfaces) {
+        case .connected(let addresses): addresses
+        case .ambiguousCGNAT(let addresses, _): addresses
+        case .disconnected: []
+        }
+    }
+
+    /// Enumerates active local interface addresses that fall inside Tailscale's ranges.
+    public static func localTailscaleAddresses() -> [String] {
+        localTailscaleAddresses(interfaces: localInterfaceSnapshots())
     }
 }

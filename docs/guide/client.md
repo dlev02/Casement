@@ -199,14 +199,35 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   minute. The picture is `AVSampleBufferVideoRenderer.displayedPixelBuffer()` (iOS 17.4+; the
   Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
   (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
-  no second decoder. Once any computer has a picture every card and row makes room for one (the
-  glyph on a quiet `.fill.tertiary` frame stands in for the rest), and the grid goes two across on a
-  phone (`minimum: 160`). The frame is 16:10; a picture more than 20 % off that (a display fitted
+  no second decoder. Once any computer has a picture (a last screen or a cover, `DevicePicture.isShown`) every card and row makes room for one (the
+  glyph on a quiet `.fill.tertiary` frame stands in for the rest). The frame is 16:10; a picture more than 20 % off that (a display fitted
   to an upright phone) shows whole over a blur of itself instead of cropped. Nothing is drawn over
   a picture but the status dot. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
   app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
   switcher). The Mac client shows it in the selected computer's header. Test:
   `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
+- **Covers** (`ComputerCover`, `CoverPreset`, `ComputerCoverStore` in `Model/ComputerCover.swift`;
+  `CoverArtwork`, `ComputerCoverPicker`; 2026-11-29): a computer's menu → Choose Cover…, or Edit
+  Computer → Appearance → Cover, picks what its card, row and Info show instead of the last screen:
+  Last Screen (the default, saved as nil), a photo, or one of six drawn covers (Aurora, Dusk, Atelier,
+  Contours, Prism, Minimal), each in its own palette or, with Tint with Accent Color, built from
+  `Color.accentColor`. They're drawn in code (`MeshGradient`, gradients, `Canvas` paths at the
+  frame's size): no image files, no downloads; the platform glyph sits on them, dark only on
+  Minimal in light mode. `SavedDevice.cover` syncs; its Codable never throws (an unknown kind from
+  a later build reads as the last screen, a preset this build lacks shows the last screen), so a
+  cover can't cost the device list (`ComputerCoverTests`). A photo comes from `PhotosPicker` or
+  `fileImporter` (`.image`), is scaled by ImageIO to 800 px with its orientation applied and
+  re-encoded by `LastScreenEncoder` (HEIC, JPEG fallback), which drops its metadata (location
+  included), off the main actor; it's kept in `Application Support/Vantage/covers/<device id>`
+  with the last screen's protections (complete file protection, excluded from backups, never
+  synced). Nothing changes until Done. A photo is kept only while it's the cover: Done with another
+  cover deletes it, so does removing the computer, and `DeviceStore.pruneCoverPhotos` (at launch and
+  after an iCloud merge) deletes any whose computer is gone or now has another cover; a merge
+  that moves an entry to another id moves its photo. Another device that hears `.customPhoto`
+  without the file shows the last screen. A photo, like a last screen, shows as the glyph while
+  the scene isn't active. The picker's photos can't be checked on a slim simulator (its Photos
+  service is off, so the system picker says "Unable to Load Photos"); a real device or a stock
+  simulator can.
 - **Computer cards and rows** (`DeviceRow`, `DeviceCard`, the pieces in `DeviceCardParts.swift`;
   design audit #3, #4, #12, #14, #15, #17, 2026-11-29): the picture or glyph tile with the status as
   a 10 pt dot on its bottom-trailing corner (a 2 pt ring of the card's colour; green ready or online,
@@ -218,19 +239,28 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   shortened to "MacBook Pro (14-inch)" by `shortModel`, else "Mac" or "PC") with words in the status
   colour only when something needs doing (`HostAvailability.actionWords`: Needs pairing, Needs
   permission, Update Casement Host, Identity changed). No address, last-connected time or chevron:
-  they're in Info. A narrow card's second line drops the size, then the model, so the words always
+  they're in Info. A card's name takes up to two lines (`DeviceNameLine(maxLines: 2)`), wrapping
+  between words ("Studio MacBook Pro" read "Studio MacB…" on a phone), and every card in a grid
+  row is as tall as its tallest; a row keeps one line. A narrow card's second line drops the size, then the model, so the words always
   fit (`DeviceKindLine`, `ViewThatFits`). While a new round of checks runs, the last status stays,
   its dot at 50 % (`HostAvailabilityStore.stale`), instead of a spinner per row. At accessibility
   sizes a row stacks (picture full width on top, then name and model wrapping at word boundaries).
   VoiceOver reads one element per computer: "My Mac, MacBook Pro (14-inch), Available, over
   Tailscale" (`DeviceAccessibility.label`); never the address or "Host status". Grid cards sit on
   `secondarySystemGroupedBackground` (glass only on visionOS), with a dashed Add Computer tile last
-  (the same menu as +, hidden while searching). An iPad starts on the grid
-  (`DeviceStore.gridByDefault`, until the person picks a layout), whose columns grow from 280 to
-  380 pt; the list keeps rows to about 760 pt wide (`contentMargins`). With no computers the bar has
+  (the same two choices as +, hidden while searching): a button with a popover, a confirmation
+  dialog on a compact width, never a `Menu`, whose Liquid Glass morph on iPadOS 26 turned the
+  tile into a dark circle under its items; a popover row closes it and opens its sheet 0.35 s
+  later. Columns (`DeviceListScreen.gridColumn`): an upright phone one full-width card when
+  pictures show (two of at least 160 pt without), a sideways phone 220–320 pt, an iPad 340–520 pt
+  with one or two computers (as searched) and 280–400 pt with more, visionOS and the Mac
+  240–360 pt. An iPad starts on the grid (`DeviceStore.gridByDefault`, until the person picks a
+  layout). On an iPad with one or two computers the bar drops the Grid/List button while on the
+  grid (it comes back with a third, and always shows in the list); Settings → Appearance →
+  Computer List still switches. The list keeps rows to about 920 pt wide (`contentMargins`). With no computers the bar has
   only Settings and +: no layout, sort or search (`SearchableWhen`). The menu reads Connect,
-  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Log In |
-  Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
+  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Choose
+  Cover…, Log In | Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
 - **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac), the computer's page:
   the last screen or glyph, the name, what it is (the whole model), a live availability check, then
   a row of 56 pt round actions (`RoundActionButton`: Connect, Trackpad & Keyboard on a Mac on iOS,
@@ -257,7 +287,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
   Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
   sentence (`ConnectionCheck.summary`), a header naming the network it ran on ("Checked on Wi-Fi"),
-  and a row when Tailscale isn't up on this device. No new
+  and a row when Tailscale isn't up on this device (noting when another VPN is active on this device
+  and may have disconnected Tailscale; both `Info` and `ConnectingCard` refresh `TailscaleReachability`
+  before running the check). No new
   destinations: only the computer's own addresses.
 - **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1): until the picture
   arrives the session shows one dark glass card (360 pt) over the computer's last screen blurred
@@ -269,7 +301,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `HostRoute.connectFirst(…, refused:)` tells a refusal from silence), or 8 s into failing
   reconnects (`failingSince`), it becomes "⟨name⟩ isn't answering" ("isn't ready" when it refused)
   with an orange dot, the reason in plain words (asleep or off; Casement Host not running; Tailscale
-  off on this device, with Open Tailscale), a small "Still trying…", and Try Again (the one
+  off on this device — calling out when another VPN is active — with Open Tailscale; the session
+  cover and visionOS session window receive `TailscaleReachability` in their environment), a small "Still trying…", and Try Again (the one
   prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
   offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
   entering that state. Attempts carry on with the usual backoff and the first that gets through
@@ -356,9 +389,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   The model compiles in the root package (`xcrun swift test`), so a collaborator it gains must be
   added to `Package.swift`'s client sources. Tests: `ScreenSessionModelTests` (its own loopback
   mock host: the Type Password table, the Disconnect guard, a refused Curtain, a reconnect).
-- **Control strip motion** (`ControlStrip`, `ToolbarPlacement` in `SessionPreferences.swift`): the
-  pill and the full strip share one glass surface that resizes; don't go back to two
-  `glassEffectID` shapes, which swapped in a single frame instead of morphing. Dragging uses
+- **Control strip motion** (`ControlStrip`, `ToolbarPlacement` in `SessionPreferences.swift`): when
+  expanded, each contiguous category group sits in its own Liquid Glass pill (`GlassEffectContainer`
+  with 8 pt spacing; visionOS uses per-pill `.glassBackgroundEffect(in: .capsule)`), collapsing into
+  one compact pill anchored at the docked corner. Dragging uses
   plain `@State` offset settled in the same spring as the corner change; the corner is the
   quadrant the strip's centre is thrown into, with a mostly-horizontal (or vertical) throw
   moving only along that axis. The strip moves with the finger, so a drag started on a button
@@ -367,7 +401,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `SessionUITests.testToolbarThrowsLandInTheIntendedCorner`.
 - **Control strip layout** (`ControlStripLayout.swift`, `ControlStripEditor.swift`): the strip
   renders a `ControlStripLayout` (ordered `StripItem`s; each case carries label, symbol, detail,
-  category) followed by the always-present session menu and collapse button. Separators go
+  category: `modifiers`, `keys`, `navigation`, `shortcuts`, `actions`) followed by the always-present session menu and collapse button. Pill breaks go
   wherever the category changes; narrow widths wrap via `ViewThatFits` into 2–5 rows cut at those
   boundaries (`ControlStripLayout.rows`, most even split). The pill shows Dictate/Keyboard only if
   the layout has them. Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
@@ -377,19 +411,24 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `ControlStrip.itemView`. The editor (live scaled preview, reorder, add/remove, reset) opens from
   Settings → Controls → Customize Control Strip (default), the Edit Computer sheet's Controls row (saved
   with the sheet), and the session menu's Customize Control Strip… (writes the store live; the strip
-  behind follows). Disconnect (`session.toolbar.disconnect`) is a standard item: immediate, no
-  confirmation. VoiceOver reads an editor row as the control's name (label) and what it sends
+  behind follows). **Undo & Redo** (`StripItem.undo`/`redo`, `HostShortcut.undo`/`redo` = ⌘Z/⇧⌘Z on
+  a Mac, Ctrl Z/Ctrl Y on a PC) and **Touch Mode** (`StripItem.touchMode`, `session.toolbar.touchMode`,
+  flips Trackpad ↔ Direct Touch in one tap; unavailable on the Mac client, visionOS and Trackpad &
+  Keyboard) sit on the lean iPad `standard` (`standardHistory`'s 7th entry: `[Start/Spotlight, Mission
+  Control, Apps]`, `[Undo, Redo, App Keys]`, `[⌘]`, `[Dictate, Touch Mode, Keyboard, Send Clipboard,
+  ⋯, ‹]` — four pills on one row in portrait or landscape; less frequent keys and actions stay in the
+  session panel and Customize Control Strip). Disconnect (`session.toolbar.disconnect`, immediate, no
+  confirmation) and **Siri** (`StripItem.siri`, hidden for a PC and hosts without `HostCapabilities.siri`)
+  are available in the editor and session panel. VoiceOver reads an editor row as the control's name (label) and what it sends
   (value): the system reorder handle is named after the row's label ("Reorder Escape"), so a
   description folded into the label made it "Reorder Escape, Esc key" on iOS 27. Tests:
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
-  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
-  editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
-  `HostCommand.openSiri`; the session panel's Mac group has it too.
+  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`.
 - **Phone strip, shortcuts and App Keys** (2026-11-29): **Standards**: `ControlStripLayout.phoneStandard`
-  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, App Keys | Apps, Dictate, Keyboard; two rows upright, one sideways) is
-  `platformStandard` on an iPhone; `standard` (iPad) gained App Keys and is `standardHistory`'s sixth
-  entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
-  earlier iPad standard (or, on an iPhone, the current iPad one) to this device's standard, once; a
+  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, Apps | App Keys | Dictate, Keyboard; two rows upright, one sideways) is
+  `platformStandard` on an iPhone; `standard` (iPad) is the leaner grouped layout and `standardHistory`'s
+  seventh entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
+  earlier iPad standard (or, on an iPhone, the current iPad one or an earlier `phoneStandard`) to this device's standard, once; a
   computer's own untouched strip becomes nil so each device shows its own; anything customised stays
   (`CustomShortcutTests.savedStripsMoveToThePhoneStandardOnce`). Disconnect is off the phone's strip
   (the panel has it) and keeps 12 pt of space when added. Escape is an "esc" keycap everywhere
@@ -462,6 +501,35 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `InputController.onPointerMoved`; 0.22 s ease-out, none with Reduce Motion) and a small outline of
   the whole screen in the corner of what's visible shows which part is in view. Tests:
   `CustomShortcutTests.thePictureFollowsThePointerAboveTheKeyboard`.
+- **Viewport minimap** (`UI/ViewportMinimap.swift`, iOS; `ViewportPanState` in
+  `Input/ViewportPan.swift`; the math in `PicturePan`, 2026-11-29): while the keyboard is up and the
+  picture is taller than what it leaves in sight (`PicturePan.isPannable`; a shorter picture that's
+  only partly covered still slides up whole with the pointer and keeps the old outline), a live
+  thumbnail of the whole screen with the part in sight outlined in white and the rest dimmed
+  (black 0.45). Touching or dragging it (`DragGesture(minimumDistance: 0)`) moves the picture at
+  once without closing the keyboard: `InputController.scrubPicture(toCenterFraction:)` sets
+  `manualPanY` (`PicturePan.panY(forCenterFraction:)`, kept between the picture's own place and its
+  bottom edge meeting the keyboard) and the view places it with implicit animations off, dropping a
+  pointer pan still in flight, so it tracks the finger exactly; a drag that starts on the outline
+  keeps its grip rather than jumping. `PicturePan.resolve` holds that pan through layouts and through
+  pointer moves that stay in sight; a move that leaves the pointer out of sight goes back to
+  following it from where the picture is, and the keyboard going down forgets it.
+  `InputController.updateViewport()` sets `viewport.visibleRange` (0–1, nil when nothing needs
+  panning) and `aspectRatio` as the picture is placed, only when they change, and the CALayer
+  outline hides while it's set. The thumbnail comes from `VideoStreamController.captureDisplayedThumbnail`
+  (the renderer's displayed buffer scaled to the minimap's pixels, `LastScreenEncoder.scaledImage`)
+  every 0.75 s in the minimap's own `.task`, so nothing runs while it's hidden. iPhone: in the key
+  row before Hide Keyboard (at most 56 × 36 on glass). iPad: a glass pill (at most 64 × 48) at the
+  trailing edge just above the keyboard, stepping up above the strip when the strip is under it
+  (`floatingMinimapFrame`); it takes no focus, so `RemoteKeyboardField` keeps the keyboard. No
+  haptics (scrubbing is scrolling). VoiceOver: "Screen position", valued Top, Bottom or a
+  percentage, swipe up or down to move most of a screenful (`stepPicture`). Tests:
+  `PointerMappingTests` (pannable, fractions and clamping, the manual pan's rules). Checked on the
+  iPad Pro 11" simulator upright (pill above the keyboard, drag to the bottom and back, keyboard
+  closed and reopened resets it to Top) and the iPhone 17e simulator sideways (key row, drag to the
+  top) against a synthetic host; pictures in `~/Developer/release-shots/casement/2026-11-29-viewport-minimap-*`.
+  Needs a device check: the feel of the drag on glass, VoiceOver's adjustable action, Dynamic Type
+  in the key row, an iPad with the strip at the trailing bottom corner, a real Mac's picture.
 - **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
   `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
   `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host
@@ -470,7 +538,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only while the strip shows Apps or the rail is open, keeps the host's `appList`, asks only for
   icons it lacks, and keeps decoded icons in a shared memory cache (`AppIconCache`, 96 at most,
   nothing on disk). **Placement**: a phone held sideways gets a column just inside the camera's inset
-  on the strip's side, between the strip and the far end; with the keyboard up and no height left
+  on the strip's side (on the side away from the camera, 14 pt from the edge: `CameraSide`, under the
+  session panel), between the strip and the far end; with the keyboard up and no height left
   there, a column on the far edge; everywhere else a row by the strip on the side facing the picture,
   above it (or below when there's no room, as when the keyboard pushes the strip to the top); in
   tabletop, along the bottom of the upright half. **Motion** (compared frame by frame with Drew's
@@ -494,7 +563,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   with `windowFill` or `textFocus`, and nothing when it has never wanted either; the Mac client and
   visionOS send none. Host side: Fill Windows in [mac-host.md](mac-host.md).
 - **Session menu** (`ControlStrip.sessionMenu`, the Mac and visionOS; iPhone and iPad open the session panel instead): `fullMenu`, and `shortMenu` wherever either size class is compact (kept for reference; only the panel reaches iOS now): Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸, Mac/PC ▸, Controls ▸, Disconnect.
-- **Session panel** (`UI/SessionPanel.swift`, 2026-11-29; iPhone and iPad): the strip's session button (`session.toolbar.sessionPanel`, labelled "Session Panel" ("Session Menu" where it opens the menu)) opens it in place of the system menu (`ControlStrip.onShowSessionPanel`; the Mac and visionOS pass nil and keep the menu, and the phone's long-menu scrolling trouble went with it). An iPhone held upright (compact width, regular height, not tabletop) gets a sheet (`.fraction(0.56)` and `.large`, background interaction up to the first): the header (name, close, status line) stays put and the rest scrolls under it from the top every time it opens (a panel fitted without scrolling was measured against the taller detent, so it stood centred and overflowing, the header cut off and the toggles' names drawn above the sheet over the picture, 2026-11-29); at accessibility sizes the header scrolls too; the strip steps out while the sheet is up (its icons showed through the sheet's glass); everywhere else glass beside the strip (`SessionPanelPlacement`: on a sideways phone a 372 pt column the screen's height on the strip's side, over its end, or under a strip in a top corner (it covered the strip's leading half); turning the phone keeps it open, upright as the sheet and sideways as the column, since the sheet's close reads the window's live size classes (`windowUsesPanelSheet`; the copy SwiftUI held still said sheet as the turn began, so the panel closed); on an iPad 372 pt at the strip's corner, above it, or below a strip at the top, sized to its content and scrolling past that), growing out of the session button (scale 0.86 + opacity, spring 0.38 s / bounce 0.12; Reduce Motion fades), with a tap on the picture closing it rather than clicking (the strip stays usable). Contents: the computer's name; one status line (`wifi`/`network` symbol, route, the round trip from `ConnectionMeter`, lock + Encrypted, always true: WireGuard or `SessionCrypto`), which folds the Connection card's figures out under it (`ConnectionFactRows`; `model.isShowingConnection` means that on iOS), and the orange "Picture quality is lower until the connection improves" while `isPictureHeldBack` (`PictureHoldback` in `ConnectionDetails.swift`: the host's `streamStats` bitrate under 0.75 of the stream's start, clear again at 0.9; Quality in [connection.md](connection.md)); the meter runs while the panel is open (`measuresConnection`). Then six `PanelToggle`s, 3 columns (at accessibility sizes one column of rows, the circle then its name; two across broke "Disconnect" inside the word): Mac/PC Audio, Microphone (starts dictation and closes the panel), Touch (names the mode and flips Trackpad ↔ Direct Touch; hidden in Trackpad & Keyboard), Curtain, Keyboard (closes the panel), Disconnect; dimmed with the reason as the hint where the menu dimmed them. Display (not in Trackpad & Keyboard): Virtual Display / Fit Display with the host's reason in a footnote when it can't, **Display Size** while fitting (below), Quality as a segmented control, Fill Windows. Then Dictation History (a row of its own at the top of the list, with the microphone's work, no longer under Files & Clipboard) and three groups folding out one tap down (no system menus): Files & Clipboard (Send Files…, Transfers…, Send Clipboard, which now waits for the sheet to go first), Mac/PC (Apps, Siri, the host's shortcuts, Type Password, Sleep Display, Lock), Controls (Move Controls segmented, Customize Control Strip…, Collapse Controls). A row that opens a sheet closes the panel first and waits 0.45 s on an iPhone (a sheet can't open over the panel's sheet). Identifiers kept: `session.menu.macAudio`, `.curtain`, `.fitDisplay`, `.quality`, `.connection`, `.sendFile`, `.transfers`, `.dictationHistory`, `.apps`, `.fillWindows`; new ones are `session.panel.*`. `SessionUITests` open a group (`openPanelGroup`) before its row; `testCustomizeControlsFromTheSession` and `testSleepDisplayShowsAsleepStateAndWakes` pass on the iPhone simulator. Opening the panel lowers the software keyboard and closing it brings the keyboard back if it was up (`keyboardDownForPanel`; turning Keyboard off in the panel keeps it down): sideways on an iPad the panel was a short window squeezed over the keyboard. **Display Size** (`DisplaySize`, `SavedDevice.displaySize`, synced, `DeviceStore.setDisplaySize`; at accessibility sizes the choices stack as rows, picture beside name, and the size goes under the title): Larger Text 0.8, Default, More Space 1.25; `ScreenSessionModel.requestedViewport` asks for the device's points times the factor and its scale divided by it (the same pixels), at connect and on each change (a watcher sends `updateViewport`), shown as three drawn desktops with the size the host answered ("1336 × 700", `activeConfig.display` points). The 2026-11-29 changes were checked on the iPhone 18 Pro simulator upright and sideways at the default and the largest accessibility size, and on an iPad Pro 11" simulator sideways with the keyboard up. Earlier: checked on the iPhone 18 Pro simulator upright (sheet) and sideways (column) and an iPad Air 13" simulator, light and dark, against Mac and PC synthetic hosts: the toggles, More Space refitting the pretend display (874 → 1093 pt tall in the host log; `--synthetic-fits-display`), the status line appearing and clearing with `-VantageReportLoss 8`. Needs a device check: the feel and haptics, Dynamic Type at accessibility sizes, VoiceOver order, a real Mac with BetterDisplay at each size. **The stray keyboard** reported under the session menu and context menus didn't reproduce on this build (iPhone simulator, sideways and upright, with and without `-VantageIgnoreHardwareKeyboard`, with the old menu put back for the check). The likely cause was the synthetic host's `--synthetic-text-focus`, which reports a focused text field after a click reaches the picture, so the keyboard rule did what it should; the panel uses no system menu and swallows picture taps while open.
+- **Session panel** (`UI/SessionPanel.swift`, 2026-11-29; iPhone and iPad): the strip's session button (`session.toolbar.sessionPanel`, labelled "Session Panel" ("Session Menu" where it opens the menu)) opens it in place of the system menu (`ControlStrip.onShowSessionPanel`; the Mac and visionOS pass nil and keep the menu, and the phone's long-menu scrolling trouble went with it). An iPhone held upright (compact width, regular height, not tabletop) gets a sheet (`.fraction(0.56)` and `.large`, background interaction up to the first): the header (name, close, status line) stays put and the rest scrolls under it from the top every time it opens (a panel fitted without scrolling was measured against the taller detent, so it stood centred and overflowing, the header cut off and the toggles' names drawn above the sheet over the picture, 2026-11-29); at accessibility sizes the header scrolls too; the strip steps out while the sheet is up (its icons showed through the sheet's glass); everywhere else glass beside the strip (`SessionPanelPlacement`: on a sideways phone a 372 pt column the screen's height on the strip's side, over its end, the side away from the camera only 14 pt from the edge (`CameraSide` in `UI/CameraSide.swift`: iOS gives both long sides the Dynamic Island's ~59 pt inset, so `RemoteSessionLayout.phoneLandscapeInsets` keeps it only on the camera's side, read from the scene's `effectiveGeometry.interfaceOrientation` by KVO, since a half turn changes neither size class nor safe area: `landscapeRight` puts the camera on the left; uneven insets such as an iPhone Duo's side bar stay as they are), or under a strip in a top corner (it covered the strip's leading half); turning the phone keeps it open, upright as the sheet and sideways as the column, since the sheet's close reads the window's live size classes (`windowUsesPanelSheet`; the copy SwiftUI held still said sheet as the turn began, so the panel closed); on an iPad 372 pt at the strip's corner, above it, or below a strip at the top, sized to its content and scrolling past that), growing out of its own corner on the strip's side (`SessionPanelPlacement.anchor`; scale 0.92 + opacity, spring 0.38 s / bounce 0.12; Reduce Motion fades). The transition sits on the panel, inside a frame that never moves: on the full-screen layer, scaled round the session button, it opened 40–60 pt to the side on a sideways iPhone and slid back over half a second (2026-11-29), with a tap on the picture closing it rather than clicking (the strip stays usable). Contents: the computer's name; one status line (`wifi`/`network` symbol, route, the round trip from `ConnectionMeter`, lock + Encrypted, always true: WireGuard or `SessionCrypto`), which folds the Connection card's figures out under it (`ConnectionFactRows`; `model.isShowingConnection` means that on iOS), and the orange "Picture quality is lower until the connection improves" (`wifi.exclamationmark`) while `isPictureHeldBack` (`PictureHoldback` in `ConnectionDetails.swift`: the host's `streamStats` bitrate under 0.75 of the stream's start, clear again at 0.9; Quality in [connection.md](connection.md)); the meter runs while the panel is open (`measuresConnection`). Then six `PanelToggle`s, tiles three across in a `Grid` (rounded rectangles of 18 pt, at least 66 pt tall, symbol over name, accent-filled when on, each row as tall as its tallest name), edge to edge with the header and Display (round 58 pt circles centred in their columns left wide margins either side, 2026-11-29; at accessibility sizes one column of rows, the circle then its name; two across broke "Disconnect" inside the word): Mac/PC Audio, Microphone (starts dictation and closes the panel), Touch (names the mode and flips Trackpad ↔ Direct Touch; hidden in Trackpad & Keyboard), Curtain, Keyboard (closes the panel), Disconnect; dimmed with the reason as the hint where the menu dimmed them. Display (not in Trackpad & Keyboard): Virtual Display / Fit Display with the host's reason in a footnote when it can't, **Display Size** while fitting (below), Quality as a segmented control, Fill Windows. Then Dictation History (a row of its own at the top of the list, with the microphone's work, no longer under Files & Clipboard) and three groups folding out one tap down (no system menus): Files & Clipboard (Send Files…, Transfers…, Send Clipboard, which now waits for the sheet to go first), Mac/PC (Apps, Siri, the host's shortcuts, Type Password, Sleep Display, Lock), Controls (Move Controls segmented, Customize Control Strip…, Collapse Controls). A row that opens a sheet closes the panel first and waits 0.45 s on an iPhone (a sheet can't open over the panel's sheet). Identifiers kept: `session.menu.macAudio`, `.curtain`, `.fitDisplay`, `.quality`, `.connection`, `.sendFile`, `.transfers`, `.dictationHistory`, `.apps`, `.fillWindows`; new ones are `session.panel.*`. `SessionUITests` open a group (`openPanelGroup`) before its row; `testCustomizeControlsFromTheSession` and `testSleepDisplayShowsAsleepStateAndWakes` pass on the iPhone simulator. Opening the panel lowers the software keyboard and closing it brings the keyboard back if it was up (`keyboardDownForPanel`; turning Keyboard off in the panel keeps it down): sideways on an iPad the panel was a short window squeezed over the keyboard. **Display Size** (`DisplaySize`, `SavedDevice.displaySize`, synced, `DeviceStore.setDisplaySize`; at accessibility sizes the choices stack as rows, picture beside name, and the size goes under the title): Larger Text 0.8, Default, More Space 1.25; `ScreenSessionModel.requestedViewport` asks for the device's points times the factor and its scale divided by it (the same pixels), at connect and on each change (a watcher sends `updateViewport`), shown as three drawn desktops with the size the host answered ("1336 × 700", `activeConfig.display` points). The 2026-11-29 changes were checked on the iPhone 18 Pro simulator upright and sideways at the default and the largest accessibility size, and on an iPad Pro 11" simulator sideways with the keyboard up. Earlier: checked on the iPhone 18 Pro simulator upright (sheet) and sideways (column) and an iPad Air 13" simulator, light and dark, against Mac and PC synthetic hosts: the toggles, More Space refitting the pretend display (874 → 1093 pt tall in the host log; `--synthetic-fits-display`), the status line appearing and clearing with `-VantageReportLoss 8`. Needs a device check: the feel and haptics, Dynamic Type at accessibility sizes, VoiceOver order, a real Mac's virtual display at each size (on an iPhone all three land on its 560 pt floor). **The stray keyboard** reported under the session menu and context menus didn't reproduce on this build (iPhone simulator, sideways and upright, with and without `-VantageIgnoreHardwareKeyboard`, with the old menu put back for the check). The likely cause was the synthetic host's `--synthetic-text-focus`, which reports a focused text field after a click reaches the picture, so the keyboard rule did what it should; the panel uses no system menu and swallows picture taps while open.
 - **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in `Model/ConnectionDetails.swift`, 2026-11-23): on the Mac (Session › Connection ⌃⌥⌘I) and visionOS (the session menu's Connection) a glass card in the corner across from the control strip (top right while the strip is hidden and on visionOS); on iPhone and iPad its rows (`ConnectionFactRows`) fold out of the session panel's status line instead. Only what the device measures or knows: round trip (the 250 ms ping loop's mean per second, with a 30 s sparkline), route and the address the connection resolved (`ClientSession.route`, `remoteAddress`), the decoded picture's pixels (`VideoStreamController.pictureSize`), codec, frames and bits received per second, frames this device couldn't use, quality and the platform. No host version (`Challenge.hostVersion` is always "1.0") and no decode time (`lastDecodeMillis` times the hand-off to the renderer, not the decode). The meter runs, and the model publishes, only while the card or the panel is open.
 - **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session panel (segmented, `session.menu.quality`) or the Mac's and visionOS's session menu (`qualityPicker`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
 - **Trackpad & Keyboard** (`DeviceActions.inputOnlyDevice` → `RemoteSessionScreen(inputOnly:)` →
@@ -625,11 +694,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
   agent banner and dictation history (another workstream's) still use the plain accent.
 - **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
-  Trackpad) and Touch and Hold (Drag or Secondary Click) are chosen from small phone pictures
-  (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps
+  Trackpad), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
+  default; swiping with one finger scrolls in Direct Touch while Touch and Hold and Apple Pencil
+  still drag), Three-Finger Swipes, and Touch and Hold (Drag or Secondary Click) are chosen from
+  small phone pictures (`PictureChoice`, like the system's Light and Dark) and toggles, each picture
+  one `Canvas` on a 30 fps
   `TimelineView` that pauses outside the active scene and shows a still under Reduce Motion; a
   `List` drops off-screen rows, so they cost nothing there. Tracking Speed and Scrolling Speed are
-  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks). Natural
+  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks); Reset
+  Speeds beneath them puts both back (1.5× tracking, `ScrollSpeed.standard`) and is dimmed while
+  they already are. Natural
   Scrolling stays per computer; Controls links to `NaturalScrollingSettings`, which edits each saved
   computer's own setting. On iPhone, Mouse has Set Up a Mouse on iPhone (`MouseSetupScreen`): the
   four AssistiveTouch switches with a drawn picture each, Open Settings (only Casement's own page
@@ -682,10 +756,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **iCloud sync** (`CloudSync`): secrets flip between local and `kSecAttrSynchronizable` Keychain
   stores (`KeychainStore(synchronizable:)`), no entitlement needed. The device list goes through
   `NSUbiquitousKeyValueStore` with `updatedAt` last-writer-wins and tombstones, but only when the
-  embedded provisioning profile carries `com.apple.developer.ubiquity-kvstore-identifier`
+  build carries `com.apple.developer.ubiquity-kvstore-identifier`
   (`$(TeamIdentifierPrefix)$(CFBundleIdentifier)`, in both client entitlements files; iCloud is
-  enabled on the client's App ID). A build without a profile (the simulator, or another team's
-  copy) reports `notEntitled` and keeps the list local. Sync is on by default: `DeviceStore.init`
+  enabled on the client's App ID). The Mac reads its own signature (`SecTaskCopyValueForEntitlement`).
+  iOS and visionOS read `embedded.mobileprovision` when there is one (a development or ad hoc
+  build); App Store and TestFlight builds have none (Apple strips it) and are always signed with the
+  App ID's entitlements, so on a real device no profile means entitled. Never treat a missing
+  profile as unentitled again: until 2026-11-29 every TestFlight copy said it "isn't signed for
+  iCloud storage" and never synced its list. The simulator without a profile is `notEntitled`
+  unless `VantageSimulatorAssumesICloud` is in Info.plist, and so is another team's development copy.
+  Privacy & Security → iCloud has one footer: the reason sync isn't carrying everything
+  (`CloudSync.explanation`) when it's on and something is missing, else what it syncs. Sync is on by default: `DeviceStore.init`
   turns it on once (`CloudSync.shouldTurnOnByDefault`) when the person never chose, the build is
   entitled, an iCloud account is signed in, and iCloud Keychain takes an item
   (`CloudSync.keychainSyncWorks`: always on iOS; a Mac copy needs the data protection Keychain, which

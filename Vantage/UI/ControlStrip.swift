@@ -118,34 +118,36 @@ struct ControlStrip: View {
     }
 
     #if os(visionOS)
-    /// visionOS has no Liquid Glass; the ornament gets the system glass material instead.
+    /// visionOS has no Liquid Glass; each category group sits in its own system glass pill inside
+    /// the ornament.
     @ViewBuilder private var glassSurface: some View {
         if isCollapsed {
             compact
-                .transition(.blurReplace)
                 .glassBackgroundEffect(in: .capsule)
+                .transition(.blurReplace)
         } else {
             expanded
                 .transition(.blurReplace)
-                .glassBackgroundEffect(in: .rect(cornerRadius: stripCornerRadius))
         }
     }
     #else
-    /// One glass surface that changes size, rather than two glass shapes asked to morph: the
-    /// morph swapped shapes in a single frame, which is what made opening and closing feel
-    /// abrupt. The surface is sized by the current buttons only (the outgoing set is already
-    /// out of layout), so its frame animates from one size to the other, and the clip lets the
-    /// closing edge sweep over the buttons that are leaving.
+    /// Separate Liquid Glass pills per category group when expanded, collapsing into one compact
+    /// pill anchored at the docked corner. `GlassEffectContainer` keeps the pills visually cohesive
+    /// as one draggable strip.
     private var glassSurface: some View {
-        ZStack(alignment: dock.alignment) {
-            if isCollapsed {
-                compact.transition(contentTransition)
-            } else {
-                expanded.transition(contentTransition)
+        GlassEffectContainer(spacing: Self.pillSpacing) {
+            ZStack(alignment: dock.alignment) {
+                if isCollapsed {
+                    compact
+                        .clipShape(.rect(cornerRadius: stripCornerRadius))
+                        .glassEffect(glass, in: .rect(cornerRadius: stripCornerRadius))
+                        .transition(contentTransition)
+                } else {
+                    expanded
+                        .transition(contentTransition)
+                }
             }
         }
-        .clipShape(.rect(cornerRadius: stripCornerRadius))
-        .glassEffect(glass, in: .rect(cornerRadius: stripCornerRadius))
     }
 
     /// Glass that answers a finger on iPad; a plain pane on the Mac, where the buttons on it
@@ -190,7 +192,6 @@ struct ControlStrip: View {
                 rowsView(rows)
             }
         }
-        .padding(4)
         // Glass hosts its content in a view of its own, so hiding the preview has to happen in
         // here: an `accessibilityHidden` outside the glass doesn't reach these buttons.
         .accessibilityHidden(isPreview)
@@ -208,15 +209,19 @@ struct ControlStrip: View {
         return places + [.menu, .collapse]
     }
 
+    private static let pillSpacing: CGFloat = 8
+
     /// Candidates from fewest rows to most, dropping counts that can't be filled. Each count
     /// tries whole groups first, then the same count with a group carried on into the next row,
     /// so a phone gets three rows rather than four before it gets another row.
     private var rowLayouts: [[[StripSlot]]] {
         let slots = self.slots
+        // Each category change opens a new pill: 8 pt gap plus 4 pt padding on each facing end.
+        let pillBreakWeight = (Self.pillSpacing + 8) / stripButtonSide
         var layouts: [[[StripSlot]]] = []
         for count in 1...5 {
             for splitting in [false, true] {
-                let rows = ControlStripLayout.rows(slots, count: count, separatorWeight: 9 / stripButtonSide,
+                let rows = ControlStripLayout.rows(slots, count: count, separatorWeight: pillBreakWeight,
                                                    splittingGroups: splitting) { $0.category }
                 guard rows.count == count, !layouts.contains(rows) else { continue }
                 layouts.append(rows)
@@ -225,21 +230,49 @@ struct ControlStrip: View {
         return layouts
     }
 
+    /// Splits a row into contiguous runs of the same category so each group renders in its own pill.
+    private func pillGroups(in row: [StripSlot]) -> [[StripSlot]] {
+        var groups: [[StripSlot]] = []
+        for slot in row {
+            if let last = groups.last?.last, last.category == slot.category {
+                groups[groups.count - 1].append(slot)
+            } else {
+                groups.append([slot])
+            }
+        }
+        return groups
+    }
+
     private func rowsView(_ rows: [[StripSlot]]) -> some View {
-        VStack(alignment: rowAlignment, spacing: 0) {
+        VStack(alignment: rowAlignment, spacing: Self.pillSpacing) {
             ForEach(rows, id: \.first) { row in
-                HStack(spacing: 0) {
-                    ForEach(Array(row.enumerated()), id: \.element) { index, slot in
-                        HStack(spacing: 0) {
-                            if index > 0, row[index - 1].category != slot.category { separator }
-                            // Disconnect keeps a little distance from whatever it follows.
-                            if index > 0, slot == .item(.disconnect) { Spacer().frame(width: 12) }
-                            slotView(slot)
-                        }
+                HStack(spacing: Self.pillSpacing) {
+                    ForEach(pillGroups(in: row), id: \.first) { group in
+                        pillView(group)
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func pillView(_ group: [StripSlot]) -> some View {
+        let content = HStack(spacing: 0) {
+            ForEach(Array(group.enumerated()), id: \.element) { index, slot in
+                HStack(spacing: 0) {
+                    // Disconnect keeps a little distance from whatever it follows.
+                    if index > 0, slot == .item(.disconnect) { Spacer().frame(width: 12) }
+                    slotView(slot)
+                }
+            }
+        }
+        .padding(4)
+        #if os(visionOS)
+        content.glassBackgroundEffect(in: .capsule)
+        #else
+        content
+            .clipShape(.rect(cornerRadius: stripCornerRadius))
+            .glassEffect(glass, in: .rect(cornerRadius: stripCornerRadius))
+        #endif
     }
 
     /// Short rows line up with the docked edge, so the collapse button stays in the corner.
@@ -249,13 +282,6 @@ struct ControlStrip: View {
         #else
         dock.isLeading ? .leading : .trailing
         #endif
-    }
-
-    private var separator: some View {
-        Capsule()
-            .fill(.primary.opacity(0.14))
-            .frame(width: 1, height: stripButtonSide / 2)
-            .padding(.horizontal, 4)
     }
 
     // MARK: Items
@@ -281,7 +307,7 @@ struct ControlStrip: View {
         case .upArrow: keyButton(item, 0x7E)
         case .downArrow: keyButton(item, 0x7D)
         case .rightArrow: keyButton(item, 0x7C)
-        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager: shortcutButton(item)
+        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .undo, .redo: shortcutButton(item)
         case .typePassword: passwordButton
         case .sendClipboard: clipboardButton
         case .sendFile: sendFileButton
@@ -293,7 +319,27 @@ struct ControlStrip: View {
         case .apps: appsButton
         case .appKeys: appKeysButton
         case .siri: siriButton
+        case .touchMode: touchModeButton
         }
+    }
+
+    /// Trackpad or Direct Touch, one tap to switch: the glyph is the mode in use, as in the
+    /// session panel. Left off a Mac and Vision Pro (`StripItem.unavailableHere`).
+    private var touchModeButton: some View {
+        Button {
+            guarded {
+                withAnimation(.snappy(duration: 0.2)) { touchMode = touchMode == .direct ? .trackpad : .direct }
+            }
+        } label: {
+            Image(systemName: touchMode.symbol)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(StripButtonStyle())
+        .help(StripItem.touchMode.label)
+        .accessibilityLabel(StripItem.touchMode.label)
+        .accessibilityValue(touchMode.label)
+        .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+        .accessibilityIdentifier("session.toolbar.touchMode")
     }
 
     /// The front app's icon with ⌘ on its corner: opens the row of keys for that app. A PC (no

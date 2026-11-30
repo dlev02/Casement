@@ -56,7 +56,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   98.7 s dictation lost letters mid-word; a 1,111-character burst kept only 32 in Chrome). Never log transcripts except `.private`.
   **Startup**: the Mac route sends `begin` and opens the mic as soon as mic permission is known;
   the on-iPad preview prepares alongside and attaches when ready, fed from the 16 kHz uplink with
-  the audio so far replayed. Never make the Mac route wait for `LiveTranscriber.make` again: its
+  the audio so far replayed (or, without Apple's model, this device's Parakeet previews instead). Never make the Mac route wait for `LiveTranscriber.make` again: its
   first call per launch can take many seconds on a device (the old 20 s "Getting ready…"). `make`
   shares one in-flight preparation per locale, and a cancelled attempt leaves its transcriber as a
   spare. Stage timings log as "dictation start (…)" and "speech transcriber …" (category
@@ -128,9 +128,26 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only Apple's engine, or "On this iPad"). `DictationRoute.resolve(…hasOnDeviceParakeet:)` returns
   `.onDeviceParakeet` in place of `.iPad` while `OnDeviceSpeechEngines.parakeet` is set, which
   `OnDeviceParakeet` does only when the model is installed and Use Parakeet is on. The route
-  records like the Mac one (16 kHz uplink into `localClip`, Apple's live preview attached when
-  Speech is already authorized) and transcribes when listening stops; if Parakeet fails, the
-  preview's text is used, else the panel says so. Settings → Controls → "On This iPad" holds
+  records like the Mac one (16 kHz uplink into `localClip`) and writes the final text with one
+  pass over the whole clip when listening stops; if that pass fails, the live preview's text is
+  used, else the panel says so. **Live preview** (2026-11-29, `LiveClipPreview` in
+  `Model/Dictation.swift`, `OnDeviceSpeechEngine.preview`): while you speak, Parakeet itself
+  re-reads the audio so far and the words appear as it hears them, with no Speech Recognition
+  permission. Passes are driven by arriving audio (no timer): one at a time, at most every
+  0.8 s, once 0.6 s of new audio is there; a pass due while one runs is skipped, never queued.
+  Past 12 s the words that ended more than 4 s before the window's end are settled (shown as
+  heard, the rest stays secondary) and the next pass starts where they ended, so a pass never
+  reads much over 12 s, inside FluidAudio's 15 s single-chunk limit (`ASRConstants.maxModelSamples`),
+  and its time doesn't grow with the clip. `OnDeviceParakeetRuntime` lets one pass use
+  `AsrManager` at a time (it suspends inside `transcribe`): a preview pass while the model is
+  loading or busy returns nil at once, and the final pass waits for a preview pass to end.
+  Stop cancels the preview before the final pass. FluidAudio 0.16.1's own streaming managers
+  (`SlidingWindowAsrManager`, EOU, Nemotron) were not used: the sliding one loads a second copy
+  of the models and the others need different model downloads. The Mac route uses the same
+  Parakeet preview when Apple's isn't available here (Speech not authorized, or its model not
+  installed: `attachPreview` falls back, replaying the audio already said), keeping only audio
+  from the current window. `DictationClientTests` covers the windowing. Still needing a device:
+  how often passes land on an older iPhone, and memory with both the preview and the Mac stream. Settings → Controls → "On This iPad" holds
   one row (size, Download / Cancel / Remove; Download asks first on cellular or a hotspot) and,
   once installed, Use Parakeet (`vantage.onDeviceParakeet`). Nothing touches the network until
   Download (`AsrModels.download`, Hugging Face, resumes from the bytes on disk); the model lives

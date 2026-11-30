@@ -6,6 +6,9 @@ import VantageCore
 @main
 enum HostEntry {
     static func main() {
+        // First of all: the virtual display's helper must create its display before anything in
+        // the process looks at displays (VirtualDisplayHelper).
+        VirtualDisplayHelper.runIfAsked()
         // `--launch-check` (release builds too): quit at once. macOS kills an app whose
         // entitlements its provisioning profile doesn't grant before it gets here, so an exit
         // code of 0 says this build will launch (scripts/make-mac-release.sh).

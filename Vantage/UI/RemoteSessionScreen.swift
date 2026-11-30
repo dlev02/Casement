@@ -89,6 +89,9 @@ struct RemoteSessionLayout: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// Which way the window is turned, for which side of a sideways iPhone has the camera.
+    @State private var interfaceOrientation = UIInterfaceOrientation.unknown
     #endif
     /// Where the finger has dragged the strip from its corner. Plain state rather than
     /// `@GestureState`, so the release can animate it back in the same transaction that moves
@@ -232,9 +235,9 @@ struct RemoteSessionLayout: View {
                 }
                 #endif
                 // A sleeping Mac also reports its lock screen; the asleep note says enough.
-                if let status = session.hostStatus, !session.isDisplayAsleep,
-                   HostStatusBanner.isShown(for: status) {
-                    HostStatusBanner(status: status, host: host, offer: model.unlockOffer) { model.typePassword() }
+                if let status = shownHostStatus {
+                    HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
+                                     typingState: model.screenSharingTyping) { model.typePassword() }
                         .padding(.top, 12)
                         .transition(bannerTransition)
                 }
@@ -248,7 +251,8 @@ struct RemoteSessionLayout: View {
                         .onDisappear { agentBannerBottom = nil }
                         #endif
                 }
-                if let screenSharingTyping = model.screenSharingTyping {
+                // The status banner shows the typing itself when it's up.
+                if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
                     ScreenSharingTypingBadge(state: screenSharingTyping)
                         .padding(.top, 8)
                         .transition(bannerTransition)
@@ -319,8 +323,9 @@ struct RemoteSessionLayout: View {
             }
             #endif
             #if os(iOS)
+            floatingViewportMinimap
             if railPresented { appsRail }
-            if showsFloatingSessionPanel { floatingSessionPanel }
+            floatingSessionPanel
             #endif
 
             #if !os(iOS) // on iPhone and iPad the session panel holds the connection's figures
@@ -561,6 +566,9 @@ struct RemoteSessionLayout: View {
                 guard size.width > 0, size.height > 0 else { return }
                 screenSize = size
             }
+            #if os(iOS)
+            .background { InterfaceOrientationReader { interfaceOrientation = $0 } }
+            #endif
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -801,6 +809,46 @@ struct RemoteSessionLayout: View {
         }
     }
 
+    /// iPad: the viewport minimap floats on glass at the trailing edge just above the keyboard,
+    /// while the keyboard hides part of the picture, and steps up above the strip when the strip
+    /// sits there, so it never covers it. It takes no focus, so the keyboard stays up. An iPhone
+    /// has it in the key row instead.
+    private var floatingViewportMinimap: some View {
+        let frame = isPhone || !showKeyboard || !model.isConnected || model.input.viewport.visibleRange == nil
+            ? nil : floatingMinimapFrame
+        return GeometryReader { proxy in
+            if let frame {
+                let origin = proxy.frame(in: .global).origin
+                ViewportMinimap(model: model, maxWidth: Self.floatingMinimapSize.width, maxHeight: Self.floatingMinimapSize.height)
+                    .padding(Self.floatingMinimapPadding)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 14))
+                    .frame(width: frame.width, height: frame.height, alignment: .bottomTrailing)
+                    .offset(x: frame.minX - origin.x, y: frame.minY - origin.y)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: frame != nil)
+    }
+
+    private static let floatingMinimapSize = CGSize(width: 64, height: 48)
+    private static let floatingMinimapPadding: CGFloat = 6
+
+    /// The area the floating minimap sits in the bottom-trailing corner of (screen points): what's
+    /// in sight, down to the keyboard's top unless the strip is in that corner.
+    private var floatingMinimapFrame: CGRect? {
+        guard let visible = pictureLayout.visible, let screen = screenSize else { return nil }
+        let trailing = visible.maxX - max(16, screenInsets.trailing)
+        var bottom = screen.height - screenInsets.bottom - 12
+        let size = ViewportMinimap.size(aspectRatio: model.input.viewport.aspectRatio, maxWidth: Self.floatingMinimapSize.width,
+                                        maxHeight: Self.floatingMinimapSize.height)
+        let pill = CGRect(x: trailing - size.width - 2 * Self.floatingMinimapPadding, y: bottom - size.height - 2 * Self.floatingMinimapPadding,
+                          width: size.width + 2 * Self.floatingMinimapPadding, height: size.height + 2 * Self.floatingMinimapPadding)
+        if !model.areControlsHidden, let strip = stripScreenFrame, strip.intersects(pill.insetBy(dx: -8, dy: -8)) {
+            bottom = min(bottom, strip.minY - 12)
+        }
+        return CGRect(x: visible.minX, y: visible.minY, width: max(0, trailing - visible.minX), height: max(0, bottom - visible.minY))
+    }
+
     /// The row above an iPhone's keyboard.
     private var keyboardRow: AnyView? {
         guard isPhone, model.isConnected else { return nil }
@@ -822,7 +870,7 @@ struct RemoteSessionLayout: View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             let placement = AppsRailPlacement.make(
-                screen: proxy.size, insets: screenInsets,
+                screen: proxy.size, insets: phoneLandscapeInsets,
                 strip: stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) },
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
                 isPhoneLandscape: verticalSizeClass == .compact && tabletop == nil,
@@ -911,35 +959,40 @@ struct RemoteSessionLayout: View {
     }
 
     /// The panel beside the strip (above it, or below a strip at the top; a full-height column on
-    /// a phone held sideways), growing out of the session button.
+    /// a phone held sideways), growing out of its own corner nearest the session button. The
+    /// frame it sits in stays put and only the panel comes and goes: scaled as part of a
+    /// full-screen layer round the button, the panel had opened 40–60 pt to the side and slid
+    /// back into place.
     private var floatingSessionPanel: some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             let strip = stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
             let placement = SessionPanelPlacement.make(
-                screen: proxy.size, insets: screenInsets, strip: model.areControlsHidden ? nil : strip,
+                screen: proxy.size, insets: phoneLandscapeInsets, strip: model.areControlsHidden ? nil : strip,
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
                 isPhoneLandscape: verticalSizeClass == .compact, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
             // Against the strip: down from a strip at the top (and from the top of a sideways
             // phone's column), up from one at the bottom.
             let edge: Alignment = toolbarDock.isTop || verticalSizeClass == .compact ? .top : .bottom
-            sessionPanel(floats: true)
-                .frame(width: placement.frame.width)
-                .frame(maxHeight: placement.frame.height, alignment: edge)
-                .frame(width: placement.frame.width, height: placement.frame.height, alignment: edge)
-                .offset(x: placement.frame.minX, y: placement.frame.minY)
+            ZStack(alignment: edge) {
+                if showsFloatingSessionPanel {
+                    // The transition sits on the panel itself, so its corner is the panel's own.
+                    sessionPanel(floats: true)
+                        .frame(width: placement.frame.width)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: placement.anchor)))
+                }
+            }
+            .frame(width: placement.frame.width, height: placement.frame.height, alignment: edge)
+            .offset(x: placement.frame.minX, y: placement.frame.minY)
         }
         .ignoresSafeArea()
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86, anchor: sessionButtonAnchor)))
     }
 
-    /// Where the session button sits on screen, for the panel to grow from: the strip's last row,
-    /// just before the collapse button.
-    private var sessionButtonAnchor: UnitPoint {
-        guard let strip = stripScreenFrame, let screen = screenSize, screen.width > 0, screen.height > 0 else {
-            return toolbarDock.anchor
-        }
-        return UnitPoint(x: (strip.maxX - 66) / screen.width, y: (strip.maxY - 26) / screen.height)
+    /// The safe area the session panel and the Apps rail keep to. On an iPhone held sideways the
+    /// camera's side keeps its inset and the other side only clears the corner (`CameraSide`).
+    private var phoneLandscapeInsets: EdgeInsets {
+        guard isPhone, verticalSizeClass == .compact else { return screenInsets }
+        return CameraSide.insets(screenInsets, camera: CameraSide(interfaceOrientation, layoutDirection: layoutDirection))
     }
 
     /// While the panel floats, a tap on the picture closes it rather than clicking the computer.
@@ -1128,6 +1181,12 @@ struct RemoteSessionLayout: View {
     /// from before the fit, or a display changing shape, never shows.
     private var pictureCover: some View {
         Color.black.opacity(model.hasPicture ? 0 : 1).allowsHitTesting(false)
+    }
+
+    /// The host's status, when its banner is up (`HostStatusBanner.isShown`).
+    private var shownHostStatus: HostStatus? {
+        guard let status = session.hostStatus, !session.isDisplayAsleep, HostStatusBanner.isShown(for: status) else { return nil }
+        return status
     }
 
     private var connectionOverlay: some View {

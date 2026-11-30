@@ -4,14 +4,19 @@ import VantageCore
 @testable import VantageClientLogic
 
 @MainActor struct ControlStripLayoutTests {
-    @Test func standardIsTodaysStripPlusDisconnect() {
+    @Test func standardIsCompactAndGrouped() {
         #expect(ControlStripLayout.standard.items == [
-            .control, .option, .command, .shift,
-            .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
-            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
-            .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+            .startMenu, .spotlight, .missionControl, .apps,
+            .undo, .redo, .appKeys,
+            .command,
+            .dictate, .touchMode, .keyboard, .sendClipboard,
         ])
-        #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain, .siri])
+        #expect(ControlStripLayout.standard.hidden == [
+            .control, .option, .shift,
+            .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
+            .applicationWindows, .showDesktop, .taskManager, .typePassword,
+            .sendFile, .macAudio, .curtain, .disconnect, .siri,
+        ])
     }
 
     /// The phone's strip fits two rows upright; the panel, the Apps rail and App Keys carry the rest.
@@ -72,12 +77,20 @@ import VantageCore
         #expect(!StripItem.unavailable(on: .windows).contains(.macAudio))
         #expect(!StripItem.unavailable(on: .macOS).contains(.macAudio))
         #expect(StripItem.unavailable(on: .windows).contains(.typePassword))
-        #expect(ControlStripLayout.standard.visibleItems(excluding: StripItem.unavailable(on: .windows)).contains(.macAudio))
+        #expect(ControlStripLayout(items: [.macAudio, .typePassword]).visibleItems(excluding: StripItem.unavailable(on: .windows)) == [.macAudio])
         #expect(StripItem.macAudio.label(for: .windows) == "PC Audio")
         #expect(StripItem.macAudio.label(for: .macOS) == "Mac Audio")
         #expect(StripItem.macAudio.detail(for: .windows).hasPrefix("Hear the PC's sound on "))
         #expect(StripItem.macAudio.detail(for: .macOS).hasPrefix("Hear the Mac's sound on "))
         #expect(!StripItem.macAudio.detail.contains("Macs only"))
+    }
+
+    @Test func undoAndRedoMapPerHostPlatform() {
+        #expect(HostShortcut.forItem(.undo, on: .macOS)?.chord == "⌘ Z")
+        #expect(HostShortcut.forItem(.redo, on: .macOS)?.chord == "⇧⌘ Z")
+        #expect(HostShortcut.forItem(.undo, on: .windows)?.chord == "Ctrl Z")
+        #expect(HostShortcut.forItem(.redo, on: .windows)?.chord == "Ctrl Y")
+        #expect(StripItem.undo.category == .shortcuts && StripItem.redo.category == .shortcuts)
     }
 
     @Test func addAppendsOnceAndRemoveHides() {
@@ -86,9 +99,9 @@ import VantageCore
         layout.add(.showDesktop)
         #expect(layout.items.last == .showDesktop)
         #expect(layout.items.filter { $0 == .showDesktop }.count == 1)
-        layout.remove(.escape)
-        #expect(!layout.contains(.escape))
-        #expect(layout.hidden.contains(.escape))
+        layout.remove(.command)
+        #expect(!layout.contains(.command))
+        #expect(layout.hidden.contains(.command))
         #expect(Set(layout.items).union(layout.hidden) == Set(StripItem.allCases))
     }
 
@@ -165,7 +178,7 @@ import VantageCore
     /// File the same way, once.
     @Test func layoutsSavedAsTheMacAudioStandardPickUpSendFileOnce() throws {
         let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
-        #expect(ControlStripLayout.standardHistory.count == 6)
+        #expect(ControlStripLayout.standardHistory.count == 7)
         let macAudioStandard = ControlStripLayout.standardHistory[1]
         #expect(macAudioStandard.contains(.macAudio) && !macAudioStandard.contains(.sendFile))
         defaults.set(1, forKey: ControlStripLayout.standardVersionKey)
@@ -174,16 +187,16 @@ import VantageCore
         // Version 1 had already moved the oldest standard; a layout still equal to it was chosen.
         #expect(perMac == [nil, ControlStripLayout.standardHistory[0]])
         #expect(ControlStripLayout(rawValue: defaults.string(forKey: ControlStripLayout.defaultsKey)!) == .standard)
-        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 5)
+        #expect(defaults.integer(forKey: ControlStripLayout.standardVersionKey) == 6)
     }
 
-    /// Someone on the Start and Task Manager standard picks up Apps the same way, once, and a
-    /// Mac or Vision Pro, which can't show Apps, skips it without losing it.
+    /// Someone on the previous 22-control standard upgrades once to the compact grouped standard.
     @Test func layoutsSavedAsThePreviousStandardPickUpAppsOnce() throws {
         let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
-        let previous = ControlStripLayout.standardHistory[3]
-        #expect(!previous.contains(.apps) && ControlStripLayout.standard.contains(.apps))
-        defaults.set(3, forKey: ControlStripLayout.standardVersionKey)
+        let previous = ControlStripLayout.standardHistory[5]
+        #expect(previous.contains(.disconnect) && !ControlStripLayout.standard.contains(.disconnect))
+        #expect(ControlStripLayout.standard.contains(.apps) && ControlStripLayout.standard.contains(.undo))
+        defaults.set(5, forKey: ControlStripLayout.standardVersionKey)
         defaults.set(previous.rawValue, forKey: ControlStripLayout.defaultsKey)
         #expect(ControlStripLayout.upgradeSavedLayouts(defaults: defaults, perMac: [previous]) == [nil])
         #expect(ControlStripLayout(rawValue: defaults.string(forKey: ControlStripLayout.defaultsKey)!) == .standard)
@@ -199,7 +212,7 @@ import VantageCore
         let items = ControlStripLayout.standard.items
         let rows = ControlStripLayout.rows(items, count: 3) { $0.category }
         #expect(rows.flatMap { $0 } == items)
-        #expect(widths(rows) == [10, 6, 6]) // modifiers + keys | shortcuts | actions
+        #expect(widths(rows) == [4, 4, 4]) // navigation | shortcuts + command | actions
         for row in rows.dropFirst() {
             let before = items[items.firstIndex(of: row[0])! - 1]
             #expect(before.category != row[0].category)
@@ -208,7 +221,7 @@ import VantageCore
 
     @Test func twoRowsAreAsEvenAsTheGroupsAllow() {
         let rows = ControlStripLayout.rows(ControlStripLayout.standard.items, count: 2) { $0.category }
-        #expect(widths(rows) == [10, 12])
+        #expect(widths(rows) == [7, 5])
     }
 
     @Test func oneRowAndTooFewControlsStayTogether() {

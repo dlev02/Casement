@@ -52,6 +52,7 @@ final class DeviceStore {
             self.sort = sort
         }
         load()
+        pruneCoverPhotos()
         applyLaunchOptions()
         publishCatalog()
         // Secrets saved by earlier builds under the entry's id alone get the computer's other names,
@@ -104,6 +105,7 @@ final class DeviceStore {
         for replacement in result.replaced {
             // Secrets this device kept under the old entry's id move to the one both now share.
             DeviceSecrets.fillIn(replacement.new, from: replacement.old)
+            ComputerCoverStore.shared.move(from: replacement.old.id, to: replacement.new.id)
         }
         if result.devices != devices {
             devices = result.devices
@@ -114,6 +116,7 @@ final class DeviceStore {
         if changed {
             persist()
             publishCatalog()
+            pruneCoverPhotos()
         }
         // iCloud holds a second entry for a computer this device keeps under the lower id: the
         // list from here tells the other device which to keep.
@@ -176,10 +179,21 @@ final class DeviceStore {
         save()
     }
 
-    /// What only this device kept about a computer that's gone: its last screen, its connection
-    /// history, and Connect When Casement Opens.
+    /// A photo is kept only while it's its computer's cover: another device choosing a different
+    /// cover (through iCloud) deletes this device's copy, as does the computer being gone.
+    private func pruneCoverPhotos() {
+        let covers = ComputerCoverStore.shared
+        let photoCovers = Set(devices.filter { $0.cover == .customPhoto }.map(\.id))
+        for id in covers.stored where !photoCovers.contains(id) {
+            covers.remove(id)
+        }
+    }
+
+    /// What only this device kept about a computer that's gone: its last screen, its cover photo,
+    /// its connection history, and Connect When Casement Opens.
     private func forgetOnThisDevice(_ id: UUID) {
         LastScreenStore.shared.remove(id)
+        ComputerCoverStore.shared.remove(id)
         ConnectionHistory.remove(id)
         ConnectAtLaunch.set(false, for: id)
     }
@@ -225,6 +239,17 @@ final class DeviceStore {
     func setPlayMacAudio(_ on: Bool, for id: UUID) {
         guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].playMacAudio ?? false) != on else { return }
         devices[index].playMacAudio = on
+        devices[index].updatedAt = Date()
+        save()
+    }
+
+    /// The computer's cover (`ComputerCover`); the last screen is saved as nil, as entries from
+    /// before covers read. Stamped like any other edit, so the choice follows the computer through
+    /// iCloud (its photo stays here).
+    func setCover(_ cover: ComputerCover, for id: UUID) {
+        let saved: ComputerCover? = cover == .lastScreen ? nil : cover
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].cover != saved else { return }
+        devices[index].cover = saved
         devices[index].updatedAt = Date()
         save()
     }

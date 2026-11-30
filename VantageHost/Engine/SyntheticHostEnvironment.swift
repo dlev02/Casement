@@ -222,7 +222,7 @@ nonisolated struct SyntheticScreen: HostScreen {
         return [SyntheticHostEnvironment.syntheticDisplay(refreshRate: refreshRate)]
     }
 
-    func resolve(_ select: SelectDisplay) async throws -> DisplayInfo {
+    func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo {
         // The pretend display fails the way ScreenCaptureKit does while the screen is off.
         guard !display.isAsleep else { throw CaptureError.displayNotFound }
         switch select.selection {
@@ -244,6 +244,7 @@ nonisolated struct SyntheticScreen: HostScreen {
     }
 
     func restoreDisplays() async {}
+    func sessionEnded(_ holder: ObjectIdentifier) async {}
 }
 
 /// A synthetic frame source that stops itself when the pretend display sleeps, as a real

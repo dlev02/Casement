@@ -9,7 +9,8 @@ import VantageCore
 ///
 /// Two forms: glass by the control strip (the strip's App Keys), and the row above an iPhone's
 /// software keyboard, which leads with esc and the modifier keys and ends with the button that
-/// puts the keyboard away.
+/// puts the keyboard away, with the viewport minimap beside it while the keyboard hides part of
+/// the picture (`ViewportMinimap`).
 struct AppKeysRow: View {
     enum Style { case floating, keyboard }
 
@@ -68,6 +69,13 @@ struct AppKeysRow: View {
                 .accessibilityLabel(rowLabel)
                 .accessibilityIdentifier("session.appKeys")
 
+            if model.input.viewport.visibleRange != nil {
+                ViewportMinimap(model: model, maxWidth: 56, maxHeight: 36)
+                    .padding(4)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 9))
+                    .transition(.opacity)
+            }
+
             Button(action: onHideKeyboard) {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 17, weight: .medium))
@@ -81,6 +89,7 @@ struct AppKeysRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.input.viewport.visibleRange != nil)
     }
 
     /// The front app's icon, then its keys and yours, then +.

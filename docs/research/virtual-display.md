@@ -487,6 +487,22 @@ Also on macOS 26: `opendisplay` #213 reports **virtual display resolution fallin
 
 DeskPad's own tracker has no macOS 26/27-broken issue as of this research; the notable recent one is **#61 "Can't be in Clam Shell mode"** (Jan 2026, open, no maintainer response): closing the lid with a physical external display attached produces *"100s of tiny copies shrinking into the bottom left"*. See §4.
 
+### 2.4b Measured on this Mac (2026-11-29, macOS 27.2, the shipped helper)
+
+Casement Host's helper (`VirtualDisplayHelper`, rules 1–6 above, modes at factors 1, 0.8, 0.75,
+0.625 and 0.5, 254 ppi) was run alone and its display read from another process:
+
+- 1210 × 834 pt: up in 0.4–1.2 s, already at 1210 × 834 pt / 2420 × 1668 px 60 Hz (2× by default),
+  reported size 242 × 166.8 mm as declared; 32 modes listed with every HiDPI twin.
+- 560 × 1218 pt (an iPhone upright, after the 560 pt floor) and 402 × 874 pt: macOS chose the **1×**
+  mode (1120 × 2436 px shown as 1120 × 2436 pt) and ignored the declared millimetres (it reported
+  72 ppi), but the 2× twin `560x1218@1120` was listed; `CGConfigureDisplayWithDisplayMode` from
+  another process switched to it at once.
+- Closing the helper's standard input ended it with status 0 and removed the display, also after
+  that mode switch.
+- `CGDisplayIsOnline` returns -1 (true) for a removed display id; check `CGGetOnlineDisplayList`. A
+  process with no run loop keeps seeing a removed display in that list.
+
 ### 2.5 Entitlements, distribution, and visibility
 
 - **No entitlements are required.** BetterDisplay — which uses these exact classes **[verified locally via `nm -u`]** — ships with only `com.apple.security.cs.allow-jit` and `com.apple.security.network.client`. **[verified locally]** Developer ID + notarisation is enough.

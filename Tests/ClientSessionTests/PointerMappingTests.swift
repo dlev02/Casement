@@ -143,4 +143,55 @@ struct PointerMappingTests {
         input.moveAbsolute(viewPoint: CGPoint(x: 516, y: 688), action: .move)
         #expect(sent.map(\.y) == [1323, 662])
     }
+
+    // MARK: The viewport minimap
+
+    /// An iPhone held sideways with the keyboard up: a 16:10 Mac fills the height (402 pt) and
+    /// only the top 180 pt are in sight above the keyboard and its key row.
+    let picture = CGRect(x: 79, y: 0, width: 643.2, height: 402)
+    let visible = CGRect(x: 0, y: 0, width: 874, height: 180)
+
+    @Test func onlyAPictureTallerThanWhatsInSightIsPannable() {
+        #expect(PicturePan.isPannable(picture: picture, visible: visible))
+        #expect(!PicturePan.isPannable(picture: picture, visible: nil))  // keyboard down
+        // Shorter than what's in sight but partly covered: it slides up whole with the pointer.
+        #expect(!PicturePan.isPannable(picture: CGRect(x: 0, y: 300, width: 800, height: 400),
+                                       visible: CGRect(x: 0, y: 0, width: 800, height: 600)))
+    }
+
+    /// The outline the minimap draws, and the pan for a finger on it: the picture never moves
+    /// below its own place nor above its bottom edge meeting the keyboard, wherever the finger is.
+    @Test func minimapFractionsAndPansStayWithinThePicture() {
+        let top = PicturePan.visibleFractionRange(picture: picture, visible: visible, panY: 0)
+        #expect(top.lowerBound == 0 && abs(top.upperBound - 180 / 402) < 0.0001)
+        let lowest = PicturePan.panRange(picture: picture, visible: visible).lowerBound
+        #expect(lowest == -222)
+        let bottom = PicturePan.visibleFractionRange(picture: picture, visible: visible, panY: lowest)
+        #expect(abs(bottom.lowerBound - 222 / 402) < 0.0001 && bottom.upperBound == 1)
+
+        #expect(PicturePan.panY(forCenterFraction: 0, picture: picture, visible: visible) == 0)
+        #expect(PicturePan.panY(forCenterFraction: 1, picture: picture, visible: visible) == lowest)
+        #expect(PicturePan.panY(forCenterFraction: -3, picture: picture, visible: visible) == 0)
+        // The middle of the picture in the middle of what's in sight: 90 - 201.
+        #expect(abs(PicturePan.panY(forCenterFraction: 0.5, picture: picture, visible: visible) + 111) < 0.0001)
+    }
+
+    /// Where the minimap put the picture holds through layouts and pointer moves that stay in
+    /// sight; a move that leaves the pointer out of sight follows it again from there, and the
+    /// keyboard going down forgets it.
+    @Test func aManualPanHoldsUntilThePointerLeavesTheView() {
+        func resolve(pointerY: CGFloat, manual: CGFloat?, moved: Bool) -> (pan: CGFloat, manual: CGFloat?) {
+            PicturePan.resolve(picture: picture, pointerY: pointerY, visible: visible, current: -150,
+                               manual: manual, pointerMoved: moved)
+        }
+        // Scrubbed to the bottom with the pointer near the top, out of sight: a layout keeps it.
+        #expect(resolve(pointerY: 20, manual: -222, moved: false) == (-222, -222))
+        // The pointer moves within what's in sight (Direct Touch on the picture): still held.
+        #expect(resolve(pointerY: 300, manual: -222, moved: true) == (-222, -222))
+        // A move with the pointer out of sight: following again, just far enough to show it.
+        let following = resolve(pointerY: 20, manual: -222, moved: true)
+        #expect(following.manual == nil && following.pan > -222 && 20 + following.pan >= 0)
+        // Keyboard down.
+        #expect(PicturePan.resolve(picture: picture, pointerY: 20, visible: nil, current: -222, manual: -222, pointerMoved: false) == (0, nil))
+    }
 }

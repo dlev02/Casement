@@ -97,6 +97,10 @@ _Avoid_: login, authentication (one step of it), handshake (the messages, not th
 A small picture of what a computer showed when this device last saw it, on its card and row in the list and in its Info. Kept on that device only; Settings → Privacy & Security → Show Last Screen. Code: `LastScreenStore`.
 _Avoid_: preview, thumbnail, snapshot (in anything a person reads)
 
+**Cover**:
+What a computer's card, row and Info show in the picture's place when the person chooses: one of Casement's drawn covers (in its own colours or the accent's) or a photo from that device, instead of the last screen. The choice syncs; a photo stays on the device that chose it. Its menu → Choose Cover…, or Edit Computer → Appearance → Cover. Code: `ComputerCover`, `ComputerCoverStore`, `ComputerCoverPicker`.
+_Avoid_: wallpaper, background, theme
+
 **Info**:
 A saved computer's own page (its menu → Info; Get Info on a Mac): the last screen, what the computer is, live status, round actions (Connect, Trackpad & Keyboard, Send Files, Check Connection), then the facts in groups. Code: `DeviceInfoSheet`, `ConnectionCheck`.
 _Avoid_: details, properties

@@ -354,7 +354,7 @@ public struct SelectDisplay: Codable, Sendable, Equatable {
     public var quality: QualityPreset
     public var preferredCodec: VideoCodec?
     /// When true, `.fitViewport` asks the host to provision a virtual display sized to the
-    /// viewport (BetterDisplay). When false or absent the host streams its main display at once.
+    /// viewport. When false or absent the host streams its main display at once.
     public var useVirtualDisplay: Bool?
 
     public init(selection: DisplaySelection, targetFPS: Int, quality: QualityPreset, preferredCodec: VideoCodec? = nil, useVirtualDisplay: Bool? = nil) {

@@ -50,6 +50,10 @@ config. The only hard-coded URLs are in the table above.
 - Each computer's last screen (Settings › Privacy & Security › Show Last Screen): a small HEIC
   in Application Support, complete file protection, excluded from backups, never synced or put
   in the widget catalog. Turning the setting off deletes them.
+- A photo chosen as a computer's cover (its menu › Choose Cover…, from the system photo picker or
+  a file): re-encoded at about 800 px without its metadata, in Application Support, complete file
+  protection, excluded from backups, never synced. The picker runs outside the app, so Casement
+  never reads the photo library. Only the choice of cover syncs, through the user's own iCloud.
 - Dictation audio is transcribed on the device (SpeechAnalyzer) or sent to the user's own
   computer, and isn't kept.
 - Logs use `os.Logger`. Transcripts are `.private` (`docs/guide/dictation-and-audio.md`, Dictation) and nothing is

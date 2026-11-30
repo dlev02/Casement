@@ -182,7 +182,7 @@ struct HostRoute: Sendable, CustomStringConvertible {
     /// reached at its saved address. A Tailscale address is left out when Tailscale isn't up on
     /// this device and another route is there to try.
     static func candidates(for device: SavedDevice, port: NWEndpoint.Port, discovery: LocalDiscovery = .shared,
-                           tailscaleActive: Bool = !VantageNetwork.localTailscaleAddresses().isEmpty) -> [HostRoute] {
+                           tailscaleActive: Bool = VantageNetwork.localTailscaleStatus().isConnected) -> [HostRoute] {
         var routes: [HostRoute] = []
         if let key = device.hostPublicKey, let local = discovery.endpoint(forHostKey: key) {
             routes.append(HostRoute(endpoint: local, kind: .bonjour))

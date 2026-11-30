@@ -169,6 +169,7 @@ struct SetupGuide: View {
             return "Free, for a Mac or a Windows PC. Open the link there."
         case .tailscale:
             if reachability.isActive { return "Connected on \(LocalDevice.this)." }
+            if reachability.otherVPNActive { return "Another VPN is active on \(LocalDevice.this) and may have disconnected Tailscale." }
             return "Your private network to the computer. Sign in with the same account on both."
         case .computer:
             if let computer { return computer.name }

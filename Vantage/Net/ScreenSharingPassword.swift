@@ -9,12 +9,14 @@ import VantageCore
 /// name and password, sends the keystrokes, and disconnects. It works even when Vantage Host isn't
 /// running, as long as Screen Sharing or Remote Management is on for that account.
 enum ScreenSharingPassword {
-    static func type(for device: SavedDevice) async throws {
+    /// `atLockScreen`: the Mac reports its lock screen, so the password field is woken and
+    /// cleared first (`ScreenSharingTyper.type`'s `wakeLockScreen`); not for a field or dialog.
+    static func type(for device: SavedDevice, atLockScreen: Bool) async throws {
         guard let password = DeviceSecrets.password(for: device),
               let username = DeviceSecrets.username(for: device)
         else { throw ScreenSharingTyper.TypeError.authenticationFailed("missing credentials") }
         try await ScreenSharingTyper.type(password, pressReturn: true, host: device.host,
-                                          username: username, password: password)
+                                          username: username, password: password, wakeLockScreen: atLockScreen)
     }
 
     /// A Mac with a saved account name and password. A PC has neither Screen Sharing nor a
@@ -44,12 +46,12 @@ enum ScreenSharingPassword {
         if atHomeAddress {
             guard let home else { throw ScreenSharingTyper.TypeError.unreachable("no home address") }
             try await ScreenSharingTyper.type(password, pressReturn: true, host: home,
-                                              username: username, password: password, timeout: .seconds(10))
+                                              username: username, password: password, wakeLockScreen: true, timeout: .seconds(10))
             return
         }
         do {
             try await ScreenSharingTyper.type(password, pressReturn: true, host: device.host,
-                                              username: username, password: password, timeout: .seconds(10))
+                                              username: username, password: password, wakeLockScreen: true, timeout: .seconds(10))
         } catch let error as ScreenSharingTyper.TypeError {
             // Only an unreachable Mac is worth trying elsewhere; a rejected password isn't.
             switch error {

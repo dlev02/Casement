@@ -325,7 +325,11 @@ actor HostSession {
                 pacer?.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
-                if event.action == .down, usesWindowAssist { env.windows?.clicked(ObjectIdentifier(self)) }
+                if event.action == .down, usesWindowAssist {
+                    // Where the injector presses: the display's origin plus the event's display points.
+                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(event.x), y: $0.display.originY + Double(event.y)) }
+                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                }
             case .scrollEvent(let event):
                 pacer?.noteInput()
                 env.agents?.humanInput()
@@ -522,7 +526,7 @@ actor HostSession {
         // is no credit to this one.
         _ = lifecycle.handle(.captureAttemptBegan, now: now)
         if let captureFailsUntil, now < captureFailsUntil { throw CaptureError.displayNotFound }
-        let chosen = try await env.screen.resolve(select)
+        let chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
         guard state == .streaming else { throw SessionError.closed } // ended while displays were listed
 
         let codec: VideoCodec = select.preferredCodec ?? .hevc
@@ -1158,6 +1162,7 @@ actor HostSession {
             dictationClips.removeAll()
             await stopAudio()
             await stopStreaming()
+            await env.screen.sessionEnded(ObjectIdentifier(self))
         }
         onEnded(self)
     }

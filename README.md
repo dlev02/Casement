@@ -65,7 +65,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 ## What it does
 
-**See your screen, sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Bitrate and frame rate adapt to your connection; text stays crisp and motion stays smooth. Optionally, a Mac can make a virtual display shaped like your iPad (with [BetterDisplay](https://github.com/waydabber/BetterDisplay)), and a PC can switch its display to the resolution closest to your screen's shape while you're connected.
+**See your screen, sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Bitrate and frame rate adapt to your connection; text stays crisp and motion stays smooth. Optionally, a Mac can make a virtual display shaped exactly like your iPad or iPhone, and a PC can switch its display to the resolution closest to your screen's shape while you're connected.
 
 **Control it naturally.**
 - *iPad and iPhone:* Trackpad or Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control, scrolling with momentum, Apple Pencil, and a hardware keyboard, mouse, or trackpad. Move the pointer into a screen edge or corner and the Mac's Dock, menu bar, and hot corners respond.
@@ -126,7 +126,7 @@ The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation
 | Video works but clicks and typing don't | Approve Accessibility for Casement Host. If only typing fails, the Mac is locked or a password field has focus: use Type Password. |
 | "Waiting for the Mac's screen…" | The display is asleep or reconfiguring. Choose Wake, or wait: Casement keeps trying. |
 | The computer restarted and is unreachable | Tailscale starts only after someone logs in. See "Restarts & Locked Macs" in the in-app FAQ for Restart Safely, subnet routers, and Log In with Screen Sharing. |
-| Virtual display isn't created | It needs BetterDisplay and its command-line tool. Without them, Casement streams the main display. |
+| Virtual display isn't created | Update Casement Host on the Mac: Casement Host 1.9 and earlier need BetterDisplay and its command-line tool for it. Without one, Casement streams the main display. |
 
 ## Building from source
 

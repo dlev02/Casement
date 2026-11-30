@@ -56,6 +56,8 @@ final class ConnectionCheck {
     private(set) var isRunning = false
     /// Tailscale isn't up on this device, as the check started.
     private(set) var tailscaleIsOff = false
+    /// Another VPN tunnel interface was active on this device while Tailscale was off.
+    private(set) var otherVPNActive = false
     /// The network this device was on for the check ("Wi-Fi", "cellular"), so a second check on
     /// another network can be told apart; nil until one runs.
     private(set) var network: String?
@@ -63,12 +65,13 @@ final class ConnectionCheck {
 
     nonisolated static let screenSharingPort: UInt16 = 5900
 
-    func run(_ device: SavedDevice, tailscaleActive: Bool) async {
+    func run(_ device: SavedDevice, tailscaleActive: Bool, otherVPNActive: Bool = false) async {
         guard !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
         summary = nil
         tailscaleIsOff = !tailscaleActive
+        self.otherVPNActive = !tailscaleActive && otherVPNActive
         let host = HostNoun(device.platform)
 
         guard let address = try? ConnectionAddress(host: device.host, port: String(device.port)),
@@ -141,7 +144,7 @@ final class ConnectionCheck {
                 if let index = steps.firstIndex(where: { $0.kind == kind }) { steps[index].outcome = outcome }
             }
         }
-        summary = Self.summary(results, platform: device.platform, tailscaleActive: tailscaleActive)
+        summary = Self.summary(results, platform: device.platform, tailscaleActive: tailscaleActive, otherVPNActive: otherVPNActive)
         if let network { log.info("check connection ran on \(network, privacy: .public)") }
         log.info("check connection: \(results.map { "\($0.key)=\($0.value)" }.joined(separator: ", "), privacy: .public) in \(ContinuousClock.now - started, privacy: .public)")
     }
@@ -184,7 +187,7 @@ final class ConnectionCheck {
     }
 
     /// The one sentence under the steps.
-    nonisolated static func summary(_ results: [Step.Kind: Outcome], platform: HostPlatform, tailscaleActive: Bool) -> String {
+    nonisolated static func summary(_ results: [Step.Kind: Outcome], platform: HostPlatform, tailscaleActive: Bool, otherVPNActive: Bool = false) -> String {
         let host = HostNoun(platform)
         func reached(_ kind: Step.Kind) -> Bool {
             switch results[kind] {
@@ -230,8 +233,13 @@ final class ConnectionCheck {
             return "Something answered with a different identity. If you reinstalled Casement Host, forget the old one in Edit."
         }
         if !tailscaleActive {
-            return privateFailed
-                ? "Not reachable at its private address, and Tailscale isn't connected on \(LocalDevice.this). Turn on your VPN or Tailscale, or check the address in Edit."
+            if privateFailed {
+                return otherVPNActive
+                    ? "Not reachable at its private address, and Tailscale isn't connected on \(LocalDevice.this) (another VPN is active). Check your VPN or open Tailscale, or check the address in Edit."
+                    : "Not reachable at its private address, and Tailscale isn't connected on \(LocalDevice.this). Turn on your VPN or Tailscale, or check the address in Edit."
+            }
+            return otherVPNActive
+                ? "Tailscale isn't connected on \(LocalDevice.this) (another VPN is active). Disconnect the other VPN or open Tailscale and try again."
                 : "Tailscale isn't connected on \(LocalDevice.this). Open Tailscale and try again."
         }
         if privateFailed, !reached(.screenSharing) {

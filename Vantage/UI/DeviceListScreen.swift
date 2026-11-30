@@ -13,10 +13,10 @@ struct DeviceListScreen: View {
     @State private var listWidth: CGFloat = 0
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     /// Files keep moving with a Mac after its session closes; its row shows them.
     private let transfers = FileTransferCenter.shared
-    private let previews = LastScreenStore.shared
 
     var body: some View {
         @Bindable var store = store
@@ -100,12 +100,12 @@ struct DeviceListScreen: View {
         }
         // A 13-inch iPad's rows would run a thousand points; keep them at a readable width.
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
-        .contentMargins(.horizontal, max(20, (listWidth - 760) / 2), for: .scrollContent)
+        .contentMargins(.horizontal, max(20, (listWidth - 920) / 2), for: .scrollContent)
     }
 
     private var gridView: some View {
         ScrollView {
-            LazyVGrid(columns: [gridColumn], spacing: isRegularWidth ? 20 : 16) {
+            LazyVGrid(columns: [gridColumn], spacing: gridColumn.spacing ?? 16) {
                 ForEach(store.sortedDevices) { device in
                     DeviceCard(device: device, showsPicture: showsPictures, availability: status(of: device),
                                isStale: availability.stale.contains(device.id),
@@ -118,7 +118,7 @@ struct DeviceListScreen: View {
                     AddComputerTile(actions: actions, showsPicture: showsPictures)
                 }
             }
-            .padding(isRegularWidth ? 20 : 16)
+            .padding(isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
             #if os(visionOS)
             .padding(.horizontal, 8) // line the cards up with the window's toolbar and list insets
             #endif
@@ -128,12 +128,25 @@ struct DeviceListScreen: View {
         #endif
     }
 
-    /// Cards with a picture are tall, so they go two across even on a phone; on an iPad they
-    /// grow to use its width, up to a size where a card still reads as one thing.
+    /// An upright phone shows one picture card across, big enough to read the name and see the
+    /// picture (two across cut "Studio MacBook Pro" to "Studio MacB…"); a sideways phone fits two
+    /// or three. On an iPad one or two computers get large cards, more share the width.
     private var gridColumn: GridItem {
-        if isRegularWidth { return GridItem(.adaptive(minimum: 280, maximum: 380), spacing: 20) }
-        return GridItem(.adaptive(minimum: showsPictures ? 160 : 200), spacing: 16)
+        #if os(iOS)
+        if verticalSizeClass == .compact { return GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16) }
+        if isRegularWidth {
+            return hasFewComputers ? GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 24)
+                                   : GridItem(.adaptive(minimum: 280, maximum: 400), spacing: 20)
+        }
+        // Without pictures a card is a glyph and two lines, so two still fit across.
+        return showsPictures ? GridItem(.flexible(), spacing: 16) : GridItem(.adaptive(minimum: 160), spacing: 16)
+        #else
+        return GridItem(.adaptive(minimum: 240, maximum: 360), spacing: 16)
+        #endif
     }
+
+    /// One or two computers in the grid (as searched), which then get the larger cards.
+    private var hasFewComputers: Bool { store.sortedDevices.count <= 2 }
 
     private var isRegularWidth: Bool {
         #if os(iOS)
@@ -153,12 +166,16 @@ struct DeviceListScreen: View {
         ToolbarItemGroup(placement: .listTrailing) {
             if !store.devices.isEmpty {
                 // Layout is its own button, not an item tucked under Sort: it shows what a click
-                // switches to (also Settings → Appearance → Device List).
-                Button { store.isGridLayout.toggle() } label: {
-                    Label(store.isGridLayout ? "Show as List" : "Show as Grid",
-                          systemImage: store.isGridLayout ? "list.bullet" : "square.grid.2x2")
+                // switches to (also Settings → Appearance → Computer List). An iPad with one or two
+                // computers on the grid has nothing a list would add, so the button waits for a
+                // third; in the list it always stays, one tap back to the grid.
+                if !(isRegularWidth && store.isGridLayout && store.devices.count <= 2) {
+                    Button { store.isGridLayout.toggle() } label: {
+                        Label(store.isGridLayout ? "Show as List" : "Show as Grid",
+                              systemImage: store.isGridLayout ? "list.bullet" : "square.grid.2x2")
+                    }
+                    .accessibilityIdentifier("deviceList.layout")
                 }
-                .accessibilityIdentifier("deviceList.layout")
                 Menu {
                     DeviceSortPicker()
                 } label: {
@@ -181,10 +198,10 @@ struct DeviceListScreen: View {
         availabilityChecks ? availability.statuses[device.id] ?? .checking : nil
     }
 
-    /// Once any computer has a last screen, every card and row makes room for one, so the grid
-    /// and the list stay even; those without one show their glyph there.
+    /// Once any computer has a picture (a cover, or a last screen), every card and row makes room
+    /// for one, so the grid and the list stay even; those without one show their glyph there.
     private var showsPictures: Bool {
-        previews.isEnabled && store.devices.contains { previews.hasPicture($0.id) }
+        store.devices.contains { DevicePicture.isShown(for: $0) }
     }
 
     private var availabilityKey: String {
@@ -210,6 +227,8 @@ final class DeviceActions {
     var showSettings = false
     var showTailscaleDevices = false
     var editingDevice: SavedDevice?
+    /// Choose Cover… (`ComputerCoverPicker`).
+    var coverDevice: SavedDevice?
     var deviceToDelete: SavedDevice?
     var deviceToLogIn: SavedDevice?
     var transfersDevice: SavedDevice?
@@ -278,6 +297,7 @@ extension View {
 private struct DeviceActionPresentations: ViewModifier {
     @Bindable var actions: DeviceActions
     @Environment(DeviceStore.self) private var store
+    @Environment(TailscaleReachability.self) private var reachability
     private let transfers = FileTransferCenter.shared
     private let logIn = ScreenSharingLogIn.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -290,7 +310,9 @@ private struct DeviceActionPresentations: ViewModifier {
             #if os(iOS)
             // From UIKit, so an iPad's mouse can drive the computer through pointer lock (`SessionCover`).
             .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false) { device in
-                RemoteSessionScreen(device: device, inputOnly: true).environment(store)
+                RemoteSessionScreen(device: device, inputOnly: true)
+                    .environment(store)
+                    .environment(reachability)
             }
             #endif
             .sheet(isPresented: $actions.showSettings) {
@@ -305,6 +327,9 @@ private struct DeviceActionPresentations: ViewModifier {
             }
             .sheet(item: $actions.editingDevice) { device in
                 AddDeviceSheet(existing: device).appLockCurtain()
+            }
+            .sheet(item: $actions.coverDevice) { device in
+                ComputerCoverPicker(device: device).appLockCurtain()
             }
             .sheet(item: $actions.infoDevice, onDismiss: { actions.infoDidClose() }) { device in
                 DeviceInfoSheet(deviceID: device.id, actions: actions, startsCheck: actions.infoStartsCheck).appLockCurtain()
@@ -389,6 +414,7 @@ struct DeviceMenu: View {
                 Label("Check Connection", systemImage: "stethoscope")
             }
             Button { actions.editingDevice = device } label: { Label(Self.editTitle, systemImage: "pencil") }
+            Button { actions.coverDevice = device } label: { Label("Choose Cover…", systemImage: "photo.on.rectangle.angled") }
             if ScreenSharingPassword.canLogIn(device) {
                 Button { actions.requestLogIn(to: device) } label: { Label("Log In with Screen Sharing", systemImage: "key") }
             }
@@ -513,7 +539,8 @@ struct TailscaleBanner: View {
             HStack(spacing: 8) {
                 Image(systemName: "network.slash")
                     .accessibilityHidden(true)
-                Text("Tailscale isn’t connected")
+                Text(reachability.otherVPNActive ? "Tailscale isn’t connected (another VPN is active)" : "Tailscale isn’t connected")
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Open") { TailscaleReachability.openTailscaleApp() }
                     .buttonStyle(.borderless)
@@ -683,7 +710,7 @@ struct DeviceCard: View {
                         .padding(16)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // The button reaches the card's edges, so all of it opens the Mac and, on
                 // visionOS, the gaze highlight fills the card.
                 .contentShape(.rect)
@@ -699,7 +726,8 @@ struct DeviceCard: View {
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // As tall as the row's tallest card, so a name on two lines doesn't leave its neighbours short.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #if os(visionOS)
         .platformGlass(in: .rect(cornerRadius: 20))
         #else
@@ -723,7 +751,8 @@ struct DeviceCard: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 2) {
-            DeviceNameLine(device: device)
+            // Up to two lines, so a long name wraps between words instead of losing its end.
+            DeviceNameLine(device: device, maxLines: 2)
             // A computer named for its kind has no second line; its space stays, so every card
             // in a row is the same height.
             ZStack(alignment: .topLeading) {

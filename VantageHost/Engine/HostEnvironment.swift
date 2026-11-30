@@ -71,7 +71,8 @@ nonisolated protocol HostScreen: Sendable {
     /// The display a stream request lands on: an existing one by id, or the one fitted to the
     /// device's viewport (a virtual display when asked for and available, else the main display).
     /// Throws `CaptureError.displayNotFound` when there is nothing to capture (display asleep).
-    func resolve(_ select: SelectDisplay) async throws -> DisplayInfo
+    /// `holder` is the session asking, so a virtual display stays while any session streams it.
+    func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo
     /// A frame source for that display at that rate. `excludingClientOnThisComputer` leaves the
     /// device's own app out of the picture (a client connected to the Mac it runs on).
     func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool) -> any FrameSource
@@ -82,6 +83,8 @@ nonisolated protocol HostScreen: Sendable {
     var canManageVirtualDisplay: Bool { get }
     /// `restoreDisplays`: disconnect a virtual display this host provisioned.
     func restoreDisplays() async
+    /// The session ended: a virtual display it was streaming may go once no session uses it.
+    func sessionEnded(_ holder: ObjectIdentifier) async
 }
 
 /// Keep-awake, display sleep and wake, and the lock screen, for one session.
@@ -171,8 +174,10 @@ nonisolated protocol HostWindowAssist: Sendable {
     /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
     /// it asked for that (and the current state when it starts asking).
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async
-    /// The session clicked (only a synthetic host acts on this).
-    func clicked(_ holder: ObjectIdentifier)
+    /// The session pressed a button at `point`, in global display coordinates (the same as
+    /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
+    /// after counts only if the press landed on that field.
+    func clicked(_ holder: ObjectIdentifier, at point: CGPoint?)
     /// The session ended: windows it filled go back where they were if nobody else wants them filled.
     func sessionEnded(_ holder: ObjectIdentifier) async
 }
