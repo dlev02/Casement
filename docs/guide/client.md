@@ -682,10 +682,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 - **iCloud sync** (`CloudSync`): secrets flip between local and `kSecAttrSynchronizable` Keychain
   stores (`KeychainStore(synchronizable:)`), no entitlement needed. The device list goes through
   `NSUbiquitousKeyValueStore` with `updatedAt` last-writer-wins and tombstones, but only when the
-  embedded provisioning profile carries `com.apple.developer.ubiquity-kvstore-identifier`
+  build carries `com.apple.developer.ubiquity-kvstore-identifier`
   (`$(TeamIdentifierPrefix)$(CFBundleIdentifier)`, in both client entitlements files; iCloud is
-  enabled on the client's App ID). A build without a profile (the simulator, or another team's
-  copy) reports `notEntitled` and keeps the list local. Sync is on by default: `DeviceStore.init`
+  enabled on the client's App ID). The Mac reads its own signature (`SecTaskCopyValueForEntitlement`).
+  iOS and visionOS read `embedded.mobileprovision` when there is one (a development or ad hoc
+  build); App Store and TestFlight builds have none (Apple strips it) and are always signed with the
+  App ID's entitlements, so on a real device no profile means entitled. Never treat a missing
+  profile as unentitled again: until 2026-11-29 every TestFlight copy said it "isn't signed for
+  iCloud storage" and never synced its list. The simulator without a profile is `notEntitled`
+  unless `VantageSimulatorAssumesICloud` is in Info.plist, and so is another team's development copy.
+  Privacy & Security → iCloud has one footer: the reason sync isn't carrying everything
+  (`CloudSync.explanation`) when it's on and something is missing, else what it syncs. Sync is on by default: `DeviceStore.init`
   turns it on once (`CloudSync.shouldTurnOnByDefault`) when the person never chose, the build is
   entitled, an iCloud account is signed in, and iCloud Keychain takes an item
   (`CloudSync.keychainSyncWorks`: always on iOS; a Mac copy needs the data protection Keychain, which

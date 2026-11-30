@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Security
 import VantageCore
 import os
 
@@ -172,26 +173,35 @@ final class CloudSync {
         return Self.hasKeyValueStoreEntitlement ? .available : .notEntitled
     }
 
-    /// Whether this build carries the iCloud key-value entitlement. Read from the signed
+    /// Whether this build carries the iCloud key-value entitlement. Read from the signature or the
     /// provisioning profile rather than probing the store, which only logs when it's missing.
-    /// iOS embeds it as `embedded.mobileprovision` in the bundle; a Mac app as
-    /// `Contents/embedded.provisionprofile`.
+    ///
+    /// On the Mac the running task's own signature answers (`SecTaskCopyValueForEntitlement`). On
+    /// iPhone, iPad and Vision Pro that call isn't available, so a development or ad hoc build is
+    /// read from its `embedded.mobileprovision`; an App Store or TestFlight build has no profile in
+    /// its bundle (Apple strips it) and is always signed with the App ID's entitlements, so a
+    /// missing profile on a real device means it's entitled. Before this, every TestFlight and App
+    /// Store copy was told it wasn't signed for iCloud storage and never synced its list.
     private static let hasKeyValueStoreEntitlement: Bool = {
+        let entitlement = "com.apple.developer.ubiquity-kvstore-identifier"
         #if os(macOS)
-        let profile: URL? = Bundle.main.bundleURL.appending(path: "Contents/embedded.provisionprofile")
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let value = SecTaskCopyValueForEntitlement(task, entitlement as CFString, nil)
+        if let identifier = value as? String { return !identifier.isEmpty }
+        return value != nil
         #else
-        let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
-        #endif
-        guard let url = profile,
-              let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .isoLatin1) else {
-            #if targetEnvironment(simulator)
-            return Bundle.main.object(forInfoDictionaryKey: "VantageSimulatorAssumesICloud") != nil
-            #else
-            return false
-            #endif
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
+            guard let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .isoLatin1) else { return false }
+            return text.contains(entitlement)
         }
-        return text.contains("com.apple.developer.ubiquity-kvstore-identifier")
+        #if targetEnvironment(simulator)
+        return Bundle.main.object(forInfoDictionaryKey: "VantageSimulatorAssumesICloud") != nil
+        #else
+        log.info("no embedded profile: an App Store or TestFlight build, signed for iCloud storage")
+        return true
+        #endif
+        #endif
     }()
 
     func push(devices: [SavedDevice], tombstones: [UUID: Date]) {

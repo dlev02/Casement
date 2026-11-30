@@ -624,15 +624,14 @@ struct SecuritySettings: View {
             ))
             .accessibilityIdentifier("settings.iCloudSync")
             .settingsAnchor("Sync with iCloud")
-            if cloud.isEnabled, let explanation = cloud.explanation {
-                Label(explanation, systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         } header: {
             Text("iCloud")
         } footer: {
-            Text("Keeps your saved computers, their passwords, your shortcuts and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
+            if cloud.isEnabled, let explanation = cloud.explanation {
+                Text("\(explanation) The app lock and the rest of Settings stay with each device.")
+            } else {
+                Text("Keeps your saved computers, their passwords, your shortcuts and your Tailscale key the same on each device signed in to your iCloud account. Passwords and keys go through iCloud Keychain, end-to-end encrypted. The app lock and the rest of Settings stay with each device.")
+            }
         }
     }
 }
