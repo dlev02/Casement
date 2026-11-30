@@ -14,6 +14,7 @@ struct TailscaleDevicesSheet: View {
     @State private var errorMessage: String?
     @State private var probes: [String: HostAvailability] = [:]
     @State private var justAdded: Set<String> = []
+    @State private var showsUnsupported = false
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,7 @@ struct TailscaleDevicesSheet: View {
             }
             .task { if account.isSignedIn || ClientOptions.tailscaleFixture != nil { await load() } }
         }
+        .offersHostDownloadThroughHandoff()
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 540, minHeight: 440, idealHeight: 560)
         #endif
@@ -49,18 +51,40 @@ struct TailscaleDevicesSheet: View {
 
     @ViewBuilder private var deviceList: some View {
         if isLoading && devices.isEmpty {
-            ProgressView("Loading your tailnet…")
+            VStack(spacing: 18) {
+                ComputerSearchAnimation()
+                Text("Looking for computers…")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage, devices.isEmpty {
             ContentUnavailableView {
                 Label("Couldn't Load Devices", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(errorMessage)
             } actions: {
-                Button("Try Again") { Task { await load() } }.buttonStyle(.onCardProminent)
+                Button("Try Again") { Task { await load() } }.buttonStyle(.onCardProminent).prominentFill()
                 Button("Sign Out") { account.signOut() }
             }
         } else {
             List {
+                if isChecking {
+                    Section {
+                        VStack(spacing: 12) {
+                            ComputerSearchAnimation(accessibilityText: LocalizedStringKey(checkingText))
+                            // The whole scan's state, once, rather than a line under every computer.
+                            Text(checkingText)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .listRowBackground(Color.clear)
+                    }
+                    .transition(.opacity)
+                }
                 if !addedJustNow.isEmpty {
                     Section {
                         ForEach(addedJustNow) { device in nextStepRow(device) }
@@ -70,7 +94,7 @@ struct TailscaleDevicesSheet: View {
                 }
                 if macs.isEmpty {
                     Section {
-                        Text("No Macs or PCs on this tailnet yet.").foregroundStyle(.secondary)
+                        Text("No Macs or PCs on your Tailscale network yet.").foregroundStyle(.secondary)
                     } header: {
                         Text("Macs and PCs")
                     }
@@ -80,20 +104,23 @@ struct TailscaleDevicesSheet: View {
                     } header: {
                         Text("Macs and PCs")
                     } footer: {
-                        Text("To control a Mac or PC, install Casement Host on it and pair once with the code it shows. On a Mac, also grant Screen Recording and Accessibility.")
+                        GetHostLink()
                     }
                 }
                 if !unsupported.isEmpty {
                     Section {
-                        ForEach(unsupported) { device in unsupportedRow(device) }
-                    } header: {
-                        Text("Not Supported")
-                    } footer: {
-                        Text("Casement Host runs on Macs and Windows PCs. Linux computers, iPhones, iPads, and Android devices can't be controlled.")
+                        DisclosureGroup(isExpanded: $showsUnsupported) {
+                            ForEach(unsupported) { device in unsupportedRow(device) }
+                        } label: {
+                            Text(unsupported.count == 1 ? "1 device can't be controlled" : "\(unsupported.count) devices can't be controlled")
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("tailscale.unsupported")
                     }
                 }
             }
             .refreshable { await load() }
+            .animation(.smooth(duration: 0.35), value: isChecking)
         }
     }
 
@@ -106,7 +133,8 @@ struct TailscaleDevicesSheet: View {
                 Text(device.magicDNSName).font(.subheadline).foregroundStyle(.secondary).lineLimit(lineLimit)
                 probeLabel(for: device)
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(device.displayName), \(probeText(probes[device.id] ?? .checking, device: device))")
             Spacer(minLength: 12)
             if existing || justAdded.contains(device.id) {
                 Label("Added", systemImage: "checkmark")
@@ -119,6 +147,7 @@ struct TailscaleDevicesSheet: View {
                     .buttonStyle(.bordered) // a glass button in every row of a sheet is a lot of glass
                     #else
                     .buttonStyle(.glassProminent)
+                    .prominentFill()
                     #endif
                     .controlSize(.small)
                     .accessibilityLabel("Add \(device.displayName)")
@@ -126,6 +155,9 @@ struct TailscaleDevicesSheet: View {
         }
         .padding(.vertical, 4)
     }
+
+    /// Casement Host is being looked for on any computer listed.
+    private var isChecking: Bool { macs.contains { probes[$0.id] == .checking } }
 
     /// Computers added in this sheet, in the order they're listed.
     private var addedJustNow: [TailscaleDevice] { macs.filter { justAdded.contains($0.id) } }
@@ -175,38 +207,62 @@ struct TailscaleDevicesSheet: View {
     /// Names and addresses stay on one line, except at accessibility sizes, where they wrap.
     private var lineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 1 }
 
+    /// One short phrase in the dot's colour that never wraps; the long form is VoiceOver's.
     @ViewBuilder private func probeLabel(for device: TailscaleDevice) -> some View {
         let status = probes[device.id] ?? .checking
         HStack(spacing: 6) {
-            if status == .checking {
-                ProgressView().controlSize(.mini)
-                Text(device.isRecentlySeen ? "Checking for Casement Host…" : "Last seen \(lastSeenText(device))")
-            } else {
-                Circle().fill(status == .ready || status == .online || status == .pairingRequired ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                Text(probeText(status, device: device))
-            }
+            Circle().fill(probeTint(status, device: device)).frame(width: 7, height: 7)
+            Text(probeShortText(status, device: device))
+                .foregroundStyle(probeTint(status, device: device) == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(probeTint(status, device: device)))
+                .lineLimit(1)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .animation(.smooth(duration: 0.25), value: status)
     }
 
+    private func probeShortText(_ status: HostAvailability, device: TailscaleDevice) -> String {
+        switch status {
+        case .checking: device.isRecentlySeen ? "Checking…" : "Seen \(lastSeenText(device))"
+        case .ready, .online, .pairingRequired: isAlreadySaved(device) || justAdded.contains(device.id) ? "Ready" : "Ready to add"
+        case .needsPermission: "Needs permission"
+        case .incompatible: "Needs an update"
+        case .identityChanged: "Identity changed"
+        case .unavailable: device.isRecentlySeen ? "No Casement Host" : "Seen \(lastSeenText(device))"
+        }
+    }
+
+    private func probeTint(_ status: HostAvailability, device: TailscaleDevice) -> Color {
+        switch status {
+        case .ready, .online, .pairingRequired: .green
+        case .needsPermission, .incompatible: .orange
+        case .identityChanged: .red
+        case .checking, .unavailable: .secondary
+        }
+    }
+
+    /// The long form, for VoiceOver.
     private func probeText(_ status: HostAvailability, device: TailscaleDevice) -> String {
         switch status {
-        case .ready: "Casement Host is ready"
+        case .ready: "Ready"
         case .online: "Casement Host is running"
-        case .pairingRequired: "Casement Host is running · pair to connect"
+        case .pairingRequired: "Casement Host is running, pair to connect"
         case .needsPermission: device.platform == .windows ? "Casement Host needs permissions" : "Casement Host needs Mac permissions"
         case .incompatible: "Casement Host needs an update"
         case .identityChanged: "Casement Host's identity has changed"
         case .unavailable: device.isRecentlySeen ? "Casement Host isn't reachable" : "Last seen \(lastSeenText(device))"
-        case .checking: "Checking…"
+        case .checking: device.isRecentlySeen ? "Checking for Casement Host" : "Last seen \(lastSeenText(device))"
         }
+    }
+
+    /// "Checking 3 computers…"
+    private var checkingText: String {
+        let count = macs.filter { probes[$0.id] == .checking }.count
+        return count == 1 ? "Checking 1 computer…" : "Checking \(count) computers…"
     }
 
     private func unsupportedReason(_ platform: TailscaleDevice.Platform) -> String {
         switch platform {
-        case .linux: "Linux hosting isn't available"
+        case .linux: "Linux isn't supported"
         case .iOS, .android: "Can't be controlled remotely"
         case .mac, .windows: ""
         case .other: "Not supported"
@@ -220,8 +276,11 @@ struct TailscaleDevicesSheet: View {
 
     private var localAddresses: Set<String> { Set(VantageNetwork.localTailscaleAddresses()) }
 
+    /// Macs and PCs, the ones ready to add first.
     private var macs: [TailscaleDevice] {
-        devices.filter { $0.platform.isSupported && $0.addresses.allSatisfy { !localAddresses.contains($0) } }
+        let all = devices.filter { $0.platform.isSupported && $0.addresses.allSatisfy { !localAddresses.contains($0) } }
+        let ready: Set<HostAvailability> = [.ready, .online, .pairingRequired]
+        return all.filter { probes[$0.id].map(ready.contains) == true } + all.filter { probes[$0.id].map(ready.contains) != true }
     }
 
     private var unsupported: [TailscaleDevice] {

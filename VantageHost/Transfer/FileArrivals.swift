@@ -21,7 +21,7 @@ final class FileArrivals {
     /// Cancel from outside the menu (a progress's cancel button).
     var onCancel: (UUID) -> Void = { _ in }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "files")
+    private let log = Log(.files)
     private var batcher = ArrivalBatcher()
     private var flush: Task<Void, Never>?
     private var progress: [UUID: Progress] = [:]
@@ -62,7 +62,7 @@ final class FileArrivals {
                 DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"),
                                                              object: url.path(percentEncoded: false))
             } else {
-                log.info("synthetic host saved a received file at \(url.path(percentEncoded: false), privacy: .public)")
+                log.info("synthetic host saved a received file at \(url.path(percentEncoded: false), privacy: .private)")
             }
         case .sent:
             if actsOnArrivals { HostNotifications.shared.sent(transfer.name, to: transfer.deviceName, destination: transfer.destination) }

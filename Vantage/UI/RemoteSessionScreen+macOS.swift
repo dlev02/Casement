@@ -82,9 +82,9 @@ extension RemoteSessionLayout {
             .help("\(host.name) shortcuts")
             .disabled(!model.isConnected)
             Button { model.isPickingFiles = true } label: {
-                Label("Send File", systemImage: StripItem.sendFile.symbol)
+                Label("Send Files", systemImage: StripItem.sendFile.symbol)
             }
-            .help("Send files to \(device.name)'s Downloads folder")
+            .help("Send files to \(device.name)")
             .disabled(!model.canSendFiles)
         }
         // The way out stands apart from the controls.

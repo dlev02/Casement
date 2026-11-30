@@ -58,6 +58,8 @@ public enum HostCommand
     [JsonStringEnumMemberName("releaseAllInput")] ReleaseAllInput,
     [JsonStringEnumMemberName("refreshDisplays")] RefreshDisplays,
     [JsonStringEnumMemberName("restoreDisplays")] RestoreDisplays,
+    /// <summary>Starts Siri on a Mac; only sent to a host whose capabilities say <c>siri</c>, which this host never does.</summary>
+    [JsonStringEnumMemberName("openSiri")] OpenSiri,
 }
 
 /// <summary>Modifier bits (an OptionSet in Swift), sent as a plain JSON number and as a u32 in binary.</summary>
@@ -125,6 +127,8 @@ public sealed record ClientFeatures
     /// so the client hangs up.
     /// </summary>
     [JsonPropertyName("inputOnly")] public bool? InputOnly { get; init; }
+    /// <summary>The client understands <see cref="AgentState"/>. This host never sends it.</summary>
+    [JsonPropertyName("agents")] public bool? Agents { get; init; }
 }
 
 public sealed record Hello : IMessage
@@ -153,6 +157,11 @@ public sealed record Hello : IMessage
     /// local-network mode). This host takes tailnet peers only and never answers it.
     /// </summary>
     [JsonPropertyName("clientKeyShare")] public byte[]? ClientKeyShare { get; init; }
+    /// <summary>
+    /// The id of the pairing link the device scanned or pasted (8 bytes, the Mac host's pairing
+    /// QR code). This host shows no link and ignores it, so the device falls back to the code.
+    /// </summary>
+    [JsonPropertyName("pairingLink")] public byte[]? PairingLink { get; init; }
 }
 
 public sealed record Challenge : IMessage
@@ -190,6 +199,11 @@ public sealed record Authenticate : IMessage
     /// </summary>
     [JsonPropertyName("signature")] public required byte[] Signature { get; init; }
     [JsonPropertyName("pairingCode")] public string? PairingCode { get; init; }
+    /// <summary>
+    /// The device's proof that it saw the pairing link named in its hello (<see cref="Auth.PairingLinkProof"/>,
+    /// 32 bytes). This host shows no link and ignores it.
+    /// </summary>
+    [JsonPropertyName("pairingProof")] public byte[]? PairingProof { get; init; }
 }
 
 public sealed record HostCapabilities
@@ -225,6 +239,18 @@ public sealed record HostCapabilities
     [JsonPropertyName("inputOnlySessions")] public bool? InputOnlySessions { get; init; }
     /// <summary>The host takes <see cref="StylusEvent"/> (the Mac host only).</summary>
     [JsonPropertyName("stylus")] public bool? Stylus { get; init; }
+    /// <summary>The host takes <see cref="StreamPause"/> (the Mac host only; never set here yet).</summary>
+    [JsonPropertyName("streamPause")] public bool? StreamPause { get; init; }
+    /// <summary>The Apps rail (<see cref="AppCommand"/>; the Mac host only).</summary>
+    [JsonPropertyName("apps")] public bool? Apps { get; init; }
+    /// <summary>Fill Windows (<see cref="WindowOptions"/>; the Mac host only).</summary>
+    [JsonPropertyName("windowFill")] public bool? WindowFill { get; init; }
+    /// <summary><see cref="TextFocus"/> reports (the Mac host only).</summary>
+    [JsonPropertyName("textFocus")] public bool? TextFocus { get; init; }
+    /// <summary>Starts Siri (<see cref="HostCommand.OpenSiri"/>; the Mac host only).</summary>
+    [JsonPropertyName("siri")] public bool? Siri { get; init; }
+    /// <summary>Agents on the computer (<see cref="AgentControl"/>, <see cref="AgentState"/>; the Mac host only).</summary>
+    [JsonPropertyName("agents")] public bool? Agents { get; init; }
 }
 
 public sealed record HostReadiness
@@ -243,6 +269,8 @@ public sealed record AuthResult : IMessage
     [JsonPropertyName("displays")] public IReadOnlyList<DisplayInfo>? Displays { get; init; }
     [JsonPropertyName("capabilities")] public HostCapabilities? Capabilities { get; init; }
     [JsonPropertyName("readiness")] public HostReadiness? Readiness { get; init; }
+    /// <summary>What the computer is ("MacBook Pro (14-inch, Nov 2023)"), with <c>ok</c> only. The PC sends none for now.</summary>
+    [JsonPropertyName("hostModel")] public string? HostModel { get; init; }
 }
 
 public sealed record AttachMedia : IMessage
@@ -322,7 +350,7 @@ public sealed record RequestKeyframe : IMessage
     MessageKind IMessage.Kind => MessageKind.RequestKeyframe;
 }
 
-/// <summary>Never sent by a host (the client ignores it); decodable for completeness.</summary>
+/// <summary>Kind 22: sent whenever the stream's bitrate moves; <c>targetBitrateKbps</c> is what the stream started at.</summary>
 public sealed record StreamStats : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.StreamStats;
@@ -370,6 +398,12 @@ public sealed record HostStatus : IMessage
     /// <c>isSecureInputActive</c> stays false. Null from Macs, older hosts and PCs without it.
     /// </summary>
     [JsonPropertyName("controlsSecureDesktop")] public bool? ControlsSecureDesktop { get; init; }
+    /// <summary>
+    /// Sent once by a Mac host just before it closes every connection: "quitting" (the Mac stays
+    /// logged in), "restarting", "loggingOut" or "shuttingDown". The Windows host doesn't send it
+    /// yet; the device treats nothing said like a crash.
+    /// </summary>
+    [JsonPropertyName("goingAway")] public string? GoingAway { get; init; }
 }
 
 public sealed record HostCommandMessage : IMessage

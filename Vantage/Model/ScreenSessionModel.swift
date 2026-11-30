@@ -1,7 +1,12 @@
 import Accessibility
 import Foundation
+import os
+#if os(iOS)
+import GameController
+#endif
 import Observation
 import VantageCore
+import os
 
 /// What a screen session reads and records about its saved computer. `DeviceStore` is the app's;
 /// tests use one in memory.
@@ -10,13 +15,35 @@ protocol ScreenSessionStore: AnyObject {
     func savedDevice(_ id: UUID) -> SavedDevice?
     func markConnected(_ device: SavedDevice)
     func recordPlatform(_ platform: HostPlatform, for id: UUID)
+    /// What the computer said it is (`AuthResult.hostModel`).
+    func recordModel(_ model: String, for id: UUID)
     func recordHostKey(_ key: Data, for id: UUID)
+    /// The person replaced a changed identity with a pairing link's, and the connection proved it.
+    func replaceHostKey(_ key: Data, for id: UUID)
+    /// A session with the computer just ended: its Last Connected time.
+    func markLeft(_ id: UUID)
     /// The computer's own Natural Scrolling setting, kept unless the person chose one.
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID)
     func setPlayMacAudio(_ on: Bool, for id: UUID)
     func setCurtain(_ on: Bool, for id: UUID)
     func setUseVirtualDisplay(_ on: Bool, for id: UUID)
     func setQuality(_ preset: QualityPreset, for id: UUID)
+    func setFillWindows(_ on: Bool, for id: UUID)
+    func setDisplaySize(_ size: DisplaySize, for id: UUID)
+}
+
+extension ScreenSessionStore {
+    func setFillWindows(_ on: Bool, for id: UUID) {}
+    func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
+    func recordModel(_ model: String, for id: UUID) {}
+    func replaceHostKey(_ key: Data, for id: UUID) {}
+    func markLeft(_ id: UUID) {}
+}
+
+/// The session wants the software keyboard shown or hidden; `serial` makes each one new.
+nonisolated struct KeyboardRequest: Equatable, Sendable {
+    var show: Bool
+    var serial: Int
 }
 
 /// Why there's no live picture, if the computer has said.
@@ -71,6 +98,14 @@ final class ScreenSessionModel {
     let input = InputController()
     let dictation = DictationController()
     let macAudio = MacAudioPlayer()
+    /// Log In for a Mac that doesn't answer, on the connecting screen.
+    let logInOffer = LogInOffer()
+    /// The connection was open at the last state change (`markLeft`).
+    @ObservationIgnored private var hadConnection = false
+    /// The computer's running apps (the Apps rail and the strip's stack of icons).
+    let apps = RemoteApps()
+    /// Agents at work on the computer, for the banner and its approvals.
+    let agents = AgentActivity()
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -92,11 +127,28 @@ final class ScreenSessionModel {
     // What the actions open.
     /// The Connection card over the picture (the session menu shows and hides it).
     var isShowingConnection = false {
+        didSet { if isShowingConnection != oldValue { measuringChanged() } }
+    }
+    /// The session panel (iPhone and iPad): the strip's session button opens it in place of the
+    /// session menu, and it keeps the Connection details folded inside.
+    var isShowingSessionPanel = false {
         didSet {
-            guard isShowingConnection != oldValue else { return }
-            connectionMeter = ConnectionMeter()
-            connectionDetails = nil
+            guard isShowingSessionPanel != oldValue else { return }
+            if !isShowingSessionPanel { isShowingConnection = false }
+            if isShowingSessionPanel { isShowingAppKeys = false } // both sit by the strip
+            measuringChanged()
         }
+    }
+    /// The connection's figures are wanted: the card, or the panel's status line, is on screen.
+    var measuresConnection: Bool { isShowingConnection || isShowingSessionPanel }
+    @ObservationIgnored private var wasMeasuring = false
+
+    /// The meter starts fresh whenever something starts or stops showing its figures.
+    private func measuringChanged() {
+        guard measuresConnection != wasMeasuring else { return }
+        wasMeasuring = measuresConnection
+        connectionMeter = ConnectionMeter()
+        connectionDetails = nil
     }
     /// The card's figures, once a second while it's open; nil while it's closed or until the
     /// first second has been measured.
@@ -107,6 +159,13 @@ final class ScreenSessionModel {
     var isShowingTransfers = false
     var isShowingDictationHistory = false
     var isEditingControls = false
+    /// The app keys row by the control strip (the strip's App Keys); on an iPhone the keyboard's
+    /// row carries the same keys while the keyboard is up.
+    var isShowingAppKeys = false
+    /// A shortcut of your own being made or changed from the session (touch and hold an app key).
+    var shortcutEditor: ShortcutEditorRequest?
+    /// The software keyboard is up (`keyboardShownChanged`).
+    private(set) var isKeyboardUp = false
     /// "Files are still transferring. Disconnect anyway?" (an older host would stop them).
     var isConfirmingDisconnect = false
     /// A shortcut that opens an administrator app on a PC that can't control one, waiting for
@@ -118,6 +177,24 @@ final class ScreenSessionModel {
     let receivedNotice = TimedNotice<FileTransferController.Transfer>()
     /// Why the computer's sound stopped or couldn't start (also a refused Curtain).
     let macAudioNotice = TimedNotice<String>()
+    /// Why Send Clipboard sent nothing, or less than was copied.
+    let clipboardNotice = TimedNotice<String>()
+    /// "Send Clipboard to ⟨computer⟩", offered when the app comes back with something new copied
+    /// (`ClipboardOffer`); it clears itself, and on the next input.
+    let clipboardOffer = TimedNotice<ClipboardOfferKind>()
+    /// Where to make iOS stop asking "Allow Paste?": every time it was declined (true), and once
+    /// the first time it asked (false).
+    let pastePermissionNote = TimedNotice<PasteNote>()
+    /// The last dictation typed on the computer, while it can still be taken back: nothing else
+    /// has gone to the computer since.
+    private(set) var sentDictation: DictationUndo?
+    /// The computer has lowered the picture's bitrate for the connection (`streamStats` against
+    /// the stream's start; `PictureHoldback`).
+    private(set) var isPictureHeldBack = false
+    @ObservationIgnored private var holdback = PictureHoldback()
+    /// Counts refits of the display that a Display Size change asked for, for its haptic.
+    private(set) var displaySizeApplied = 0
+    @ObservationIgnored private var awaitingDisplaySize = false
     private let wakeRequest = TimedNotice<Bool>()
     private(set) var screenSharingTyping: ScreenSharingTypingState?
     var screenSharingError: String?
@@ -126,9 +203,20 @@ final class ScreenSessionModel {
     private(set) var hasSavedPassword = false
     private(set) var hasSavedAccountName = false
     /// VoiceOver is on, so notices stay long enough to reach their buttons.
-    var usesVoiceOver = false
+    var usesVoiceOver = false {
+        didSet { dictation.sentLinger = .seconds(usesVoiceOver ? 15 : 5) }
+    }
+
+    /// Show or hide the software keyboard because focus on the computer moved into or out of a
+    /// text field just after a tap (`TextFocusKeyboard`); the layout applies each new one.
+    private(set) var keyboardRequest: KeyboardRequest?
+    @ObservationIgnored private var textFocusKeyboard = TextFocusKeyboard()
+    @ObservationIgnored private var isKeyboardShown = false
+    /// What this connection last told the computer (`sendWindowOptions`).
+    @ObservationIgnored private var sentWindowOptions: WindowOptions?
 
     // Settings that apply to every session, read from the defaults and refreshed when they change.
+    private(set) var keyboardForTextFields = true
     private(set) var trackpadSensitivity = 1.5
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
@@ -170,17 +258,30 @@ final class ScreenSessionModel {
     private var viewport: Viewport
     private var viewportDebounce: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
+    private var heldTicks = 0
     private var screenSharingTask: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var watchers: [Task<Void, Never>] = []
+    /// Keeps the computer's last screen for the list while the picture is live (`LastScreenStore`).
+    @ObservationIgnored private var lastScreen: LastScreenRecorder?
     private var defaultsObserver: (any NSObjectProtocol)?
     private var queuedTestFile = false
+    #if os(iOS)
+    @ObservationIgnored private var clipboardWatch = ClipboardOffer()
+    #endif
+    #if DEBUG
+    /// Feedback windows sent so far, for `-VantageReportLoss`.
+    @ObservationIgnored private var feedbackWindows = 0
+    #endif
 
     static let touchModeKey = "vantage.touchMode"
+    private static let log = Log(.session)
     static let trackpadSensitivityKey = "vantage.trackpadSensitivity"
     static let keyboardModeKey = "vantage.softwareKeyboardMode"
     static let dictationEngineKey = "vantage.dictationEngine"
     static let threeFingerSwipesKey = "vantage.threeFingerSwipes"
+    /// Settings → Controls → Show Keyboard for Text Fields (iPhone and iPad; on by default).
+    static let keyboardForTextFieldsKey = "vantage.keyboardForTextFields"
 
     /// `fileLink`: the computer's shared link (`FileTransferCenter`), so files keep moving after
     /// the screen closes; nil keeps the session's own (tests).
@@ -217,8 +318,33 @@ final class ScreenSessionModel {
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
-        (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: StripItem.unavailable(on: hostPlatform))
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
+        if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
     }
+
+    /// `stripItems` with your own shortcuts in their places: those this device knows
+    /// (`ShortcutLibrary`); one it doesn't is skipped, never removed.
+    var stripEntries: [StripEntry] {
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
+        if !isSiriAvailable { unavailable.insert(.siri) }
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
+        let known = Set(shortcutLibrary.shortcuts.map(\.id))
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+    }
+
+    /// Trackpad & Keyboard on a Mac knows no front app, so App Keys could hold only your shortcuts
+    /// for every app; with none it was a row with only +, so the item stays off the strip until
+    /// there's one. A PC's App Keys works without a front app (+ makes an Every App shortcut).
+    var appKeysHaveNothing: Bool {
+        isInputOnly && hostPlatform != .windows && appKeys.isEmpty
+    }
+
+    /// Your own shortcuts (shared by every session; edits in Settings show up here at once).
+    let shortcutLibrary = ShortcutLibrary.shared
 
     // MARK: Connection
 
@@ -256,6 +382,18 @@ final class ScreenSessionModel {
         startWatching()
         connect(pairingCode: ClientOptions.pairingCode)
         startFeedbackLoop()
+        startLastScreen()
+    }
+
+    /// A Trackpad & Keyboard session has no picture to keep.
+    private func startLastScreen() {
+        guard !isInputOnly else { return }
+        let recorder = LastScreenRecorder(deviceID: device.id, video: video) { [weak self] in
+            guard let self else { return false }
+            return isLive && store.savedDevice(device.id) != nil
+        }
+        recorder.start()
+        lastScreen = recorder
     }
 
     /// Lets go of the connection and everything the session was doing. The computer's transfers
@@ -263,11 +401,18 @@ final class ScreenSessionModel {
     func stop() {
         guard phase == .running else { return }
         phase = .stopped
+        // While the picture is still there.
+        lastScreen?.finish()
+        lastScreen = nil
         // Before the watchers go: a clip being prepared, recorded or transcribed is dropped (and
         // the computer told, while the connection is still up), so the mic never opens afterwards.
         dictation.cancel()
         feedbackTask?.cancel()
         feedbackTask = nil
+        holdLimit?.cancel()
+        holdLimit = nil
+        endBackgroundTime?()
+        endBackgroundTime = nil
         viewportDebounce?.cancel()
         screenSharingTask?.cancel()
         screenSharingTask = nil
@@ -277,6 +422,8 @@ final class ScreenSessionModel {
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
+        logInOffer.stop()
+        clipboardNotice.clear()
         receivedNotice.clear()
         macAudioNotice.clear()
         wakeRequest.clear()
@@ -304,6 +451,9 @@ final class ScreenSessionModel {
 
     /// Disconnects for good: the screen closes.
     func end() {
+        Self.log.notice("session ended by the person (\(String(describing: self.session.state), privacy: .public))")
+        if hadConnection { store.markLeft(device.id) }
+        hadConnection = false
         stop()
         isEnded = true
     }
@@ -311,6 +461,7 @@ final class ScreenSessionModel {
     /// Retry after a failure: the same wiring, with the saved choices as they are now (a refused
     /// Curtain cleared its choice; sound or Curtain may have changed while the session was down).
     func retry() {
+        Self.log.notice("retry after: \(String(describing: self.session.state), privacy: .public)")
         applySavedChoices()
         connect(pairingCode: ClientOptions.pairingCode)
     }
@@ -330,7 +481,18 @@ final class ScreenSessionModel {
     func submitPairingCode(_ code: String) { connect(pairingCode: code) }
 
     private func connect(pairingCode: String?) {
-        session.connect(to: device, viewport: viewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+        session.connect(to: deviceToConnect, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+    }
+
+    /// The computer as opened, with the identity on record now. Forget Identity (the identity-changed
+    /// card, Edit Computer) is the person's decision that the next connection is a first one, so a
+    /// retry may not carry the key the session opened with; a key learned or replaced during this
+    /// session is recorded the moment it connects, so it holds here too. Reconnections inside one
+    /// connection keep `ClientSession`'s own copy and still refuse any other key.
+    var deviceToConnect: SavedDevice {
+        var target = device
+        if let saved = store.savedDevice(device.id) { target.hostPublicKey = saved.hostPublicKey }
+        return target
     }
 
     /// The app left the screen (background, the Mac going to sleep): let go of the connection
@@ -338,11 +500,96 @@ final class ScreenSessionModel {
     func suspend() {
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
+        noteLeaving()
         session.suspendForBackground()
     }
 
-    /// The app is back: pick up where the connection left off.
-    func resume() { session.retryNow() }
+    /// Settings → Connection → Stay Connected After Leaving, in seconds (0 is Off).
+    static let backgroundGraceKey = "vantage.backgroundGrace"
+    static let standardBackgroundGrace = 30
+    static var backgroundGrace: Duration {
+        let defaults = UserDefaults.standard
+        let seconds = defaults.object(forKey: backgroundGraceKey) == nil ? standardBackgroundGrace : defaults.integer(forKey: backgroundGraceKey)
+        return .seconds(max(0, seconds))
+    }
+
+    private var holdLimit: Task<Void, Never>?
+    /// How long before the system's background deadline the held connection is let go.
+    static let backgroundTimeMargin: Duration = .seconds(5)
+    private static let clientLog = Log(.client)
+    private var endBackgroundTime: (() -> Void)?
+
+    /// The iPhone or iPad app went to the background. With Stay Connected After Leaving on and a
+    /// live connection, the connection is kept for that long (`ClientSession.holdForBackground`):
+    /// anything held on the computer is let go, dictation stops and the sound pauses, exactly as
+    /// when suspending, but coming back in time needs no handshake. `beginBackgroundTime` asks the
+    /// system for time to run (UIKit's background task); it returns the call that ends it and calls
+    /// `expired` if the system takes the time back early. Otherwise, or once the time runs out, it
+    /// is `suspend()`.
+    func leave(beginBackgroundTime: ((_ expired: @escaping @MainActor @Sendable () -> Void) -> (end: () -> Void, remaining: () -> Duration?)?)? = nil) {
+        let grace = Self.backgroundGrace
+        guard phase == .running, grace > .zero, session.state == .connected else {
+            suspend()
+            return
+        }
+        if dictation.isListening { dictation.stop(then: .review) }
+        stickyModifiers = []
+        noteLeaving()
+        guard session.holdForBackground() else {
+            suspend()
+            return
+        }
+        macAudio.connectionLost() // starts again from the host's next audioConfig
+        var remaining: (() -> Duration?)?
+        if let time = beginBackgroundTime?({ [weak self] in self?.holdRanOut(systemExpired: true) }) {
+            endBackgroundTime = time.end
+            remaining = time.remaining
+        }
+        holdLimit?.cancel()
+        holdLimit = Task { [weak self] in
+            // Once a second: the setting's time, or a little before the system's own deadline,
+            // whichever comes first, while the goodbye can still leave.
+            let deadline = ContinuousClock.now + grace
+            while ContinuousClock.now < deadline {
+                if let left = remaining?(), left <= Self.backgroundTimeMargin {
+                    Self.clientLog.info("away: the system's background time is nearly up (\(left.components.seconds, privacy: .public) s)")
+                    break
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            self?.holdRanOut(systemExpired: false)
+        }
+    }
+
+    /// The time away ran out (or the system took it back): let go as `suspend()` always has. The
+    /// socket is cancelled at once; the system's own expiry must hear back before it returns,
+    /// while our own limit gives the goodbye a moment to leave.
+    private func holdRanOut(systemExpired: Bool) {
+        holdLimit?.cancel()
+        holdLimit = nil
+        if session.isHeldInBackground { suspend() }
+        guard let end = endBackgroundTime else { return }
+        endBackgroundTime = nil
+        if systemExpired {
+            end()
+        } else {
+            Task { try? await Task.sleep(for: .seconds(1)); end() }
+        }
+    }
+
+    /// The app is back: the held connection picks up where it was, or the connection is made again.
+    func resume() {
+        holdLimit?.cancel()
+        holdLimit = nil
+        endBackgroundTime?()
+        endBackgroundTime = nil
+        #if os(iOS)
+        clipboardWatch.cameBack(at: .now)
+        offerClipboardIfDue()
+        #endif
+        if session.resumeFromHold() { return }
+        session.retryNow()
+    }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
     /// host is asked to fit the new shape, so a live resize asks once, not per frame.
@@ -353,14 +600,34 @@ final class ScreenSessionModel {
         // Until the first picture the session hears the latest shape at once (it asks the host
         // at most once at a time), so the picture opens fitted to the view as it settled.
         guard hasPicture else {
-            session.updateViewport(viewport)
+            session.updateViewport(requestedViewport)
             return
         }
         viewportDebounce = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             guard let self else { return }
-            session.updateViewport(viewport)
+            session.updateViewport(requestedViewport)
         }
+    }
+
+    /// This computer's Display Size (Default until chosen).
+    var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
+
+    /// The viewport the computer is asked to fit: this device's, scaled by Display Size.
+    var requestedViewport: Viewport { displaySize.applied(to: viewport) }
+
+    /// Display Size offers itself while the computer fits its display to this device.
+    var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }
+
+    /// Saved for this computer; the watcher asks the computer to refit.
+    func setDisplaySize(_ size: DisplaySize) {
+        store.setDisplaySize(size, for: device.id)
+    }
+
+    /// The computer's display as fitted now, in points ("1336 × 700"), once it has answered.
+    var fittedDisplaySize: CGSize? {
+        guard isFittingDisplay, let display = session.activeConfig?.display else { return nil }
+        return CGSize(width: display.pointWidth, height: display.pointHeight)
     }
 
     /// Wake/Retry, or a tap on the computer's screen while there's no live picture.
@@ -398,11 +665,46 @@ final class ScreenSessionModel {
         input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
     }
 
-    /// Send Clipboard: whatever is on the clipboard here, now.
-    func sendClipboard() {
-        let payload = ClipboardSync.currentPayload()
+    /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
+    /// person expects (nothing there, a file, the paste prompt declined, too large).
+    @discardableResult
+    func sendClipboard() -> Bool {
+        clipboardOffer.clear()
+        let started = ContinuousClock.now
+        let (payload, problem) = ClipboardSync.payloadForSending()
+        let waited = ContinuousClock.now - started
         if !payload.isEmpty { session.send(.clipboard(payload)) }
+        #if os(iOS)
+        if problem == .notAllowed || problem == .unreadable {
+            // Declined, or read nothing without asking: the note says which, with the way to Settings.
+            pastePermissionNote.show(problem == .notAllowed ? .declined : .unreadable, for: .seconds(usesVoiceOver ? 20 : 10))
+        } else if let problem {
+            clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5))
+        }
+        // Reading another app's copy waits on iOS's "Allow Paste?" while it's up; a read that took
+        // this long was that prompt. Once, say where to make it stop asking.
+        if !payload.isEmpty, waited > ClipboardOffer.promptedReadTime {
+            Self.clipboardLog.info("send: the read waited \(waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000) ms (the paste prompt)")
+            if !UserDefaults.standard.bool(forKey: ClipboardOffer.noteShownKey) {
+                UserDefaults.standard.set(true, forKey: ClipboardOffer.noteShownKey)
+                pastePermissionNote.show(.allowTip, for: .seconds(usesVoiceOver ? 20 : 10))
+            }
+        }
+        clipboardWatch.noteRead()
+        #else
+        if let problem { clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5)) }
+        #endif
+        return !payload.isEmpty
     }
+
+    /// The offer's Paste: what was copied goes over, then the computer's paste shortcut, which the
+    /// host runs only once the clipboard is written.
+    func sendClipboardAndPaste() {
+        guard sendClipboard() else { return }
+        input.tapChord(keyCode: 0x09, modifiers: host.isWindows ? .control : .command)
+    }
+
+    private static let clipboardLog = Log(.clipboard)
 
     #if os(macOS)
     /// Just before a paste chord goes to the computer: something copied here since the last sync
@@ -506,6 +808,34 @@ final class ScreenSessionModel {
         passwordPrompt = nil
         refreshSavedSignIn()
         typePassword(confirmed: true)
+        return nil
+    }
+
+    // MARK: Log In
+
+    /// The connecting screen's Log In: types the saved password at the Mac's login window through
+    /// Screen Sharing after Face ID, then the session connects once Casement Host answers.
+    func logInFromConnectingScreen() {
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true)
+    }
+
+    /// The connecting screen's Save Password…: the sheet asks for both, then logs in.
+    func savePasswordForLogIn() { passwordPrompt = .logIn }
+
+    /// The sheet's Save & Log In: keeps both, then logs in without asking for Face ID about a
+    /// password just typed. Returns why the Keychain didn't take them, and then the sheet stays.
+    func savePasswordAndLogIn(password: String?, accountName: String?) -> String? {
+        let device = savedDevice
+        do {
+            if let password, !password.isEmpty { try DeviceSecrets.setPassword(password, for: device) }
+            if let accountName, !accountName.isEmpty { try DeviceSecrets.setUsername(accountName, for: device) }
+        } catch {
+            return error.localizedDescription
+        }
+        passwordPrompt = nil
+        refreshSavedSignIn()
+        logInOffer.refresh(savedDevice)
+        ScreenSharingLogIn.shared.start(savedDevice, fromSession: true, confirmed: true)
         return nil
     }
 
@@ -648,6 +978,186 @@ final class ScreenSessionModel {
         session.setQuality(preset)
     }
 
+    // MARK: Siri
+
+    /// The computer starts Siri when asked (`HostCapabilities.siri`; a Mac with a current Casement Host).
+    var isSiriAvailable: Bool { isConnected && session.capabilities?.siri == true }
+
+    func openSiri() {
+        guard isSiriAvailable else { return }
+        sendHostCommand(.openSiri)
+    }
+
+    // MARK: Apps, windows and text fields
+
+    /// Something on screen shows the computer's apps: the strip's Apps or App Keys item, the open
+    /// rail, or the app keys (by the strip, or above the keyboard), which follow the front app.
+    var showsAppsList: Bool {
+        apps.isRailOpen || isShowingAppKeys || isKeyboardUp
+            || ((stripItems.contains(.apps) || stripItems.contains(.appKeys)) && !areControlsHidden)
+    }
+
+    // MARK: App keys and your own shortcuts
+
+    /// The app in front on the computer, where the host lists its apps (a Mac).
+    var frontApp: RunningApp? {
+        guard isAppsAvailable else { return nil }
+        return apps.apps.first { $0.isFront }
+    }
+
+    /// The keys for the front app: its built-in set, then your shortcuts for it, then yours for
+    /// every app (`AppKeys`).
+    var appKeys: [AppKey] {
+        AppKeys.keys(frontBundleID: frontApp?.bundleID, platform: hostPlatform, shortcuts: shortcutLibrary.shortcuts)
+    }
+
+    /// Sends an app key or one of your shortcuts as written: held strip modifiers don't add to it,
+    /// and they clear, the same as the strip's own shortcuts.
+    func send(_ key: AppKey) {
+        input.tapChord(keyCode: key.keyCode, modifiers: key.modifiers)
+        stickyModifiers = []
+    }
+
+    func send(_ shortcut: CustomShortcut) {
+        send(AppKey(shortcut, platform: hostPlatform))
+    }
+
+    /// The strip's App Keys item and your shortcuts on the strip.
+    var appKeysAction: AppKeysAction {
+        AppKeysAction(apps: isAppsAvailable ? apps : nil, frontApp: frontApp, isOpen: isShowingAppKeys,
+                      onToggle: { [weak self] in self?.toggleAppKeys() },
+                      onSend: { [weak self] in self?.send($0) })
+    }
+
+    /// Opens or closes the row by the strip; it shares that place with the Apps rail and the
+    /// session panel, so opening it closes them.
+    func toggleAppKeys() {
+        isShowingAppKeys.toggle()
+        if isShowingAppKeys {
+            apps.isRailOpen = false
+            isShowingSessionPanel = false
+        }
+    }
+
+    /// Touch and hold on an app key: change it (one of yours), or make one for the app in front.
+    func editShortcut(_ id: UUID) {
+        guard shortcutLibrary.shortcut(id) != nil else { return }
+        shortcutEditor = ShortcutEditorRequest(kind: .edit(id), platform: hostPlatform)
+    }
+
+    /// A new shortcut for the app in front: a copy of `key`, or empty until a key is chosen. A PC
+    /// lists no apps, so one made there is for every app.
+    func addShortcutForFrontApp(startingFrom key: AppKey? = nil) {
+        let scope: ShortcutScope = hostPlatform == .windows ? .everyApp
+            : frontApp.flatMap { app in app.bundleID.map { .app(bundleID: $0, name: app.name) } } ?? .everyApp
+        var draft = CustomShortcut.blank(scope: scope, for: hostPlatform)
+        if let key {
+            draft.name = key.name
+            draft.symbol = key.symbol
+            draft.keyCode = key.keyCode
+            draft.modifiers = key.modifiers
+        }
+        shortcutEditor = ShortcutEditorRequest(kind: .new(draft), platform: hostPlatform)
+    }
+
+    /// The Apps rail's way in from the session menu (for people who took Apps off the strip).
+    /// Never for a PC: the Apps rail and app keys are Mac ideas (the Windows host lists no apps; a
+    /// pretend PC that did put Safari's keys and "For: Safari" in a PC's App Keys).
+    var isAppsAvailable: Bool { isConnected && session.hostOffersApps && !isInputOnly && hostPlatform != .windows }
+
+    /// Opens or closes the rail.
+    func toggleAppsRail() {
+        guard isAppsAvailable || apps.isRailOpen else { return }
+        apps.isRailOpen.toggle()
+        if apps.isRailOpen { isShowingAppKeys = false }
+    }
+
+    /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
+    /// is what the person wanted to get back to.
+    func bringForward(_ app: RunningApp) {
+        apps.activate(app)
+        apps.isRailOpen = false
+    }
+
+    /// This computer's Fill Windows choice (iPhone and iPad only: the Mac and Vision Pro have room
+    /// for the computer's windows as they are, and don't offer it).
+    var wantsFillWindows: Bool {
+        #if os(iOS)
+        savedDevice.fillWindows ?? false
+        #else
+        false
+        #endif
+    }
+
+    var isFillWindowsAvailable: Bool {
+        #if os(iOS)
+        isConnected && session.capabilities?.windowFill == true && !isInputOnly
+        #else
+        false
+        #endif
+    }
+
+    /// The strip's Apps item and the session menu's Apps and Fill Windows rows.
+    var appsAction: AppsAction {
+        #if os(iOS)
+        AppsAction(apps: isAppsAvailable ? apps : nil, isRailOpen: apps.isRailOpen,
+                   onToggleRail: { [weak self] in self?.toggleAppsRail() },
+                   fillsWindows: wantsFillWindows, isFillAvailable: isFillWindowsAvailable,
+                   onToggleFill: { [weak self] in self?.toggleFillWindows() })
+        #else
+        AppsAction()
+        #endif
+    }
+
+    func toggleFillWindows() {
+        store.setFillWindows(!wantsFillWindows, for: device.id)
+    }
+
+    /// What this session asks of the computer's windows: Fill Windows, and focus reports for
+    /// the keyboard (iPhone and iPad, where there is a software keyboard to show).
+    var windowOptions: WindowOptions {
+        #if os(iOS)
+        WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly)
+        #else
+        WindowOptions(fillWindows: false, reportTextFocus: false)
+        #endif
+    }
+
+    /// Tells the computer at each connection and on each change; a host that can't do either
+    /// never hears it, and a connection that never wanted either sends nothing.
+    private func sendWindowOptions() {
+        guard isConnected, session.hostOffersWindowOptions else { return }
+        let options = windowOptions
+        guard options != sentWindowOptions, sentWindowOptions != nil || options != WindowOptions(fillWindows: false, reportTextFocus: false) else { return }
+        sentWindowOptions = options
+        session.send(.windowOptions(options))
+    }
+
+    /// The layout says whether the software keyboard is up.
+    func keyboardShownChanged(_ shown: Bool) {
+        isKeyboardShown = shown
+        if isKeyboardUp != shown { isKeyboardUp = shown }
+        if !shown { textFocusKeyboard.keyboardClosed() }
+    }
+
+    private func appsMessage(_ message: Message) {
+        guard case .textFocus(let focus) = message else {
+            apps.handle(message)
+            return
+        }
+        #if os(iOS)
+        let hardwareKeyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        let action = textFocusKeyboard.focusChanged(isTextField: focus.isTextField, at: .now,
+                                                    isEnabled: keyboardForTextFields && !isInputOnly,
+                                                    hasHardwareKeyboard: hardwareKeyboard,
+                                                    isKeyboardShown: isKeyboardShown)
+        Self.log.info("text focus \(focus.isTextField): \(action.map { $0 == .show ? "show" : "hide" } ?? "nothing", privacy: .public) (hardware keyboard \(hardwareKeyboard), shown \(self.isKeyboardShown), setting \(self.keyboardForTextFields))")
+        if let action {
+            keyboardRequest = KeyboardRequest(show: action == .show, serial: (keyboardRequest?.serial ?? 0) &+ 1)
+        }
+        #endif
+    }
+
     // MARK: Dictation
 
     /// The computer (MacWhisper, Parakeet) when the host advertised it and Settings allows it;
@@ -680,6 +1190,39 @@ final class ScreenSessionModel {
         DictationHistory.shared.add(text, computer: savedDevice.name)
     }
 
+    /// Takes the last dictation back off the computer (`DictationUndo`) and puts it back in the
+    /// panel to change and send again.
+    func undoDictation() {
+        guard let sent = sentDictation, let method = sent.method else { return }
+        sentDictation = nil
+        stickyModifiers = []
+        switch method {
+        case .backspaces(let count):
+            for _ in 0..<count { input.tapChord(keyCode: 0x33, modifiers: []) }
+        case .undoShortcut(let modifiers):
+            input.tapChord(keyCode: 0x06, modifiers: modifiers)
+        }
+        Self.log.info("dictation taken back (\(String(describing: method), privacy: .public))")
+        dictation.takeBack(sent.text)
+    }
+
+    /// Something else went to the computer (a click, a key, typing): what was dictated can't be
+    /// taken back any more, and the offers for the moment just past go away.
+    private func inputSent(_ message: Message) {
+        switch message {
+        case .pointerEvent(let event) where event.action == .down:
+            textFocusKeyboard.notePress(at: .now)
+        case .keyEvent, .textInput, .stylusEvent, .pointerEvent:
+            break
+        default:
+            return
+        }
+        if case .pointerEvent(let event) = message, event.action != .down { return }
+        if sentDictation != nil { sentDictation = nil }
+        dictation.closeSent()
+        clipboardOffer.clear()
+    }
+
     /// Dictated text copied rather than typed (a secure field on the Mac was in the way).
     func dictationCopied(_ text: String) {
         DictationHistory.shared.add(text, computer: savedDevice.name)
@@ -703,12 +1246,24 @@ final class ScreenSessionModel {
             Task { @MainActor in self?.firstFrameShown(epoch: epoch) }
         }
         session.onFitRequested = { [weak self] in self?.expectFirstFrame(requiringNewConfig: true) }
-        input.send = { [weak self] message in self?.session.send(message) }
+        input.send = { [weak self] message in
+            self?.inputSent(message)
+            self?.session.send(message)
+        }
+        session.onApps = { [weak self] message in self?.appsMessage(message) }
+        apps.send = { [weak self] message in self?.session.send(message) }
+        session.onAgents = { [agents] state in agents.apply(state) }
+        agents.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
+        dictation.computerTranscribes = { [weak self] in
+            self?.session.dictationEngines?.contains { $0 == .macWhisper || $0 == .parakeet } == true
+        }
         dictation.deliver = { [weak self, input] text, pressReturn in
             input.typeText(text)
             if pressReturn { input.tapChord(keyCode: 0x24, modifiers: []) }
             DictationHistory.shared.add(text, computer: self?.savedDevice.name)
+            // After the sends above, which clear the last one.
+            if let self { sentDictation = DictationUndo(text: text, pressedReturn: pressReturn, host: hostPlatform) }
         }
         dictation.onMicrophoneActive = { [macAudio] active in macAudio.setMicrophoneActive(active) }
     }
@@ -739,6 +1294,11 @@ final class ScreenSessionModel {
             case nil: break
             }
         }
+        // A log-in through Screen Sharing finished and Casement Host answers: connect now rather
+        // than at the next retry.
+        watch({ ScreenSharingLogIn.shared.progress(for: $0.device.id)?.phase }, same: { $0 == $1 }) { model, phase in
+            if phase == .ready, !model.isConnected { model.session.retryNow() }
+        }
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
@@ -747,7 +1307,30 @@ final class ScreenSessionModel {
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
+        watch({ $0.displaySize }) { model, _ in
+            model.awaitingDisplaySize = model.isFittingDisplay
+            model.session.updateViewport(model.requestedViewport)
+        }
+        watch({ $0.session.activeConfig?.display }) { model, display in
+            guard display != nil, model.awaitingDisplaySize else { return }
+            model.awaitingDisplaySize = false
+            model.displaySizeApplied &+= 1
+        }
+        watch({ $0.session.streamStats }) { model, stats in
+            let heldBack = model.holdback.update(stats)
+            if heldBack != model.isPictureHeldBack {
+                model.isPictureHeldBack = heldBack
+                Self.log.info("picture \(heldBack ? "held back" : "back to full", privacy: .public) for the connection (\(stats?.bitrateKbps ?? 0) of \(stats?.targetBitrateKbps ?? 0) kbps)")
+            }
+        }
+        #if os(iOS)
+        watch({ $0.isLive }) { model, live in if live { model.offerClipboardIfDue() } }
+        #endif
         watch({ $0.session.isAwaitingFittedStream }) { model, _ in model.updatePicture() }
+        watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
+        watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
+        watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
+        watch({ $0.windowOptions }) { model, _ in model.sendWindowOptions() }
         // Files opened in Casement from other apps join this session's queue once approved.
         watch({ _ in SharedFileInbox.shared.pending.count }, initial: true) { model, count in
             guard count > 0 else { return }
@@ -755,7 +1338,8 @@ final class ScreenSessionModel {
         }
         #if DEBUG
         watch({ $0.session.files.isConnected }) { model, connected in
-            if connected, !model.queuedTestFile, let bytes = ClientOptions.sendTestFileBytes {
+            // Once per launch, not per session: a later session sent the file again.
+            if connected, !model.queuedTestFile, let bytes = ClientOptions.takeSendTestFileBytes() {
                 model.queuedTestFile = true
                 model.session.files.queueTestFile(bytes: bytes)
             }
@@ -788,18 +1372,61 @@ final class ScreenSessionModel {
         })
     }
 
+    /// What an earlier session or launch heard from this computer's Casement Host (`LogInOffer`).
+    private static func earlierDeparture(of id: UUID) -> (seenAgo: Duration?, quit: Bool) {
+        let entry = ConnectionHistory.entry(for: id)
+        return LogInOffer.carriedOver(lastReached: entry?.hostLastReached, goingAway: entry?.hostGoingAway, now: Date())
+    }
+
+    /// What the computer's Casement Host said about going away: this session's word, else a quit an
+    /// earlier session heard while it still holds. The connecting card's sentence follows it.
+    var hostGoingAway: HostGoingAway? {
+        session.goingAway ?? (Self.earlierDeparture(of: device.id).quit ? .quitting : nil)
+    }
+
+    /// How the open connection reached the computer, as the list's glyph names it.
+    private var connectionRoute: ConnectionHistory.Route {
+        switch session.route?.kind {
+        case .bonjour: .localNetwork
+        case .privateAddress: .privateAddress
+        case .saved, nil: session.isOffTailnet == true ? .privateAddress : .tailscale
+        }
+    }
+
     private func connectionStateChanged(_ state: ClientSession.State) {
+        // Last Connected is when the session ended, not when it began.
+        if hadConnection, state != .connected {
+            store.markLeft(device.id)
+            // For the next session and the next launch: when Casement Host last answered, and why it went.
+            ConnectionHistory.recordHostLeft(for: device.id, goingAway: session.goingAway)
+        }
+        hadConnection = state == .connected
+        logInOffer.connectionChanged(state, device: { [weak self, device] in self?.savedDevice ?? device },
+                                     platform: { [weak self] in self?.hostPlatform ?? .macOS },
+                                     goingAway: { [weak self] in self?.session.goingAway },
+                                     earlier: { [device] in Self.earlierDeparture(of: device.id) })
         if state == .connected {
+            sentWindowOptions = nil
+            sendWindowOptions()
             store.markConnected(device)
+            ConnectionHistory.recordConnection(for: device.id, route: connectionRoute, pairedBy: session.pairedBy)
             // Hosts before the platform field are all Macs.
             store.recordPlatform(session.hostPlatform ?? .macOS, for: device.id)
-            if let key = session.hostPublicKey { store.recordHostKey(key, for: device.id) }
+            if let key = session.replacedHostKey {
+                store.replaceHostKey(key, for: device.id)
+            } else if let key = session.hostPublicKey {
+                store.recordHostKey(key, for: device.id)
+            }
+            if let model = session.hostModel { store.recordModel(model, for: device.id) }
             if let natural = session.capabilities?.naturalScroll { store.adoptHostNaturalScroll(natural, for: device.id) }
             #if os(macOS)
             checkForThisMac()
             #endif
             #if DEBUG
-            if let fixture = ClientOptions.dictationFixture { dictation.showFixture(fixture) }
+            if let fixture = ClientOptions.dictationFixture {
+                dictation.showFixture(fixture)
+                if fixture == "sent" { sentDictation = DictationUndo(text: dictation.sentText, pressedReturn: false, host: hostPlatform) }
+            }
             if let phrase = ClientOptions.dictationSpeech, !dictation.isActive {
                 dictation.speakForTesting(phrase, route: dictationRoute)
             }
@@ -809,8 +1436,35 @@ final class ScreenSessionModel {
             expectFirstFrame(requiringNewConfig: false)
             dictation.connectionLost()
             macAudio.connectionLost()
+            sentDictation = nil
+            clipboardOffer.clear()
         }
     }
+
+    /// The app is leaving the screen: note the clipboard, to offer what's copied meanwhile.
+    private func noteLeaving() {
+        sentDictation = nil
+        dictation.closeSent()
+        clipboardOffer.clear()
+        #if os(iOS)
+        clipboardWatch.leaving()
+        #endif
+    }
+
+    #if os(iOS)
+    /// Settings → Connection → Offer to Send What I Copy (on unless turned off).
+    static var offersClipboard: Bool {
+        UserDefaults.standard.object(forKey: ClipboardOffer.settingKey) as? Bool ?? true
+    }
+
+    /// Something new was copied while the app was away: once the session is live, offer it.
+    private func offerClipboardIfDue() {
+        guard Self.offersClipboard, isLive,
+              let kind = clipboardWatch.takeOffer(at: .now) else { return }
+        Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied while away")
+        clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))
+    }
+    #endif
 
     /// From here the next frame is the first: the picture hides until it comes.
     private func expectFirstFrame(requiringNewConfig: Bool) {
@@ -855,11 +1509,23 @@ final class ScreenSessionModel {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, session.state == .connected else { continue }
+                // Away: a ping a second keeps the connection honest; no feedback (nothing's sent).
+                if session.isHeldInBackground {
+                    heldTicks &+= 1
+                    if heldTicks % 4 == 0 { session.ping() }
+                    continue
+                }
                 session.ping()
-                let feedback = video.snapshotStats(windowSeconds: 0.25, rttMillis: session.lastRTTMillis)
+                var feedback = video.snapshotStats(windowSeconds: 0.25, rttMillis: session.lastRTTMillis)
+                #if DEBUG
+                // `-VantageReportLoss <seconds>`: report a lost frame in every window that long
+                // after connecting, so the host lowers the picture as on a bad link.
+                feedbackWindows &+= 1
+                if let seconds = ClientOptions.reportLossSeconds, feedbackWindows <= seconds * 4 { feedback.framesDropped = max(1, feedback.framesDropped) }
+                #endif
                 session.sendFeedback(feedback)
                 // Only while the card is open: nothing is kept or published otherwise.
-                if isShowingConnection, var details = connectionMeter.add(feedback) {
+                if measuresConnection, var details = connectionMeter.add(feedback) {
                     details.pictureSize = video.pictureSize()
                     if details != connectionDetails { connectionDetails = details }
                 }
@@ -879,7 +1545,9 @@ final class ScreenSessionModel {
         var keyboardMode: SoftwareKeyboardMode?
         var dictationEngine: DictationEnginePreference?
         var threeFingerSwipes: Bool?
+        var keyboardForTextFields: Bool?
         var mouseButtonActions: [PointerButton: MouseButtonAction]?
+        var pointer: PointerPreferences?
         var defaultStripLayout: ControlStripLayout?
         var capturesShortcuts: Bool?
     }
@@ -897,6 +1565,11 @@ final class ScreenSessionModel {
             trackpadSensitivity = sensitivity
             input.trackpadSensitivity = sensitivity
         }
+        let textFieldKeyboard = defaults.object(forKey: Self.keyboardForTextFieldsKey) as? Bool ?? true
+        if textFieldKeyboard != readDefaults.keyboardForTextFields {
+            readDefaults.keyboardForTextFields = textFieldKeyboard
+            keyboardForTextFields = textFieldKeyboard
+        }
         let swipes = defaults.object(forKey: Self.threeFingerSwipesKey) as? Bool ?? true
         if swipes != readDefaults.threeFingerSwipes {
             readDefaults.threeFingerSwipes = swipes
@@ -909,6 +1582,11 @@ final class ScreenSessionModel {
         if mouse != readDefaults.mouseButtonActions {
             readDefaults.mouseButtonActions = mouse
             input.mouseButtonActions = mouse
+        }
+        let pointer = PointerPreferences.read(from: defaults)
+        if pointer != readDefaults.pointer {
+            readDefaults.pointer = pointer
+            input.preferences = pointer
         }
         let keyboard = defaults.string(forKey: Self.keyboardModeKey).flatMap(SoftwareKeyboardMode.init(rawValue:)) ?? .unicode
         if keyboard != readDefaults.keyboardMode {

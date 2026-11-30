@@ -73,6 +73,8 @@ public sealed class HostSessionCore
     private bool _monitoring;
     private IInputSink? _input;
     private IDisposable? _clipboardWatch;
+    /// <summary>The clipboard as the session started has gone to the device (once; capture restarts don't resend it).</summary>
+    private bool _sentInitialClipboard;
     private IDisposable? _cursorWatch;
     private IDisposable? _statusWatch;
     private IDisposable? _keepAwake;
@@ -495,6 +497,7 @@ public sealed class HostSessionCore
             }
             video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
                                       error => CaptureStoppedAsync(capture, "encoder failed: " + error.Message), _log);
+            video.BitrateChanged = stats => _connection.Post(stats);
             video.Start();
         }
         catch
@@ -516,10 +519,16 @@ public sealed class HostSessionCore
         {
             _clipboardWatch = _env.Clipboard.Watch(payload => _queue.Post(() =>
             {
-                if (State == SessionState.Streaming && !payload.IsEmpty) _connection.PostBulk(payload);
+                if (State == SessionState.Streaming && !payload.IsEmpty) SendClipboard(payload);
             }));
         }
-        if (_env.Clipboard.Read() is { IsEmpty: false } initial) _connection.PostBulk(initial);
+        // Once per session, not per capture restart: every resend overwrote what the person had
+        // copied on the device since.
+        if (!_sentInitialClipboard)
+        {
+            _sentInitialClipboard = true;
+            if (_env.Clipboard.Read() is { IsEmpty: false } initial) SendClipboard(initial);
+        }
 
         _cursorWatch?.Dispose();
         _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
@@ -562,6 +571,16 @@ public sealed class HostSessionCore
     }
 
     /// <summary>The pointer's look first, then where it is and whether it shows, on the control lane.</summary>
+    /// <summary>Made to fit one frame first: an oversized one would close the connection at the device.</summary>
+    private void SendClipboard(ClipboardPayload payload)
+    {
+        var (fitted, trimmed) = payload.FittingTheWire();
+        if (trimmed != ClipboardTrimmed.None)
+            _log.LogInformation("clipboard too large for one message; left out {Trimmed} (1 image, 2 rich text, 4 text)", (int)trimmed);
+        if (fitted.IsEmpty) return;
+        _connection.PostBulk(fitted);
+    }
+
     private void SendCursor(CursorState state)
     {
         if (State != SessionState.Streaming || _cursorWatch is null) return;
@@ -633,6 +652,8 @@ public sealed class HostSessionCore
             case HostCommand.RestoreDisplays:
                 await RestoreDisplaysAsync().ConfigureAwait(false);
                 break;
+            case HostCommand.OpenSiri:
+                break; // a Mac's; this host never advertises it
         }
     }
 

@@ -30,8 +30,7 @@ private func listen() async throws -> (NWListener, AsyncStream<MessageChannel>) 
 private func authenticate(_ channel: MessageChannel, status: AuthStatus, paired: Bool) async throws -> Authenticate {
     try await channel.start()
     guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
-    let host = DeviceIdentity()
-    let (challenge, pending) = try MockHost.challenge(for: hello, identity: host, hostName: "Test Mac", isPaired: paired)
+    let (challenge, pending) = try MockHost.challenge(for: hello, identity: MockHost.identity, hostName: "Test Mac", isPaired: paired)
     try await channel.send(.challenge(challenge))
     guard case .authenticate(let auth)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
     #expect(hello.clientNonce?.count == 32)
@@ -44,6 +43,10 @@ private func authenticate(_ channel: MessageChannel, status: AuthStatus, paired:
 /// same module Casement Host runs), answering a challenge the real client accepts and judging
 /// the client's signature the way a host does. The mock then sends whatever result its test needs.
 enum MockHost {
+    /// One key for every mock host, as a real host keeps its own: a reconnection that met another
+    /// key would rightly be refused (`ClientSession` pins the key its first connection learned).
+    static let identity = DeviceIdentity()
+
     static func challenge(for hello: Hello, identity: DeviceIdentity, hostName: String, isPaired: Bool, peerTailnetName: String? = nil,
                           hostPlatform: HostPlatform? = nil) throws -> (Challenge, SessionAdmission.Pending) {
         guard case .challenged(let challenge, let pending) = try SessionAdmission.begin(hello: hello, identity: identity, hostName: hostName,
@@ -315,5 +318,121 @@ struct SessionLifecycleTests {
                                                        identity: DeviceIdentity(), timeout: .milliseconds(150))
         #expect(result == .unavailable)
         try await server.value
+    }
+
+    /// Security: a pairing link may replace a computer's changed identity only once the computer
+    /// proves the link's key and its secret. A wrong secret leaves the saved identity as it was.
+    @Test @MainActor func aPairingLinkReplacesAChangedIdentityOnlyOnceItProvesItsSecret() async throws {
+        for secretIsRight in [true, false] {
+            let (listener, channels) = try await listen()
+            defer { listener.cancel() }
+            let reinstalled = DeviceIdentity()
+            let link = PairingLink(hostPublicKey: reinstalled.publicKeyData, id: Data(repeating: 7, count: 8),
+                                   secret: Data(repeating: 9, count: 32), name: "Studio", platform: .macOS,
+                                   port: listener.port!.rawValue)
+            let server = Task {
+                var iterator = channels.makeAsyncIterator()
+                let channel = try #require(await iterator.next())
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                #expect(hello.pairingLink == link.id)
+                guard case .challenged(let challenge, let pending) = try SessionAdmission.begin(
+                    hello: hello, identity: reinstalled, hostName: "Studio", platform: .macOS, isPaired: false) else {
+                    throw TestFailure.unexpectedMessage
+                }
+                try await channel.send(.challenge(challenge))
+                guard case .authenticate(let auth)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                let shown = ShownLink(id: link.id, secret: secretIsRight ? link.secret : Data(repeating: 1, count: 32))
+                switch pending.finish(auth, pairing: shown) {
+                case .admitted: try await channel.send(.authResult(AuthResult(status: .ok)))
+                case .refused(let result, _): try await channel.send(.authResult(result))
+                }
+                while try await channel.receive() != nil {}
+                await channel.close()
+            }
+            let saved = SavedDevice(name: "Studio", host: "127.0.0.1", port: listener.port!.rawValue,
+                                    hostPublicKey: DeviceIdentity().publicKeyData)
+            PairingLinkInbox.shared.remember(link, for: saved.id, replacesIdentity: true)
+            let session = ClientSession(identity: DeviceIdentity())
+            session.connect(to: saved, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+            if secretIsRight {
+                try await eventually { session.state == .connected }
+                #expect(session.replacedHostKey == reinstalled.publicKeyData)
+            } else {
+                try await eventually { if case .failed = session.state { true } else { false } }
+                #expect(session.replacedHostKey == nil)
+            }
+            #expect(PairingLinkInbox.shared.link(for: saved.id) == nil) // spent either way
+            session.disconnect()
+            try await server.value
+        }
+    }
+
+    /// Security: a reconnection in the same session must meet the key the first connection learned.
+    @Test @MainActor func aReconnectionThatMeetsAnotherKeyIsRefused() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let server = Task {
+            var iterator = channels.makeAsyncIterator()
+            for identity in [DeviceIdentity(), DeviceIdentity()] {
+                let channel = try #require(await iterator.next())
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                try await channel.send(.challenge(MockHost.challenge(for: hello, identity: identity, hostName: "Test Mac", isPaired: true).0))
+                guard case .authenticate? = try await channel.receive() else { continue } // the second never signs
+                try await channel.send(.authResult(AuthResult(status: .ok)))
+                _ = try await channel.receive() // the stream request, then drop it
+                await channel.close()
+            }
+        }
+        let session = ClientSession(identity: DeviceIdentity())
+        defer { session.disconnect() }
+        session.connect(to: SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue),
+                        viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.refusal == .identityChanged }
+        try await server.value
+    }
+
+    /// Security and honesty: a computer that proves another identity at its private address, while
+    /// its saved (Tailscale) address doesn't answer, is refused as identity changed. Before
+    /// 2026-11-29 that route's failure only meant "try the next route", so the session said "isn't
+    /// answering" and tried 40 times, and the identity-changed card never offered its way out.
+    @Test @MainActor func anIdentityChangeAtThePrivateAddressIsRefusedAsSuch() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let reinstalled = DeviceIdentity()
+        let server = Task {
+            for await channel in channels {
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                try await channel.send(.challenge(MockHost.challenge(for: hello, identity: reinstalled, hostName: "Test Mac", isPaired: true).0))
+                _ = try? await channel.receive() // never signs: the key isn't the one on record
+                await channel.close()
+            }
+        }
+        defer { server.cancel() }
+        var device = SavedDevice(name: "Test Mac", host: "127.0.0.1", port: 1) // nothing listens there
+        device.privateAddress = "127.0.0.1:\(listener.port!.rawValue)"
+        device.hostPublicKey = DeviceIdentity().publicKeyData // the identity before the reinstall
+        let session = ClientSession(identity: DeviceIdentity())
+        session.reconnectDelay = { _ in .milliseconds(50) }
+        defer { session.disconnect() }
+        session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.refusal == .identityChanged }
+        guard case .failed = session.state else { Issue.record("still trying: \(session.state)"); return }
+    }
+
+    /// The live pairing link a host shows, judged as `TrustStore` does.
+    private final class ShownLink: PairingAuthority, @unchecked Sendable {
+        let id: Data, secret: Data
+        init(id: Data, secret: Data) { self.id = id; self.secret = secret }
+        func isTrusted(_ publicKey: Data) -> Bool { false }
+        func consumePairingCode(_ code: String) -> PairingCheck { .unavailable }
+        func trust(_ publicKey: Data, name: String, model: String?) {}
+        func pairingLinkStatus(id: Data) -> PairingCheck { id == self.id ? .accepted : .unavailable }
+        func consumePairingProof(_ proof: Data, linkID: Data, clientBytes: Data) -> PairingCheck {
+            guard linkID == id else { return .unavailable }
+            return proof == PairingLink.proof(secret: secret, id: id, clientBytes: clientBytes) ? .accepted : .incorrect
+        }
     }
 }

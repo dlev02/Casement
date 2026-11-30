@@ -438,6 +438,52 @@ public class HostListenerTests
         connection.Close();
     }
 
+    /// <summary>
+    /// A PC clipboard too big for one frame (a 24 MiB PNG is 32 MiB of base64) used to close the
+    /// connection at the device, and the session start sent it again after every reconnect. It now
+    /// goes without the image, the session carries on, and a capture restart doesn't resend it.
+    /// </summary>
+    [Fact]
+    public async Task AnOversizedClipboardLosesItsImageAndTheSessionCarriesOn()
+    {
+        await using var host = new TestHost();
+        host.Clipboard.Copy(new ClipboardPayload { Text = "caption", ImagePNG = new byte[24 * 1024 * 1024] });
+        var client = new TestClient();
+        var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
+        var heard = new List<ClipboardPayload>();
+        async Task<T> Next<T>() where T : class, IMessage
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (await connection.ReceiveAsync(limit.Token) is { } message)
+            {
+                if (message is ClipboardPayload payload) heard.Add(payload);
+                if (message is T wanted) return wanted;
+            }
+            throw new IOException($"closed before a {typeof(T).Name}");
+        }
+        var select = new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto };
+        await connection.SendAsync(select);
+        await Next<VideoFrame>();
+        var initial = Assert.Single(heard);
+        Assert.Equal("caption", initial.Text);
+        Assert.Null(initial.ImagePNG);
+
+        // A copy made during the session is fitted the same way.
+        host.Clipboard.Copy(new ClipboardPayload { Text = "second", ImagePNG = new byte[24 * 1024 * 1024] });
+        Assert.Equal("second", (await Next<ClipboardPayload>()).Text);
+
+        // Choosing the display again restarts capture; the clipboard isn't sent again.
+        await connection.SendAsync(select);
+        await Next<StreamConfig>();
+        await connection.SendAsync(new Ping { SentAtNanos = 11 });
+        while ((await Next<Pong>()).EchoNanos != 11)
+        {
+        }
+        Assert.Equal(["caption", "second"], heard.Select(p => p.Text));
+        Assert.All(heard, p => Assert.Null(p.ImagePNG));
+        connection.Close();
+    }
+
     [Fact]
     public async Task SleepingDisplayIsReportedAndWakeBringsThePictureBack()
     {
@@ -500,19 +546,29 @@ public class HostListenerTests
         var client = new TestClient();
         var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
         await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
+        // Every message is noted, so a failure says what arrived instead of a bare null (it failed once
+        // in 124 ms right after stream stats were added, and never again in 9 runs on 2026-11-29).
+        var seen = new List<string>();
         HostStatus status;
-        do status = await Loopback.Next<HostStatus>(connection); while (status.IsScreenUnavailable != true);
-        // The picture comes back (starting with an IDR) and the note is cleared, in either order.
+        do
+        {
+            status = await Loopback.Next<HostStatus>(connection);
+            seen.Add($"status unavailable={status.IsScreenUnavailable}");
+        } while (status.IsScreenUnavailable != true);
+        // The picture comes back (starting with an IDR) and the note is cleared, in either order;
+        // anything else in between (stream stats, cursor) is ignored.
         VideoFrame? frame = null;
         var cleared = false;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while ((frame is null || !cleared) && await connection.ReceiveAsync(limit.Token) is { } message)
         {
+            seen.Add(message is HostStatus s ? $"status unavailable={s.IsScreenUnavailable}" : message.GetType().Name);
             if (message is VideoFrame video) frame ??= video;
             if (message is HostStatus { IsScreenUnavailable: false }) cleared = true;
         }
-        Assert.True(frame!.IsKeyframe);
-        Assert.True(cleared);
+        Assert.True(frame is not null, "no frame came back: " + string.Join(", ", seen));
+        Assert.True(frame.IsKeyframe, "the first frame back wasn't a keyframe: " + string.Join(", ", seen));
+        Assert.True(cleared, "the note never cleared: " + string.Join(", ", seen));
         connection.Close();
     }
 
@@ -558,16 +614,16 @@ public class HostListenerTests
     [Fact]
     public async Task WhoisNamesTheDeviceInTheTrustListSessionsAndSavedFiles()
     {
-        await using var host = new TestHost(peers: new FixedPeers(new PeerIdentity("drew@example.com", "Drew", "Drew's iPad Pro")));
+        await using var host = new TestHost(peers: new FixedPeers(new PeerIdentity("you@example.com", "Drew", "Alex's iPad Pro")));
         var client = new TestClient();
         var (connection, challenge, result) = await client.ConnectAsync(host.Port, "246810").WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(AuthStatus.Ok, result.Status);
-        Assert.Equal("drew@example.com", challenge.PeerTailnetName);
+        Assert.Equal("you@example.com", challenge.PeerTailnetName);
         var trusted = Assert.Single(host.Listener.Environment.Trust.List());
         Assert.Equal("Test iPad", trusted.Name);
-        Assert.Equal("Drew's iPad Pro", trusted.DeviceName);
-        Assert.Equal("Drew's iPad Pro", trusted.DisplayName);
-        Assert.Equal("Drew's iPad Pro", Assert.Single(host.Listener.Sessions).ClientName);
+        Assert.Equal("Alex's iPad Pro", trusted.DeviceName);
+        Assert.Equal("Alex's iPad Pro", trusted.DisplayName);
+        Assert.Equal("Alex's iPad Pro", Assert.Single(host.Listener.Sessions).ClientName);
 
         var channel = await FramedConnection.ConnectAsync("127.0.0.1", host.Port);
         await channel.SendAsync(new AttachMedia { SessionToken = result.SessionToken! });
@@ -577,7 +633,7 @@ public class HostListenerTests
         await File.WriteAllTextAsync(file, "hi");
         var outcome = await engine.SendAsync(file).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(outcome.IsSuccess, outcome.ToString());
-        lock (host.Files.Saved) Assert.Equal(new FileSender("Drew's iPad Pro", trusted.Fingerprint), Assert.Single(host.Files.Saved).Sender);
+        lock (host.Files.Saved) Assert.Equal(new FileSender("Alex's iPad Pro", trusted.Fingerprint), Assert.Single(host.Files.Saved).Sender);
         engine.Close();
         connection.Close();
     }

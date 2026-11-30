@@ -32,7 +32,7 @@ final class ScreenCurtain {
     /// Capture filters need rebuilding: the curtain's windows came or went.
     var onWindowsChanged: () -> Void = {}
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain")
+    private let log = Log(.curtain)
     private var holders: [Holder: @Sendable (CurtainStatus) -> Void] = [:]
     private var windows: [NSWindow] = []
     private var blocker: InputBlocker?
@@ -173,9 +173,12 @@ private struct CurtainContent: View {
 
 /// Drops physical input while the curtain is up, on a thread of its own so a busy main thread
 /// never makes the system time the tap out. Physical events reach the HID tap first; the host
-/// posts at the session tap, after it, so its own input never passes through here (and carries
-/// `injectedEventMarker` in any case).
-/// macOS's Screen Sharing is let through, so a password typed at the lock screen reaches it.
+/// posts its CGEvents at the session tap, after it, so they never pass through here (and carry
+/// `injectedEventMarker` in any case). The session's virtual mouse and keyboard
+/// (`VirtualHIDInput`) do come through here, looking like hardware: they're told apart by their
+/// sender (CGEvent field 87, the registry ID of the event service macOS made for the device) and
+/// let through. macOS's Screen Sharing is let through too, so a password typed at the lock screen
+/// reaches it.
 nonisolated private final class InputBlocker: @unchecked Sendable {
     private var tap: CFMachPort?
     private var thread: Thread?
@@ -221,7 +224,7 @@ nonisolated private final class InputBlocker: @unchecked Sendable {
     /// The process that posted each event seen so far, by pid: whether it's macOS's own Screen
     /// Sharing. Only the tap's thread touches it.
     private var screenSharingByPID: [pid_t: Bool] = [:]
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain")
+    private let log = Log(.curtain)
 
     /// Keys from macOS's Screen Sharing (screensharingd and its agents, under
     /// `/System/Library/CoreServices/RemoteManagement`, which System Integrity Protection guards):
@@ -251,7 +254,9 @@ nonisolated private func inputBlockerCallback(_: CGEventTapProxy, type: CGEventT
         blocker.reenable()
         return Unmanaged.passUnretained(event)
     }
-    if event.getIntegerValueField(.eventSourceUserData) == VantageProtocol.injectedEventMarker || blocker.isFromScreenSharing(event) {
+    if event.getIntegerValueField(.eventSourceUserData) == VantageProtocol.injectedEventMarker
+        || VirtualHIDInput.isCasementDevice(senderID: UInt64(bitPattern: event.getIntegerValueField(VirtualHIDInput.senderField)))
+        || blocker.isFromScreenSharing(event) {
         return Unmanaged.passUnretained(event)
     }
     if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 0x25, // L
@@ -293,7 +298,7 @@ nonisolated enum CurtainGuard {
             try process.run()
             return process
         } catch {
-            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "curtain").error("couldn't start the guard: \(error.localizedDescription, privacy: .public)")
+            Log(.curtain).error("couldn't start the guard: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

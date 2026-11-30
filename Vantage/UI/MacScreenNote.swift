@@ -95,6 +95,7 @@ struct MacScreenNote: View {
             }
         }
         .buttonStyle(.onCardProminent)
+        .prominentFill()
         .disabled(isWaking)
         .accessibilityLabel(buttonLabel)
         .accessibilityIdentifier(kind == .asleep ? "session.wakeDisplay" : "session.retryScreen")

@@ -15,6 +15,15 @@ final class TailscaleReachability {
     private let queue = DispatchQueue(label: "vantage.reachability")
 
     func start() {
+        #if DEBUG && canImport(UIKit)
+        if ClientOptions.tailscaleStartsOff {
+            pretendsOff = true
+            // Leaving the app stands for going to Tailscale and turning it on.
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pretendsOff = false }
+            }
+        }
+        #endif
         refresh()
         monitor.pathUpdateHandler = { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -22,8 +31,16 @@ final class TailscaleReachability {
         monitor.start(queue: queue)
     }
 
+    #if DEBUG
+    /// `-VantageTailscaleOff 1`: off until the app has been left once.
+    private var pretendsOff = false
+    #endif
+
     func refresh() {
-        let addresses = VantageNetwork.localTailscaleAddresses()
+        var addresses = VantageNetwork.localTailscaleAddresses()
+        #if DEBUG
+        if pretendsOff { addresses = [] }
+        #endif
         isActive = !addresses.isEmpty
         address = addresses.first { !$0.contains(":") } ?? addresses.first
     }
@@ -33,6 +50,18 @@ final class TailscaleReachability {
 
     /// Tailscale on the App Store, for when the app isn't installed.
     static let appStoreURL = URL(string: "https://apps.apple.com/app/id1470499037")!
+
+    /// The Tailscale app is installed on this device, so Open rather than Get. iOS answers only for
+    /// schemes listed in `LSApplicationQueriesSchemes` (Info.plist has `tailscale`).
+    static var isAppInstalled: Bool {
+        #if canImport(UIKit)
+        URL(string: "tailscale://").map { UIApplication.shared.canOpenURL($0) } ?? false
+        #elseif os(macOS)
+        macTailscaleBundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+        #else
+        false
+        #endif
+    }
 
     static func openTailscaleApp() {
         #if canImport(UIKit)

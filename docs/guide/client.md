@@ -3,20 +3,120 @@
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
 - **App lock** (Face ID, Settings → Privacy & Security): on iOS the view tree stays alive while
-  locked and `LockCurtain` (in `ContentView.swift`) raises an opaque window above every sheet and
-  cover. Never go back to swapping the root view for the lock screen: that dismissed open sheets
+  locked and a window above every sheet and cover hides it (`LockCurtain` in `UI/AppPresence.swift`).
+  Never go back to swapping the root view for the lock screen: that dismissed open sheets
   and threw away half-typed input whenever the user switched apps (e.g. copying a Tailscale
   secret from Safari on iPhone). The same goes for the session's full-screen cover: the screen
   session stays connected under the curtain, as on the Mac, and is there when Face ID clears; never
-  swap it for `LockOverlay`, which ended the session. visionOS still swaps views. **How soon it locks**:
-  `AppLockDelay` (Settings → Privacy & Security → Lock; iOS and visionOS; `vantage.appLockDelay`,
-  default 15 minutes), timed from leaving the app on a `ContinuousClock` so sleep counts and changing
-  the clock doesn't; locking the device locks it if the app is still running to hear so
-  (`watchProtectedData`; a suspended app isn't, so don't promise it in the UI). While away inside the
-  delay `isAway` keeps `LockCurtain` up, showing only `LockGlyph`, so the app switcher's snapshot
-  never shows a computer's screen. The lock screen is the glyph and an Unlock button naming the
-  biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen without
-  asking, for screenshots.
+  swap it for `LockOverlay`, which ended the session. visionOS still swaps views. One lock for the
+  app (`AppLock.shared`, every platform). **Who hears the app leave** (iPhone and iPad, 2026-11-29):
+  `AppPresence`, from UIKit's scene notifications, never a view's `scenePhase`. The session is a
+  UIKit full-screen presentation (Session cover, below), which takes the list out of the window, and
+  SwiftUI then holds back the list's `onChange` actions and stops applying its state changes until
+  the list is back. The list's scene-phase handler used to lock the app, so while a session was up
+  it came back unlocked, the app switcher and a connected display showed the computer, a session
+  opened at launch was never held (its phase, passed down from the list, stayed `inactive`), files
+  stopped when the app left (no background time asked for), and Face ID could leave the app stuck on
+  the away glyph. Nothing that must happen when the app leaves or returns may hang off a view's
+  `onChange`. `AppPresence` owns App Lock's clock (`appDidEnterBackground` once every window scene is
+  in the background, `appWillReturn` on the way back before the curtain lifts, `authenticate` once
+  active and at launch), `TransferBackgroundActivity`, a curtain window per window scene,
+  `ExternalDisplay.isCovered`, the requests that wait for Face ID (`openRequested`: widget, Siri,
+  link, Connect When Casement Opens) and showing a pairing link over whatever is in front (Pairing links in [connection.md](connection.md)). The session's
+  own `scenePhase` comes from its window scene (`CoverScenePhase` in `SessionCover.swift`). **How soon
+  it locks**: `AppLockDelay` (Settings → Privacy & Security → Lock; iOS and visionOS;
+  `vantage.appLockDelay`, default 15 minutes), timed from leaving the app on a `ContinuousClock` so
+  sleep counts and changing the clock doesn't; locking the device locks it if the app is still
+  running to hear so (`watchProtectedData`; a suspended app isn't, so don't promise it in the UI).
+  While a scene is away inside the delay its curtain shows only `LockGlyph`, so the app switcher
+  never shows a computer's screen. On iPhone that starts as soon as the app is inactive (the switcher
+  opened from inside Casement shows a live card, not a snapshot), except while Casement itself is
+  asking for Face ID or a permission (`OwnSystemPrompt`: Type Password, an agent's Always Allow, the
+  microphone); on iPad only once the scene is in the background, since a window can stand inactive
+  beside another app's. A connected display shows the glyph from the same moment (a display scene in
+  the background keeps whatever it last drew). The lock screen is the glyph and an Unlock button
+  naming the biometry; the words are VoiceOver's only. `-VantageLockPreview 1` holds the lock screen
+  without asking, for screenshots; `-VantageLockPreview session` starts unlocked and then never asks,
+  so a test can leave and see the lock come back. Kept test:
+  `SessionUITests.testAppLockCoversTheSessionOnReturn` (fails on the code before `AppPresence`).
+  Checked on the iPhone 18 Pro simulator, Face ID enrolled and matched with `notifyutil`
+  ([testing.md](testing.md)): a session from the list; one opened at launch with 300 MB sending (it
+  kept sending for the ~26 s iOS allowed, paused, resumed on return); the switcher opened from a
+  session; Trackpad & Keyboard; the pretend display (glyph while away, the picture after Face ID); a
+  widget link to another computer while a session was open and locked (that session closes and the
+  other opens after Face ID). Needs a device check: real Face ID timing, iPad windows side by side, a
+  real display or AirPlay.
+- **Clipboard** (iPhone, iPad, Vision Pro; `ClipboardSync` in `Model/ClipboardSync.swift`;
+  the wire and host rules are Clipboard in [mac-client.md](mac-client.md)): the computer's copies
+  arrive by themselves (`apply`, written `localOnly`). The host sends its clipboard as every session
+  starts, after every reconnect, so a payload whose SHA-256 fingerprint matches the last one written
+  here (`vantage.clipboard.lastReceived`, kept across launches; never the content) isn't written
+  again: until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
+  and Send Clipboard then sent the computer's old text back (checked in the simulator against the
+  PC synthetic host's `--clipboard-text` and a cold relaunch). **Offer to Send What I Copy** (2026-11-29;
+  iPhone and iPad; `ClipboardOffer` in `ClipboardSync.swift`, `ClipboardOfferPill` in `SessionNotices.swift`;
+  Settings → Connection → Clipboard, `vantage.offerClipboard`, on by default): leaving the app notes
+  `UIPasteboard.changeCount`; coming back, within 15 s of the session being live, a count Casement didn't
+  write or read itself and hasn't offered is offered once, by the strip (stacked like the dictation panel;
+  not while the panel or dictation is up): "Send Link/Text/Picture to Mac" from `hasImages`/`hasURLs`/
+  `hasStrings` (no prompt, content unread), and Paste, which sends then taps ⌘V (Ctrl V on a PC) through
+  `tapChord`, so the host writes the clipboard before the key. It clears after 6 s (15 with VoiceOver), on
+  any click, key or typing, and on leaving. **Allow Paste**: iOS 27's switch is Settings → Apps → Casement →
+  Paste from Other Apps (Ask / Deny / Allow; checked in the simulator). A read that waited over 350 ms was
+  the prompt: the first time, a one-time `PastePermissionNote` with a Settings button
+  (`vantage.clipboard.pasteNoteShown`); a declined read shows the note saying so (in place of the plain
+  `notAllowed` notice). Settings → Connection → Paste from Other Apps opens Casement's page
+  (`openSettingsURLString`). No `UIPasteControl`: its look is fixed, and the offer is a glass pill. Checked in
+  the iPhone simulator against the PC synthetic host's input log: offered after `simctl pbcopy` while away,
+  declined while set to Ask (nothing sent, no Ctrl V), then with Allow the text (35 B) and Ctrl V arrived.
+  Needs a device check: a real copy from Safari (Link) and Photos (Picture), the prompt's timing. Send Clipboard
+  (`payloadForSending`) asks the pasteboard which kinds it holds (`hasStrings`, `hasImages`,
+  `hasURLs`, which never prompt), reads only those, skips converting a picture over 40 MP, fits the
+  message, and says why when it sends nothing or less (`ClipboardProblem` in `clipboardNotice`:
+  empty; Paste from Other Apps declined, iOS's paste prompt; only a file; too large; the picture
+  left out). Declined (`notAllowed`) only when the empty read waited past `promptedReadTime` (350
+  ms), i.e. on a prompt a person answered; an empty read that came straight back (`unreadable`: Deny,
+  or a failed read) says "Casement couldn't read what you copied. Check Paste from Other Apps in
+  Settings." with the same Settings button (`PasteNote`), never that the person refused something
+  they weren't asked (2026-11-29: a fresh install said "wasn't allowed" with no prompt). On the iPhone
+  27.2 simulator a read after `simctl pbcopy` came back empty in 8 ms with no prompt, from the panel
+  and from the offer, even with no XCTest runner attached and Paste from Other Apps on Ask; needs a
+  device check that a real iPhone shows "Allow Paste" for both. Checked on an iPad simulator with the PC synthetic host's input log: sent once the
+  paste permission was granted, "not allowed" before, "empty" with nothing copied. There is no
+  paste-through on iOS: ⌘V from a hardware keyboard pastes the computer's own clipboard. Binding ⌘V
+  to UIKit's Paste (whose read never prompts) was tried and dropped: the view takes keys in
+  `pressesBegan`, so a plain `paste(_:)` never ran, and a `UIKeyCommand` for it lost one of two ⌘V
+  presses in a hardware-key UI test; it needs a real iPad and keyboard to get right.
+- **Leaving for a moment** (2026-11-29; iPhone and iPad only: `ScreenSessionModel.leave`,
+  `ClientSession.holdForBackground`/`resumeFromHold`, `UI/BackgroundTime.swift`): going to the
+  background no longer drops the session at once. With Settings → Connection → Stay Connected After
+  Leaving on (a switch; `vantage.backgroundGrace` keeps seconds, 0 = Off, default 30, and iOS allows about 25)
+  the connection stays `connected` under a UIKit background task: held keys and buttons are let go
+  (`hostCommand(releaseAllInput)`), sticky modifiers clear, dictation stops for review and the
+  player stops (`macAudio.connectionLost`), exactly as before; a host with `HostCapabilities.streamPause`
+  is sent `streamPause(true)` and sends no video or sound; an older host or a PC keeps sending and the
+  session drops frames and audio packets (its sound is turned off with `audioRequest(false)`); the
+  250 ms loop sends only a ping a second. Viewport and frame-rate changes made meanwhile (the app
+  switcher's snapshots rotate the scene; Low Power Mode) are held and sent on return. Back in time:
+  `streamPause(false)` (or `requestKeyframe` and sound back on), no handshake, no overlay, the last
+  frame shows until the keyframe lands, and `resumedPictureLimit` (4 s) reconnects if no frame
+  comes (unless the host says its display is asleep or its picture is missing). The hold ends, as
+  `suspend()` always did (socket cancelled at once with `MessageChannel.cancelNow`, since the app
+  may be frozen before an awaited close), at the setting's time, 5 s before the system's
+  `backgroundTimeRemaining` (polled once a second: it reads as practically infinite when the scene
+  first reaches the background, and `Duration.seconds` of that crashed), or on the task's expiry.
+  Measured in the iOS 27.2 simulator: iOS froze the app 26 s after it left, before a 30 s timer or
+  the expiry handler ran, so in practice the hold lasts about 25 s. A drop or the host ending the
+  session while away goes to `suspended`/`failed` with no retries in the background. Unchanged
+  around it: App Lock's curtain covers the picture on return until Face ID clears (the session is
+  connected underneath); the Mac's Curtain stays up through the hold and its 60 s grace starts only
+  when the hold ends; a PC keeps its fitted mode (`DisplayHolds`) through both; files keep their own
+  background task (`TransferBackgroundActivity`). The native Mac app and visionOS still suspend
+  straight away (they aren't suspended in the background); the iPad app on a Mac holds like an
+  iPad. Checked on the iPhone simulator against a Mac synthetic host (paused, resumed with a
+  keyframe, no second handshake; after 40 s away it reconnected) and the Windows synthetic host
+  (frames dropped, keyframe on return). Needs a device check: a real iPhone on cellular, App Lock
+  set to Immediately, Low Power Mode.
 - **The iPad app on a Mac** ("Designed for iPad", e.g. a TestFlight install; `MacHostedIPadApp`,
   `ProcessInfo.isiOSAppOnMac`): not the native Mac app, but people do run it. Its scene goes to
   the background whenever the window leaves the screen (another Space, a full-screen app), so
@@ -28,14 +128,203 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   iOS apps.
   The list's Grid/List is its own toolbar button beside Sort, and Settings → Appearance →
   Computer List.
+- **First launch and Set Up a Computer** (`FirstRun` and `SetupMemory`/`SetupProgress` in
+  `Model/FirstRun.swift`; `OpeningGreeting`/`CasementMark` in `UI/FirstRunGreeting.swift`;
+  `FirstRunFlow`, `WelcomeCard`, `FirstRunPresentation` in `UI/FirstRunFlow.swift`; `SetupGuide` in
+  `UI/SetupGuide.swift`; 2026-11-29). A launch with no computers saved and the welcome never seen
+  opens, in one full-screen cover on iPhone (a centred card over a lavender wash on iPad; a sheet on
+  the Mac and visionOS): **the greeting** (the mark drawn in SwiftUI from the icon's geometry,
+  frame in, pane swinging open on its hinge with light behind it, the name rising; about two
+  seconds, a tap skips it, still and brief under Reduce Motion), which resolves into **the welcome**
+  (the mark moves into the card through `matchedGeometryEffect`; name, one line, four points, one
+  Continue), then **the steps**: Install Casement Host (link, Send Link, Handoff; Continue moves on
+  and the step waits with a spinner until the computer answers), Tailscale (Open or Get by
+  `TailscaleReachability.isAppInstalled`, which needs `tailscale` in `LSApplicationQueriesSchemes`;
+  the optional key row pushes `TailscaleAccountScreen`), Add the Computer (Add from Tailscale /
+  Add Manually; the first computer saved after setup opened becomes its computer), Pair and
+  Connect (where the code is, through `HostNoun.pairingInstruction` and the computer's name; Connect
+  closes the flow and opens the session, whose `PairingPrompt` asks for the code). Every state is
+  live: Tailscale from reachability (re-read when the app comes back), the host and pairing from an
+  availability probe of that computer every 3 s until it answers, then every 10 s, only while setup
+  is on screen; a step finishing plays `Haptic.stepDone` (iPhone). Leaving is expected:
+  `vantage.firstRun.inSetup` brings a relaunch straight back to the steps, and `SetupMemory`
+  (`vantage.setup.memory`: moved past the host step, the computer's id) keeps the place; Connect
+  forgets it so the next setup starts fresh. Later closes it. Never shown when computers exist at
+  launch (an update, or iCloud's list; `vantage.firstRun.welcomed` is then set), and the greeting or
+  welcome steps aside if iCloud's list lands while they're up; a widget, Siri, link, file or
+  `-VantageAutoConnect` launch skips the greeting. No research-backed reason for a "your computers
+  are here" moment turned up, so a synced device just opens on its list. Reopened by Settings ›
+  Help › Set Up a Computer (iOS, visionOS; closes Settings first, one sheet at a time), Help › Set
+  Up a Computer… on the Mac, and the empty list, all as a sheet. Debug: `-VantageOpenScreen
+  greeting|welcome|setup` opens that screen whatever was seen (writes nothing but the flow's own
+  progress; both act once per launch, so a session closing doesn't bring them back), `-VantageFirstLaunch 1` forgets the welcome and setup were seen and starts at the
+  greeting, `-VantageTailscaleOff 1` reports Tailscale off until the app has been left once (for
+  walks of the Tailscale step). Walked end to end on the iPhone simulator against a synthetic host
+  (greeting, welcome, each step turning into a check, leaving mid-flow and returning, pairing, the
+  first session, relaunch with none of it, Settings › Help › Set Up a Computer) and checked on a
+  13-inch iPad simulator, light and dark, and at the largest accessibility text size. Needs a
+  device check: the haptic's feel, Handoff of the download link, Open/Get Tailscale with the real
+  app, and the Mac and visionOS sheets (built, not run).
+- **Report a Problem** (a page of its own on Settings' front page, Help › Report a Problem… on the Mac,
+  and a failed or ended session's card, whose button has the ellipsis because it opens a sheet; About
+  no longer repeats it): see [diagnostics.md](diagnostics.md). Settings → Privacy & Security → Logs
+  shows the log's size and Clear Logs (`LogsPrivacySection`).
 - **Device list and Settings**: the list's gear opens Settings as a sheet with Done on every
   device (`DeviceActions.showSettings`; `SettingsSheet` on iOS and visionOS, `MacSettingsSheet`
   on the Mac), never a pushed page: Drew wanted the list to stay where it is. The pages push
-  inside the sheet's own stack. An empty list shows `DeviceListEmptyState`: the three setup
-  steps (install Casement Host, add the computer, pair) with a link to the download, then Add
-  from Tailscale… and Add Manually… as two equal bordered buttons, side by side where they fit.
-  It is the setup guide for a two-part product, so the steps stay spelled out; buttons in a
-  window's content are bordered, not glass (`CODING_STANDARDS.md`).
+  inside the sheet's own stack. An empty list shows `DeviceListEmptyState`: one line on what's needed, Set Up a
+  Computer (prominent; opens the same steps as the first launch, rather than a second copy of
+  them), then Add from Tailscale… and Add Manually… as two equal bordered buttons, side by side
+  where they fit; buttons in a window's content are bordered, not glass (`CODING_STANDARDS.md`).
+  Its picture is
+  `ComputerSearchAnimation` (this device, travelling dots, a computer, rings spreading from the
+  device; `TimelineView` at 30 fps only while on screen, still under Reduce Motion, one VoiceOver
+  element), which Add from Tailscale also shows while it loads the tailnet and while any computer
+  is still being checked for Casement Host. "Get Casement Host" has a Send Link `ShareLink` beside
+  it (`GetHostLink`, also in Add from Tailscale's footer), and while the empty list, Add from
+  Tailscale or Add Computer is up the app publishes an `NSUserActivityTypeBrowsingWeb` activity for
+  the download page (`offersHostDownloadThroughHandoff` in `AddComputerViews.swift`, iOS only), so a Mac on the same iCloud
+  account offers it in its Dock; setup's first step says so in one line. Handoff itself needs two real
+  devices and hasn't been seen working yet.
+- **Last screen** (`LastScreenStore`, `LastScreenRecorder`, `LastScreenThumbnail`, 2026-11-28):
+  each card and row shows a small picture of what the computer showed when this device last saw
+  it. Settings → Privacy & Security → Show Last Screen (`vantage.lastScreenPreviews`, on by
+  default); off deletes every picture at once, and removing a computer deletes its own
+  (`DeviceStore.forgetOnThisDevice`, also when iCloud removes it). Files are
+  `Application Support/Vantage/previews/<device id>`: HEIC (JPEG fallback), ≤ 800 px on the long
+  side, a few KB to tens of KB, complete file protection on iOS and visionOS, excluded from
+  backups, never synced, never in `DeviceCatalog`, never logged. The session model owns a
+  recorder while the picture is live (never in Trackpad & Keyboard): it captures in `stop()`,
+  on `willResignActive` (before the switcher's snapshot and `suspend()`), and at most once a
+  minute. The picture is `AVSampleBufferVideoRenderer.displayedPixelBuffer()` (iOS 17.4+; the
+  Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
+  (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
+  no second decoder. Once any computer has a picture every card and row makes room for one (the
+  glyph on a quiet `.fill.tertiary` frame stands in for the rest), and the grid goes two across on a
+  phone (`minimum: 160`). The frame is 16:10; a picture more than 20 % off that (a display fitted
+  to an upright phone) shows whole over a blur of itself instead of cropped. Nothing is drawn over
+  a picture but the status dot. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
+  app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
+  switcher). The Mac client shows it in the selected computer's header. Test:
+  `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
+- **Computer cards and rows** (`DeviceRow`, `DeviceCard`, the pieces in `DeviceCardParts.swift`;
+  design audit #3, #4, #12, #14, #15, #17, 2026-11-29): the picture or glyph tile with the status as
+  a 10 pt dot on its bottom-trailing corner (a 2 pt ring of the card's colour; green ready or online,
+  orange needs pairing / permission / an update, red identity changed, grey no answer with the tile
+  at 50 %, none before a first check), the name with how it was last reached as a small secondary
+  glyph (`ConnectionHistory.Route`: Tailscale `point.3.connected.trianglepath.dotted`, local network
+  `wifi`, private address or any other saved address outside Tailscale `network`; loopback test hosts
+  read as private), then what the computer is (`SavedDevice.kindName`: the model its host reported,
+  shortened to "MacBook Pro (14-inch)" by `shortModel`, else "Mac" or "PC") with words in the status
+  colour only when something needs doing (`HostAvailability.actionWords`: Needs pairing, Needs
+  permission, Update Casement Host, Identity changed). No address, last-connected time or chevron:
+  they're in Info. A narrow card's second line drops the size, then the model, so the words always
+  fit (`DeviceKindLine`, `ViewThatFits`). While a new round of checks runs, the last status stays,
+  its dot at 50 % (`HostAvailabilityStore.stale`), instead of a spinner per row. At accessibility
+  sizes a row stacks (picture full width on top, then name and model wrapping at word boundaries).
+  VoiceOver reads one element per computer: "My Mac, MacBook Pro (14-inch), Available, over
+  Tailscale" (`DeviceAccessibility.label`); never the address or "Host status". Grid cards sit on
+  `secondarySystemGroupedBackground` (glass only on visionOS), with a dashed Add Computer tile last
+  (the same menu as +, hidden while searching). An iPad starts on the grid
+  (`DeviceStore.gridByDefault`, until the person picks a layout), whose columns grow from 280 to
+  380 pt; the list keeps rows to about 760 pt wide (`contentMargins`). With no computers the bar has
+  only Settings and +: no layout, sort or search (`SearchableWhen`). The menu reads Connect,
+  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Log In |
+  Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
+- **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac), the computer's page:
+  the last screen or glyph, the name, what it is (the whole model), a live availability check, then
+  a row of 56 pt round actions (`RoundActionButton`: Connect, Trackpad & Keyboard on a Mac on iOS,
+  Send Files, Check Connection; Connect is hidden on the Mac client, whose sidebar connects; at
+  accessibility sizes they become full-width bordered buttons). An action closes the sheet and then
+  acts (`DeviceActions.closeInfo(then:)`, run from the sheet's `onDismiss`). Check Connection's
+  results appear right under the actions. The facts follow in groups: Connection (Route or Last
+  Route, Address, Private Address, Encryption), Pairing (Paired, Identity), This Computer (Model
+  when known, Platform), On This iPhone (Synced, Last Connected), then Remove at the foot. Edit
+  opens the usual sheet over it. Route, Paired's date and Encryption come from
+  `ConnectionHistory` (`vantage.connectionHistory`, this device's own: first and last connection
+  and the last route, `lastRoute`, with `lastRouteWasLocal` kept for older builds, written in
+  `ScreenSessionModel.connectionStateChanged`; also how and when this device paired,
+  `ClientSession.pairedBy`: "Through your Apple Account" / "With a code" / "With a pairing link",
+  then the date; a pairing from before that was kept shows only the date); without it, Paired says
+  what the availability check shows. Set Up a Computer's last step says "<computer> pairs through
+  your Apple Account." instead of asking for the code when the probe's `pairsThroughAccount` is set
+  (Apple Account pairing in [connection.md](connection.md)). A loopback test host reads This Mac there, in the session panel and in Check Connection (DEBUG only; `ConnectionHistory.Route.testHostName`). Route names are one set everywhere: Tailscale, Local Network, Private Address (Route in `GLOSSARY.md`). A saved private address
+  is listed under Address. **Check Connection**
+  (`ConnectionCheck`) tries every way at once and shows each with a tick, cross or warning and the
+  time the TCP connection took to open (one round trip): the local route when Local Network is on
+  and the computer is advertising under its key, the private address when one is saved (Private
+  Address in connection.md), the saved address through the signed
+  availability check (`HostAvailabilityProbe.probe(_ route:…)`, which proves the key), and on a
+  Mac Screen Sharing's port 5900 at the saved address and at the home address if saved. Then one
+  sentence (`ConnectionCheck.summary`), a header naming the network it ran on ("Checked on Wi-Fi"),
+  and a row when Tailscale isn't up on this device. No new
+  destinations: only the computer's own addresses.
+- **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1): until the picture
+  arrives the session shows one dark glass card (360 pt) over the computer's last screen blurred
+  30 pt under 40 % black (black without one), with a 44 pt glass close button at its top-leading
+  corner. "Connecting to ⟨name⟩…" with what's being tried ("Over Tailscale", "On your local network
+  or over Tailscale", "At its private address or …"); "Reconnecting to ⟨name⟩…" only once this
+  session had connected (`ClientSession.hasConnected`). After 2.5 s still trying, Check Connection
+  appears; as soon as an attempt fails (`ClientSession.lastFailure`: no answer, refused, dropped;
+  `HostRoute.connectFirst(…, refused:)` tells a refusal from silence), or 8 s into failing
+  reconnects (`failingSince`), it becomes "⟨name⟩ isn't answering" ("isn't ready" when it refused)
+  with an orange dot, the reason in plain words (asleep or off; Casement Host not running; Tailscale
+  off on this device, with Open Tailscale), a small "Still trying…", and Try Again (the one
+  prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
+  offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
+  entering that state. Attempts carry on with the usual backoff and the first that gets through
+  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card. The orange dot is part
+  of the title's text, so a wrapped title keeps it beside its first word. **The backdrop never sizes
+  the session** (2026-11-29): the blurred last screen is an overlay on black, clipped; as a
+  `scaledToFill` image in the session's ZStack it made the stack as wide as the picture, so at
+  accessibility sizes the full-width card ran off both sides of the screen (the identity-changed
+  card at AX1 and AX5 lost its close button), and the session measured that width as its screen
+  (Picture on a phone held upright).
+  **Refusals Try Again can't fix** (`ClientSession.refusal`, 2026-11-29): a changed identity leads
+  with Scan Pairing QR Code and Forget Identity… (no Try Again or Check Connection); too many wrong
+  pairing codes says when pairing opens again ("…opens again at 8:48 AM", from the minutes in the
+  host's own words, `SessionAdmission.pausedMinutes`) and its only button counts down, disabled,
+  "Try Again in 4:39" (a `TimelineView` while the card is up; the pause covers links and the
+  Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
+  Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
+  the card takes the width it's given (at most 560 pt on a wide screen), is as tall as its words while they fit and scrolls inside the
+  height only when they don't (`ViewThatFits`), and stops growing at accessibility3
+  (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
+  bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
+  own; the dictation panel's review field keeps 3 lines and scrolls. Checked on the iPhone 18 Pro
+  simulator at the largest size: the list, setup, the connecting card, the pairing prompt, Info, the
+  session panel and the dictation panel.
+- **Pairing prompt** (`PairingPrompt`, audit #5): "Pair with ⟨name⟩", the host's instruction, then
+  six 44 × 56 boxes the code fills; one clear `TextField` laid over them takes the typing
+  (`UIKeyboardType.digits`: the number pad on iPhone, the full keyboard's numbers on iPad, where `.numberPad` became a popover pad over the title and instructions with a hardware keyboard or a floating one, as it did over Add Computer's Pairing Link row from the Port field; `.oneTimeCode`, so AutoFill and Paste work; no suggestions) and is VoiceOver's single element,
+  "Pairing code", value "3 of 6 digits". It sends on the sixth digit; Pair stays for VoiceOver and
+  a hardware keyboard's Return. A refused code comes back as a fresh prompt with the host's own
+  reason (`AuthResult.message`), shakes the boxes (none under Reduce Motion), clears them and plays
+  `.error`. Boxes stop growing at accessibility1.
+- **Add from Tailscale** (`TailscaleDevicesSheet`, audit #6): each computer's status is one short
+  phrase in its dot's colour that never wraps (Checking…, Ready to add, No Casement Host, Seen
+  yesterday, Needs permission, Needs an update), with the long form as the row's VoiceOver label;
+  the scan's state shows once under the search animation ("Checking 3 computers…"); computers ready
+  to add sort first; the footer is just Get Casement Host and Send Link; devices that can't be
+  controlled sit in one collapsed row ("2 devices can't be controlled").
+- **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
+  `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a
+  second and, if no widget, Siri, link or opened file filled `PendingConnection` and no
+  `-VantageAutoConnect` is set, puts the computer there, so it opens once App Lock clears, as Siri
+  does. Taken once per process, so a failed connection or a Disconnect never tries again;
+  choosing a computer replaces the last; removing it clears it. Checked on the iPhone simulator:
+  a plain relaunch opened the synthetic host's session.
+- **Edit Computer** groups its rows: Computer (name, address, port, Connect When Casement Opens),
+  Picture (quality, codec, Virtual Display or Fit Display), While Connected (sound, Curtain),
+  Controls (Natural Scrolling, ⌘ Acts as Ctrl on a PC, the control strip), Mac Sign-In, Identity.
+  **What was typed stays until Save or Cancel** (2026-11-29): the fields are filled once
+  (`filledFrom`); before, `.onAppear` filled them again whenever the sheet came back into the window,
+  so a session opened over it (a widget link) and closed put the saved name back. A field not touched
+  follows a change made elsewhere meanwhile (`follow(_:)`: the session panel's sound, iCloud), and
+  Save writes over the computer as saved now, not the copy the sheet opened with (which dropped an
+  identity or platform a session had learned meanwhile). Checked on the iPhone simulator: Edit
+  Computer's name, Add Manually's name, address and port, and Settings' Report a Problem text all
+  survived a widget link's session and Disconnect.
 - **Screen session model** (`ScreenSessionModel`, `Vantage/Model`): one `@Observable` object per
   screen session owns the connection (`ClientSession`), the picture (`VideoStreamController`),
   `InputController`, `DictationController` and `MacAudioPlayer`, and wires them together once
@@ -93,29 +382,260 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (value): the system reorder handle is named after the row's label ("Reorder Escape"), so a
   description folded into the label made it "Reorder Escape, Esc key" on iOS 27. Tests:
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
-  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`.
-- **Session menu** (`ControlStrip.sessionMenu`): `fullMenu` where both size classes are regular (iPad), `shortMenu` wherever either is compact (a phone), because a phone in landscape shows about seven rows and the full menu has over twenty: Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸ (Dictation History… sits here, after Send Clipboard, while the history is on), Mac/PC ▸ (includes Fit Display / Virtual Display on compact), Controls ▸, Disconnect. The rows are shared (`fullMenu` places Fit Display / Virtual Display and Quality right under Audio and Curtain; compact puts Quality in the Mac/PC submenu).
-- **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in
-  `Model/ConnectionDetails.swift`, 2026-11-23): the session menu's Connection item
-  (`session.menu.connection`; full menu under Quality, the phone's short menu in the Mac/PC
-  submenu; the Mac's Session › Connection ⌃⌥⌘I; not in Trackpad & Keyboard) shows a glass card in
-  the corner across from the control strip (top right while the strip is hidden, in tabletop and
-  on visionOS), and the same item or the card's close button hides it. An iPhone held upright
-  (compact width, regular height) gets a short sheet instead (330 pt detent, background
-  interaction on). Only what the device measures or knows: round trip (the 250 ms ping loop's
-  mean per second, with a 30 s sparkline), route and the address the connection resolved
-  (`ClientSession.route`, `remoteAddress`), the decoded picture's pixels
-  (`VideoStreamController.pictureSize`), codec, frames and bits received per second, frames this
-  device couldn't use, quality and the platform. No host version (`Challenge.hostVersion` is
-  always "1.0") and no decode time (`lastDecodeMillis` times the hand-off to the renderer, not
-  the decode). The meter runs, and the model publishes, only while the card is open. Checked on
-  the iPad simulator against the Windows synthetic host (both strip corners, light and dark); the
-  iPhone sheet couldn't be opened by automation (the short menu's submenus dismiss on a synthetic
-  tap) and still needs a look.
-- **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session menu (`qualityPicker`, `session.menu.quality`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
+  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
+  editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
+  `HostCommand.openSiri`; the session panel's Mac group has it too.
+- **Phone strip, shortcuts and App Keys** (2026-11-29): **Standards**: `ControlStripLayout.phoneStandard`
+  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, App Keys | Apps, Dictate, Keyboard; two rows upright, one sideways) is
+  `platformStandard` on an iPhone; `standard` (iPad) gained App Keys and is `standardHistory`'s sixth
+  entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
+  earlier iPad standard (or, on an iPhone, the current iPad one) to this device's standard, once; a
+  computer's own untouched strip becomes nil so each device shows its own; anything customised stays
+  (`CustomShortcutTests.savedStripsMoveToThePhoneStandardOnce`). Disconnect is off the phone's strip
+  (the panel has it) and keeps 12 pt of space when added. Escape is an "esc" keycap everywhere
+  (`keycapText`), arrows are `arrow.*` (chevrons read as ⌃ and as Collapse). **Your shortcuts on the
+  strip**: a layout holds `StripEntry`s, `.item(StripItem)` or `.shortcut(UUID)` stored as
+  `shortcut:<uuid>` (older builds drop it as an unknown value); `visibleEntries(excluding:known:)`
+  skips a shortcut this device doesn't know without removing it, and `replacingVisible(with:isHidden:)`
+  keeps hidden places where they were. The editor lists them under Your Shortcuts (teal tiles, the
+  chord as the tile's text when there's no symbol). **App Keys** (`StripItem.appKeys`, iPhone and iPad;
+  `AppKeysRow` in `UI/AppKeysRow.swift`; model `AppKeys` in `Model/CustomShortcut.swift`): the strip
+  item draws the front app's icon with a ⌘ badge (`AppKeysGlyph`) and toggles
+  `ScreenSessionModel.isShowingAppKeys`, a glass row stacked on the strip's inner side (with the
+  dictation panel and clipboard offer). It shares that place with the Apps rail and the session
+  panel: opening one closes the others. Keys: the front app's built-in set, your shortcuts for that
+  app, yours for every app, then + (`addShortcutForFrontApp`); they cross-fade as the front app
+  changes. Touch and hold opens the editor straight away (one of yours to edit, a built-in one as a
+  copy for this app) and sends nothing: the release after a hold is swallowed (`heldKey`), cleared
+  when the next press begins (`AppKeyButtonStyle(onPress:)`), never on a timer (a 1 s timer let a
+  longer hold send the key as well: holding Close Tab to change it closed the tab; checked in the
+  strip's row, the deck's and the key row above the keyboard against `synthetic key`). VoiceOver has
+  the same as an action. On a PC the strip item is `star.square` (no ⌘; the glyph is hidden from
+  VoiceOver, which read the Mac's badge as "Command", and the button says App Keys), the row holds only
+  your shortcuts and the session never offers apps (`isAppsAvailable` is false for a PC, even one that
+  lists them: a pretend PC that did put "For: Safari" in its New Shortcut). `showsAppsList` (the `appList`
+  subscription) also counts App Keys on the strip, the open row and the keyboard being up. **Key row**
+  (iPhone, keyboard up): `RemoteKeyboardField(accessory:)` hosts `AppKeysRow(style: .keyboard)` as the
+  keyboard's accessory (`KeyRowAccessory`, 52 pt, clear): esc, ⌃⌥⇧⌘ (sticky, `model.stickyModifiers`),
+  the app keys, Hide Keyboard. While it's up the strip steps aside (`stripStepsAsideForKeyboard`, any
+  orientation) and the App Keys row by the strip hides. iPad keeps its own keyboard and the strip. **No
+  system menus in an iPhone/iPad session**: any `Menu`/`contextMenu` presented while
+  `RemoteInteractionView` was first responder left iOS 27's type-to-select key input
+  (`_UITypeSelectKeyInput`) on it, and the software keyboard came up and stayed (design audit #2;
+  also a menu-style `Picker` in a sheet over the session). Fixed at the root: the picture is first
+  responder only while a hardware keyboard is connected (input.md); the strip's Move Controls and
+  Send File context menus are now Mac-only, and app keys use touch and hold, not a menu. Checked on
+  the iPhone 18 Pro simulator (upright and sideways, light and dark) and an iPad Pro 13" simulator
+  against a synthetic host with `--synthetic-app-cycle`: the row following the front app
+  (`~/Developer/release-shots/casement/2026-11-28-app-keys-follow-front-app.mp4`), keys, shortcuts
+  from the row and the strip and esc/⌘C from the key row reaching the host (its `synthetic key` log),
+  the migration from a saved previous standard. Needs a device check: the feel of touch and hold, a
+  real hardware keyboard connecting mid-session (`GCKeyboardDidConnect` makes the picture first
+  responder), VoiceOver order in the key row, Dynamic Type at accessibility sizes.
+- **Picture on a phone held upright** (`PictureLayout`, `PicturePan` in `Input/PointerMapping.swift`):
+  `RemoteSessionLayout.uprightPictureArea` (iPhone, compact width and regular height, not tabletop,
+  an external display or input-only) is the screen less the top inset and a band for two strip rows
+  (plus the home indicator); the band is on the strip's side, so a strip moved to a top corner sits
+  above the picture, never over it (the area is the same size either way, so nothing refits; the
+  strip's top margin there is 12 pt, like its bottom one). The picture sits in the middle of its
+  area, as a video does, so a wide computer's empty space is shared above and below (2026-11-29; it
+  used to sit under the camera with all of it below, where taps clicked the Dock: Outside the picture
+  in input.md). While something covers the lower half (the keyboard, the session panel's sheet, the
+  dictation panel) it moves up under the camera (`alignsTop`, animated with the layout's 0.3 s
+  ease-out); while an agent's banner or approval card is up it moves, and shrinks if it must, to just
+  under them (`agentBannerBottom`), so what the agent asks to touch stays in sight. Only the drawing
+  moves. `measuredViewport` sends that area's size, so Fit Display and Display
+  Size fit the area, and it never depends on the keyboard (no refit as it comes and goes). The
+  screen's size and insets are read from a `Color.clear` of their own (`screenGeometry`), never
+  from the session's stack, which grows with anything wider than the screen inside it (2026-11-29):
+  the connecting card's backdrop did, so every connect first asked for the last screen's width and
+  then, 64 ms later as the card went, for the right one (two refits per connect on a Mac with
+  Virtual Display or a PC), and the width grew each session as the wider pictures were saved
+  (1486 → 1724 → 2000 → 2322 at 1340 pixels high, reproduced). Checked on the iPhone simulator
+  against a synthetic host: one "streaming display" line per connect at 1280 × 1340, with Virtual
+  Display on and with a 2322-wide last screen saved.
+  `RemoteInteractionView` draws the display layer in `pointerMapping.videoRect` (area, alignment and
+  pan), so touches land where it's drawn, and re-lays out when the display changes shape
+  (`InputController.onDisplaySizeChange`). With the keyboard up, `PictureLayout.visible` is what the
+  keyboard (and, upright on iPad, a bottom strip) leave: a picture that fits stays put; one that
+  doesn't slides up just enough to keep the pointer in sight (on each pointer move,
+  `InputController.onPointerMoved`; 0.22 s ease-out, none with Reduce Motion) and a small outline of
+  the whole screen in the corner of what's visible shows which part is in view. Tests:
+  `CustomShortcutTests.thePictureFollowsThePointerAboveTheKeyboard`.
+- **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
+  `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
+  `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host
+  offers it). The strip's Apps item draws the front three apps' icons fanned like a deck; while the
+  rail is open their place shows the stack symbol, tinted. `RemoteApps` subscribes (`appCommand`)
+  only while the strip shows Apps or the rail is open, keeps the host's `appList`, asks only for
+  icons it lacks, and keeps decoded icons in a shared memory cache (`AppIconCache`, 96 at most,
+  nothing on disk). **Placement**: a phone held sideways gets a column just inside the camera's inset
+  on the strip's side, between the strip and the far end; with the keyboard up and no height left
+  there, a column on the far edge; everywhere else a row by the strip on the side facing the picture,
+  above it (or below when there's no room, as when the keyboard pushes the strip to the top); in
+  tabletop, along the bottom of the upright half. **Motion** (compared frame by frame with Drew's
+  reference at 60 fps): the rail is pulled out of the stack like a pill stretching — glass and icons
+  start folded on the stack, opaque within 70 ms, and spread along the rail on one spring (0.26 s,
+  bounce 0.05; most of the way at 150 ms, settled by about 250), each icon 8 ms behind the last;
+  closing folds them back (0.22 s, no bounce). Only icons that land in view fly; the rest appear
+  once the rail settles and clips to its rounded shape. Reduce Motion fades in place. **Rules**: tap
+  brings the app forward (`.bringForward` haptic) and closes the rail, since the picture is what you
+  wanted back; touch and hold offers Hide and Quit; a tap on the picture while it's open only closes
+  it (the dismiss layer sits under the strip, which stays usable); VoiceOver reads each icon as the
+  app's name with "Front" or "Hidden", Escape closes the rail. Closed, nothing of it is on screen to
+  catch touches. Checked on the iPhone 18 Pro simulator against a synthetic host both ways round,
+  light and dark, the strip in two corners, with the keyboard up, rotated while open and with Reduce
+  Motion; still unchecked: iPad, iPhone Duo tabletop (no Duo simulator in that run), Dynamic Type at
+  accessibility sizes, and the feel on a real iPhone.
+- **Fill Windows** (`SavedDevice.fillWindows`, `DeviceStore.setFillWindows`, synced like the other
+  per-computer choices; iPhone and iPad only): the Edit Computer sheet's Fill Windows (Macs) and the
+  session menu (full menu with Audio and Curtain, the phone's short menu in the Mac submenu, beside
+  Apps). `ScreenSessionModel` sends `windowOptions` at each connection and on each change to a host
+  with `windowFill` or `textFocus`, and nothing when it has never wanted either; the Mac client and
+  visionOS send none. Host side: Fill Windows in [mac-host.md](mac-host.md).
+- **Session menu** (`ControlStrip.sessionMenu`, the Mac and visionOS; iPhone and iPad open the session panel instead): `fullMenu`, and `shortMenu` wherever either size class is compact (kept for reference; only the panel reaches iOS now): Touch, Mac/PC Audio, Curtain, Files & Clipboard ▸, Mac/PC ▸, Controls ▸, Disconnect.
+- **Session panel** (`UI/SessionPanel.swift`, 2026-11-29; iPhone and iPad): the strip's session button (`session.toolbar.sessionPanel`, labelled "Session Panel" ("Session Menu" where it opens the menu)) opens it in place of the system menu (`ControlStrip.onShowSessionPanel`; the Mac and visionOS pass nil and keep the menu, and the phone's long-menu scrolling trouble went with it). An iPhone held upright (compact width, regular height, not tabletop) gets a sheet (`.fraction(0.56)` and `.large`, background interaction up to the first): the header (name, close, status line) stays put and the rest scrolls under it from the top every time it opens (a panel fitted without scrolling was measured against the taller detent, so it stood centred and overflowing, the header cut off and the toggles' names drawn above the sheet over the picture, 2026-11-29); at accessibility sizes the header scrolls too; the strip steps out while the sheet is up (its icons showed through the sheet's glass); everywhere else glass beside the strip (`SessionPanelPlacement`: on a sideways phone a 372 pt column the screen's height on the strip's side, over its end, or under a strip in a top corner (it covered the strip's leading half); turning the phone keeps it open, upright as the sheet and sideways as the column, since the sheet's close reads the window's live size classes (`windowUsesPanelSheet`; the copy SwiftUI held still said sheet as the turn began, so the panel closed); on an iPad 372 pt at the strip's corner, above it, or below a strip at the top, sized to its content and scrolling past that), growing out of the session button (scale 0.86 + opacity, spring 0.38 s / bounce 0.12; Reduce Motion fades), with a tap on the picture closing it rather than clicking (the strip stays usable). Contents: the computer's name; one status line (`wifi`/`network` symbol, route, the round trip from `ConnectionMeter`, lock + Encrypted, always true: WireGuard or `SessionCrypto`), which folds the Connection card's figures out under it (`ConnectionFactRows`; `model.isShowingConnection` means that on iOS), and the orange "Picture quality is lower until the connection improves" while `isPictureHeldBack` (`PictureHoldback` in `ConnectionDetails.swift`: the host's `streamStats` bitrate under 0.75 of the stream's start, clear again at 0.9; Quality in [connection.md](connection.md)); the meter runs while the panel is open (`measuresConnection`). Then six `PanelToggle`s, 3 columns (at accessibility sizes one column of rows, the circle then its name; two across broke "Disconnect" inside the word): Mac/PC Audio, Microphone (starts dictation and closes the panel), Touch (names the mode and flips Trackpad ↔ Direct Touch; hidden in Trackpad & Keyboard), Curtain, Keyboard (closes the panel), Disconnect; dimmed with the reason as the hint where the menu dimmed them. Display (not in Trackpad & Keyboard): Virtual Display / Fit Display with the host's reason in a footnote when it can't, **Display Size** while fitting (below), Quality as a segmented control, Fill Windows. Then Dictation History (a row of its own at the top of the list, with the microphone's work, no longer under Files & Clipboard) and three groups folding out one tap down (no system menus): Files & Clipboard (Send Files…, Transfers…, Send Clipboard, which now waits for the sheet to go first), Mac/PC (Apps, Siri, the host's shortcuts, Type Password, Sleep Display, Lock), Controls (Move Controls segmented, Customize Control Strip…, Collapse Controls). A row that opens a sheet closes the panel first and waits 0.45 s on an iPhone (a sheet can't open over the panel's sheet). Identifiers kept: `session.menu.macAudio`, `.curtain`, `.fitDisplay`, `.quality`, `.connection`, `.sendFile`, `.transfers`, `.dictationHistory`, `.apps`, `.fillWindows`; new ones are `session.panel.*`. `SessionUITests` open a group (`openPanelGroup`) before its row; `testCustomizeControlsFromTheSession` and `testSleepDisplayShowsAsleepStateAndWakes` pass on the iPhone simulator. Opening the panel lowers the software keyboard and closing it brings the keyboard back if it was up (`keyboardDownForPanel`; turning Keyboard off in the panel keeps it down): sideways on an iPad the panel was a short window squeezed over the keyboard. **Display Size** (`DisplaySize`, `SavedDevice.displaySize`, synced, `DeviceStore.setDisplaySize`; at accessibility sizes the choices stack as rows, picture beside name, and the size goes under the title): Larger Text 0.8, Default, More Space 1.25; `ScreenSessionModel.requestedViewport` asks for the device's points times the factor and its scale divided by it (the same pixels), at connect and on each change (a watcher sends `updateViewport`), shown as three drawn desktops with the size the host answered ("1336 × 700", `activeConfig.display` points). The 2026-11-29 changes were checked on the iPhone 18 Pro simulator upright and sideways at the default and the largest accessibility size, and on an iPad Pro 11" simulator sideways with the keyboard up. Earlier: checked on the iPhone 18 Pro simulator upright (sheet) and sideways (column) and an iPad Air 13" simulator, light and dark, against Mac and PC synthetic hosts: the toggles, More Space refitting the pretend display (874 → 1093 pt tall in the host log; `--synthetic-fits-display`), the status line appearing and clearing with `-VantageReportLoss 8`. Needs a device check: the feel and haptics, Dynamic Type at accessibility sizes, VoiceOver order, a real Mac with BetterDisplay at each size. **The stray keyboard** reported under the session menu and context menus didn't reproduce on this build (iPhone simulator, sideways and upright, with and without `-VantageIgnoreHardwareKeyboard`, with the old menu put back for the check). The likely cause was the synthetic host's `--synthetic-text-focus`, which reports a focused text field after a click reaches the picture, so the keyboard rule did what it should; the panel uses no system menu and swallows picture taps while open.
+- **Connection card** (`ConnectionCard`, `ConnectionDetails`/`ConnectionMeter` in `Model/ConnectionDetails.swift`, 2026-11-23): on the Mac (Session › Connection ⌃⌥⌘I) and visionOS (the session menu's Connection) a glass card in the corner across from the control strip (top right while the strip is hidden and on visionOS); on iPhone and iPad its rows (`ConnectionFactRows`) fold out of the session panel's status line instead. Only what the device measures or knows: round trip (the 250 ms ping loop's mean per second, with a 30 s sparkline), route and the address the connection resolved (`ClientSession.route`, `remoteAddress`), the decoded picture's pixels (`VideoStreamController.pictureSize`), codec, frames and bits received per second, frames this device couldn't use, quality and the platform. No host version (`Challenge.hostVersion` is always "1.0") and no decode time (`lastDecodeMillis` times the hand-off to the renderer, not the decode). The meter runs, and the model publishes, only while the card or the panel is open.
+- **Quality** (`SavedDevice.quality`, nil = Balanced; `QualityPreset.offered`, `label`, `summary` in `StripActions.swift`): Fluid (`motion`), Balanced (`auto`), Sharp Text (`text`), picked in the session panel (segmented, `session.menu.quality`) or the Mac's and visionOS's session menu (`qualityPicker`), the Mac's Session menu and device pane, and the Edit sheet (whose footer says what the choice trades). A change mid-session applies to the running stream without a restart; what each does on the host is in [connection.md](connection.md). One opening of the full menu on an iPhone ignored every swipe, showing a row highlight and a dimmed menu instead of scrolling (9 of 9 gestures; not reproducible on demand, cause unknown). `SessionUITests` that reach menu rows directly expect `fullMenu`, so run them on an iPad.
 - **Trackpad & Keyboard** (`DeviceActions.inputOnlyDevice` → `RemoteSessionScreen(inputOnly:)` →
   `ScreenSessionModel.isInputOnly`): an input-only session laid out as `TabletopDeck` full screen,
-  live as soon as it connects (no picture to wait for). Input rules in [input.md](input.md).
+  live as soon as it connects (no picture to wait for). Input rules in [input.md](input.md). A deck
+  that fills the screen (`TabletopDeck(fillsScreen:)`, here and on an external display) stacks the
+  keys in the bottom third under the trackpad on a phone held upright, offers only Trackpad or
+  Keyboard (a quick switch) where the vertical size class is compact, hides the keys and the switch
+  while a hardware keyboard is connected (`ConnectedInputDevices`, GameController's connect
+  notifications), and reads a mouse (`DeckMouse`, see Pointer lock in input.md). Its keys print ⌫
+  and ⇪ when narrower than 56 pt. On a narrow deck (an upright phone) the strip takes the whole
+  width, so it lays out in the session's two rows (beside the switch it wrapped into ragged rows of
+  4, 5 and 5), and the Trackpad / Keyboard / Both switch floats side by side in the top corner of
+  whatever is under the strip, the keys sitting at the foot of their space. **App Keys on the deck**
+  (2026-11-29): the row opens under the deck's strip (`deckStrip`): here, with a display connected
+  and in tabletop; before, the item lit up and nothing showed. Trackpad & Keyboard's session panel
+  leaves out Audio, Touch and Curtain rather than dimming them. On a Mac it knows no front app, so App Keys holds only your shortcuts for every app, and the item stays off the strip while there are none (`appKeysHaveNothing`; it was a row with only +); a PC's keeps it, since + makes an Every App shortcut there.
+- **Session cover** (`SessionCover.swift`, 2026-11-29): on iPhone and iPad the screen session and
+  Trackpad & Keyboard are presented from UIKit (`.sessionCover(item:)` →
+  `SessionHostingController`), not SwiftUI's `fullScreenCover`, because pointer lock is decided by
+  the topmost full-screen controller and SwiftUI's cover never asks its content. The controller
+  asks for the lock only while `PointerLockRequest` says this device is a trackpad and keyboard with
+  nothing to point at. Sheets, alerts and menus inside the session present from it as before;
+  `scenePhase` comes from the session's own window scene (`CoverScenePhase`), never from the list,
+  which is out of the window and frozen while the cover is up (App lock, above): so a request that
+  picks another computer closes the visible cover first (`VisibleSessionCover`) and the list, back
+  in the window, presents the new one; `dismiss` doesn't reliably close a
+  UIKit-presented controller, so the layout also calls `closeSessionCover` when the session ends. A
+  session chosen before the list is on screen (a launch with `-VantageAutoConnect`, a widget) waits
+  in `pending` until the anchor appears; presenting clears it, or the stale request re-opened the
+  session the moment Disconnect closed it. A request made while another cover is up (Trackpad &
+  Keyboard, or the list's own) closes that one at once rather than waiting in `pending` for a later
+  Disconnect. **Computers chosen from outside the list** (2026-11-29): `AppPresence` follows
+  `PendingConnection.requestedMacID` itself and calls `openRequested` at once when unlocked (after
+  the pairing link's sheet has gone, so the cover isn't closed mid-animation); the list's own
+  `onChange` for it is held while a session covers the list, which is why Pair in a pairing link's
+  sheet mid-session used to do nothing until Disconnect, which then opened the new computer. Pair,
+  a widget link, Siri and a shortcut now all end the session on screen and open theirs; a request for
+  the computer already on screen does nothing, unless `restartsOpenSession` (a replaced identity)
+  asks `VisibleSessionCover.reopenForANewStart()` to start it over. `VisibleSessionCover.deviceID`
+  names the computer on screen, so a link's sheet can say "Ends your session with Studio"
+  (`navigationSubtitle`) and title its button Pair and Connect. Checked on the iPhone and the iPad
+  simulators: the PC's link over the Mac's session, Pair and Connect, the PC's session at once,
+  Disconnect back to the list; a widget link to the PC over the Mac's session switched at once. `SessionUITests.testDisconnectButtonReturnsToDeviceList`
+  covers the close. **Waiting for the window to settle** (2026-11-29): the cover presents on the
+  run loop's next turn, never inside the SwiftUI update that chose it, and only once nothing from
+  the window's root up is being presented or dismissed (`controllerInTransition`; it waits on that
+  transition's coordinator, else retries every 50 ms, and after 3 s presents anyway); a
+  presentation UIKit refuses (no `presentingViewController` straight after `present`) is never
+  recorded as up and is tried again, and after 6 s of refusals the choice is dropped rather than
+  left to open by surprise. Before this, Pair in a pairing link's sheet on the welcome of a new
+  install saved the computer, which closed the welcome (`computersArrived`) in the same moment the
+  cover presented: UIKit took neither cleanly, the cover never showed while the coordinator
+  believed it up, and the welcome's half-finished `UITransitionView` stayed over the list taking
+  every touch until the app was force-quit (3 of 3 clean installs in the final check). A computer
+  chosen from outside (a link's Pair, a widget, Siri) while the first-run flow or Set Up a Computer
+  is up also finishes it (`FirstRun.finish`, as setup's own Connect does), so the session opens over
+  the list, not over setup. `AppPresence.presentPairingLink` waits the same way and retries a
+  refused sheet for up to 3 s. Checked on the iPhone simulator on clean installs: a link at the
+  greeting, the welcome, setup's steps 1 and 3, a widget link at step 4, a second computer's link
+  in setup reopened from Settings; each paired or connected and the list took touches afterwards.
+  Kept test: `FirstRunUITests.testPairingLinkOnTheWelcomeConnects` (a clean install and a synthetic
+  host's link in `TEST_RUNNER_VANTAGE_PAIRING_LINK`; fails on the code before this).
+- **External display** (`ExternalDisplay.swift`, Settings → External Display,
+  `vantage.externalDisplay` on by default, `vantage.externalDisplayDeck`): a display connected by
+  cable or AirPlay during a screen session shows the computer full screen at the display's own size
+  and shape, and this device becomes the deck (`inputOnlyDeck`, which the layout shows whenever
+  `externalScreen` is set). iOS 27 hands an app such a display only through a scene accessory a
+  view controller registers (`registerSceneAccessory(.externalNonInteractive…)`, in
+  `SessionHostingController`, registered only while the setting is on and never for Trackpad &
+  Keyboard); without one the display mirrors, so outside a session it mirrors as usual. iOS 26 reads
+  the scene manifest in `Vantage/Info.plist` instead (`UIWindowSceneSessionRoleExternalDisplayNonInteractive`
+  → `ExternalDisplaySceneDelegate`; the generated manifest is off for the iPhone SDKs only, since it
+  would replace ours), which takes the display whenever the app is in front and leaves it black
+  outside a session. An iPad extending its desktop (Stage Manager) gets no such scene; the session
+  is a window someone drags there. The picture is the session's one `AVSampleBufferDisplayLayer`,
+  moved (`addSublayer`) into `ExternalPictureView` and back into a new `RemoteInteractionView`
+  when the display goes, so the stream never restarts; a PC's local pointer is drawn there too. The
+  viewport becomes the display's points at its scale ([connection.md](connection.md)), so a Mac with
+  Virtual Display on (or a PC) refits to it and anything else letterboxes. App Lock covers it:
+  `AppPresence` sets `ExternalDisplay.isCovered`, which shows only `LockGlyph` there. Checked on
+  the iPhone simulator with its pretend display ([testing.md](testing.md)): picture moves and fits
+  1920 × 1080, the deck sends pointer moves and keys, unplugging brings the picture back, App Lock
+  covers it. Needs a device: a real cable and AirPlay (latency), iOS 26, an iPad mirroring and one
+  in Stage Manager, and a display that changes mode while connected.
+- **Settings' front page** (`SettingsScreen`, `SettingsSearch.swift`, 2026-11-29, from the design and copy
+  audits): a header row (`SettingsHeaderRow`: the icon, Casement, and "Synced with iCloud", "On this iPhone
+  only", "Not signed in to iCloud" or "Passwords sync with iCloud" from `CloudSync`; it opens Privacy &
+  Security at Sync with iCloud), then each page as a row with a white symbol on a coloured tile
+  (`SettingsPage`, `SettingsIconTile`, 29 pt growing to 40 at most): Appearance, Controls, Dictation (its
+  own page since 2026-11-29: Transcribe, Parakeet on this device, Dictation History), External Display |
+  Connection, Privacy & Security | Set Up a Computer (accent tile), Help & FAQ, Report a Problem, About
+  Casement (the version is on the About page only). At accessibility sizes the header stacks. **Search**
+  (`.searchable`, always shown on iPhone): `SettingsSearchItem.all` lists every setting by page and
+  section with other words people use for it ("sensitivity" finds Tracking Speed); every word must match,
+  ignoring case and accents. A result pushes its page with `settingsSearchTarget` set; the page's
+  `settingsSearchLanding()` scrolls to the row with that `settingsAnchor`, which lights with the accent
+  for 1.6 s (no animation under Reduce Motion). Help answers that match follow, opening Help & FAQ already
+  searching (`HelpScreen(query:)`). **A new row gets an entry in `SettingsSearchItem.all` and
+  `settingsAnchor(title)`**, or search can't find it. What's set per computer or in a session
+  (Quality, Codec, Curtain, Mac Audio, Virtual Display, Display Size, Fill Windows, Siri, Mac Password,
+  Private Address, Connect When Casement Opens, Disconnect, Sleep Display) is listed too
+  (`SettingsSearchItem(_:elsewhere:keywords:)`): the result says where ("In the session panel and Edit
+  Computer") and opens the help about it. No search on the Mac (its Settings are tabs). **Largest
+  text sizes** (2026-11-29): page rows put their tile above their name (`.labelStyle(.settingsRow)`;
+  beside it "Appearance" broke as "Appear-ance"), menu pickers on Settings pages open a list of their
+  own (`settingsPickers()`; the row showed "Unic…e Text"), and Connection's rows are `LabeledContent`,
+  which stacks. Large navigation titles still truncate at AX5, as the system's do.
+  Debug: `-VantageOpenScreen appearance|controls|dictation|externalDisplay|connection|security|help|about|editMac|pairing|pairingPC`.
+  Checked on the iPhone 18 Pro simulator light and dark, default and AX5; search for "speed" landed on
+  Scrolling Speed. Needs a device check: VoiceOver order through results, iPad and Vision Pro layout.
+- **Explanatory pictures** (`ExplanatoryPictures.swift`, 2026-11-29): Curtain, Virtual Display / Fit Display,
+  Play Mac/PC Audio (Edit Computer, each above its switch and showing its state), Type Password (Edit
+  Computer's Mac Sign-In and the Mac Account sheet), pairing (the pairing prompt: Casement Host's icon in
+  the menu bar or by the taskbar clock and the six boxes filling) and the clipboard (Settings → Connection →
+  Clipboard and Help's clipboard answer). One language with the touch pictures: `PictureInk` draws the phone,
+  iPad, Mac, Vision Pro window, laptop, monitor, the accent-washed desktop (a taskbar for a PC), the pointer,
+  finger and links, and `ControlPictures.swift` draws its phones with it too. `PictureCanvas` is one `Canvas`
+  on a 30 fps `TimelineView` paused under Reduce Motion, outside the active scene, when scrolled away
+  (`onScrollVisibilityChange`) and while its switch is off (a still of the off state). Each is one image
+  element whose VoiceOver label says what it shows; the pairing picture is hidden because the line under it
+  says it. Recorded on the iPhone simulator; needs a look on iPad, the Mac client and Vision Pro.
+- **Tint** (2026-11-29): `AccentColor` (client and widgets) is plum, #7B4A93 light and #9E78C6 dark, from the
+  icon's frame and pane (`brand/generate-icons.py`); switches stay green and statuses keep green, orange and
+  red. One line to overrule: empty the colour set. Casement Host keeps its slate look. **Filled buttons**
+  use `prominentFill()` (`ProminentFill`, #7B4A93 in light and dark, white words 6.5:1): the accent's
+  dark variant, right for plum *text* on dark backgrounds, put white words on light lavender (3.5:1)
+  on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
+  agent banner and dictation history (another workstream's) still use the plain accent.
+- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
+  Trackpad) and Touch and Hold (Drag or Secondary Click) are chosen from small phone pictures
+  (`PictureChoice`, like the system's Light and Dark), each one `Canvas` on a 30 fps
+  `TimelineView` that pauses outside the active scene and shows a still under Reduce Motion; a
+  `List` drops off-screen rows, so they cost nothing there. Tracking Speed and Scrolling Speed are
+  `SpeedSlider`s (tortoise and hare, no step: a stepped slider draws its stops as ticks). Natural
+  Scrolling stays per computer; Controls links to `NaturalScrollingSettings`, which edits each saved
+  computer's own setting. On iPhone, Mouse has Set Up a Mouse on iPhone (`MouseSetupScreen`): the
+  four AssistiveTouch switches with a drawn picture each, Open Settings (only Casement's own page
+  can be opened) and `MouseButtonTable`, which reads the current button mapping. The simulator's
+  Settings has no AssistiveTouch or Trackpad & Mouse page, so those paths are Apple's published
+  ones, unchecked on a device.
 - **Local Network** (Settings → Connection; `LocalDiscovery`): see [connection.md](connection.md).
 - **iPhone Duo tabletop** (`TabletopDeck.swift`, iOS 27.1): half-folded with the fold running
   across (the inner display in portrait; open flat in landscape the fold runs top to bottom), the
@@ -132,7 +652,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only): call sites name what happened, never how it feels — `.latch`/`.unlatch` (a sticky
   modifier you tapped; one a key press clears stays quiet), `.start`/`.stop` (dictation's mic),
   `.snap` (the strip lands in a corner), `.press` (a long press grabs or clicks), `.secondaryClick`
-  (two/three-finger tap), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
+  (two/three-finger tap), `.bringForward` (an app chosen in the Apps rail), `.switchedOn`/`.switchedOff` (a session panel toggle), `.changeApplied` (a Quality change; the display refitted to a new Display Size), `.muted`/`.unmuted` (dictation's microphone), `.tookBack` (dictated text undone), `.agentNeedsYou` (an agent's approval arrived on the banner, [agents.md](agents.md)), `.success`/`.warning`/`.error` (outcomes out of sight: reconnected, a
   dropped session via `ConnectionHaptics`, password typed through Screen Sharing, rejected
   pairing code, dictation failed). In a view use `.haptic(_:trigger:)` or `.haptic(trigger:) { old,
   new in Haptic? }` (SwiftUI `sensoryFeedback`); from a callback `Haptics.play(_:)` (e.g. a file
@@ -144,7 +664,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   visionOS compiles them out. Debug: `-VantageForceHaptics 1` treats an iPad as capable,
   `-VantageHapticProbe 1` lists what played as `session.hapticProbe`'s value. Tests:
   `HapticTests` (connection rules), `HapticsUITests` (its synthetic host must not run
-  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone.
+  `--send-file-on-connect`: a file arriving plays `.success`). Feel still needs an iPhone. The one
+  exception to "never for typing": `.keyPress`, a light tap for each non-modifier key on the
+  on-screen Mac keyboard (`TabletopKeyboard`), which Drew asked for; those keys have no travel, and
+  the system keyboard has its own feedback. A held finger set to Secondary Click plays
+  `.secondaryClick`.
 - **Siri / Shortcuts / Spotlight / widgets**: `ConnectToMacIntent` (+ `VantageShortcuts` phrases
   like "Connect to ⟨Mac⟩ in Casement", from the display name) runs in-app and drops the id into `PendingConnection`;
   `ContentView` opens the session once the app is unlocked. Widgets tap through

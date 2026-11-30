@@ -7,6 +7,8 @@ nonisolated enum PasswordPrompt: String, Identifiable, Sendable {
     case missing
     /// macOS is blocking ordinary keystrokes; Screen Sharing can type it but needs the account name.
     case needsAccount
+    /// The Mac is at its login window: Log In needs the password and the account name.
+    case logIn
     var id: String { rawValue }
 }
 

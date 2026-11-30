@@ -288,7 +288,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         return disposable;
     }
 
-    /// <summary>The DNS host name with its case ("drew-pc"), which <c>Challenge.hostName</c> carries.</summary>
+    /// <summary>The DNS host name with its case ("desk-pc"), which <c>Challenge.hostName</c> carries.</summary>
     private static string HostName()
     {
         try

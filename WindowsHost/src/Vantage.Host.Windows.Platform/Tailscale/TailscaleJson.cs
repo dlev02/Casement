@@ -5,8 +5,8 @@ namespace Vantage.Host.Windows.Tailscale;
 
 /// <summary>This machine as <c>tailscale status --json</c> describes it.</summary>
 /// <param name="BackendState">"Running", "Stopped", "NeedsLogin", …</param>
-/// <param name="HostName">The OS host name Tailscale reports ("drew-pc").</param>
-/// <param name="DnsName">MagicDNS name without the trailing dot ("drew-pc.tail1234.ts.net"), if any.</param>
+/// <param name="HostName">The OS host name Tailscale reports ("desk-pc").</param>
+/// <param name="DnsName">MagicDNS name without the trailing dot ("desk-pc.tail1234.ts.net"), if any.</param>
 /// <param name="Addresses">Tailnet addresses, IPv4 first.</param>
 public sealed record TailscaleSelf(string BackendState, string? HostName, string? DnsName, IReadOnlyList<string> Addresses)
 {

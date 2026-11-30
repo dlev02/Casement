@@ -2,6 +2,7 @@ import AVFAudio
 import Foundation
 import Speech
 import os
+import VantageCore
 
 /// On-device transcription with the iOS 26 Speech framework: `SpeechTranscriber` where the
 /// hardware supports it, otherwise the older `DictationTranscriber`. Audio arrives from
@@ -12,9 +13,27 @@ final class LiveTranscriber {
         case unsupportedLocale(String)
         case assetsUnavailable
         case needsDownload
+        /// The speech model's download or set-up failed (offline, most often). The system's own
+        /// words ("…asset unavailable after attempted download…") go to the log, never the panel.
+        case downloadFailed
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    /// Runs a step of getting the speech model ready; anything it throws but a cancellation is the
+    /// model not being there, said plainly (the system's error is logged).
+    private static func readyingModel<T>(_ step: String, _ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
+        } catch let error as CancellationError {
+            throw error
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            staticLog.error("speech model \(step, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            throw Failure.downloadFailed
+        }
+    }
+
+    private let log = Log(.dictation)
     private let module: any SpeechModule
     private let analyzer: SpeechAnalyzer
     private let input: AsyncStream<AnalyzerInput>.Continuation
@@ -52,8 +71,8 @@ final class LiveTranscriber {
         }
     }
 
-    private static let staticLog = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
-    static let signposter = OSSignposter(logger: staticLog)
+    private static let staticLog = Log(.dictation)
+    static let signposter = OSSignposter(subsystem: Log.subsystem, category: LogCategory.dictation.rawValue)
     private static var plans: [String: Plan] = [:]
     /// A prepared, never-started transcriber per locale, left by an attempt that was cancelled
     /// (or finished preparing after the user stopped). The next attempt takes it.
@@ -146,7 +165,7 @@ final class LiveTranscriber {
             default:
                 lap("asset status")
                 guard allowDownload else { throw Failure.needsDownload }
-                try await install(module, progress: progress)
+                try await readyingModel("download") { try await install(module, progress: progress) }
                 lap("model download")
             }
 
@@ -159,7 +178,7 @@ final class LiveTranscriber {
 
         let transcriber = LiveTranscriber(module: plan.module(), audioFormat: plan.format, localeKey: key)
         do {
-            try await transcriber.analyzer.prepareToAnalyze(in: plan.format)
+            try await readyingModel("preparation") { try await transcriber.analyzer.prepareToAnalyze(in: plan.format) }
         } catch {
             plans[key] = nil // Look everything up again next time.
             throw error
@@ -196,7 +215,7 @@ final class LiveTranscriber {
         resultsTask = Task { [weak self] in
             await self?.consumeResults()
         }
-        try await analyzer.start(inputSequence: stream)
+        try await Self.readyingModel("start") { try await analyzer.start(inputSequence: stream) }
     }
 
     /// Safe from the audio thread: the continuation is thread-safe.

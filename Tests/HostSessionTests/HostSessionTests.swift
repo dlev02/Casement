@@ -201,6 +201,40 @@ struct HostSessionTests {
         await connection.close()
     }
 
+    @Test func aPausedStreamSendsNothingAndTheResumeOpensWithAKeyframe() async throws {
+        // The device's app went to the background for a moment and kept the connection: no video
+        // goes out while it's away (the synthetic pattern changes every frame, so anything sent
+        // would show), the connection still answers pings, and the resume brings a keyframe at once.
+        let host = try await TestHost()
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, result) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        #expect(result.capabilities?.streamPause == true)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+        try await connection.send(.streamPause(StreamPause(paused: true)))
+        // Frames already on their way may arrive before this pong; none after it.
+        try await connection.send(.ping(Ping(sentAtNanos: 0)))
+        _ = try await next(.pong, on: connection)
+        var framesWhilePaused = 0
+        for nanos in 1...4 {
+            try await Task.sleep(for: .milliseconds(300))
+            try await connection.send(.ping(Ping(sentAtNanos: UInt64(nanos))))
+            while let message = try await connection.receive() {
+                if message.kind == .videoFrame { framesWhilePaused += 1 }
+                if case .pong(let pong) = message, pong.echoNanos == UInt64(nanos) { break }
+            }
+        }
+        #expect(framesWhilePaused == 0, "video went out while the device was away")
+
+        try await connection.send(.streamPause(StreamPause(paused: false)))
+        let resumedAt = ContinuousClock.now
+        guard case .videoFrame(let first) = try await next(.videoFrame, on: connection) else { throw Failure.unexpected }
+        #expect(first.isKeyframe)
+        #expect(ContinuousClock.now - resumedAt < .milliseconds(500))
+        await connection.close()
+    }
+
     /// The next message of that kind; anything else in between is skipped.
     private func next(_ kind: MessageKind, on connection: MessageChannel) async throws -> Message {
         while let message = try await connection.receive() {

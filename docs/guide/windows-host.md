@@ -48,7 +48,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   messages, does the whois and the display wake, and sets itself up as what it was admitted as.
   Every message is built exactly as before: `GoldenVectorTests` and the interop suite hold it to
   that. Tests: `SessionAdmissionTests` (a code that ran out), with `HostListenerTests` for pairing,
-  burning, probes, version mismatches, purpose binding and files-only over loopback.
+  burning, probes, version mismatches, purpose binding and files-only over loopback. **Differs from the
+  Mac**: Casement Host for Mac also pauses pairing for 5 minutes after 3 wrong codes in a row and
+  locks it after 10 until Allow Pairing Again (`PairingLockout`, Auth in
+  [connection.md](connection.md)); the PC keeps only the per-code rules for now. Porting it means a
+  store the user's other programs can't reset (DPAPI beside the trusted keys), the `denied` answers'
+  wording, and a tray and Settings state with Allow Pairing Again.
 - **Capture lifecycle** (`Host/CaptureSupervisor`, the Mac's rules in `HostSession`): one module
   keeps a picture coming for a screen session. Events go in (`DeviceAsked`, `Started`,
   `StartFailed`, `CaptureStopped`, `FrameArrived`, `StatusChanged`, `SleepAsked`/`WakeAsked`,
@@ -104,7 +109,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   ceiling now reaches the encoder just before an encode, not when the mode flips. Scrolling re-arms
   it every frame, so it costs nothing while the screen moves; on the Mac a 2560×1600 text refine
   near QP 24 cost ~0.2–0.6 MB once and lifted luma PSNR by 3–9 dB. **NVENC ignores
-  `AVEncVideoMaxQP`** (checked on Drew-PC's RTX 5070 Ti, 2026-11-22, HEVC and H.264, CBR and
+  `AVEncVideoMaxQP`** (checked on the test PC's RTX 5070 Ti, 2026-11-22, HEVC and H.264, CBR and
   low-delay VBR): every call returns S_OK and changes nothing, even QP 4 for the pass or QP 10 from
   the first frame, so there the pass is a 2–20 KB P-frame that scores the same as the frame before
   (42.6 dB against a screenshot of the text; a forced IDR instead was 182 KB at 31.7 dB, worse).
@@ -139,12 +144,38 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   back to typing, logged once. The synthetic host's input log shows `pasteWrite`, the chord's two
   `key` entries (`key 1D down`, `key 2F down`, …) and `pasteRestore`. Tests: `ClipboardPasteTests`,
   `ClipboardFormatsTests`, `HostListenerTests.LongTextIsPastedAndTheClipboardComesBackUnheard`.
+- **Clipboard size** (2026-11-29; the Mac's rule, Clipboard in [mac-client.md](mac-client.md)):
+  every clipboard the session sends goes through `ClipboardFit.FittingTheWire`
+  (`Protocol/Messages/ClipboardFit.cs`, the port of `ClipboardFit.swift`: the same 32 MiB − 64 KiB
+  `MaxEncodedBytes`, the same order, image, then rich text, then text, so nothing is sent; the same
+  worst-case estimate before an exact encode) in `HostSessionCore.SendClipboard`, which logs
+  `clipboard too large for one message; left out N (1 image, 2 rich text, 4 text)`. Before, any
+  clipboard whose JSON passed `Frame.MaxPayloadLength` went out as one frame: huge text or RTF
+  (Word's RTF carries its pictures as hex, so a document with photos copies as tens of MB), or a
+  PNG within ~48 KB of `Win32Clipboard.MaxImageBytes` (24 MiB, which is 32 MiB of base64; larger
+  images were already left out on read). The device closed the connection, and the next session
+  sent it again at stream start, so one big copy on the PC dropped every reconnect. The initial
+  clipboard now goes once per session (`_sentInitialClipboard`), not on every capture restart (a
+  display change, a refit, recovery). `Win32Clipboard` logs kinds and sizes only, under
+  `Vantage.Clipboard`: `copied here: text 7 B, rich text 9 B` (or `nothing to send`) and
+  `from the device: …` (`ClipboardFit.Summary`). A frame over the limit from an older client still
+  closes the connection, as on the Mac. Tests: `ClipboardFitTests`,
+  `HostListenerTests.AnOversizedClipboardLosesItsImageAndTheSessionCarriesOn` (fails with "closed
+  before a VideoFrame" without the fix). **Needs a real PC** (log:
+  `%LOCALAPPDATA%\Vantage Host\logs\host.log`), with an iPad connected: (1) in Word, a document
+  with five or more full-size phone photos, Ctrl+A, Ctrl+C: the session stays up, the iPad gets
+  the text, the log shows `copied here: text … B, rich text … B` (perhaps an image too) and
+  `left out 2` (3 with an image);
+  (2) `[IO.File]::WriteAllText("$env:TEMP\big.txt", 'a' * 40MB)` in PowerShell, open it in
+  Notepad, Ctrl+A, Ctrl+C: the session stays up, nothing arrives, the log shows `left out 4`;
+  (3) with that still copied, disconnect and reconnect twice: each connects at once, with one
+  `left out 4` per session; (4) a normal screenshot (Win+Shift+S) still arrives as a picture.
 - **Transfers on the PC** (the Mac's menu Files section and ring): `HostTransferList`
   (`Platform/Files/HostTransfers.cs`, UI thread only) keeps a `HostTransfer` per id from the
   listener's `FileSendQueued` (a send waiting its turn), `FileTransfer` and `FileTransferPaused`;
   speed and time left are the Mac's `record` (≥ 0.5 s samples, 0.6 old + 0.4 new), and
   `HostTransferText` words everything as the Mac does ("12.4 MB of 48.0 MB · 6.20 MB/s · 5 sec
-  left", "Paused at 45% · resumes when Drew's iPad reconnects", "Received from Drew's iPad · in
+  left", "Paused at 45% · resumes when Alex's iPad reconnects", "Received from Alex's iPad · in
   Downloads"; sizes 1,024-based and cut like Explorer's). The listener reports a send's `Finished`
   itself (the engine's is lost when the connection closes under it) and a cut-off send or receive
   as `FileTransferPaused` instead of a failure, so no "Couldn't send" notification; the next
@@ -259,7 +290,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   which `publish.ps1` and `make-release.ps1` call, into the host's folder. Users of the old task
   (`HostSettings.ControlAdminApps`, `AdminLaunch`, `Program.ShouldRelaunchElevated`) keep it until they
   turn the switch off and on; the relaunch is skipped once the service is installed. Test:
-  `HelperPipeTests` (the pipe format). On Drew-PC (2026-11-22) the PC solution, WinUI app included,
+  `HelperPipeTests` (the pipe format). On the test PC (2026-11-22) the PC solution, WinUI app included,
   builds clean, 561/565 tests pass (4 opt-in skips) and the trimmed service publishes (13.4 MB), but it
   has **never been installed or run**: nobody was at the PC to approve the install prompt. Still to
   check there, with someone ready to click Yes twice (install, then uninstall): the service starts a
@@ -294,7 +325,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **Restart guard** (the Mac's `RestartGuard`; `Desktop/RestartGuard.cs`, pure `RestartGuardPolicy`):
   Windows has no veto, so while a screen session is up the guard registers a block reason
   (`ShutdownBlockReasonCreate` on `MessageWindow`, a hidden top-level window: message-only ones
-  never get `WM_QUERYENDSESSION`) naming the device ("Drew's iPad is connected through Casement
+  never get `WM_QUERYENDSESSION`) naming the device ("Alex's iPad is connected through Casement
   Host. …", or "2 devices …") and answers `WM_QUERYENDSESSION` FALSE, so an interactive sign-out,
   restart or shutdown (Windows Update's too) stops on Windows' "This app is preventing restart"
   screen, where the person at the PC cancels or goes ahead. `ENDSESSION_CRITICAL` (`shutdown /f`)
@@ -348,7 +379,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **Display fitting** (the Mac's virtual display; Windows has none without a signed Indirect Display
   Driver): `selectDisplay{fitViewport, useVirtualDisplay: true}` switches the main display's mode and
   scale. **Scale** (`DisplayScales`): Windows App (RDP) makes its own session at the device's pixels
-  and scale (`RdpCoreTS` event 168 on Drew-PC: an iPad at 2420×1570; a Mac session running at 192 DPI),
+  and scale (`RdpCoreTS` event 168 on the test PC: an iPad at 2420×1570; a Mac session running at 192 DPI),
   which is why its taskbar looks right on an iPad; a mode alone gave 2560×1600 at 100%, far smaller.
   `DisplayScales.Choose` picks the step giving the desktop about the device's own points (floor 1024×720
   points), through the undocumented `DisplayConfigSetDeviceInfo` type -4. The value is relative to the
@@ -386,7 +417,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   closes the screen with `disconnect` (`ClientSession.disconnect(endingSession: true)`), so a
   deliberate close restores at once (~15 ms, the mode back ~1 s later) while a drop or the app going
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or
-  the secure desktop is up; seen on Drew-PC) used to be forgotten, leaving the PC in the fitted mode
+  the secure desktop is up; seen on the test PC) used to be forgotten, leaving the PC in the fitted mode
   until the host exited; `DisplayFitter` now keeps it and tries again every 2 s, and a fit on that
   display meanwhile starts from the user's mode it remembers. A
   refit comes from the `selectDisplay` Casement resends when its viewport changes
@@ -399,7 +430,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   1376×1032@2 viewport got 2560×1600 (2048×1536 is listed but too small at 150%), Windows dropped the
   scale to 100% in that mode (2560×1600 points), frames arrived at 2560×1600 within ~0.9 s, and
   `restoreDisplays` brought back 3840×2160 at 150%. Tests: `DisplayFittingTests` (fake fitter; the
-  grace on a `FakeTimeProvider`). Measured on Drew-PC (2026-11-22, 1366×1024@2 → 2048×1536 at
+  grace on a `FakeTimeProvider`). Measured on the test PC (2026-11-22, 1366×1024@2 → 2048×1536 at
   150%): the taskbar finishes redrawing ~1.24–1.33 s after Windows reports the new scale; with a
   600 ms settle the first frame showed it mid-redraw 3 of 3 times, with 1200 ms it was final 3 of 3
   (request → first frame ~2.3–2.5 s). A dropped connection reconnecting at 2.5 s kept the mode with no
@@ -433,7 +464,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   minus the packet when flagged or missing), and reopens on an `IMMNotificationClient` default-device
   change or an invalidated device (backing off to 4 s, ~8 s in all, then `onStopped`). All COM is by
   vtable (`WasapiInterop.cs`, callbacks through `NativeCallbackObject`). `--audio auto|process|endpoint|off`
-  (`run-dev.ps1 -Audio`). Checked on Drew's PC (default output a SteelSeries Sonar virtual device)
+  (`run-dev.ps1 -Audio`). Checked on Desk PC (default output a SteelSeries Sonar virtual device)
   with SAPI speech: `audioConfig` 13 ms after the request, 100.3 packets/s, 159 bytes a packet
   (3–261), every step 10 ms except two 250 ms jumps at sentence breaks (the gate), 0 packets in the
   2.5 s of silence before speech, decoded RMS ~0.02 while speaking, 0.1–0.3 ms per encode; process
@@ -453,7 +484,15 @@ VANTAGE_INTEROP_HOST=127.0.0.1:47862 VANTAGE_INTEROP_INPUT_LOG=/tmp/in.jsonl \
   VANTAGE_INTEROP_CLIPBOARD_TEXT="from the PC" xcrun swift test --filter WindowsHostInteropTests
 ```
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 45 messages
+**Apps rail, Fill Windows and text focus** (`appCommand` 67, `windowOptions` 68, `appList` 76,
+`appIcon` 77, `textFocus` 78; `Messages/AppMessages.cs`): the PC host knows the types and has their
+golden vectors, so the wire stays in step, but implements none of it and never advertises
+`HostCapabilities.apps`, `windowFill` or `textFocus`; a device therefore never sends it those kinds,
+hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Windows would mean the
+top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
+(the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
+Automation focus events for text fields.
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 65 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs`. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
@@ -472,3 +511,23 @@ device reattaches). The unchanged `LiveHostFilesTests` and `SessionUITests` (hos
 `--display-asleep`, `…_UNAVAILABLE_HOST` with `--capture-fails-for 6`) also run against it; the
 Mac-audio UI test runs against it with either `--platform` (the toggle reads "PC Audio" for a PC;
 unchecked on the Mac so far). Use ports ≥ 47860 and never 47820.
+**Who may connect** (2026-11-29): `PeerPolicy.IsAllowed(remote, local, ownTailscaleAddresses,
+allowLoopback)` takes a peer only when the connection reached one of this PC's own Tailscale
+addresses (`PeerPolicy.LocalTailscaleAddresses`, read per connection through
+`HostListenerOptions.TailscaleAddresses`); 100.64.0.0/10 alone no longer counts (carrier-grade NAT,
+other VPNs). `GreetingGate` caps connections waiting for their first message (16, 2 per address,
+loopback only in the total) and `HelloTimeout` gives them 5 s; the Mac's 64 KB pre-sign-in frame cap
+isn't ported (`FramedConnection` still buffers up to 32 MB). **Pairing links** (the Mac's QR code):
+`Hello.PairingLink` and `Authenticate.PairingProof` decode and are ignored, so a device that scanned
+a Mac's link and reaches a PC falls back to the six-digit code; `PairingLinkProof.Compute` matches the
+Swift proof (`PairingProofMatchesSwift`). Showing links, `SessionCrypto` and a private-network mode
+on Windows are a workstream of their own. Needs a PC check: the own-address rule on Windows 11 with
+Tailscale (`socket.LocalEndPoint` against the adapter's addresses).
+**Stream stats and Siri** (2026-11-29): `VideoPipeline.BitrateChanged` posts `StreamStats` (kind 22)
+whenever the bitrate moves (see Quality in [connection.md](connection.md)); `HostCommand.OpenSiri`
+is in the codec and vectors (`hostCommandOpenSiri`, `authResultSiri`), never advertised, and ignored.
+**Stream pause** (`StreamPause`, kind 66, 2026-11-29): in the codec and the golden vectors
+(`streamPause`, `authResultStreamPause`) only. The PC never advertises `HostCapabilities.streamPause`,
+so a device leaving for a moment keeps the connection and drops what the PC still sends, then asks
+for a keyframe on return (checked against the synthetic host); `HostSessionCore` would ignore the
+kind. Pausing `VideoPipeline` and the audio source like the Mac's `VideoPacer` is left for later.

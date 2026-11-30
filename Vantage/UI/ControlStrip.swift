@@ -26,9 +26,14 @@ struct ControlStrip: View {
     /// Set while the strip is being dragged between corners, so the button under the finger
     /// doesn't also fire when it's let go.
     var tapGuard: StripTapGuard?
-    /// The controls to show, in order (the session resolves the Mac's own layout or the
-    /// default). The session menu and the collapse button always follow them.
-    var items: [StripItem] = ControlStripLayout.platformStandard.visibleItems()
+    /// The controls and your shortcuts to show, in order (the session resolves the Mac's own
+    /// layout or the default). The session menu and the collapse button always follow them.
+    var entries: [StripEntry] = ControlStripLayout.platformStandard.visibleItems().map(StripEntry.item)
+    /// Your shortcuts, for the places in `entries` that name one; a place whose shortcut isn't
+    /// here is left out.
+    var shortcuts: [CustomShortcut] = []
+    /// App Keys, and sending your shortcuts.
+    var appKeys = AppKeysAction()
     /// Opens the controls editor from the session menu; nil leaves the menu item out.
     var onCustomize: (() -> Void)?
     /// The Mac Audio toggle (the session owns the player and the per-Mac setting).
@@ -42,6 +47,14 @@ struct ControlStrip: View {
     var onToggleConnection: (() -> Void)?
     /// Send File and the Transfers list (the session owns the transfers).
     var files = SendFileAction()
+    /// The Apps rail and Fill Windows (iPhone and iPad, a Mac host).
+    var apps = AppsAction()
+    /// Starts Siri on the computer; the session leaves the item out where the host can't.
+    var onOpenSiri: () -> Void = {}
+    /// Opens the session panel in place of the session menu (iPhone and iPad); nil keeps the menu
+    /// (the Mac, visionOS, the editor's preview).
+    var onShowSessionPanel: (() -> Void)?
+    var isShowingSessionPanel = false
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
@@ -59,6 +72,7 @@ struct ControlStrip: View {
     @State private var modifierTap = ModifierTap()
 
     private var noun: HostNoun { HostNoun(host) }
+    private var items: [StripItem] { entries.compactMap(\.item) }
 
     var body: some View {
         if isPreview {
@@ -88,6 +102,10 @@ struct ControlStrip: View {
             .accessibilityAction(named: "Move to top right") { move(to: .topRight) }
             .accessibilityAction(named: "Move to bottom left") { move(to: .bottomLeft) }
             .accessibilityAction(named: "Move to bottom right") { move(to: .bottomRight) }
+            #if os(macOS)
+            // Not on iPhone and iPad: any system menu in a session leaves iOS's type-to-select
+            // keyboard input on the picture, and the software keyboard comes up and stays (the
+            // session panel's Move Controls and dragging do the same there).
             .contextMenu {
                 Section("Move Controls") {
                     ForEach(ToolbarDock.allCases) { position in
@@ -95,6 +113,7 @@ struct ControlStrip: View {
                     }
                 }
             }
+            #endif
         #endif
     }
 
@@ -178,7 +197,16 @@ struct ControlStrip: View {
     }
 
     /// The layout followed by the fixed trailing buttons.
-    private var slots: [StripSlot] { items.map(StripSlot.item) + [.menu, .collapse] }
+    private var slots: [StripSlot] {
+        let known = Dictionary(shortcuts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let places: [StripSlot] = entries.compactMap { entry in
+            switch entry {
+            case .item(let item): .item(item)
+            case .shortcut(let id): known[id].map(StripSlot.shortcut)
+            }
+        }
+        return places + [.menu, .collapse]
+    }
 
     /// Candidates from fewest rows to most, dropping counts that can't be filled. Each count
     /// tries whole groups first, then the same count with a group carried on into the next row,
@@ -204,6 +232,8 @@ struct ControlStrip: View {
                     ForEach(Array(row.enumerated()), id: \.element) { index, slot in
                         HStack(spacing: 0) {
                             if index > 0, row[index - 1].category != slot.category { separator }
+                            // Disconnect keeps a little distance from whatever it follows.
+                            if index > 0, slot == .item(.disconnect) { Spacer().frame(width: 12) }
                             slotView(slot)
                         }
                     }
@@ -233,6 +263,7 @@ struct ControlStrip: View {
     @ViewBuilder private func slotView(_ slot: StripSlot) -> some View {
         switch slot {
         case .item(let item): itemView(item)
+        case .shortcut(let shortcut): ownShortcutButton(shortcut)
         case .menu: sessionMenu
         case .collapse: collapseButton
         }
@@ -259,6 +290,77 @@ struct ControlStrip: View {
         case .dictate: dictationButton
         case .keyboard: keyboardButton
         case .disconnect: disconnectButton
+        case .apps: appsButton
+        case .appKeys: appKeysButton
+        case .siri: siriButton
+        }
+    }
+
+    /// The front app's icon with ⌘ on its corner: opens the row of keys for that app. A PC (no
+    /// apps listed) shows a plain keyboard glyph with no ⌘, and the row holds only your shortcuts.
+    private var appKeysButton: some View {
+        Button { guarded(appKeys.onToggle) } label: {
+            AppKeysGlyph(apps: appKeys.apps, front: appKeys.frontApp, host: host)
+        }
+        .buttonStyle(StripButtonStyle(isActive: appKeys.isOpen))
+        .help(StripItem.appKeys.label)
+        .accessibilityLabel(StripItem.appKeys.label)
+        .accessibilityValue([appKeys.frontApp?.name, appKeys.isOpen ? "Open" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(host == .windows ? "Shows your own shortcuts."
+                           : "Shows shortcuts for the app in front on \(noun.the), and your own.")
+        .accessibilityIdentifier("session.toolbar.appKeys")
+    }
+
+    /// One of your shortcuts: its symbol, or its chord written out when it has none.
+    private func ownShortcutButton(_ shortcut: CustomShortcut) -> some View {
+        Button {
+            guarded {
+                appKeys.onSend(shortcut)
+                if !stickyModifiers.isEmpty { withAnimation(.snappy(duration: 0.2)) { stickyModifiers = [] } }
+            }
+        } label: {
+            if let symbol = shortcut.symbol {
+                Image(systemName: symbol)
+            } else {
+                Text(shortcut.notation(for: host))
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: stripButtonSide - 6)
+            }
+        }
+        .buttonStyle(StripButtonStyle())
+        .help("\(shortcut.displayName(for: host)) (\(shortcut.notation(for: host)))")
+        .accessibilityLabel(shortcut.displayName(for: host))
+        .accessibilityHint(ShortcutNotation.spoken(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, platform: host))
+        .accessibilityIdentifier("session.toolbar.shortcut.\(shortcut.id.uuidString)")
+    }
+
+    private var siriButton: some View {
+        Button { guarded(onOpenSiri) } label: {
+            Image(systemName: StripItem.siri.symbol)
+        }
+        .buttonStyle(StripButtonStyle())
+        .help("Siri")
+        .accessibilityLabel("Siri")
+        .accessibilityHint("Starts Siri on \(noun.the).")
+        .accessibilityIdentifier("session.toolbar.siri")
+    }
+
+    /// The front apps' icons fanned like a small deck; it opens the Apps rail, and the icons fly
+    /// out of it. Shown only where the host lists its apps (the session leaves it out otherwise).
+    @ViewBuilder private var appsButton: some View {
+        if let model = apps.apps {
+            Button { guarded(apps.onToggleRail) } label: {
+                AppsStackGlyph(apps: model, isLifted: apps.isRailOpen)
+            }
+            .buttonStyle(StripButtonStyle(isActive: apps.isRailOpen))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { apps.onStackFrame($0) }
+            .help(StripItem.apps.label)
+            .accessibilityLabel(StripItem.apps.label)
+            .accessibilityValue(apps.isRailOpen ? "Open" : "")
+            .accessibilityHint("Shows the apps open on \(noun.the).")
+            .accessibilityIdentifier("session.toolbar.apps")
         }
     }
 
@@ -324,8 +426,9 @@ struct ControlStrip: View {
         .help(StripItem.sendFile.label)
         .accessibilityLabel(StripItem.sendFile.label)
         .accessibilityValue(files.progress.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
-        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.thePossessive) Downloads folder.")
+        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.the).")
         .accessibilityIdentifier("session.toolbar.sendFile")
+        #if !os(iOS) // see `liveSurface`: a system menu raises the keyboard in an iOS session
         .contextMenu {
             Button(action: files.onSend) {
                 Label("Send Files…", systemImage: StripItem.sendFile.symbol)
@@ -335,6 +438,7 @@ struct ControlStrip: View {
                 Label("Transfers…", systemImage: "arrow.up.arrow.down")
             }
         }
+        #endif
     }
 
     private func toggleCurtain() {
@@ -399,8 +503,8 @@ struct ControlStrip: View {
             Image(systemName: "keyboard")
         }
         .buttonStyle(StripButtonStyle())
-        .help("Toggle Keyboard")
-        .accessibilityLabel("Toggle Keyboard")
+        .help("Keyboard")
+        .accessibilityLabel("Keyboard")
     }
 
     private var collapseButton: some View {
@@ -417,7 +521,22 @@ struct ControlStrip: View {
         .accessibilityHint("Drag the controls to move them to another corner.")
     }
 
-    private var sessionMenu: some View {
+    @ViewBuilder private var sessionMenu: some View {
+        if let onShowSessionPanel {
+            Button { guarded(onShowSessionPanel) } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .buttonStyle(StripButtonStyle(isActive: isShowingSessionPanel))
+            .help("Session Panel")
+            .accessibilityLabel("Session Panel")
+            .accessibilityValue(isShowingSessionPanel ? "Open" : "")
+            .accessibilityIdentifier("session.toolbar.sessionPanel")
+        } else {
+            systemSessionMenu
+        }
+    }
+
+    private var systemSessionMenu: some View {
         Menu {
             #if os(iOS)
             if usesShortMenu {
@@ -434,8 +553,8 @@ struct ControlStrip: View {
         .menuOrder(.fixed)
         .buttonStyle(StripButtonStyle())
         .disabled(tapGuard?.isDragging == true) // a drag that starts here mustn't open the menu
-        .help("Session Options")
-        .accessibilityLabel("Session Options")
+        .help("Session Menu")
+        .accessibilityLabel("Session Menu")
     }
 
     #if os(iOS)
@@ -457,6 +576,7 @@ struct ControlStrip: View {
                 Label("Files & Clipboard", systemImage: "doc.on.clipboard")
             }
             Menu {
+                appsRows
                 fitDisplayRow
                 qualityPicker
                 connectionRow
@@ -491,6 +611,7 @@ struct ControlStrip: View {
 
         Section {
             audioAndCurtainRows
+            appsRows
             fitDisplayRow
             qualityPicker
             connectionRow
@@ -517,6 +638,22 @@ struct ControlStrip: View {
         }
         .disabled(curtain.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.curtain")
+    }
+
+    /// Apps (for people who took it off the strip) and Fill Windows, where the host offers them.
+    @ViewBuilder private var appsRows: some View {
+        if apps.apps != nil {
+            Toggle(isOn: Binding(get: { apps.isRailOpen }, set: { _ in apps.onToggleRail() })) {
+                Label(StripItem.apps.label, systemImage: StripItem.apps.symbol)
+            }
+            .accessibilityIdentifier("session.menu.apps")
+        }
+        if apps.isFillAvailable {
+            Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
+                Label("Fill Windows", systemImage: "macwindow")
+            }
+            .accessibilityIdentifier("session.menu.fillWindows")
+        }
     }
 
     private var fitDisplayRow: some View {
@@ -554,7 +691,7 @@ struct ControlStrip: View {
 
     @ViewBuilder private var fileRows: some View {
         Button(action: files.onSend) {
-            Label("Send File to \(noun.name)…", systemImage: StripItem.sendFile.symbol)
+            Label("Send Files to \(noun.name)…", systemImage: StripItem.sendFile.symbol)
         }
         .disabled(files.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.sendFile")
@@ -653,11 +790,16 @@ struct ControlStrip: View {
                 withAnimation(.snappy(duration: 0.2)) { stickyModifiers = [] }
             }
         } label: {
-            Image(systemName: item.symbol)
+            if let keycap = item.keycapText(for: host) {
+                Text(keycap).font(.system(size: 14, weight: .semibold)).fixedSize()
+            } else {
+                Image(systemName: item.symbol)
+            }
         }
         .buttonStyle(StripButtonStyle())
         .help(item.label)
         .accessibilityLabel(item.label)
+        .accessibilityIdentifier("session.toolbar.\(item.rawValue)")
     }
 
     // MARK: Actions
@@ -887,14 +1029,52 @@ private struct SendFileProgressRing: View {
     }
 }
 
-/// A place on the strip: one of the layout's controls, or a fixed trailing button.
+/// A place on the strip: one of the layout's controls, one of your shortcuts, or a fixed
+/// trailing button.
 private enum StripSlot: Hashable {
     case item(StripItem)
+    case shortcut(CustomShortcut)
     case menu
     case collapse
 
     /// The fixed buttons group with the actions, so no separator splits them from Disconnect.
     var category: StripItem.Category {
-        if case .item(let item) = self { item.category } else { .actions }
+        switch self {
+        case .item(let item): item.category
+        case .shortcut: .shortcuts
+        case .menu, .collapse: .actions
+        }
+    }
+}
+
+/// The App Keys button: the front app's icon with a small ⌘ badge, or the plain glyph when no
+/// app is known (a PC, before the first list).
+struct AppKeysGlyph: View {
+    let apps: RemoteApps?
+    let front: RunningApp?
+    var host: HostPlatform?
+
+    var body: some View {
+        glyph.accessibilityHidden(true) // the button names it; the badge read as "Command"
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if let apps, let front, host != .windows {
+            AppIconImage(apps: apps, app: front, size: 24)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "command")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 14, height: 14)
+                        .background(Circle().fill(Color.black.opacity(0.75)))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5))
+                        .offset(x: 4, y: 4)
+                }
+                .frame(width: 30, height: 30)
+                .transition(.opacity)
+                .id(front.bundleID ?? front.name)
+        } else {
+            Image(systemName: StripItem.appKeys.symbol(for: host))
+        }
     }
 }

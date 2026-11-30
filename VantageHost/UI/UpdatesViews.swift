@@ -1,21 +1,21 @@
 import SwiftUI
 
-/// Settings › General › Updates: the version, where things stand, one button named for what it
-/// does right now, and the switch.
+/// Settings › General › Updates: the switch, then the version, where things stand, and one button
+/// named for what it does right now.
 struct UpdatesSection: View {
     @Bindable var updater: HostUpdater
 
     var body: some View {
         let row = updater.row
         Section {
+            if updater.isAvailable {
+                Toggle("Install Updates Automatically", isOn: $updater.installsAutomatically)
+            }
             LabeledContent {
                 control(row)
             } label: {
                 Text("Casement Host \(HostUpdater.currentVersion)")
                 Text(row.status)
-            }
-            if updater.isAvailable {
-                Toggle("Install Updates Automatically", isOn: $updater.installsAutomatically)
             }
         } header: {
             Text("Updates")

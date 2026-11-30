@@ -91,8 +91,14 @@ public struct Hello: Codable, Sendable {
     /// isn't inside Tailscale. A host that answers it (`Challenge.hostKeyShare`) seals everything
     /// after its challenge; one that predates local connections ignores it.
     public var clientKeyShare: Data?
+    /// The id of the pairing link this device scanned or pasted (`PairingLink.id`, 8 bytes), sent
+    /// while it pairs that way, so a host can let an unpaired device off Tailscale get as far as a
+    /// challenge. Off Tailscale it may instead name the Apple Account pairing secret the device
+    /// holds for the key on record (`AccountPairingSecret.id`, same size). Absent from older
+    /// clients; ignored by older hosts.
+    public var pairingLink: Data?
 
-    public init(protocolVersion: UInt16 = VantageProtocol.version, clientName: String, deviceModel: String, appVersion: String, clientPublicKey: Data, supportedCodecs: [VideoCodec], maxDecodeWidth: Int, maxDecodeHeight: Int, viewport: Viewport?, isReadinessProbe: Bool? = nil, features: ClientFeatures? = nil, clientNonce: Data? = nil, clientKeyShare: Data? = nil) {
+    public init(protocolVersion: UInt16 = VantageProtocol.version, clientName: String, deviceModel: String, appVersion: String, clientPublicKey: Data, supportedCodecs: [VideoCodec], maxDecodeWidth: Int, maxDecodeHeight: Int, viewport: Viewport?, isReadinessProbe: Bool? = nil, features: ClientFeatures? = nil, clientNonce: Data? = nil, clientKeyShare: Data? = nil, pairingLink: Data? = nil) {
         self.protocolVersion = protocolVersion
         self.clientName = clientName
         self.deviceModel = deviceModel
@@ -106,6 +112,7 @@ public struct Hello: Codable, Sendable {
         self.features = features
         self.clientNonce = clientNonce
         self.clientKeyShare = clientKeyShare
+        self.pairingLink = pairingLink
     }
 }
 
@@ -173,12 +180,18 @@ public struct Authenticate: Codable, Sendable {
     /// Ed25519 signature over `AuthTranscript.clientBytes(...)` (or, from a client whose hello had
     /// no `clientNonce`, the older `AuthTranscript.bytes(...)`).
     public var signature: Data
-    /// One-time pairing code shown on the host, required when not yet paired.
+    /// One-time pairing code shown on the host, required when not yet paired (over Tailscale).
     public var pairingCode: String?
+    /// Instead of a code: the device's proof that it saw the pairing link named in its hello
+    /// (`PairingLink.proof` over the transcript it signs, 32 bytes), or that it holds the
+    /// computer's Apple Account pairing secret (`AccountPairing.proof`: the secret's 8-byte id,
+    /// then the 32-byte MAC; 40 bytes, so the length says which). Absent from older clients.
+    public var pairingProof: Data?
 
-    public init(signature: Data, pairingCode: String? = nil) {
+    public init(signature: Data, pairingCode: String? = nil, pairingProof: Data? = nil) {
         self.signature = signature
         self.pairingCode = pairingCode
+        self.pairingProof = pairingProof
     }
 }
 
@@ -235,11 +248,31 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host takes `stylusEvent` (Apple Pencil pressure and tilt as tablet events). Nil from
     /// older hosts, which would drop the session on that kind.
     public var stylus: Bool?
+    /// The host takes `streamPause`: while the device is away it holds video and sound, and
+    /// answers the resume with a keyframe. Nil from older hosts, which would drop the session on
+    /// that kind.
+    public var streamPause: Bool?
+    /// The host lists its running apps and brings one forward, hides or quits it (`appCommand`,
+    /// `appList`, `appIcon`). Nil from older hosts and the Windows host.
+    public var apps: Bool?
+    /// The host can make each window that comes forward fill the screen
+    /// (`WindowOptions.fillWindows`). Nil from older hosts and the Windows host.
+    public var windowFill: Bool?
+    /// The host can say when the front app's focus enters or leaves a text field (`textFocus`).
+    /// Nil from older hosts and the Windows host.
+    public var textFocus: Bool?
+    /// The host starts Siri on its computer (`HostCommand.openSiri`). Nil from older hosts and the
+    /// Windows host, which would drop the session on that command.
+    public var siri: Bool?
+    /// Casement Host lets agents on the computer use it and reports them (`agentState`), and
+    /// takes `agentControl`. Nil from older hosts, the Windows host, and a Mac with agents off.
+    public var agents: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
-                inputOnlySessions: Bool? = nil, stylus: Bool? = nil) {
+                inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -255,6 +288,12 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.canControlAdminApps = canControlAdminApps
         self.inputOnlySessions = inputOnlySessions
         self.stylus = stylus
+        self.streamPause = streamPause
+        self.apps = apps
+        self.windowFill = windowFill
+        self.textFocus = textFocus
+        self.siri = siri
+        self.agents = agents
     }
 }
 
@@ -269,14 +308,20 @@ public struct AuthResult: Codable, Sendable {
     public var displays: [DisplayInfo]?
     public var capabilities: HostCapabilities?
     public var readiness: HostReadiness?
+    /// What the computer is, in the words its own system uses ("MacBook Pro (14-inch, Nov 2023)",
+    /// as About This Mac says), so a device's list can say so. Sent only with `ok`, so only a
+    /// paired device learns it; nil from older hosts and from the Windows host for now.
+    public var hostModel: String?
 
-    public init(status: AuthStatus, message: String? = nil, sessionToken: Data? = nil, displays: [DisplayInfo]? = nil, capabilities: HostCapabilities? = nil, readiness: HostReadiness? = nil) {
+    public init(status: AuthStatus, message: String? = nil, sessionToken: Data? = nil, displays: [DisplayInfo]? = nil, capabilities: HostCapabilities? = nil,
+                readiness: HostReadiness? = nil, hostModel: String? = nil) {
         self.status = status
         self.message = message
         self.sessionToken = sessionToken
         self.displays = displays
         self.capabilities = capabilities
         self.readiness = readiness
+        self.hostModel = hostModel
     }
 }
 
@@ -428,10 +473,15 @@ public struct HostStatus: Codable, Sendable, Equatable {
     /// administrator prompts, Ctrl+Alt+Del), so a locked PC can be unlocked from here and
     /// `isSecureInputActive` stays false. Nil from Macs, older hosts and PCs without it.
     public var controlsSecureDesktop: Bool?
+    /// Sent once, just before the host closes every connection on its way out: Casement Host is
+    /// quitting (the Mac stays logged in, so the device doesn't offer Log In for this outage), or
+    /// the Mac is restarting, logging out or shutting down. Nil in every other status, from older
+    /// hosts and from PCs; older devices ignore it.
+    public var goingAway: HostGoingAway?
 
     public init(isScreenLocked: Bool, isSecureInputActive: Bool, inputPath: HostInputPath, message: String? = nil,
                 isDisplayAsleep: Bool? = nil, isScreenUnavailable: Bool? = nil, blockedAdminApp: String? = nil,
-                controlsSecureDesktop: Bool? = nil) {
+                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil) {
         self.isScreenLocked = isScreenLocked
         self.isSecureInputActive = isSecureInputActive
         self.inputPath = inputPath
@@ -440,7 +490,26 @@ public struct HostStatus: Codable, Sendable, Equatable {
         self.isScreenUnavailable = isScreenUnavailable
         self.blockedAdminApp = blockedAdminApp
         self.controlsSecureDesktop = controlsSecureDesktop
+        self.goingAway = goingAway
     }
+}
+
+/// Why the host is closing every connection (`HostStatus.goingAway`). A string on the wire, so a
+/// reason a later host adds still decodes.
+public struct HostGoingAway: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// Casement Host quit (by hand, or to install an update) and the Mac stays logged in.
+    public static let quitting = HostGoingAway(rawValue: "quitting")
+    public static let restarting = HostGoingAway(rawValue: "restarting")
+    public static let loggingOut = HostGoingAway(rawValue: "loggingOut")
+    public static let shuttingDown = HostGoingAway(rawValue: "shuttingDown")
 }
 
 public enum HostCommand: String, Codable, Sendable {
@@ -450,6 +519,9 @@ public enum HostCommand: String, Codable, Sendable {
     case releaseAllInput
     case refreshDisplays
     case restoreDisplays
+    /// Starts Siri on the Mac, as if its own Siri key were pressed. Only sent to a host whose
+    /// capabilities say `siri`: an older host, or a PC, would fail to decode it and drop the session.
+    case openSiri
 }
 
 public struct HostCommandMessage: Codable, Sendable {

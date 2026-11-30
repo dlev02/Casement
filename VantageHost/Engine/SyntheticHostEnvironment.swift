@@ -11,18 +11,21 @@ import os
 /// than the Keychain, and nothing that touches the real Mac's displays, keyboard or permissions.
 /// Tests build one with a fake clock and a temp folder.
 nonisolated enum SyntheticHostEnvironment {
-    static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, display: FakeDisplay = FakeDisplay(),
-                     picture: CGImage? = nil, refreshRate: Double = 60, fileDestination: @escaping @Sendable () -> FileDestination,
+    static func make(hostName: String = "Synthetic Mac", platform: HostPlatform = .macOS, model: String? = nil, display: FakeDisplay = FakeDisplay(),
+                     picture: CGImage? = nil, refreshRate: Double = 60, fitsDisplay: Bool = false, fileDestination: @escaping @Sendable () -> FileDestination,
                      resumeFolder: @escaping @Sendable (UUID) -> URL? = { _ in nil },
-                     captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock()) -> HostEnvironment {
-        HostEnvironment(hostName: hostName, platform: platform,
-                        screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate),
+                     captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock(),
+                     apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist()) -> HostEnvironment {
+        HostEnvironment(hostName: hostName, platform: platform, model: model,
+                        screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate, canManageVirtualDisplay: fitsDisplay),
                         screenRecordingGranted: { true }, accessibilityGranted: { true },
                         makePower: { SyntheticPower(display: display) },
                         makeStatusMonitor: { SyntheticStatusMonitor(display: display) },
                         makeInputSink: nil, makeClipboard: nil,
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
-                        fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock)
+                        fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
+                        apps: apps, windows: windows,
+                        openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") })
     }
 
     /// Where a synthetic host keeps what is its own (its identity), beside the real host's folder
@@ -43,7 +46,7 @@ nonisolated enum SyntheticHostEnvironment {
     /// that drifted is put back; anything else is replaced, and the log says which). A file that
     /// can't be read or written means a fresh identity for this launch.
     static func loadOrCreateIdentity(in directory: URL = stateDirectory) -> DeviceIdentity {
-        let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+        let log = Log(.controller)
         let file = directory.appending(path: "device-identity")
         let path = file.path(percentEncoded: false)
         do {
@@ -76,7 +79,7 @@ nonisolated enum SyntheticHostEnvironment {
     /// The identity in an existing key file that passes its checks, after a drifted mode is put
     /// back. Nil when there is none, or when the file is replaced because it isn't a regular file
     /// of this user's with a key's length, or doesn't decode.
-    private static func existingIdentity(at path: String, log: Logger) -> DeviceIdentity? {
+    private static func existingIdentity(at path: String, log: Log) -> DeviceIdentity? {
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
         let problem: String?
@@ -206,9 +209,11 @@ nonisolated struct SyntheticScreen: HostScreen {
     let display: FakeDisplay
     let picture: CGImage?
     var refreshRate: Double = 60
+    /// `--synthetic-fits-display`: offers to fit the pretend display to the device's viewport,
+    /// which it already does for every `fitViewport` request.
+    var canManageVirtualDisplay = false
 
     var canRestartByDisplayID: Bool { false }
-    var canManageVirtualDisplay: Bool { false }
 
     func displays() async throws -> [DisplayInfo] {
         if let picture {

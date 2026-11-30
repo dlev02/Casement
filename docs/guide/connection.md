@@ -25,16 +25,47 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   code's own rules are `PairingCodes` beside it. `HostSession` only sends what it says, and the
   client tests' mock hosts (`MockHost` in `ClientSessionTests`) run the same module, so there is
   one copy of the host's rules in Swift; `SessionAdmissionTests` cover pairing, the five-miss burn,
-  purpose binding, older clients and files-only sessions. Trust reaches it as `PairingAuthority`.
+  the lockout across codes, purpose binding, older clients and files-only sessions. Trust reaches it as `PairingAuthority`.
   First connection needs a 6-digit pairing code shown on the Mac; after
   that the key is trusted. The Mac keeps trusted keys in the Keychain (`TrustStore`, moved once from
   `vantage.trustedClients` in defaults), since any program this user runs can rewrite defaults;
-  synthetic hosts keep theirs in a defaults suite of their own. iOS names every device "iPad"/"iPhone", so a paired device still
+  synthetic hosts keep theirs in a defaults suite of their own, one per port (`HostOptions.testDefaults`, `com.benjaminlevinson.vantage.synthetic.<port>`), so test hosts in other worktrees never overwrite each other's lists. iOS names every device "iPad"/"iPhone", so a paired device still
   called that takes its tailnet machine name (`TrustStore.adoptTailnetName`; iOS peers report
-  Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "drew-ipad-pro"),
+  Hostname "localhost", so `TailscaleCLI.deviceName` uses ComputedName, e.g. "alex-ipad-pro"),
   and Casement Host → Settings → Devices can rename it (`TrustStore.rename`). A pairing code expires after 10 minutes and is burned after 5 wrong
-  guesses (`PairingCodes`, kept by `TrustStore`); each miss also costs the peer a second. The listener
-  rejects any peer outside Tailscale's CGNAT/ULA ranges; loopback is accepted only in DEBUG builds.
+  guesses (`PairingCodes`, kept by `TrustStore`); each miss also costs the peer a second. On the Mac,
+  `PairingLockout` (beside `PairingCodes`, pure) guards across codes: 3 wrong codes in a row pause
+  pairing for 5 minutes (the code on show is withdrawn, no code is accepted, Pair a Device says when
+  it opens again), and 10 with no pairing in between lock it until someone at the Mac chooses Allow
+  Pairing Again (menu's Needs Attention, Settings › Devices); a pairing clears the count, and paired
+  devices never meet it (they present no code). A check with no code on show counts for nothing. The
+  device hears `denied` with "Too many wrong pairing codes…" and how long, or what to do on the Mac:
+  `denied` rather than `badPairingCode`, so the client shows the message with Retry instead of
+  putting the code prompt straight back (for a `badPairingCode` the prompt shows the host's own
+  message, so an expired code reads as expired, not wrong; its fixed wording is only for a host that
+  sends none; an availability check still reads such a device as needing pairing). `TrustStore` keeps the count in the Keychain (account
+  `pairing-lockout`, wall-clock dated, so it survives a relaunch and a pause can't be stretched by a
+  clock set back) for the reason the paired devices are there, a synthetic host in its defaults suite;
+  one that can't be read counts as locked (fail closed), and Allow Pairing Again holds for the run
+  even if it can't be saved. Pausing and locking post a notification on the Mac (a synthetic host only
+  logs it). **The Windows host keeps only the per-code rules this round** (five misses, a second
+  each); bringing `PairingLockout` there needs its own store under DPAPI. A peer counts as
+  Tailscale only when the connection reached this computer's own Tailscale address
+  (`PeerReach.classify(remote:local:ownTailscaleAddresses:)`, Mac; `PeerPolicy.IsAllowed(remote,
+  local, …)`, Windows): 100.64.0.0/10 is also carrier-grade NAT's shared space and other VPNs'
+  default, and the listener binds every interface, so a neighbour on a CGNAT network, another VPN, or
+  a spoofed source with Tailscale quit used to count as the tailnet (no Casement encryption, code
+  guesses allowed). The Mac's listener only filters by address before start (`PeerReach.mayAccept`:
+  Tailscale's range, private ones while Local and VPN Connections is on); `HostController.accept`
+  classifies once the connection has started (`MessageChannel.localEndpoint`) and closes a private
+  peer before reading a byte when the setting is off. Windows has no private mode, so anything not
+  at its own Tailscale address is refused. Loopback is accepted only in DEBUG builds. **Before
+  sign-in** (both hosts, `GreetingGate`): at most 16 connections may wait for their first message,
+  2 from one address (loopback counts only toward the total), 5 s each (`helloLimit`,
+  `HostListenerOptions.HelloTimeout`); the Mac also refuses any frame over 64 KB until the device
+  signs in or its file channel's token checks out (`MessageChannel(frameLimit:)`,
+  `liftFrameLimit()`; Windows still buffers up to 32 MB there). Checked against a synthetic host:
+  20 sockets at once leave 16 open, all closed after 5 s, a 1 MB header closes the connection.
   Revoking a device (`HostController.revoke`) also ends whatever it has open: each of its sessions
   sends `disconnect` ("This device was removed from the Mac.") and tears down
   (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. Teardown closes the
@@ -49,17 +80,27 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Mac). The client keeps it as `ClientSession.hostPlatform` (from the challenge, then the
   capabilities) and `HostAvailabilityStore.platforms`. DEBUG host `--platform windows|macos`
   overrides what it sends, to try the client against a pretend PC.
+  **What the computer is** (2026-11-29): every `ok` `AuthResult` (sessions, files-only, input-only
+  and the availability check) carries `hostModel`, the name About This Mac shows ("MacBook Pro
+  (14-inch, Nov 2023)"), read once per launch from the device tree's `product-name`
+  (`IODeviceTree:/product`, Apple silicon; `MacModel` in `VantageHost/System`), else the family from
+  `hw.model` on an Intel Mac ("MacBook Pro"); never a network lookup. Only after authentication, so
+  only paired devices learn it. The client stores it as `SavedDevice.model` (synced with the list,
+  written once per change by `DeviceStore.recordModel` from a session, the list's checks, Info and
+  setup) and cards show it. The Windows host sends none yet (the C# record has the field and the
+  golden vector `authResultProbeModel`; `Win32_ComputerSystem` Manufacturer/Model would fill it).
+  DEBUG `--host-model "…"` makes a synthetic host send one.
 - **Local network** ([ADR-0001](../adr/0001-tailscale-only.md); `SessionCrypto`, `PeerReach`,
   `TailscaleListener`, `LocalDiscovery`/`HostRoute`): with Casement Host → Settings → General →
-  Local network connections on (`HostController.localNetworkEnabled`, defaults
+  Local and VPN Connections on (`HostController.localNetworkEnabled`, defaults
   `vantage.localNetwork`; DEBUG `--local-network` without writing it) the listener also takes
   private and link-local peers (`VantageNetwork.isLocalNetworkAddress`: 10/8, 172.16/12,
   192.168/16, 169.254/16, fe80::/10, fc00::/7 minus Tailscale's ULA; never public addresses) and
   advertises `_casement._tcp` with TXT `fp` (the host key's `DeviceIdentity.fingerprint`), `pv`
-  (protocol version) and `os`. The listener tags each connection with its `PeerReach` (tailnet,
-  localNetwork, loopback in DEBUG) and `SessionAdmission.begin(peer:)` decides: a local peer must
-  offer `Hello.clientKeyShare` and already be paired (else `denied`, pairing happens over
-  Tailscale), and the challenge answers with `Challenge.hostKeyShare`; a tailnet peer's share is
+  (protocol version) and `os`. The controller tags each connection with its `PeerReach` (tailnet,
+  privateNetwork, loopback in DEBUG) and `SessionAdmission.begin(peer:)` decides: a private peer must
+  offer `Hello.clientKeyShare` and already be paired or name the live pairing link (else `denied`
+  before any challenge), and the challenge answers with `Challenge.hostKeyShare`; a tailnet peer's share is
   ignored (WireGuard already seals it; no double encryption), loopback's is answered so tests run
   the sealed path. Both signatures then cover both shares (`vantage-host-auth-v2`,
   `vantage-auth-v3` with the shares appended), and HKDF-SHA256 over the X25519 secret, salted with
@@ -74,16 +115,213 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Network (`LocalDiscovery.enabledKey`, off by default; browsing raises iOS's Local Network prompt)
   runs an `NWBrowser` while the app is in front; `HostRoute.candidates` puts a saved computer's
   Bonjour service first when its fingerprint matches the saved `hostPublicKey` (so a renamed or
-  readdressed Mac is found), then the saved address. Any failure on the local route (gone, refused,
-  can't prove the key, `HostIdentityCheck.Failure.unencrypted`) falls through to Tailscale at once
-  (local routes get 4 s). A saved address that is itself private (a LAN IP) also requires
-  encryption. The file channel goes to the session's resolved remote endpoint, since its token is
+  readdressed Mac is found), then its private address, then the saved address. Any failure on an
+  earlier route (gone, refused, can't prove the key, `HostIdentityCheck.Failure.unencrypted`) falls
+  through to the next at once (a computer proving another identity on one route ends the session as identity changed if no later route gets through; below) (Bonjour gets 4 s, a private address 3 s). What a route may do is
+  decided once it's open, from where it really goes (`HostRoute.pathReach`: the remote and local
+  addresses, with the same own-Tailscale-address rule as the host) and its kind
+  (`HostRoute.rules(on:)`): only the saved address on a Tailscale path (or loopback in DEBUG) may
+  skip encryption, accept a key the device has never seen, or send the six-digit code; everything
+  else requires the host's key share and a key already on record (or from a pairing link). A public
+  address is refused before anything is sent ("That address is on the internet…"). A never-paired
+  computer saved at a LAN address or a home DNS name is therefore not contacted off Tailscale at all
+  (no trust on first use there): the session says to pair over Tailscale or scan the pairing QR code,
+  the availability check reads it as needing pairing. The file channel goes to the session's resolved remote endpoint, since its token is
   bound to the peer address. Tests: `SessionEncryptionTests` (VantageCore: sealed traffic both ways
   over loopback TCP, tamper, replay, downgrade, a swapped share, local refusals, file keys).
   Verified end to end against a built synthetic host over loopback (sealed handshake, video, a 3 MB
   file over the sealed file channel, an input-only session). Not yet checked on a real network:
   Bonjour advertising and browsing (and the Local Network prompts on both ends), a USB-C link, and
   a Windows host (which stays tailnet-only and ignores the share).
+- **Private address** (`SavedDevice.privateAddress`, `HostRoute.Kind.privateAddress`,
+  `PrivateAddressTest`, 2026-11-29): one optional address per saved computer (IP or name, optional
+  `:port`, else the computer's port) on the person's own VPN or home network, synced with the entry;
+  not `homeAddress`, which is Screen Sharing's at the login window. Tried only once a key is on
+  record, always sealed, against that key. Edit Computer refuses `.ts.net` names, Tailscale literals
+  and public IP literals (`ConnectionAddress.privateAddressProblem`), and Save tests a new one first:
+  the signed availability check on that route alone, 5 s, "Reached in N ms" then saves; a failure
+  stays with a reason (`HostAvailabilityProbe.Failure`: no answer → "Is your VPN on?", refused,
+  closed before a challenge → "Turn on Local and VPN Connections…", another key, public, an older
+  host) and Save Anyway; no key yet shows "Pair first" and saves untested. Routes race only their TCP
+  connects (`HostRoute.connectFirst`): the next starts when the one before hasn't connected in
+  750 ms or failed, the first to connect gets the handshake, the rest are closed, so a VPN that's off
+  doesn't cost its whole timeout and the host never sees two sign-ins. A Tailscale saved address is
+  left out when this device has no Tailscale address and an earlier route exists. Check Connection
+  (Info) adds a Private Address row with its address and time, names the network the check ran on
+  ("Checked on Wi-Fi", `NWPathMonitor`), and its summary says "Reachable at its private address",
+  "…over Tailscale and at its private address" or "…but not at its private address. Turn on your
+  VPN…". Known gap: a VPN handing out global IPv6 addresses is refused as public; use its IPv4 or ULA
+  address. Checked on the simulator against a synthetic host over loopback: an unrouted 10.8.0.2
+  fails with "No answer at 10.8.0.2. Is your VPN on?" and Save Anyway, 127.0.0.1 is "Reached in
+  2 ms", a session connects through it with the Tailscale address dead, and Check Connection shows
+  the row. **Needs a real network**: a real VPN (WireGuard/ZeroTier) both ways, a VPN switched off
+  (timeout vs refusal, the 750 ms stagger), iOS's Local Network prompt for a VPN address, and the
+  CGNAT/NetBird cases of the Tailscale rule; non-loopback tests from this Mac stall behind Little
+  Snitch (the host sees the TCP connection and never the hello).
+- **Pairing link** (`PairingLink`, `PairingLinks` in VantageCore; `Hello.pairingLink`,
+  `Authenticate.pairingProof`; `PairingLinkInbox`, `PairingCodeScanner`, 2026-11-29): Pair a Device
+  on the Mac issues a link beside the code (`TrustStore.newPairingCode`), shown as a QR code and
+  behind Copy Link: `vantage://pair?v=1&k=<host key>&i=<8-byte id>&s=<32-byte secret>&n=&os=&p=&t=&a=`
+  (base64url). The device pins `k` before connecting and never sends `s`: its hello names `i`, and
+  `authenticate` carries `HMAC-SHA256(HKDF-SHA256(ikm: s, salt: i, info: "casement-pair-link-v1"),
+  "casement-pair-proof-v1" ‖ clientBytes)` over exactly what it signs. `SessionAdmission.begin` gives
+  an unpaired private peer a challenge only for the live link (`PairingAuthority.pairingLinkStatus`,
+  paused/locked answered like codes); `Pending.finish` checks the proof (right: trusted, link and
+  code used up, lockout cleared; wrong: link burned, a miss for `PairingLockout`, 1 s, `denied`
+  "That pairing code didn't work. Show a new one on the Mac."), and refuses a six-digit code off
+  Tailscale without checking it (it neither burns nor counts). Over Tailscale the link pairs too (v2
+  transcript). Ten minutes, one pairing, cleared with the code (Done, New Code, expiry, pause/lock);
+  a DEBUG fixed code's link never expires. Device: `vantage://pair` from the Camera
+  (`ContentView`/`MacRootView.onOpenURL` → `PairingLinkInbox.opened` → Add Computer filled in,
+  "Verified from the pairing link", Pair; on iPhone and iPad `AppPresence.presentPairingLink`
+  presents it from UIKit over whatever is in front, once the app is unlocked: the greeting, welcome
+  and setup, a sheet such as Settings, a session. Until 2026-11-29 it was a sheet on the list, so
+  during first-run setup, with a sheet up or under a session it waited unseen until those closed.
+  Checked on the iPhone simulator in each of those states), or in Add Computer Scan Pairing QR Code (VisionKit, iPhone
+  and iPad with a camera only; the in-app path can't be intercepted by another app claiming
+  `vantage://`) or the Pairing Link row's Paste button (all platforms; Universal Clipboard for Mac
+  and Vision Pro). Pair saves the computer with the link's key and the form's choices (picture, sound, Curtain, controls, Connect When Casement Opens, a Mac's sign-in; before 2026-11-29 a link's computer was saved without them), in the words of the platform the link names (`os=windows`: Fit Display, PC Audio, a PC's window in the pictures) (or updates the one saved under it;
+  one saved at that address under another key keeps it and shows Identity changed), keeps the link
+  in memory for that computer and opens it; `ClientSession.handshake` sends the proof unless the
+  person typed a code. **Which saved computer a link is for** (`PairingLinkMatch`, 2026-11-29): one
+  saved with the link's key is `known` (the sheet is titled with its name, says "Already added",
+  offers only to add a private address the link has and it lacks, and Connect keeps the link for the
+  connection, so a computer that removed this device pairs it again; Done when its session is the one
+  on screen); none with the key but one saved at the link's address (its Tailscale name or a private
+  address, same port; never by name) under another key is `identityChanged`; one saved there with
+  no key yet (added by hand or from the Tailscale list, never connected) is `unpaired` (2026-11-29:
+  the sheet is titled with its saved name, says "Verified from the pairing link", offers to add a
+  private address it lacks, never quietly, and Pair gives that computer the link's key and platform
+  and keeps its name, addresses and choices; before, the link added a second card for the same
+  computer, which later took the identity-changed path and left the hand-added one dead); else new.
+  A different port is another computer, so a new card. Test: `PairingLinkMatchTests`. Checked on
+  the iPhone simulator: a never-connected computer saved at 127.0.0.1 and its host's link paired it
+  in place ("paired a device with the pairing link"), four cards before and after. Before this
+  `DeviceStore.add` merged a "new" link into the entry at the same address, renaming it and keeping
+  the old key, so the connection still failed "identity has changed". **Replacing a changed
+  identity**: the sheet names the computer, says the link carries a new identity and to use it only
+  if Casement Host was reinstalled or reset there and the link came from its screen, shows both
+  fingerprints, and has one button, Replace Identity and Pair (no toolbar default). It only
+  remembers the link with `replacesIdentity` (`PairingLinkInbox`): the connection then pins the
+  link's key instead of the saved one at the saved addresses, and `ClientSession.replacedHostKey` is
+  set only after the computer signed with that key and accepted the link's proof (or already trusted
+  this device under it); the session screen then writes it over the saved key
+  (`DeviceStore.replaceHostKey`, secrets moved with it). A wrong key fails the identity check, a
+  wrong secret is `denied`, and either way the saved key stays and the link is spent
+  (`ClientSessionTests.aPairingLinkReplacesAChangedIdentityOnlyOnceItProvesItsSecret`). What someone
+  who sends a link can do: what a first pairing with a link allows, and no more. The saved addresses
+  are kept, so the connection goes to the real computer, which can't prove a key it doesn't hold;
+  only someone who can answer at the saved address (on path on a private network; never a Tailscale
+  address, which WireGuard authenticates) and gets the person to read the warning and tap Replace
+  could take over the entry, its saved Mac password included. **A key learned on a session's first
+  connection holds for its reconnections** (`ClientSession` keeps it on its own copy): before
+  2026-11-29 a reconnection compared against the copy taken before the key was learned (none) and
+  accepted whatever key answered next. The identity-changed card leads with Scan Pairing QR Code
+  (with a camera) and Forget Identity… (confirmed; forgets the key and tries again), not Try Again.
+  **Forget Identity's retry is a first connection** (2026-11-29): a session's Try Again and the
+  card's retry connect with the computer as opened but the identity on record now
+  (`ScreenSessionModel.deviceToConnect`); before, they carried the key the session opened with, so
+  Forget then retry met the same refusal (only closing the card and tapping the computer again
+  worked). A key learned or replaced in the session is recorded when it connects, so it holds for a
+  retry too, and `ClientSession`'s own reconnections still pin theirs. What happens next, as the
+  confirmation now says: over Tailscale the next connection learns the identity it finds; off
+  Tailscale nothing does (no trust on first use there; the private address is a route only once a
+  key is on record), so a computer saved at a home-network or VPN address needs Tailscale or its
+  pairing QR code ("Casement trusts a new identity only over Tailscale or from the Mac's pairing QR
+  code…"), and one added from a link says its private address waits until then
+  (`ConnectingCard.savedOnTailscale`: a `.ts.net` name, a Tailscale address, a one-word MagicDNS
+  name, or loopback unless `-VantageLoopbackIsPrivate`). Test:
+  `ScreenSessionModelTests.forgettingTheIdentityLetsTheRetryConnect` (a plain retry still refuses).
+  **Forgetting clears "Identity changed" at once** (2026-11-29): the list's checks
+  (`HostAvailabilityStore.monitor`) kept probing with the copy of each computer they started with,
+  and restarted only when an address changed, so after Forget Identity in Edit Computer the card
+  said "Identity changed" until the next connection. Their key and Info's now include the saved
+  identity (`SavedDevice.identityCheckKey`), and a status checked against another identity is
+  dropped (`checkedKeys`). The card's own Forget already re-checked, since closing the session
+  restarts the list's checks. The widgets show no status. Checked on the iPhone simulator: a host
+  restarted under a new identity, Edit Computer → Forget Identity → Save: the card read Available
+  within 4 s (before: still "Identity changed" 20 s later).
+  **An identity failure on any route is the computer's** (2026-11-29): a route whose computer
+  proves another key (`hostIdentityChanged`) still lets the later routes be tried (a private
+  address may now reach another machine while Tailscale reaches the right one), but if none gets
+  through, the session ends refused as identity changed, with that card, instead of "closed the
+  connection before it was ready" and 40 retries (a computer added from a link after a reinstall,
+  whose Tailscale name didn't answer, never showed the card). Test:
+  `ClientSessionTests.anIdentityChangeAtThePrivateAddressIsRefusedAsSuch`. Checked on the iPhone
+  simulator against synthetic hosts restarted under new homes: the link-added computer shows the
+  identity-changed card at once; Forget on a computer saved at 127.0.0.1 reconnected as a first
+  connection and recorded the new key.
+  An older Mac host off Tailscale refuses the hello ("Update Casement Host on
+  the Mac to pair this way."); one over Tailscale, and the Windows host, ignore both fields and ask
+  for the code. Tests: `SessionAdmissionTests` (pairs once off Tailscale, a wrong proof burns and
+  counts, the code refused unchecked off Tailscale, an unknown link gets no challenge, a replayed
+  proof fails, a link over Tailscale, the proof vector, which an independent Python HKDF/HMAC
+  reproduces), golden vectors `helloPairingLink`, `authenticatePairingProof`, and
+  `PairingProofMatchesSwift` (C#). Checked on the simulator over loopback with `--loopback-as-private`
+  / `-VantageLoopbackIsPrivate 1` (`simctl openurl` of the link from `--print-pairing-link`): a
+  tampered secret is refused and burns the link, the real link then reads expired, a fresh one pairs
+  ("paired a device with the pairing link", sealed). **Needs hands**: scanning the QR with a real
+  iPhone's Camera app and with Scan Pairing QR Code (the simulator has no camera), Copy Link → Paste on a
+  Mac and a Vision Pro.
+- **Apple Account pairing** (`AccountPairing`, `AccountPairingSecret`, `AccountPairingGate`,
+  `AccountPairingKeeper`, `AccountPairingKeychain` in VantageCore; `AccountPairingHost`, `TrustStore`
+  on the Mac; `AccountPairingItems`, `ClientSession.handshake` on the device; 2026-11-29, ADR-0001):
+  the pairing link's proof with its secret delivered by iCloud Keychain. Casement Host → Settings →
+  Devices → Pair My Devices Automatically (defaults `vantage.accountPairing`, on by default where
+  available) keeps one item per host key: a synchronizable generic password in the data protection
+  Keychain, service `me.drewlevinson.casement.account-pairing`, account the key's fingerprint, access
+  group `7BVMD7TA97.me.drewlevinson.casement.shared` (both client entitlements files list it after
+  the app's own group, so nothing else the client writes moves; the host claims it only through
+  `VantageHost-VirtualHID.entitlements`, releases.md), value `{v,k,n,i,s}`: the host key, name, an
+  8-byte id and a 32-byte secret. Available only when the signature carries the group
+  (`SecTaskCopyValueForEntitlement`, checked before any Keychain call; `errSecMissingEntitlement`
+  later also makes it unavailable); otherwise no row and nothing changes. Launch reuses the stored
+  item (renaming it if the Mac's name changed), turning it on makes a new id and secret, off deletes
+  the item (everywhere, through iCloud). The device reads only, never logs it: after a challenge whose
+  key it verified, with no code typed and no link, it looks up the item for exactly that key
+  (`secret(forHostKey:)` refuses an item whose stored key differs) and sends `Authenticate.pairingProof
+  = id ‖ HMAC-SHA256(HKDF-SHA256(ikm: s, salt: id, info: "casement-account-pair-v1"),
+  "casement-account-proof-v1" ‖ clientBytes)` (40 bytes; a link's proof is 32). No new wire fields.
+  On Tailscale with no key on record, the item is what authenticates a never-seen computer's key. Off
+  Tailscale the key must be on record (no trust on first use there, `HostRoute.rules`), and a device
+  that has never signed in to the computer (`ConnectionHistory`) names the id in `Hello.pairingLink`
+  so `SessionAdmission.begin` gives it a challenge (`TrustStore.pairingLinkStatus` answers for the
+  live id too); a refusal of that hello reads as the usual pair-over-Tailscale message.
+  `AccountPairingGate.check` (host, under `TrustStore`'s lock): paused or locked → refused; an id
+  that isn't the live secret (off, or replaced and iCloud not caught up) → `.unavailable`, counts for
+  nothing; a wrong MAC for the live id → a miss for `PairingLockout` (1 s); right but the device was
+  removed → `.unavailable`; right → paired (`PairingMethod.appleAccount`), the count cleared, a
+  notification on the Mac ("<device> Paired", synthetic hosts only log it). Not used up by a pairing.
+  `.unavailable`/wrong answer the device with what an unpaired device meets anyway: `pairingRequired`
+  over Tailscale (the code prompt), `denied` "Scan the pairing QR code…" off it. **Removal sticks**:
+  `TrustStore.revoke` adds the fingerprint to a removed list (Keychain account `removed-clients`,
+  synthetic hosts `vantage.removedClients`, at most 256), cleared when that device pairs again with a
+  code or link; a list that won't decode blocks Apple Account pairing until the next removal or hand
+  pairing rewrites it. How each device paired is kept on both ends (`TrustedClient.pairedBy`, shown in
+  Settings › Devices as "Paired Nov 29 through your Apple Account"; `ConnectionHistory.pairedBy`, the
+  device's Info "Through your Apple Account, Nov 29, 2026" / "With a code" / "With a pairing link").
+  The availability probe reports `pairsThroughAccount` for an unpaired computer whose item this device
+  holds, and Set Up a Computer's last step then says "<computer> pairs through your Apple Account."
+  Tests: `AccountPairingTests` (VantageCore: pairs on Tailscale with no key on record and stays usable,
+  removal sticks until a code, off/on and a stale secret cost nothing, a wrong proof counts and
+  nothing pairs while paused, another computer's key gets no proof, off Tailscale the hello names it
+  and the session is sealed, replay and link/account separation, the item round trip and the proof
+  vector, which Python's hmac/hashlib reproduce). **DEBUG**: host `--account-pairing` (memory store,
+  on, the switch changes only the run), `--print-account-pairing` (prints `account pairing item:
+  <token>`), `--remove-device <fingerprint>` (Settings' Remove at launch), `--account-pairing-keychain-check`
+  (the real Keychain layer with a throwaway key: save, read, delete, read; for a profile-signed copy);
+  device `-VantageAccountPairingItem <token>`. Checked 2026-11-29 on the simulator against a synthetic
+  host over loopback: a fresh identity paired with no code (both logs), Info and Settings › Devices
+  say how; after `--remove-device` and a relaunch the right secret got the code prompt and the code
+  cleared the mark; with `--loopback-as-private` / `-VantageLoopbackIsPrivate 1` a device with the key
+  on record and no history named the id and paired sealed; a host without the feature asked for the
+  code and counted nothing. A copy signed through `scripts/sign-host-with-profile.sh` ran
+  `--account-pairing-keychain-check`: carries the group, save ok, read back the same item, nothing for
+  another key, deleted, nothing after; the unprofiled Debug build reports unavailable and writes
+  nothing. **Needs a real iPhone and Mac**: iCloud Keychain carrying the item between a profile-signed
+  host and a real device (sync delay, iCloud Keychain off, a second Apple Account), the deletion
+  reaching the device when the switch goes off, the notification, the Mac client and Vision Pro reading
+  the group in signed builds, and a release build of the host through `make-mac-release.sh --hid-profile`.
 - **Virtual display**: `VirtualDisplayManager` provisions a BetterDisplay virtual display sized to
   the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays get
   the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen; behind a protocol so
@@ -99,7 +337,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   restores its mode and scale on that alone) and on a Mac host follows with `restoreDisplays` to
   disconnect the virtual display. The
   default path streams the main display immediately; never put BetterDisplay's CLI back on the
-  connect path unconditionally — on Drew's Mac it answers "Failed." to everything and the old
+  connect path unconditionally — on the development Mac it answers "Failed." to everything and the old
   15 s poll made every connect take 16 s. When the toggle is on, a connected non-built-in display
   whose point size already matches the viewport is reused without touching the CLI (so a reconnect
   or the same window size again switches nothing; a Mac host also leaves its virtual display
@@ -109,6 +347,25 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   picture or the connecting overlay, never the layout shifting; the screen-parameter changes the
   switch causes land while the start is under way or inside `restartDebounce` and restart nothing.
   A display that never reaches the mode is streamed as it is, after the 4 s.
+- **External display viewport** (client, iOS): while the picture is on a connected display
+  (`ExternalDisplay`, [client.md](client.md)) the viewport is that display's size in points at its
+  own scale, not the device's (`RemoteSessionLayout.measuredViewport`); the iPhone Duo fold is
+  ignored meanwhile. The display's scene arrives a few hundred ms after the session's first request
+  (iOS 27 only offers it once the session's controller registers for it), so a display already
+  plugged in costs one refit at the start, and the change goes through `viewportChanged` like a
+  rotation. A host that can't fit (a Mac without Virtual Display, the synthetic host) keeps its
+  display and the external picture letterboxes; unplugging sends the device's viewport back.
+- **A picture gone grey** (client, 2026-11-29): the stream has no periodic keyframes, so a decoder
+  that loses its reference picture without reporting a failure would draw only the changes on flat
+  mid-grey until the session was closed (seen once, in the simulator, on the first session of a new
+  install while the microphone prompt was up; a stalled decode queue, a 12 s frozen app, the
+  prompt itself, a silent `flush()` and the layer leaving the screen for a second each failed to
+  bring it back, so the cause is not known). `VideoStreamController` therefore looks at the picture
+  on screen (`displayedPixelBuffer`) 250 ms after a frame, at most every 2 s and only while frames
+  arrive, and `PictureCheck` asks for a keyframe when a quarter or more of a 32 × 32 grid of points
+  is that exact grey (luma and both chroma at 128), again at each look until a keyframe comes. A
+  screen that really is that grey gets one keyframe and is then left alone until the picture
+  changes. The two failure notifications that already flushed and asked now say so in the log.
 - **The first picture** (client): with Fit Display on, `ClientSession.isAwaitingFittedStream` holds
   from the connection's fitted `selectDisplay` until the host's `streamConfig` answers it; the
   overlay says "Fitting display…" and `pictureCover` keeps the picture black. A viewport change
@@ -131,7 +388,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Keychain. `TailscaleAccountScreen` offers the two key kinds as separate pages (`TailscaleOAuthSetup`, `TailscaleTokenSetup`); the fixture also accepts any key there so sign-in can be exercised. `TailscaleDevicesSheet` lists Macs and PCs (probed with `HostAvailabilityProbe`) and greys out
   other platforms. Debug flags: `-VantageTailscaleFixture 1` serves a fictional tailnet,
   `-VantageOpenTailscaleDevices 1` opens the picker on launch (`-VantageTailscaleJustAdded 1` adds
-  its Studio Mac and Drew-PC, showing the "Next Step" pairing rows, which name Casement Host's
+  its Studio Mac and Desk-PC, showing the "Next Step" pairing rows, which name Casement Host's
   button through `HostNoun.pairingCommand`/`pairingInstruction`),
   `-VantageOpenScreen settings|controls|security|help|about|tailscale|tailscaleOAuth|tailscaleToken|addDevice|controlStrip|controlStripMac|controlStripPC|editPC|transfers` presents one
   screen as a sheet for screenshots (AXe taps don't reach this app in the simulator; swipes do;
@@ -139,7 +396,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   them with `-VantageSeedSamples 1`, which includes one PC).
 - **Host environment** (`HostEnvironment`, `VantageHost/Engine`): everything platform-specific a
   `HostSession` needs (displays and capture, the video encoder, display power and status, input,
-  clipboard, sound, Curtain, dictation, tailnet names, the receive folder, a clock) comes through one struct of
+  clipboard, sound, Curtain, dictation, tailnet names, the receive folder, a clock, the running apps
+  and window assist) comes through one struct of
   protocols, chosen once in `HostController.makeEnvironment` (the composition root): the real Mac
   (`MacHostEnvironment`: ScreenCaptureKit, `PowerManager`, `LockMonitor`, `InputInjector`,
   `ClipboardBridge`, `ScreenCurtain`, `HostTranscriber`, `TailscaleCLI`) or the synthetic
@@ -149,6 +407,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `xcrun swift test`) drive the real session over loopback on the synthetic environment. A new
   platform dependency goes behind a protocol here, with a synthetic adapter, never straight into
   the session. Pairing and trust reach the session as `HostTrust` (`TrustStore` on a real host).
+  The Apps rail and Fill Windows come through `HostApps` and `HostWindowAssist` (`MacApps` and
+  `MacWindowAssist` over the per-Mac `RunningApps` and `WindowAssist`; `SyntheticApps` and
+  `SyntheticWindowAssist` on a synthetic host); `HostCapabilities.apps`, `windowFill` and
+  `textFocus` are advertised to screen sessions only when both are there, and the session sends
+  `appList`/`appIcon` only after `appCommand{subscribe|icons}` and `textFocus` only after
+  `windowOptions.reportTextFocus`. Icons go one at a time, each awaited into the connection with 8 ms
+  between, so a rail's worth never queues ahead of video. Input-only sessions ignore all of it.
 - **Capture lifecycle** (`CaptureLifecycle`, `VantageHost/Engine`; the Windows host's session runs
   the same machine): everything that keeps a picture coming for a screen session lives in one pure
   module, events in and decisions out, with the caller's clock on every event. Events: the device
@@ -219,7 +484,32 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 24, floor
   2 Mbit/s; Fluid (`motion`) 60 fps on a still-ish screen and 120 in motion, 36 / 44, no still
   pass; Sharp Text (`text`) 30/60 fps, 28 / 38, still 20, floor 6 Mbit/s (`maximum`, not offered:
-  30/60, 24 / 34 / 18, 10 Mbit/s).
+  30/60, 24 / 34 / 18, 10 Mbit/s). **Held back for the connection** (2026-11-29): both hosts send
+  `streamStats` (kind 22, which every client since 2026-09-22 decodes and older ones ignored, so it
+  needs no gate) whenever the stream's bitrate moves: `bitrateKbps` is the AIMD target now,
+  `targetBitrateKbps` the stream's start (its `streamConfig`), `captureFPS` the current rate,
+  `encodeMillis`/`framesSkipped` 0 (not measured there). The Mac sends from `HostSession`
+  (`reportBitrate(since:)` around `qualityFeedback` and a Quality change); the PC from
+  `VideoPipeline.BitrateChanged` (feedback, `NoteBacklog`, Quality). Only lost frames or a backed-up
+  link take the bitrate below its start, so the session panel's "Picture quality is lower until the
+  connection improves" (`PictureHoldback`: under 0.75, clear at 0.9) never shows for a still or quiet
+  screen. After a burst of loss the host recovers 10 % every 2 s, so the line can stay half a minute.
+  `-VantageReportLoss <seconds>` (DEBUG) has the client report a lost frame in every window for that
+  long: against the PC synthetic host the line showed at 5376 of 7680 kbps and cleared at 7588. A
+  real bad link still needs a device check.
+- **Display Size** (session panel; `DisplaySize`): while fitting, the viewport asked for is the
+  device's points × 0.8 (Larger Text) or × 1.25 (More Space), scale ÷ the same, so pixels stay put
+  (`ScreenSessionModel.requestedViewport`, sent at connect and through `updateViewport` on a
+  change). A Mac's virtual display takes the points; a PC chooses its mode and scale from them.
+  `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
+- **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,
+  `authResultSiri`): the Mac host advertises it to screen and input-only sessions when its
+  environment can (`HostEnvironment.openSiri`) and opens `/System/Applications/Siri.app`
+  (`com.apple.siri.launcher`, a background launcher) with `NSWorkspace.openApplication`, which starts
+  Siri whatever its keyboard shortcut; macOS asks to turn Siri on if it's off. Checked on this Mac
+  (macOS 27.2): opening the launcher brought Siri to the front with key focus. A synthetic host logs
+  "open Siri (synthetic: nothing to open)"; checked from the session panel. The PC never advertises
+  it (Windows has no equivalent Casement can trust), and `HostSessionCore` ignores the command.
 - **Frame rate** (2026-11-22; both hosts): the stream runs at most at
   `AdaptiveController.fpsCap(requested:displayRefresh:)` (`FpsCap` on Windows): the smallest of
   `selectDisplay.targetFPS`, the captured display's refresh rate (after fitting) and 120
@@ -254,6 +544,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   restart (`ClientSession.setQuality` resends the last request with only the quality changed).
   On a PC the same pass runs, but NVIDIA's encoder ignores the QP ceiling altogether
   ([windows-host.md](windows-host.md)), so there it costs a few KB and changes nothing.
+- **Stream pause** (`streamPause` 66, gated on `HostCapabilities.streamPause`, Mac host only;
+  2026-11-29): a device whose app went to the background for a moment holds its connection
+  (Leaving for a moment in [client.md](client.md)) and asks the host to hold the stream. `HostSession.setPaused`
+  pauses the pacer (`VideoPacer.pause`: frames still refresh `latest`, nothing is encoded, an encode
+  that answers after the pause is thrown away and owes a keyframe, feedback is ignored so the bitrate
+  doesn't fall, no sharper still pass), and a pacer made by a restart meanwhile starts paused.
+  Capture keeps running, so the lifecycle sees frames and the watchdog and the stall watch stay quiet.
+  Sound stops (`stopAudio`) and starts over on the resume with a fresh `audioConfig`, so nothing
+  queued plays late; an `audioRequest` while paused only changes what the resume does. The resume is
+  `VideoPacer.resume`: a keyframe of the screen as it is, at once. Input, the clipboard, status,
+  pings and Curtain go on as usual. Test: `HostSessionTests.aPausedStreamSendsNothingAndTheResumeOpensWithAKeyframe`.
 - **Display sleep** (`PowerManager`/`DisplayPower`, `LockMonitor`, `HostSession`, through
   `HostPowerControl` and `HostStatusMonitor`, decided by `CaptureLifecycle`): while the
   display sleeps, ScreenCaptureKit lists no displays and stops any stream (SCStreamError -3815,
@@ -269,7 +570,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   of being delivered (releases still are), except for 2 s after Sleep Display; the Wake command
   always wakes. Waking is `IOPMAssertionDeclareUserActivity(kIOPMUserActiveLocal)` re-using one
   assertion id (Remote lights the display on macOS 27 too; a fresh id per call leaked an assertion
-  every time). On Drew's Mac display sleep also posts `com.apple.screenIsLocked` + Secure Input
+  every time). On the development Mac display sleep also posts `com.apple.screenIsLocked` + Secure Input
   even with screen lock off; both clear on wake. **Awake but no picture** (capture won't start;
   once seen after a wake, when SCK listed no displays for 10+ s): the lifecycle's watchdog
   retries (0.5 s doubling to 5 s) for the whole session, logs every attempt as "capture

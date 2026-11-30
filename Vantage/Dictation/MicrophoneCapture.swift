@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import os
+import VantageCore
 
 /// Microphone capture for dictation: one `AVAudioEngine` input tap, converted on the audio thread
 /// into the formats the consumers want: the on-device analyzer's format, 16 kHz mono PCM16 for
@@ -24,7 +25,7 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
     /// 16 kHz mono PCM16: MacWhisper's input rate and the Speech models' native format.
     static var uplinkFormat: AVAudioFormat { PCM16.format }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
     /// Posts `AVAudioEngineConfigurationChange` on the Mac when the input device changes.
     let engine = AVAudioEngine()
     private let analyzerFormat: AVAudioFormat?

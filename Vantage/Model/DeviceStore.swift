@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import Observation
 import SwiftUI
 import VantageCore
@@ -17,7 +20,10 @@ final class DeviceStore {
     private let defaultsKey = "vantage.savedDevices"
     private let defaults = UserDefaults.standard
 
-    var devices: [SavedDevice] = []
+    var devices: [SavedDevice] = [] {
+        // The log file writes these names as <name> whatever a line says (`LogFile.keepOut`).
+        didSet { if devices.map(\.name) != oldValue.map(\.name) { LogFile.shared.keepOut(devices.map(\.name), from: "computers") } }
+    }
     var sort: DeviceSort = .lastConnected {
         didSet { defaults.set(sort.rawValue, forKey: "vantage.sort") }
     }
@@ -25,13 +31,23 @@ final class DeviceStore {
         didSet { defaults.set(isGridLayout, forKey: "vantage.grid") }
     }
     var searchText: String = ""
+
+    private static var gridByDefault: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad && !ProcessInfo.processInfo.isiOSAppOnMac
+        #else
+        false
+        #endif
+    }
     /// Macs removed here, so a copy syncing back from iCloud doesn't resurrect them.
     private var tombstones: [UUID: Date] = [:]
     private let tombstonesKey = "vantage.deletedDevices"
     let cloud = CloudSync.shared
 
     init() {
-        isGridLayout = defaults.bool(forKey: "vantage.grid")
+        // An iPad starts on the grid, which uses its width; a phone on the list. Either way the
+        // person's own choice, once made, wins.
+        isGridLayout = defaults.object(forKey: "vantage.grid") as? Bool ?? Self.gridByDefault
         if let raw = defaults.string(forKey: "vantage.sort"), let sort = DeviceSort(rawValue: raw) {
             self.sort = sort
         }
@@ -44,6 +60,8 @@ final class DeviceStore {
             guard let self else { return }
             DeviceSecrets.fillInOnce(devices)
         }
+        // A picture finished after its computer was removed isn't kept.
+        LastScreenStore.isListed = { [weak self] id in self?.devices.contains { $0.id == id } ?? false }
         cloud.onRemoteDevices = { [weak self] devices, tombstones in self?.merge(remote: devices, tombstones: tombstones) }
         if cloud.shouldTurnOnByDefault {
             setCloudSync(true)
@@ -74,6 +92,7 @@ final class DeviceStore {
             if let index = devices.firstIndex(where: { $0.id == id }),
                (devices[index].updatedAt ?? .distantPast) < date {
                 DeviceSecrets.removeAll(for: devices.remove(at: index))
+                forgetOnThisDevice(id)
                 changed = true
             }
         }
@@ -102,16 +121,19 @@ final class DeviceStore {
     }
 
     private func applyLaunchOptions() {
-        if let host = ClientOptions.seedHost ?? ClientOptions.autoConnectHost, !devices.contains(where: { $0.host == host }) {
-            devices.append(SavedDevice(name: "My Mac", host: host))
+        if let text = ClientOptions.seedHost ?? ClientOptions.autoConnectHost, let seed = ClientOptions.seedDevice(text),
+           ClientOptions.savedDevice(text, in: devices) == nil {
+            devices.append(seed)
             save()
         }
         if ClientOptions.seedSampleDevices, devices.count < 3 {
             devices.append(contentsOf: [
-                SavedDevice(name: "My Mac", host: "studio-mac.example.ts.net", lastConnected: Date().addingTimeInterval(-300), connectionCount: 42),
-                SavedDevice(name: "Office Mac", host: "office-mac.example.ts.net", os: "macOS", lastConnected: Date().addingTimeInterval(-86_400 * 3), connectionCount: 7),
+                SavedDevice(name: "My Mac", host: "studio-mac.example.ts.net", lastConnected: Date().addingTimeInterval(-300), connectionCount: 42,
+                            model: "Mac Studio (2023)"),
+                SavedDevice(name: "Office Mac", host: "office-mac.example.ts.net", os: "macOS", lastConnected: Date().addingTimeInterval(-86_400 * 3), connectionCount: 7,
+                            model: "iMac (24-inch, 2024)"),
                 SavedDevice(name: "MacBook Air", host: "macbook-air.example.ts.net", lastConnected: nil, connectionCount: 0),
-                SavedDevice(name: "Drew's PC", host: "drew-pc.example.ts.net", os: "Windows", lastConnected: Date().addingTimeInterval(-3_600), connectionCount: 3),
+                SavedDevice(name: "Desk PC", host: "desk-pc.example.ts.net", os: "Windows", lastConnected: Date().addingTimeInterval(-3_600), connectionCount: 3),
             ])
         }
     }
@@ -119,6 +141,7 @@ final class DeviceStore {
     var sortedDevices: [SavedDevice] {
         let filtered = searchText.isEmpty ? devices : devices.filter {
             $0.name.localizedCaseInsensitiveContains(searchText) || $0.host.localizedCaseInsensitiveContains(searchText)
+                || $0.kindName.localizedCaseInsensitiveContains(searchText)
         }
         switch sort {
         case .name: return filtered.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
@@ -149,7 +172,16 @@ final class DeviceStore {
         devices.removeAll { $0.id == device.id }
         tombstones[device.id] = Date()
         DeviceSecrets.removeAll(for: device, sharedNames: !cloud.isEnabled || cloud.deviceListAvailability == .available)
+        forgetOnThisDevice(device.id)
         save()
+    }
+
+    /// What only this device kept about a computer that's gone: its last screen, its connection
+    /// history, and Connect When Casement Opens.
+    private func forgetOnThisDevice(_ id: UUID) {
+        LastScreenStore.shared.remove(id)
+        ConnectionHistory.remove(id)
+        ConnectAtLaunch.set(false, for: id)
     }
 
     func markConnected(_ device: SavedDevice) {
@@ -157,6 +189,14 @@ final class DeviceStore {
         devices[index].lastConnected = Date()
         devices[index].connectionCount += 1
         devices[index].updatedAt = Date()
+        save()
+    }
+
+    /// A session ended: Last Connected becomes now. Not stamped as an edit, so it doesn't sync a
+    /// change to other devices by itself.
+    func markLeft(_ id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[index].lastConnected = Date()
         save()
     }
 
@@ -196,6 +236,20 @@ final class DeviceStore {
         save()
     }
 
+    func setFillWindows(_ on: Bool, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].fillWindows ?? false) != on else { return }
+        devices[index].fillWindows = on ? true : nil
+        devices[index].updatedAt = Date()
+        save()
+    }
+
+    func setDisplaySize(_ size: DisplaySize, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].displaySize ?? .standard) != size else { return }
+        devices[index].displaySize = size == .standard ? nil : size
+        devices[index].updatedAt = Date()
+        save()
+    }
+
     func setQuality(_ preset: QualityPreset, for id: UUID) {
         guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].quality ?? .auto) != preset else { return }
         devices[index].quality = preset == .auto ? nil : preset
@@ -226,6 +280,20 @@ final class DeviceStore {
         save()
     }
 
+    /// Remembers what the computer said it is. Stamped like an edit so it syncs, which happens
+    /// once per computer: nothing is written while it matches.
+    func recordModel(_ model: String, for id: UUID) {
+        let model = String(model.prefix(80))
+        guard !model.isEmpty, let index = devices.firstIndex(where: { $0.id == id }), devices[index].model != model else { return }
+        devices[index].model = model
+        devices[index].updatedAt = Date()
+        save()
+    }
+
+    func recordModels(_ models: [UUID: String]) {
+        for (id, model) in models { recordModel(model, for: id) }
+    }
+
     /// Remembers the host's verified key from a device's first connection. A different key is
     /// never written over a remembered one here: the session that saw it refused to sign in, and
     /// only the person can decide to forget the old one (`forgetHostKey`).
@@ -234,6 +302,18 @@ final class DeviceStore {
         devices[index].hostPublicKey = key
         devices[index].updatedAt = Date()
         DeviceSecrets.fillIn(devices[index]) // the secrets also go under the key, which other devices share
+        save()
+    }
+
+    /// Writes a new identity over the saved one: the person chose to replace a changed identity
+    /// with a pairing link's, and a connection proved the computer holds the link's key and saw
+    /// its secret (`ClientSession.replacedHostKey`). Nothing else calls it.
+    func replaceHostKey(_ key: Data, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].hostPublicKey != key else { return }
+        let old = devices[index]
+        devices[index].hostPublicKey = key
+        devices[index].updatedAt = Date()
+        DeviceSecrets.moved(from: old, to: devices[index])
         save()
     }
 

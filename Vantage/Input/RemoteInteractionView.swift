@@ -25,6 +25,8 @@ final class RemoteInteractionView: UIView {
     /// The keyboard's modifiers as the host should see them ("⌘ acts as Ctrl" on a PC), plus the
     /// strip's, which are sent as labelled.
     private var heldModifiers: KeyModifiers { input.keyRemap.modifiers(hardwareModifiers).union(stickyModifiers) }
+    /// The same, for a mouse read outside the view (`GameControllerMouse`).
+    var currentModifiers: KeyModifiers { heldModifiers }
 
     /// Runs the action the user assigned to an Apple Pencil squeeze or double-tap.
     var onPencilAction: ((PencilAction) -> Void)?
@@ -61,10 +63,20 @@ final class RemoteInteractionView: UIView {
         // Look and pinch lands where you looked, so a relative trackpad mapping would only fight
         // you. The touch mode setting is an iPad concept.
         true
+        #elseif os(iOS)
+        !isTrackpadSurface && (input.mode == .direct || isPencilTouch || fingersTouchBesidePointer)
         #else
         !isTrackpadSurface && (input.mode == .direct || isPencilTouch)
         #endif
     }
+
+    #if os(iOS)
+    /// Direct Touch with a Mouse or Trackpad (Settings → Controls, on by default): with a pointer
+    /// device connected it does the pointing, so fingers touch the computer where they land.
+    private var fingersTouchBesidePointer: Bool {
+        input.preferences.directTouchWithPointer && ConnectedInputDevices.shared.hasPointer
+    }
+    #endif
 
     init(input: InputController, displayLayer: AVSampleBufferDisplayLayer?) {
         self.input = input
@@ -84,7 +96,10 @@ final class RemoteInteractionView: UIView {
         cursorLayer.isHidden = true
         cursorLayer.contentsGravity = .resize
         layer.addSublayer(cursorLayer)
+        setUpPanIndicator()
         input.onLocalCursorChange = { [weak self] in self?.updateLocalCursor() }
+        input.onPointerMoved = { [weak self] in self?.updatePan(animated: true) }
+        input.onDisplaySizeChange = { [weak self] in self?.setNeedsLayout() }
         setupPointer()
         #if !os(visionOS)
         addInteraction(UIPencilInteraction(delegate: self))
@@ -110,7 +125,58 @@ final class RemoteInteractionView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var canBecomeFirstResponder: Bool { true }
+    /// Only while a hardware keyboard is connected, the one thing it takes first responder for.
+    /// Holding it with no keyboard attached made every system menu in the session (a context
+    /// menu, a menu-style picker in a sheet over it) leave iOS's type-to-select key input on this
+    /// view, which raised the software keyboard and kept it up (iOS 27; design audit #2).
+    override var canBecomeFirstResponder: Bool {
+        #if os(iOS)
+        GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        #else
+        true
+        #endif
+    }
+
+    /// Never while a sheet, cover or alert is in front of the session (`SessionKeyboardGate`).
+    override func becomeFirstResponder() -> Bool {
+        guard SessionKeyboardGate.isInFront(self) else { return false }
+        return super.becomeFirstResponder()
+    }
+
+    /// Whatever is held on the computer goes up with the keyboard: a key or modifier held as a
+    /// sheet arrives would otherwise stay down there.
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { releaseHeldKeys() }
+        return resigned
+    }
+
+    #if os(iOS)
+    /// Takes the keyboard when one connects, and lets go when the last one goes.
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    /// Watches while the view is in a window; stops when it leaves.
+    private func watchHardwareKeyboard() {
+        let center = NotificationCenter.default
+        guard window != nil else {
+            keyboardObservers.forEach(center.removeObserver)
+            keyboardObservers = []
+            return
+        }
+        guard keyboardObservers.isEmpty else { return }
+        keyboardObservers = [
+            center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.window != nil { self.becomeFirstResponder() } }
+            },
+            center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, GCKeyboard.coalesced == nil, self.isFirstResponder { self.resignFirstResponder() } }
+            },
+            center.addObserver(forName: SessionKeyboardGate.somethingCameInFront, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseHeldKeys() }
+            },
+        ]
+    }
+    #endif
 
     #if !os(visionOS)
     /// Suppress the iPadOS hardware-keyboard shortcut bar; Vantage provides its own control strip.
@@ -128,10 +194,97 @@ final class RemoteInteractionView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let displayLayer else { return }
-        displayLayer.frame = bounds
+        guard displayLayer != nil else { return }
         input.viewSize = bounds.size
+        input.pictureArea = pictureLayout.area
+        input.pictureAlignsTop = pictureLayout.alignsTop
+        updatePan(animated: false)
+        placePicture()
+    }
+
+    // MARK: Where the picture goes
+
+    /// Set by the layout: where the picture is fitted, and what the keyboard leaves in sight.
+    var pictureLayout = PictureLayout() {
+        didSet {
+            guard pictureLayout != oldValue, displayLayer != nil else { return }
+            input.pictureArea = pictureLayout.area
+            input.pictureAlignsTop = pictureLayout.alignsTop
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.3)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            updatePan(animated: false)
+            placePicture()
+            CATransaction.commit()
+        }
+    }
+
+    /// Puts the picture where the mapping says (so a touch lands where it's drawn) and redraws
+    /// the pointer and the pan indicator to match.
+    private func placePicture() {
+        guard let displayLayer else { return }
+        let rect = input.pointerMapping.videoRect
+        if displayLayer.frame != rect { displayLayer.frame = rect }
         updateLocalCursor()
+        updatePanIndicator(picture: rect)
+    }
+
+    /// Slides the picture to keep the pointer in sight above the keyboard (`PicturePan`).
+    private func updatePan(animated: Bool) {
+        guard displayLayer != nil else { return }
+        var unpanned = input.pointerMapping
+        unpanned.panY = 0
+        let picture = unpanned.videoRect
+        let pointerY = unpanned.viewPoint(forDisplayPoint: input.cursorPoint).y
+        let pan = PicturePan.offset(picture: picture, pointerY: pointerY, visible: pictureLayout.visible, current: input.picturePanY)
+        guard abs(pan - input.picturePanY) > 0.5 else { return }
+        input.picturePanY = pan
+        guard animated else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(UIAccessibility.isReduceMotionEnabled ? 0 : 0.22)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        placePicture()
+        CATransaction.commit()
+    }
+
+    /// While the picture is moved up, a small outline of the whole screen in the corner of what's
+    /// visible, with the part in sight filled, so it's clear the rest is below.
+    private let panIndicator = CALayer()
+    private let panIndicatorShown = CALayer()
+
+    private func setUpPanIndicator() {
+        panIndicator.opacity = 0
+        panIndicator.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
+        panIndicator.borderWidth = 1
+        panIndicator.cornerRadius = 3
+        panIndicator.backgroundColor = UIColor.black.withAlphaComponent(0.35).cgColor
+        panIndicator.shadowOpacity = 0.4
+        panIndicator.shadowRadius = 3
+        panIndicator.shadowOffset = .zero
+        panIndicatorShown.backgroundColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        panIndicatorShown.cornerRadius = 2
+        panIndicator.addSublayer(panIndicatorShown)
+        layer.addSublayer(panIndicator)
+    }
+
+    private func updatePanIndicator(picture: CGRect) {
+        guard let visible = pictureLayout.visible, picture.height > 0,
+              picture.maxY > visible.maxY + 0.5 || picture.minY < visible.minY - 0.5 else {
+            panIndicator.opacity = 0
+            return
+        }
+        let width: CGFloat = 44
+        let height = width * picture.height / max(picture.width, 1)
+        let frame = CGRect(x: min(visible.maxX, picture.maxX) - width - 10, y: max(visible.minY, picture.minY) + 10,
+                           width: width, height: min(height, 80))
+        let shownTop = (max(visible.minY, picture.minY) - picture.minY) / picture.height
+        let shownBottom = (min(visible.maxY, picture.maxY) - picture.minY) / picture.height
+        panIndicator.frame = frame
+        let inner = panIndicator.bounds.insetBy(dx: 2, dy: 2)
+        let top = max(0, shownTop), bottom = min(1, max(shownTop, shownBottom))
+        panIndicatorShown.frame = CGRect(x: inner.minX, y: inner.minY + inner.height * top,
+                                         width: inner.width, height: max(2, inner.height * (bottom - top)))
+        panIndicator.opacity = 1
     }
 
     /// Puts the host's pointer where this device last sent it, at the picture's scale.
@@ -209,6 +362,7 @@ final class RemoteInteractionView: UIView {
             scroll.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
             scroll.maximumNumberOfTouches = 0
             addGestureRecognizer(scroll)
+            indirectScrollRecognizers.append(scroll)
             if mask == .discrete { discreteScrollRecognizer = scroll }
         }
 
@@ -221,6 +375,32 @@ final class RemoteInteractionView: UIView {
         longPress.allowedTouchTypes = Self.directTouchTypes
         addGestureRecognizer(longPress)
         pencilRecognizers.append(longPress)
+
+        // Fingers and the Pencil that land away from the picture do nothing in Direct Touch
+        // (`gestureRecognizer(_:shouldReceive:)`).
+        for recognizer in [singleTap, twoFingerTap, threeFingerTap, pan, twoFingerPan, longPress] as [UIGestureRecognizer] {
+            recognizer.delegate = self
+            pictureTouchRecognizers.append(recognizer)
+        }
+    }
+
+    /// The finger and Pencil recognizers that only take touches beginning on the picture while
+    /// fingers point where they land.
+    private var pictureTouchRecognizers: [UIGestureRecognizer] = []
+
+    /// Direct Touch (or a Pencil, or fingers beside a connected mouse): a touch that begins in the
+    /// empty area around the picture, past a fingertip's margin, does nothing. On an iPhone held
+    /// upright that area is a big band under the picture, and taps there clicked the computer's
+    /// bottom edge. Trackpad mode keeps the whole view, and a drag that began on the picture
+    /// still follows the finger to the edge.
+    fileprivate func touchStartsAwayFromPicture(_ touch: UITouch) -> Bool {
+        guard !isTrackpadSurface, touch.type == .direct || touch.type == .pencil else { return false }
+        #if os(iOS)
+        let pointsWhereItLands = input.mode == .direct || touch.type == .pencil || fingersTouchBesidePointer
+        #else
+        let pointsWhereItLands = true // visionOS: look and pinch lands where you looked
+        #endif
+        return pointsWhereItLands && !input.pointerMapping.takesTouch(at: touch.location(in: self))
     }
 
     private static let fingerTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -275,16 +455,48 @@ final class RemoteInteractionView: UIView {
 
     private var lastPanPoint: CGPoint = .zero
 
+    /// A drag that started at the screen's top or bottom edge and hasn't pressed the button yet.
+    /// Swiping up for Home or the app switcher, or down for Control Center, starts as an ordinary
+    /// touch that iOS cancels once it claims it; pressing at once and letting go on the cancel sent
+    /// the computer a click where the swipe began (the integration test's text field). So the press
+    /// waits `edgePressDelay`: a swipe the system takes sends nothing.
+    private var pendingEdgePress: (point: CGPoint, at: ContinuousClock.Instant)?
+    private static let edgePressDelay: Duration = .milliseconds(250)
+
+    /// Within the strip at the top or bottom of the screen where iOS's own swipes start.
+    private func startsAtSystemEdge(_ location: CGPoint) -> Bool {
+        guard let window else { return false }
+        let y = convert(location, to: window).y
+        let insets = window.safeAreaInsets
+        let zone: CGFloat = 12
+        return y <= max(insets.top, 20) + zone || y >= window.bounds.height - max(insets.bottom, 20) - zone
+    }
+
+    /// Presses where a held-back edge drag began, once it has lasted long enough to be the person's.
+    private func pressPendingEdgeDrag(force: Bool) -> Bool {
+        guard let pending = pendingEdgePress else { return true }
+        guard force || ContinuousClock.now - pending.at >= Self.edgePressDelay else { return false }
+        pendingEdgePress = nil
+        input.moveAbsolute(viewPoint: pending.point, action: .down, modifiers: heldModifiers)
+        return true
+    }
+
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         let location = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
             lastPanPoint = location
+            pendingEdgePress = nil
             if pointsAbsolutely {
-                input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
+                if startsAtSystemEdge(location) {
+                    pendingEdgePress = (location, .now)
+                } else {
+                    input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
+                }
             }
         case .changed:
             if pointsAbsolutely {
+                guard pressPendingEdgeDrag(force: false) else { return }
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
             } else {
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
@@ -293,11 +505,16 @@ final class RemoteInteractionView: UIView {
             }
         case .ended:
             if pointsAbsolutely {
+                _ = pressPendingEdgeDrag(force: true) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
             }
         case .cancelled:
-            // A system gesture took the touch: let go where the pointer is rather than trusting
-            // the location of a touch that's gone.
+            // A system gesture took the touch. Nothing pressed yet: nothing to send, so no click.
+            // Otherwise let go where the pointer is rather than trusting a touch that's gone.
+            if pendingEdgePress != nil {
+                pendingEdgePress = nil
+                return
+            }
             if pointsAbsolutely { input.release(modifiers: heldModifiers) }
         default:
             break
@@ -354,31 +571,63 @@ final class RemoteInteractionView: UIView {
             input.click(button: .right, modifiers: heldModifiers)
         }
         #else
+        // Settings → Controls → Touch and Hold. Secondary Click clicks once and ignores the rest
+        // of the hold; Drag holds the button down until the finger lifts, so a hold that never
+        // moves is still a click.
+        if input.preferences.touchAndHold == .secondaryClick {
+            guard recognizer.state == .began else { return }
+            if pointsAbsolutely { input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers) }
+            input.click(button: .right, modifiers: heldModifiers)
+            haptics.play(.secondaryClick, at: location)
+            return
+        }
         switch recognizer.state {
         case .began:
+            lastHoldPoint = location
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .down, modifiers: heldModifiers)
             } else {
-                input.click(button: .left, clickCount: 1, modifiers: heldModifiers) // long-press acts as press-and-hold
+                input.press(button: .left, modifiers: heldModifiers) // picked up where the pointer is
             }
-            haptics.play(.press, at: location) // the hold was recognized: grabbed, or clicked
-        case .changed where pointsAbsolutely:
-            input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
+            haptics.play(.press, at: location) // the hold was recognized: grabbed
+        case .changed:
+            if pointsAbsolutely {
+                input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
+            } else {
+                input.moveRelative(translation: CGSize(width: location.x - lastHoldPoint.x, height: location.y - lastHoldPoint.y),
+                                   modifiers: heldModifiers)
+                lastHoldPoint = location
+            }
         case .ended:
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
+            } else {
+                input.release(modifiers: heldModifiers)
             }
         case .cancelled:
-            if pointsAbsolutely { input.release(modifiers: heldModifiers) }
+            input.release(modifiers: heldModifiers)
         default:
             break
         }
         #endif
     }
 
+    /// Where the finger was at the last step of a Touch and Hold drag (trackpad fingers).
+    private var lastHoldPoint: CGPoint = .zero
+
     // MARK: Pointer (Magic Keyboard trackpad / Bluetooth mouse)
 
     private var discreteScrollRecognizer: UIPanGestureRecognizer?
+    private var indirectScrollRecognizers: [UIPanGestureRecognizer] = []
+
+    /// A mouse read through GameController owns the wheel (`GameControllerMouse`), so the view's
+    /// own wheel scrolling stands aside and nothing scrolls twice.
+    var mouseReadElsewhere = false {
+        didSet { indirectScrollRecognizers.forEach { $0.isEnabled = !mouseReadElsewhere } }
+    }
+    /// Told when the view joins or leaves a window (the deck's mouse reader follows the scene's
+    /// pointer lock).
+    var onWindowChange: ((UIWindow?) -> Void)?
     private var lastButtonMask: UIEvent.ButtonMask = []
 
     /// Buttons UIKit actually delivers to third-party apps. Side buttons (4 and 5) never arrive
@@ -548,6 +797,8 @@ final class RemoteInteractionView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        onWindowChange?(window)
+        watchHardwareKeyboard()
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil
@@ -564,12 +815,22 @@ final class RemoteInteractionView: UIView {
 
     // MARK: Hardware keyboard
 
+    /// Keys sent down to the computer and not yet up, by HID usage.
+    private var heldKeyUsages: Set<UInt16> = []
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // Something in front of the session that didn't take the keyboard: keys are for it.
+        guard SessionKeyboardGate.isInFront(self) else {
+            _ = resignFirstResponder()
+            return
+        }
         var handled = false
         for press in presses {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
-            input.key(hidUsage: UInt16(key.keyCode.rawValue), isDown: true, modifiers: heldModifiers)
+            let usage = UInt16(key.keyCode.rawValue)
+            heldKeyUsages.insert(usage)
+            input.key(hidUsage: usage, isDown: true, modifiers: heldModifiers)
             handled = true
         }
         if !handled { super.pressesBegan(presses, with: event) }
@@ -580,10 +841,26 @@ final class RemoteInteractionView: UIView {
         for press in presses {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
-            input.key(hidUsage: UInt16(key.keyCode.rawValue), isDown: false, modifiers: heldModifiers)
+            let usage = UInt16(key.keyCode.rawValue)
+            // A key that went down while something else was in front never reached the computer.
+            guard heldKeyUsages.remove(usage) != nil || SessionKeyboardGate.isInFront(self) else { continue }
+            input.key(hidUsage: usage, isDown: false, modifiers: heldModifiers)
             handled = true
         }
         if !handled { super.pressesEnded(presses, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        releaseHeldKeys()
+        super.pressesCancelled(presses, with: event)
+    }
+
+    /// Lets go on the computer of every key this view sent down, modifiers included.
+    private func releaseHeldKeys() {
+        guard !heldKeyUsages.isEmpty else { return }
+        for usage in heldKeyUsages.sorted() { input.key(hidUsage: usage, isDown: false, modifiers: []) }
+        heldKeyUsages.removeAll()
+        hardwareModifiers = []
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -608,7 +885,12 @@ final class RemoteInteractionView: UIView {
     }
 }
 
-extension RemoteInteractionView: UIGestureRecognizerDelegate {}
+extension RemoteInteractionView: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard pictureTouchRecognizers.contains(where: { $0 === recognizer }) else { return true }
+        return !touchStartsAwayFromPicture(touch)
+    }
+}
 
 extension RemoteInteractionView: UIPointerInteractionDelegate {
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {

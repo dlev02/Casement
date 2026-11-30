@@ -2,6 +2,7 @@
 import OSLog
 import SwiftUI
 import UIKit
+import VantageCore
 
 /// The Mac's picture in a visionOS session window. The session window is a plain window (no
 /// system glass): a glass window's large corner radius cut off the Mac's own corners (the Apple
@@ -32,7 +33,7 @@ struct WindowAspectMatcher: UIViewRepresentable {
     }
 
     final class AspectMatchingView: UIView {
-        private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "window")
+        private static let log = Log(.window)
         private var appliedSize: CGSize?
         private var appliedFreeform = false
 

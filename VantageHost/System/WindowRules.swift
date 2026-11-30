@@ -1,0 +1,126 @@
+import CoreGraphics
+import Foundation
+
+/// What Fill Windows needs to know about a window, read through Accessibility (`WindowAssist`).
+nonisolated struct WindowTraits: Equatable, Sendable {
+    var role: String?
+    var subrole: String?
+    var isFullScreen = false
+    var isMinimized = false
+    var isModal = false
+    /// `AXPosition` and `AXSize` are settable.
+    var canMove = true
+    var canResize = true
+}
+
+/// The rules Fill Windows follows, kept apart from Accessibility so they can be checked alone.
+nonisolated enum WindowFillRule {
+    /// Only an ordinary window that can be moved and resized: never a sheet, dialog, panel,
+    /// floating window, a window in full screen (its own Space) or a minimized one.
+    static func isEligible(_ window: WindowTraits) -> Bool {
+        window.role == "AXWindow" && window.subrole == "AXStandardWindow"
+            && !window.isFullScreen && !window.isMinimized && !window.isModal
+            && window.canMove && window.canResize
+    }
+
+    /// A screen's visible frame (AppKit: origin at the bottom left of the main display, y up,
+    /// below the menu bar and clear of the Dock) in Accessibility's coordinates (origin at the
+    /// top left of the main display, y down), which is what `AXPosition`/`AXSize` take.
+    static func accessibilityFrame(ofVisibleFrame visible: CGRect, mainDisplayHeight: CGFloat) -> CGRect {
+        CGRect(x: visible.minX, y: mainDisplayHeight - visible.maxY, width: visible.width, height: visible.height)
+    }
+
+    /// The screen a window is on: the one it overlaps most, else the one nearest its centre.
+    /// Frames are all in the same coordinates. Nil only when there are no screens.
+    static func screen(for window: CGRect, among screens: [CGRect]) -> Int? {
+        guard !screens.isEmpty else { return nil }
+        let overlaps = screens.map { screen -> CGFloat in
+            let shared = screen.intersection(window)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        if let best = overlaps.indices.max(by: { overlaps[$0] < overlaps[$1] }), overlaps[best] > 0 { return best }
+        let centre = CGPoint(x: window.midX, y: window.midY)
+        return screens.indices.min { distance(centre, screens[$0]) < distance(centre, screens[$1]) }
+    }
+
+    private static func distance(_ point: CGPoint, _ rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return dx * dx + dy * dy
+    }
+
+    /// Two frames are the same place, give or take what an app rounds a frame to (a terminal
+    /// snaps its size to whole character cells, so it may stop a little short).
+    static func isSame(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 2) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+            && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
+    }
+}
+
+/// The windows Fill Windows changed, so it fills each one once and can put them back. A window
+/// the person moves or resizes after it was filled is theirs: it's never filled again while the
+/// option stays on, and it isn't put back when the option goes off.
+nonisolated struct WindowFillLedger<Key: Hashable> {
+    struct Entry: Equatable {
+        var original: CGRect
+        var filled: CGRect
+    }
+
+    /// Windows remembered at most, oldest forgotten first (an app that opens and closes windows
+    /// all day mustn't grow this without end).
+    let limit: Int
+    private(set) var entries: [Key: Entry] = [:]
+    private var order: [Key] = []
+
+    init(limit: Int = 256) {
+        self.limit = max(1, limit)
+    }
+
+    /// A window that hasn't been filled while the option was on.
+    func shouldFill(_ key: Key) -> Bool { entries[key] == nil }
+
+    /// The window was moved from `original` to `filled` (or was already there).
+    mutating func recordFill(_ key: Key, original: CGRect, filled: CGRect) {
+        if entries[key] == nil { order.append(key) }
+        entries[key] = Entry(original: original, filled: filled)
+        while order.count > limit {
+            entries[order.removeFirst()] = nil
+        }
+    }
+
+    /// The window closed (or its app quit).
+    mutating func forget(_ key: Key) {
+        guard entries.removeValue(forKey: key) != nil else { return }
+        order.removeAll { $0 == key }
+    }
+
+    /// The option went off: the frames to put back, for windows still exactly where they were
+    /// put (`currentFrame` nil means the window is gone). Everything is forgotten.
+    mutating func takeRestorations(currentFrame: (Key) -> CGRect?) -> [(key: Key, frame: CGRect)] {
+        var restore: [(key: Key, frame: CGRect)] = []
+        for key in order {
+            guard let entry = entries[key], let now = currentFrame(key) else { continue }
+            if WindowFillRule.isSame(now, entry.filled), !WindowFillRule.isSame(entry.original, entry.filled) {
+                restore.append((key, entry.original))
+            }
+        }
+        entries = [:]
+        order = []
+        return restore
+    }
+}
+
+/// Which focused elements take typing, for the keyboard that comes up for text fields.
+nonisolated enum TextFocusRule {
+    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+    static let textSubroles: Set<String> = ["AXSecureTextField", "AXSearchField"]
+
+    /// Text fields, text areas, search fields, combo boxes and secure fields. `isEditable` is a
+    /// web page's editable area (`AXEditableAncestor` present on the element itself), which
+    /// reports a plain group role.
+    static func isTextInput(role: String?, subrole: String?, isEditable: Bool = false) -> Bool {
+        if let role, textRoles.contains(role) { return true }
+        if let subrole, textSubroles.contains(subrole) { return true }
+        return isEditable
+    }
+}

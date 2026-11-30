@@ -30,6 +30,9 @@ final class DictationController {
         /// Recording is over; waiting for the Mac's transcript or this device's Parakeet.
         case transcribing
         case review
+        /// The text went to the computer. The panel stays a few seconds with Undo (the session
+        /// knows whether it can be taken back), then closes, or at once on other input.
+        case sent(pressedReturn: Bool)
         case failed(Failure)
     }
 
@@ -66,7 +69,7 @@ final class DictationController {
         case send(pressReturn: Bool)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
 
     private(set) var phase: Phase = .idle
     private(set) var route: DictationRoute = .iPad
@@ -82,8 +85,14 @@ final class DictationController {
     private(set) var resultEngine: DictationEngineID?
     /// A live on-iPad transcript shown while the Mac engine records, when the model is installed.
     private(set) var hasLivePreview = false
+    /// What was last sent, shown dimmed while `.sent`.
+    private(set) var sentText = ""
+    /// How long the panel stays after Send; VoiceOver users get longer to reach Undo.
+    var sentLinger: Duration = .seconds(5)
+    private var sentTask: Task<Void, Never>?
 
     var isActive: Bool { phase != .idle }
+    var isSent: Bool { if case .sent = phase { true } else { false } }
     var isListening: Bool { phase == .listening }
     var isPaused: Bool { phase == .paused }
 
@@ -94,12 +103,15 @@ final class DictationController {
 
     /// Sends a protocol message to the host (dictation control and audio).
     var send: ((Message) -> Void)?
+    /// The computer can transcribe (MacWhisper or Parakeet there), so On the Mac is a way forward
+    /// when this device can't.
+    var computerTranscribes: () -> Bool = { false }
     /// Types final text on the Mac through the normal text path, optionally pressing Return.
     var deliver: ((String, Bool) -> Void)?
     /// True right before the microphone takes the audio session (`.playAndRecord`), false right
     /// after it has released it, so Mac audio can step aside instead of fighting over the category.
     var onMicrophoneActive: ((Bool) -> Void)?
-    /// This device's Parakeet, when its model is downloaded and switched on (Settings → Controls).
+    /// This device's Parakeet, when its model is downloaded and switched on (Settings → Dictation).
     var onDeviceParakeet: () -> (any OnDeviceSpeechEngine)? = { OnDeviceSpeechEngines.parakeet }
 
     private var clipID: UUID?
@@ -131,6 +143,9 @@ final class DictationController {
     private var previewBacklog = Data()
     /// The press that is down began this dictation (hold to talk vs tap to toggle).
     private var pressStartedDictation = false
+    /// The language changed while recording: once this stretch has its text, listening starts
+    /// again in the new language, carrying on from that text.
+    private var restartRoute: DictationRoute?
 
     /// How long the microphone stays open after the user stops: push-to-talk fingers lift while
     /// the last word is still sounding.
@@ -147,7 +162,7 @@ final class DictationController {
     /// Finger down on the mic button. Starts dictation if nothing is running.
     func pressBegan(route: DictationRoute) {
         switch phase {
-        case .idle, .review, .failed:
+        case .idle, .review, .failed, .sent:
             pressStartedDictation = true
             start(route: route)
         default:
@@ -194,6 +209,7 @@ final class DictationController {
     /// Starts listening. Text already under review is kept and the new speech is appended.
     func start(route: DictationRoute) {
         let keep = phase == .review ? text : ""
+        sentText = ""
         reset(keepingPhase: true)
         self.route = route
         transcript = DictationTranscript(prefix: keep)
@@ -214,6 +230,27 @@ final class DictationController {
             Task { await finishListening() }
         case .review:
             if case .send(let pressReturn) = completion { sendText(pressReturn: pressReturn) }
+        default:
+            break
+        }
+    }
+
+    /// The language was changed on the panel. Nothing recorded yet starts over in it; a recording
+    /// under way is finished first (its words kept) and listening goes on in the new language.
+    func languageChanged(route: DictationRoute) {
+        switch phase {
+        case .preparing:
+            start(route: route)
+        case .listening where transcript.display.isEmpty && elapsed(at: .now) < 3:
+            let keep = transcript.prefix
+            cancel()
+            start(route: route)
+            if !keep.isEmpty { transcript.prefix = keep; text = keep }
+        case .listening, .paused:
+            restartRoute = route
+            stop(then: .review)
+        case .transcribing:
+            restartRoute = route
         default:
             break
         }
@@ -247,7 +284,7 @@ final class DictationController {
                 try openMicrophone()
             } catch {
                 log.error("dictation couldn't resume: \(error.localizedDescription, privacy: .public)")
-                fail(Failure(title: "Dictation Unavailable", message: error.localizedDescription))
+                fail(plainFailure(for: error))
                 return
             }
         }
@@ -262,12 +299,35 @@ final class DictationController {
         reset(keepingPhase: false)
     }
 
-    /// Types the reviewed text on the Mac and closes the panel.
+    /// Types the reviewed text on the Mac. The panel stays a moment, saying it went, with Undo.
     func sendText(pressReturn: Bool) {
         let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !final.isEmpty else { return }
         deliver?(final, pressReturn)
         reset(keepingPhase: false)
+        sentText = final
+        phase = .sent(pressedReturn: pressReturn)
+        let attempt = self.attempt
+        let linger = sentLinger
+        sentTask = Task { [weak self] in
+            do { try await Task.sleep(for: linger) } catch { return }
+            guard let self, attempt == self.attempt, self.isSent else { return }
+            self.closeSent()
+        }
+    }
+
+    /// Closes the panel if it's only saying the text went (other input reached the computer, or
+    /// its time ran out).
+    func closeSent() {
+        guard isSent else { return }
+        reset(keepingPhase: false)
+    }
+
+    /// The text was taken back off the computer: it's back in the panel to change and send again.
+    func takeBack(_ sent: String) {
+        reset(keepingPhase: false)
+        text = sent
+        phase = .review
     }
 
     /// The session dropped. Audio in flight to the Mac is lost; text under review is kept.
@@ -319,7 +379,7 @@ final class DictationController {
             switch route {
             case .iPad:
                 guard await ensureSpeechPermission() else { return }
-                let transcriber = try await LiveTranscriber.make(allowDownload: true) { [weak self] fraction in
+                let transcriber = try await LiveTranscriber.make(locale: DictationLanguage.locale, allowDownload: true) { [weak self] fraction in
                     guard let self, self.attempt == attempt, self.isPreparing else { return }
                     self.phase = .preparing(progress: fraction)
                 }
@@ -345,7 +405,7 @@ final class DictationController {
                 // the mic opens at once; its model loads while you speak, and Apple's live
                 // preview joins when it can.
                 guard let engine = onDeviceParakeet() else {
-                    fail(Failure(title: "Parakeet Isn't Ready", message: "Download Parakeet again in Settings → Controls → Dictation, or turn it off to use Apple's speech recognition."))
+                    fail(Failure(title: "Parakeet Isn't Ready", message: "Download Parakeet again in Settings → Dictation, or turn it off to use Apple's speech recognition."))
                     return
                 }
                 localEngine = engine
@@ -361,7 +421,7 @@ final class DictationController {
             fail(failure)
         } catch {
             log.error("dictation couldn't start: \(error.localizedDescription, privacy: .public)")
-            fail(Failure(title: "Dictation Unavailable", message: error.localizedDescription))
+            fail(plainFailure(for: error))
         }
     }
 
@@ -383,7 +443,7 @@ final class DictationController {
         previewTask = Task { [weak self] in
             let transcriber: LiveTranscriber
             do {
-                transcriber = try await LiveTranscriber.make(allowDownload: false) { _ in }
+                transcriber = try await LiveTranscriber.make(locale: DictationLanguage.locale, allowDownload: false) { _ in }
             } catch {
                 // No model on this device (or not now): record without a preview.
                 self?.dropPreview(attempt: attempt)
@@ -578,7 +638,7 @@ final class DictationController {
                 if self.transcript.finalized.isEmpty {
                     let keep = self.transcript.prefix
                     phase = .failed(Failure(title: "Transcription Failed",
-                                            message: "Parakeet couldn't transcribe the recording on \(LocalDevice.this). Try again, or turn Parakeet off in Settings → Controls → Dictation."))
+                                            message: "Parakeet couldn't transcribe the recording on \(LocalDevice.this). Try again, or turn Parakeet off in Settings → Dictation."))
                     text = keep
                 } else {
                     // Apple's model heard it too: use that.
@@ -591,6 +651,12 @@ final class DictationController {
 
     private func complete() {
         stopObservingInterruptions()
+        if let route = restartRoute, completion == .review {
+            restartRoute = nil
+            phase = .review
+            start(route: route) // keeps the text under review and adds to it
+            return
+        }
         switch completion {
         case .review:
             phase = .review
@@ -604,12 +670,29 @@ final class DictationController {
     }
 
     private func fail(_ failure: LiveTranscriber.Failure) {
+        let onTheMac = computerTranscribes()
         switch failure {
         case .unsupportedLocale(let name):
-            fail(Failure(title: "Language Not Supported", message: "Dictation on \(LocalDevice.this) doesn't support \(name). Choose On the Mac (MacWhisper) in Settings → Controls to transcribe on your Mac."))
-        case .assetsUnavailable, .needsDownload:
-            fail(Failure(title: "Speech Model Unavailable", message: "This \(LocalDevice.noun) couldn't get the speech model. Check your internet connection and try again, or transcribe on the Mac."))
+            fail(Failure(title: "Language Not Supported",
+                         message: onTheMac ? "Choose On the Mac in Settings → Dictation to dictate in \(name)."
+                                           : "Dictation on \(LocalDevice.this) doesn't support \(name)."))
+        case .assetsUnavailable:
+            fail(Failure(title: "Speech Model Unavailable",
+                         message: onTheMac ? "Choose On the Mac in Settings → Dictation to transcribe there instead."
+                                           : "This \(LocalDevice.noun) has no speech model for this language."))
+        case .needsDownload, .downloadFailed:
+            fail(Failure(title: "Couldn't Download the Speech Model",
+                         message: onTheMac ? "Connect to the internet and try again, or choose On the Mac in Settings → Dictation."
+                                           : "Connect to the internet and try again."))
         }
+    }
+
+    /// Anything else that stops dictation, in plain words; the system's own text is only logged.
+    private func plainFailure(for error: any Error) -> Failure {
+        if let capture = error as? MicrophoneCapture.CaptureError, let words = capture.errorDescription {
+            return Failure(title: "Microphone Unavailable", message: words)
+        }
+        return Failure(title: "Dictation Unavailable", message: "Dictation couldn't start. Try again in a moment.")
     }
 
     private func fail(_ failure: Failure) {
@@ -651,9 +734,13 @@ final class DictationController {
         elapsedBeforePause = 0
         resultEngine = nil
         hasLivePreview = false
+        sentTask?.cancel()
+        sentTask = nil
         if !keepingPhase {
+            restartRoute = nil
             phase = .idle
             text = ""
+            sentText = ""
             transcript = DictationTranscript()
         }
     }
@@ -673,7 +760,7 @@ final class DictationController {
         case .granted:
             return true
         case .undetermined:
-            if await AVAudioApplication.requestRecordPermission() { return true }
+            if await OwnSystemPrompt.during({ await AVAudioApplication.requestRecordPermission() }) { return true }
         default:
             break
         }
@@ -687,7 +774,7 @@ final class DictationController {
         if status == .notDetermined { status = await Self.requestSpeechAuthorization() }
         guard status == .authorized else {
             fail(Failure(title: "Speech Recognition Is Off",
-                         message: "Allow Speech Recognition for Casement in \(LocalDevice.settingsApp), or choose On the Mac (MacWhisper) in Settings → Controls.",
+                         message: "Allow Speech Recognition for Casement in \(LocalDevice.settingsApp), or choose On the Mac in Settings → Dictation.",
                          settings: .speechRecognition))
             return false
         }
@@ -748,7 +835,7 @@ final class DictationController {
         case .onDeviceParakeet:
             // The same speech into this device's own Parakeet (its model has to be downloaded).
             guard let engine = onDeviceParakeet() else {
-                phase = .failed(Failure(title: "Parakeet Isn't Ready", message: "Download it in Settings → Controls → Dictation first."))
+                phase = .failed(Failure(title: "Parakeet Isn't Ready", message: "Download it in Settings → Dictation first."))
                 return
             }
             localEngine = engine
@@ -793,6 +880,9 @@ final class DictationController {
         case "download":
             transcript = DictationTranscript()
             phase = .preparing(progress: 0.42)
+        case "sent", "sentReturn":
+            sentText = "Please move the design review to Thursday at three and send the updated agenda to the team."
+            phase = .sent(pressedReturn: fixture == "sentReturn")
         case "paused":
             elapsedBeforePause = 7
             hasLivePreview = true

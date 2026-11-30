@@ -17,15 +17,15 @@ public class RestartGuardTests
     [Fact]
     public void OneDeviceIsNamed()
     {
-        Assert.Equal("Drew's iPad is connected through Casement Host. It can't reconnect until someone signs in to this PC again.",
-                     RestartGuardPolicy.BlockReason(["Drew's iPad"]));
+        Assert.Equal("Alex's iPad is connected through Casement Host. It can't reconnect until someone signs in to this PC again.",
+                     RestartGuardPolicy.BlockReason(["Alex's iPad"]));
     }
 
     [Fact]
     public void SeveralDevicesAreCounted()
     {
         Assert.Equal("2 devices are connected through Casement Host. They can't reconnect until someone signs in to this PC again.",
-                     RestartGuardPolicy.BlockReason(["Drew's iPad", "Drew's iPhone"]));
+                     RestartGuardPolicy.BlockReason(["Alex's iPad", "Alex's iPhone"]));
     }
 
     [Fact]

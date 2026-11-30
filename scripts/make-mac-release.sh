@@ -5,6 +5,13 @@
 #
 #   scripts/make-mac-release.sh 1.4
 #   scripts/make-mac-release.sh --throwaway 0.0.1   a test run: any version, tracked changes allowed
+#   scripts/make-mac-release.sh --hid-profile <file> 1.9
+#       with the Developer ID provisioning profile that grants the virtual HID entitlement
+#       (com.apple.developer.hid.virtual.device) and the shared Keychain group: the app embeds it
+#       and claims both, so clicks and keys reach Little Snitch, Raycast and secure fields, and
+#       devices on the same Apple Account pair without a code. CASEMENT_HOST_PROFILE works too.
+#       Without a profile the release is built exactly as before, with neither entitlement.
+#   --stop-before-notarizing   build, sign and check, then stop (no notarization credentials needed)
 #
 # Set the version in the pbxproj first (its own commit). Needs, on this Mac:
 #   - The Developer ID Application certificate for team 7BVMD7TA97, in the login Keychain.
@@ -14,6 +21,10 @@
 #   - The Sparkle private key, in the login Keychain (Sparkle's generate_keys made it), or in the
 #     file named by CASEMENT_ED_KEY_FILE. macOS may ask once to let generate_appcast read it. Choose
 #     Always Allow. Lose this key and every installed copy needs a download by hand.
+#   - With --hid-profile: the profile file ("Casement Host Developer ID", from the developer portal:
+#     docs/guide/releases.md). It is checked before anything is built, and the signed app after:
+#     an app claiming that entitlement without a matching profile won't launch anywhere, and the
+#     updater would carry it to every installed copy.
 set -euo pipefail
 
 cd "${0:A:h:h}"
@@ -23,7 +34,16 @@ die() { print -u2 "make-mac-release: $*"; exit 1; }
 step() { print "\n== $*"; }
 
 throwaway=0
-if [[ "${1:-}" == "--throwaway" ]]; then throwaway=1; shift; fi
+stop_before_notarizing=0
+profile="${CASEMENT_HOST_PROFILE:-}"
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --throwaway) throwaway=1; shift ;;
+    --stop-before-notarizing) stop_before_notarizing=1; shift ;;
+    --hid-profile) [[ -n "${2:-}" ]] || die "--hid-profile needs a file"; profile="$2"; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
 version="${1:-}"
 [[ "$version" =~ '^[0-9]+(\.[0-9]+)+$' ]] || die "usage: make-mac-release.sh [--throwaway] <version>, for example 1.4"
 
@@ -40,7 +60,14 @@ zip="Casement-Host-$version-mac.zip"
 identity=$(security find-identity -v -p codesigning | awk -v team="($team)" '/Developer ID Application/ && index($0, team) { print $2; exit }')
 [[ -n "$identity" ]] || die "no Developer ID Application certificate for team $team in the Keychain"
 
-if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+if [[ -n "$profile" ]]; then
+  profile="${profile:A}"
+  scripts/check-host-profile.sh profile "$profile" "$identity" || die "that profile can't sign a release"
+fi
+
+if (( stop_before_notarizing )); then
+  notary=()
+elif [[ -n "${NOTARY_PROFILE:-}" ]]; then
   notary=(--keychain-profile "$NOTARY_PROFILE")
 else
   key_path="${NOTARY_KEY_PATH:-${ASC_PRIVATE_KEY_PATH:-}}"
@@ -50,7 +77,7 @@ else
     || die "no notarization credentials: set ASC_PRIVATE_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID, or NOTARY_PROFILE"
   notary=(--key "$key_path" --key-id "$key_id" --issuer "$issuer")
 fi
-xcrun notarytool history "${notary[@]}" >/dev/null || die "Apple refused those notarization credentials"
+(( stop_before_notarizing )) || xcrun notarytool history "${notary[@]}" >/dev/null || die "Apple refused those notarization credentials"
 
 overrides=()
 if (( throwaway )); then
@@ -89,6 +116,33 @@ xcodebuild -exportArchive -archivePath "$out/Host.xcarchive" -exportPath "$out/e
   || { tail -30 "$out/export.log"; die "the export failed; see $out/export.log"; }
 app="$out/export/Casement Host.app"
 
+if [[ -n "$profile" ]]; then
+  step "Adding the virtual HID and shared Keychain entitlements and their profile"
+  # The export signed everything inside out; only the app itself is signed again, with the
+  # profile embedded and the entitlement added to what it already claims.
+  cp "$profile" "$app/Contents/embedded.provisionprofile"
+  entitlements="$out/entitlements.plist"
+  codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null
+  [[ -s "$entitlements" ]] || cp VantageHost/VantageHost.entitlements "$entitlements"
+  for key in com.apple.developer.hid.virtual.device; do
+    /usr/libexec/PlistBuddy -c "Delete :$key" "$entitlements" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :$key bool true" "$entitlements"
+  done
+  # Apple Account pairing's shared Keychain group, which only a profile can grant (as
+  # VantageHost-VirtualHID.entitlements lists it).
+  /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$entitlements" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" \
+    -c "Add :keychain-access-groups:0 string $team.me.drewlevinson.casement.shared" "$entitlements"
+  /usr/libexec/PlistBuddy -c "Delete :com.apple.application-identifier" -c "Delete :com.apple.developer.team-identifier" "$entitlements" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $team.me.drewlevinson.casement.host" \
+    -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
+  codesign --force --sign "$identity" -o runtime --timestamp --entitlements "$entitlements" "$app" \
+    || die "signing the app with the profile failed"
+  scripts/check-host-profile.sh app "$app" "$profile" || die "the signed app and its profile don't agree"
+else
+  scripts/check-host-profile.sh plain "$app" || die "the app claims an entitlement that needs a profile"
+fi
+
 codesign --verify --deep --strict "$app" || die "the app's signature doesn't verify"
 sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
 for code in "$app" "$sparkle/Autoupdate" "$sparkle/Updater.app"; do
@@ -101,6 +155,20 @@ if codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q get-task-allo
   die "the app still has get-task-allow, which notarization refuses"
 fi
 [[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]] || die "the app isn't version $version"
+
+step "Launching it"
+# macOS refuses to run an app whose profile doesn't cover its entitlements; this is that check,
+# on the signed bundle itself. --launch-check quits before the host starts anything.
+limit=()
+command -v gtimeout >/dev/null && limit=(gtimeout 30)
+"${limit[@]}" "$app/Contents/MacOS/Casement Host" --launch-check \
+  || die "the signed app doesn't launch (exit $?): look for amfid or \"No matching profile\" in the system log"
+print "It launches."
+
+if (( stop_before_notarizing )); then
+  print "\nStopped before notarizing, as asked. The signed app is in $out/export; nothing was notarized or uploaded."
+  exit 0
+fi
 
 notarize() {
   local result="$out/notary-${1:t}.json"

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
 namespace Vantage.Protocol.Net;
@@ -25,9 +26,9 @@ public static class PeerPolicy
     }
 
     /// <summary>
-    /// Whether a connection from <paramref name="address"/> is accepted: tailnet peers always,
-    /// 127.0.0.1 / ::1 only when <paramref name="allowLoopback"/> (DEBUG builds). Everything else is
-    /// closed without reading.
+    /// Whether a connection from <paramref name="address"/> may get as far as the accept loop's
+    /// next check: an address in Tailscale's ranges, or 127.0.0.1 / ::1 when
+    /// <paramref name="allowLoopback"/> (DEBUG builds). Everything else is closed without reading.
     /// </summary>
     public static bool IsAllowed(IPAddress address, bool allowLoopback)
     {
@@ -35,4 +36,44 @@ public static class PeerPolicy
         if (IsTailnet(address)) return true;
         return allowLoopback && IPAddress.IsLoopback(address);
     }
+
+    /// <summary>
+    /// Whether an accepted connection is taken: loopback only when <paramref name="allowLoopback"/>,
+    /// otherwise a peer in Tailscale's ranges that reached one of this PC's own Tailscale addresses
+    /// (<paramref name="local"/> in <paramref name="ownTailscaleAddresses"/>). Tailscale's range is
+    /// also carrier-grade NAT's shared space and other VPNs' default, so the range alone proves
+    /// nothing (the Mac host's <c>PeerReach.classify</c>).
+    /// </summary>
+    public static bool IsAllowed(IPAddress remote, IPAddress? local, IReadOnlySet<IPAddress> ownTailscaleAddresses, bool allowLoopback)
+    {
+        remote = Normalize(remote);
+        if (IPAddress.IsLoopback(remote)) return allowLoopback;
+        return IsTailnet(remote) && local is not null && ownTailscaleAddresses.Contains(WithoutScope(Normalize(local)));
+    }
+
+    /// <summary>This PC's own addresses in Tailscale's ranges, on any interface that is up.</summary>
+    public static IReadOnlySet<IPAddress> LocalTailscaleAddresses()
+    {
+        var addresses = new HashSet<IPAddress>();
+        try
+        {
+            foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                foreach (var unicast in adapter.GetIPProperties().UnicastAddresses)
+                {
+                    var address = WithoutScope(Normalize(unicast.Address));
+                    if (IsTailnet(address)) addresses.Add(address);
+                }
+            }
+        }
+        catch (NetworkInformationException)
+        {
+            // None known: nothing counts as Tailscale (fails closed).
+        }
+        return addresses;
+    }
+
+    private static IPAddress WithoutScope(IPAddress address) =>
+        address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId != 0 ? new IPAddress(address.GetAddressBytes()) : address;
 }

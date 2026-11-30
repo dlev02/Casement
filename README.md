@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>A free, private remote desktop for your Mac and PC.</b><br>
-  Control them from an iPad, iPhone, Mac, or Apple Vision Pro, over your own Tailscale network.<br>
+  Control them from an iPad, iPhone, Mac, or Apple Vision Pro, over Tailscale, your home network or your own VPN.<br>
   No account, no relay server, no tracking.
 </p>
 
@@ -87,7 +87,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, a Face ID, Touch ID, or Optic ID app lock, and iCloud Keychain sync for saved passwords.
 
-**Keep it private.** Everything travels directly between your devices inside Tailscale's encrypted tunnel. Each device has its own key and pairs once with a six-digit code. See the [privacy policy](PRIVACY.md).
+**Keep it private.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted by Casement itself. Each device has its own key and pairs once, by scanning the pairing QR code Casement Host for Mac shows or typing its six-digit pairing code over Tailscale. See the [privacy policy](PRIVACY.md).
 
 ## Platforms
 
@@ -99,9 +99,11 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 | **Casement Host** for Mac | macOS 26 | Menu-bar app. Needs Screen Recording and Accessibility |
 | **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sends sound and fits its display to your device from version 1.3. Type Password is Mac-only |
 
-Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet. Casement Host listens on TCP port 47820, and only to Tailscale addresses. Casement has its own protocol: it doesn't connect to VNC, Microsoft Remote Desktop, or Apple's Screen Sharing (apart from typing passwords).
+Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet, unless you connect on your home network or over your own VPN (Local and VPN Connections in Casement Host for Mac). Casement Host listens on TCP port 47820, to Tailscale addresses and, with that setting on, private ones; never the internet. Casement has its own protocol: it doesn't connect to VNC, Microsoft Remote Desktop, or Apple's Screen Sharing (apart from typing passwords).
 
 ## First connection
+
+The first time Casement opens, it walks you through these steps and checks each one off as it happens; Settings › Help › **Set Up a Computer** (Help › Set Up a Computer… on a Mac) brings the steps back any time.
 
 1. **Install Tailscale** on the computer and on your iPad, iPhone, Mac, or Vision Pro, and sign in to the same tailnet on both.
 2. **Start Casement Host** on the computer.
@@ -110,7 +112,7 @@ Both devices need [Tailscale](https://tailscale.com), signed in to the same tail
 3. **Add the computer** in Casement with **+**.
    - **Add from Tailscale…** lists your tailnet's Macs and PCs, with a live check for Casement Host. It needs a read-only key from the Tailscale admin console: an API access token, or an OAuth client with the `devices:core:read` scope. The key stays in your Keychain.
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
-4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac (or **Show Pairing Code** in its panel on Windows) and type the six digits into Casement. A code lasts 10 minutes and works once. After that, the device connects straight away.
+4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its pairing QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
 The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation, locked Macs, and restarts in more detail.
 
@@ -119,7 +121,7 @@ The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation
 | Symptom | Check |
 | --- | --- |
 | Can't connect, or keeps reconnecting | Tailscale is connected on both devices, Casement Host is running, and your tailnet's access rules allow TCP port 47820. |
-| The pairing code is rejected | Show a fresh code on the computer. Codes expire after 10 minutes and after 5 wrong tries. |
+| The pairing code is rejected | Show a fresh code on the computer. Codes expire after 10 minutes and after 5 wrong tries. On a Mac, 3 wrong codes in a row pause pairing for 5 minutes, and 10 lock it until you choose Allow Pairing Again in Casement Host's menu. |
 | Casement asks you to grant Screen Recording | Approve Casement Host in System Settings › Privacy & Security › Screen & System Audio Recording, reopen it, then choose Retry. |
 | Video works but clicks and typing don't | Approve Accessibility for Casement Host. If only typing fails, the Mac is locked or a password field has focus: use Type Password. |
 | "Waiting for the Mac's screen…" | The display is asleep or reconfiguring. Choose Wake, or wait: Casement keeps trying. |
@@ -186,7 +188,7 @@ Client:        AVSampleBufferDisplayLayer ←── VantageCore ←────�
 
 ## Privacy and security
 
-Casement collects nothing. There are no Casement servers, and the developer never sees your screen, files, or keys. Casement relies on Tailscale for encryption and adds per-device Ed25519 keys and pairing on top. Casement Host refuses anything outside Tailscale's address ranges. It hasn't had an independent security audit.
+Casement collects nothing. There are no Casement servers, and the developer never sees your screen, files, or keys. Over Tailscale it relies on Tailscale's encryption; on your home network or a VPN it encrypts every connection itself. Either way it adds per-device Ed25519 keys and pairing on top. Casement Host refuses anything from the internet; with Local and VPN Connections on (Mac) it also takes your home network or your own VPN, encrypted by Casement itself. It hasn't had an independent security audit.
 
 - [Privacy Policy](PRIVACY.md)
 - [Terms of Use](TERMS.md)

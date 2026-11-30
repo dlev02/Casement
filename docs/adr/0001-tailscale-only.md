@@ -1,4 +1,4 @@
-# Casement connects over the person's tailnet, and on their own local network once paired
+# Casement connects over the person's tailnet, and on their own network or VPN once paired
 
 **Original decision (2026-09)**: Casement and Casement Host talked only over Tailscale. The host's listener refused any peer outside Tailscale's CGNAT and ULA ranges (loopback only in Debug builds), and there was no relay server, account system, LAN discovery or port forwarding. Tailscale gives every device a stable address, encryption and access control, so Casement needs no servers of its own, collects nothing, and has nothing to keep running; pairing and Ed25519 keys on top prove which device and which computer are talking. The cost was that every connection needed Tailscale running on both ends, even with the iPad on the desk next to the Mac, and a Mac whose `.local` name or LAN address changed couldn't be found any other way.
 
@@ -11,3 +11,21 @@
 - **Never the internet.** The host accepts private and link-local addresses only, so a forwarded port can't expose it.
 
 Still out of scope, and needing Drew's decision first: pairing without Tailscale (which would need a PAKE over the six-digit code), connections from public addresses, and any relay or account server.
+
+**Widened (2026-11-29, Drew's decision for the December update)**: a computer may also be reached at a *private address* the person saves for it, on their own VPN or home network, and a device may pair without Tailscale by scanning or pasting a *pairing link*.
+
+- **Same boundary.** Casement Host's Local and VPN Connections (formerly Local network connections) accepts private, link-local and unique-local addresses, and 100.64.0.0/10 when the connection didn't arrive on Tailscale's interface. Never a public address. A peer counts as Tailscale only when it reached this computer's own Tailscale address.
+- **Same encryption.** Every connection outside Tailscale uses Casement's own X25519 and ChaCha20-Poly1305 session, whatever the address looks like.
+- **Pairing link, not the code.** Off the tailnet a device pairs only with the link the host shows as a QR code: it carries the host's key, which the device pins before connecting, and a 256-bit one-time secret the device proves with an HMAC over the handshake. The six-digit code still works over Tailscale only, because twenty bits can't survive a device in the middle or offline guessing. A PAKE over the code remains possible later (CPace over ristretto255 through libsodium); CryptoKit and .NET don't offer one.
+- **No trust on first use outside Tailscale.** A device records a computer's key from the wire only over Tailscale; anywhere else the key comes from the pairing link.
+- **A smaller door before sign-in.** At most 16 connections may wait to say hello (2 per address, 5 seconds), and frames before sign-in are capped at 64 KB, because more of the world can now reach the port.
+
+Still out of scope: connections from public addresses (an open port exposes the pre-authentication parser and handshake pool; a VPN gives the same reach without one), any relay or account server, pairing with a typed code outside Tailscale, and the Windows host outside Tailscale (it learns the new fields and the stricter Tailscale rule only).
+
+**Pairing through the Apple Account (2026-11-29, Drew's decision for the December update)**: a device signed in to the same Apple Account as the Mac pairs without a code, over Tailscale or a private route.
+
+- **The pairing link's proof, delivered by iCloud Keychain.** While Casement Host for Mac's Pair My Devices Automatically is on, it keeps one 256-bit secret per host key as a synchronizable item in a Keychain access group only Casement and Casement Host carry, beside the host's key and name. A device finds the item by the key's fingerprint and proves the secret with an HMAC over the handshake (domain-separated from the link's). The item also names the key to expect, so a never-seen computer's key is authenticated by the person's own Keychain rather than trusted on first use. Off Tailscale the key must already be on record, as before; the hello then names the secret so the host gives the unpaired device a challenge.
+- **Not used up, but removable.** A wrong proof counts toward the pairing lockout; a proof for a replaced secret counts for nothing. A removed device keeps the secret, so the host remembers removed keys and refuses to pair them this way until they pair again with a code or link. Off deletes the item everywhere; on makes a new secret. Each such pairing posts a notification on the Mac.
+- **Only with the profile.** Casement Host can claim the access group only when signed with its provisioning profile; a host without it has no Apple Account pairing. The Windows host has no iCloud Keychain and keeps asking for the code.
+
+Decided against: trusting a device because it's on the same Tailscale account. That needs no presence at the Mac, and other people's devices can share a tailnet.

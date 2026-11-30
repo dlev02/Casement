@@ -1,11 +1,20 @@
 import AppKit
 import SwiftUI
 import os
+import VantageCore
 
 @main
 enum HostEntry {
     static func main() {
+        // `--launch-check` (release builds too): quit at once. macOS kills an app whose
+        // entitlements its provisioning profile doesn't grant before it gets here, so an exit
+        // code of 0 says this build will launch (scripts/make-mac-release.sh).
+        if CommandLine.arguments.contains("--launch-check") { exit(0) }
+        #if DEBUG
+        if CommandLine.arguments.contains("--account-pairing-keychain-check") { exit(AccountPairingHost.keychainCheck()) }
+        #endif
         CurtainGuard.runIfAsked()
+        HostDiagnostics.start() // the log file and MetricKit, before anything else logs
         VantageHostApp.main()
     }
 }
@@ -41,7 +50,9 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         HostNotifications.shared.install()
         ParakeetModel.shared.start() // Warms the built-in engine only if the user turned it on.
         HostUpdater.shared.start(controller: controller)
-        if HostOptions.shared.fixedPairingCode != nil {
+        HostDiagnostics.runLaunchRequests(controller: controller)
+        if HostOptions.shared.allowPairingAgainAtLaunch { controller.allowPairingAgain() }
+        if HostOptions.shared.fixedPairingCode != nil || HostOptions.shared.showPairingCodeAtLaunch {
             controller.generatePairingCode()
         }
         // A permission turned off later brings the setup window back to put it right.
@@ -66,7 +77,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         if HostOptions.shared.openMenu { openMenuWindowForTesting() }
         if let seconds = HostOptions.shared.exitAfterSeconds {
             // A scripted test host quits by itself instead of being left running.
-            Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+            Log(.controller)
                 .info("--exit-after: quitting in \(seconds, privacy: .public) s")
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { NSApp.terminate(nil) }
         }
@@ -114,7 +125,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     private func previewArrivalForTesting() {
         let files = HostOptions.shared.previewArrival.map { URL(fileURLWithPath: $0) }
         let folder = files[0].deletingLastPathComponent()
-        let summary = ArrivalSummary(files: files, devices: ["Drew's iPad Pro"],
+        let summary = ArrivalSummary(files: files, devices: ["Alex's iPad Pro"],
                                      folderName: FileManager.default.displayName(atPath: folder.path(percentEncoded: false)),
                                      isDownloads: false)
         ArrivalNotice.shared.show(summary, files: files, lingers: true)
@@ -122,17 +133,39 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let reason = RestartGuard.systemQuitReason(),
-              RestartGuard.isEnabled,
-              controller.hasConnectedClients,
-              !controller.safeRestartStaged
-        else { return .terminateNow }
+        let systemReason = RestartGuard.systemQuitReason()
+        guard controller.hasConnectedClients else { return .terminateNow }
+        // Devices hear why before the connection closes: after a plain quit (or an update's
+        // relaunch) the Mac stays logged in, so they don't offer Log In for it.
+        let goingAway: HostGoingAway = switch systemReason {
+        case .restart?: .restarting
+        case .shutDown?: .shuttingDown
+        case .logOut?: .loggingOut
+        case nil: .quitting
+        }
+        let sessions = controller.sessionsToSayGoodbyeTo
+        // AppKit answers `terminateLater` in a modal loop that runs no main-actor work, so the
+        // goodbye goes off it and the answer comes back through the run loop in that mode.
+        let quitAfterGoodbye = {
+            Task.detached {
+                await HostController.sayGoingAway(goingAway, to: sessions)
+                RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+                    MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        }
+        guard let reason = systemReason, RestartGuard.isEnabled, !controller.safeRestartStaged else {
+            quitAfterGoodbye()
+            return .terminateLater
+        }
         // Answer later so loginwindow waits for the prompt instead of timing the restart out.
         let fileVaultOn = controller.readiness?.fileVaultOn
         let canRestartSafely = controller.readiness?.authRestartSupported == true
         DispatchQueue.main.async {
             let proceed = RestartGuard.confirm(reason, fileVaultOn: fileVaultOn, canRestartSafely: canRestartSafely)
-            sender.reply(toApplicationShouldTerminate: proceed)
+            guard proceed else { return sender.reply(toApplicationShouldTerminate: false) }
+            quitAfterGoodbye()
         }
         return .terminateLater
     }

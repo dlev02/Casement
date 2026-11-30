@@ -7,9 +7,13 @@ struct VantageApp: App {
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+    #elseif os(iOS)
+    /// Takes a connected display's scene, so a session can show the computer there (`ExternalDisplay`).
+    @UIApplicationDelegateAdaptor(ClientAppDelegate.self) private var appDelegate
     #endif
 
     init() {
+        ClientDiagnostics.start() // the log file and MetricKit, before anything else logs
         #if os(macOS)
         // View › Enter Full Screen is Vantage's own (with ⌃⌥⌘F, which a session leaves to
         // Vantage); AppKit would add a second one. Registered before the menu bar is built.
@@ -77,6 +81,13 @@ struct VantageApp: App {
         }
         .defaultSize(width: 560, height: 640)
         .commandsRemoved() // opened from Help › Vantage Help
+
+        Window("Report a Problem", id: MacReportWindow.sceneID) {
+            MacReportWindow()
+        }
+        .defaultSize(width: 520, height: 600)
+        .restorationBehavior(.disabled)
+        .commandsRemoved() // opened from Help › Report a Problem…
 
         Window("About Casement", id: MacAboutWindow.sceneID) {
             MacAboutWindow()

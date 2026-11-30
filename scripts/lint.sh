@@ -38,6 +38,9 @@ TS_IPV6='fd7a:115c:a1e0:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}'
 TAILNET='[A-Za-z0-9-]+\.ts\.net'
 TAILNET_OK='(tail1234|example|tailnet|studio|mullvad)\.ts\.net'
 EMAIL='[A-Za-z0-9._%+-]+@(gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|proton|protonmail)\.(com|me)'
+# The owner's own computers and devices go by their first name ("drew-pc", "Drew's iPad Pro",
+# "drews-macbook-pro"); examples use made-up ones (Desk-PC, Alex's iPad).
+DEVICE_NAME="drew(['’]?s)?[- ]?(pc|ipad|iphone|mac|macbook|studio|imac|mini)"
 
 personal_in_lines() { # stdin: "where:line:text" lines
   local lines; lines="$(cat)"
@@ -52,6 +55,8 @@ personal_in_lines() { # stdin: "where:line:text" lines
        done || true)"
   report "A personal email address (use you@your-pc)" \
     "$(printf '%s\n' "$lines" | grep -E "$EMAIL" | allowed)"
+  report "A real device's name (use Desk-PC, Alex's iPad)" \
+    "$(printf '%s\n' "$lines" | grep -iE "$DEVICE_NAME" | allowed)"
 }
 
 grep_files() { # pattern, pathspecs…
@@ -62,26 +67,30 @@ grep_files() { # pattern, pathspecs…
 
 if [ "$mode" != commits ]; then
   # Personal data, anywhere tracked (this script names the patterns, so skip it).
-  everything="$(grep_files '100\.|fd7a:|\.ts\.net|@' . ':!scripts/lint.sh')"
+  everything="$(grep_files '100\.|fd7a:|\.ts\.net|@|[Dd][Rr][Ee][Ww]' . ':!scripts/lint.sh')"
   personal_in_lines <<< "$everything"
 
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------
   app_swift=('Vantage/*.swift' 'VantageHost/*.swift' 'Shared/*.swift' 'VantageWidgets/*.swift' 'Packages/VantageCore/Sources/*.swift')
 
-  report "Pointer lock is off on purpose (docs/guide/input.md)" \
+  report "Pointer lock is asked for only while the device shows no picture, never unconditionally (docs/guide/input.md)" \
     "$(grep_files 'prefersPointerLocked[[:space:]]*(:[^=]*)?=[[:space:]]*true|prefersPointerLocked:[[:space:]]*Bool[[:space:]]*\{[[:space:]]*true' "${app_swift[@]}" | code_only)"
   report "MessageChannel must read with minimumIncompleteLength: 1 (CLAUDE.md, Transport)" \
     "$(grep_files 'minimumIncompleteLength:[[:space:]]*[^1 ]|minimumIncompleteLength:[[:space:]]*1[0-9]' 'Packages/VantageCore/Sources/VantageCore/Transport/*.swift' | code_only)"
   report "Never run tccutil from the app (docs/guide/mac-host.md, setup window)" \
     "$(grep_files 'tccutil' "${app_swift[@]}" | code_only)"
   report "Never change a Keychain item's access rules: kSecAttrAccess raises a system dialog (CLAUDE.md)" \
-    "$(grep_files 'kSecAttrAccess([^iC]|$)' "${app_swift[@]}" | code_only)"
+    "$(grep_files 'kSecAttrAccess([^iCG]|$)' "${app_swift[@]}" | code_only)"
   report "The donation link lives only on GitHub: App Review 3.1.1 (docs/guide/releases.md)" \
     "$(grep_files '[Kk]o-?[Ff]i' Vantage VantageHost Shared VantageWidgets docs/app-store/metadata docs/app-store/review-notes.txt | allowed)"
   report "Log through os.Logger, not print (shared guide: diagnostics)" \
     "$(grep_files '^[[:space:]]*(print|debugPrint|NSLog)\(' "${app_swift[@]}" | allowed)"
   report "The client never calls Host.current(): it can block on DNS (docs/guide/mac-client.md)" \
     "$(grep_files 'Host\.current\(\)' 'Vantage/*.swift' 'Shared/*.swift' | code_only)"
+  report "The virtual HID entitlement needs a profile, so it lives only in VantageHost-VirtualHID.entitlements, applied by the scripts that have one (docs/guide/releases.md)" \
+    "$(grep_files 'hid\.virtual\.device|VantageHost-VirtualHID' VantageHost/VantageHost.entitlements Vantage.xcodeproj/project.pbxproj | allowed)"
+  report "Casement Host's Keychain group (Apple Account pairing) needs a profile too, so it lives only in VantageHost-VirtualHID.entitlements (docs/guide/releases.md)" \
+    "$(grep_files 'keychain-access-groups' VantageHost/VantageHost.entitlements | allowed)"
   report "Log through ILogger, not the console, in the Windows host's libraries and app" \
     "$(grep_files '^[[:space:]]*Console\.(Write|Error)' 'WindowsHost/src/*.cs' ':!WindowsHost/src/Vantage.SyntheticHost' ':!WindowsHost/src/Vantage.Host.Windows.Cli' | allowed)"
 else

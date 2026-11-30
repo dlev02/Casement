@@ -21,7 +21,7 @@ public enum ChannelError: Error, Sendable {
 public actor MessageChannel {
     private let connection: NWConnection
     private let queue: DispatchQueue
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "channel")
+    private let log = Log(.channel)
     private var isStarted = false
     private(set) public var isClosed = false
 
@@ -40,17 +40,31 @@ public actor MessageChannel {
     private var opener: RecordOpener?
     /// The receive loop, holding a sealed record that came before the keys.
     private var keyWaiter: CheckedContinuation<Void, Never>?
+    /// The largest frame payload accepted until `liftFrameLimit()`: a host keeps a peer that
+    /// hasn't signed in to small frames, so nobody can make it buffer megabytes before then.
+    private var frameLimit: UInt32?
 
     /// Whether frames in both directions are sealed records now.
     public var isEncrypted: Bool { opener != nil }
 
     public nonisolated var remoteEndpoint: NWEndpoint? { connection.currentPath?.remoteEndpoint }
+    /// The address this side of the connection is bound to, once it has started (for an inbound
+    /// connection on a host, which of its addresses the peer reached).
+    public nonisolated var localEndpoint: NWEndpoint? { connection.currentPath?.localEndpoint }
     public nonisolated var endpoint: NWEndpoint { connection.endpoint }
 
-    public init(connection: NWConnection, label: String = "vantage.channel", maxBufferedMessages: Int? = nil) {
+    /// `frameLimit`: refuse frames with a larger payload (ending the channel) until
+    /// `liftFrameLimit()`; nil allows up to `Frame.maxPayloadLength`.
+    public init(connection: NWConnection, label: String = "vantage.channel", maxBufferedMessages: Int? = nil, frameLimit: UInt32? = nil) {
         self.connection = connection
         self.queue = DispatchQueue(label: label, qos: .userInteractive)
         self.maxBufferedMessages = maxBufferedMessages
+        self.frameLimit = frameLimit
+    }
+
+    /// A host allows full-size frames once the peer has signed in (or proved its file channel token).
+    public func liftFrameLimit() {
+        frameLimit = nil
     }
 
     /// Opens the connection and starts the receive loop. Resolves once the connection is ready.
@@ -189,6 +203,12 @@ public actor MessageChannel {
         finish(error: nil)
     }
 
+    /// Cancels the connection from any isolation, now, for a caller that may not get to await
+    /// `close` (an app about to be suspended). The receive loop then ends as it would on a drop.
+    public nonisolated func cancelNow() {
+        connection.cancel()
+    }
+
     private func finish(error: (any Error)?) {
         guard !isClosed else { return }
         isClosed = true
@@ -214,7 +234,11 @@ public actor MessageChannel {
                 let headerData = try await receiveExactly(Frame.headerLength)
                 let message: Message
                 if headerData.first == SessionCrypto.recordMagic {
-                    let sealed = try await receiveExactly(try RecordOpener.sealedLength(ofHeader: headerData))
+                    let sealedLength = try RecordOpener.sealedLength(ofHeader: headerData)
+                    if let frameLimit, sealedLength > Int(frameLimit) + Frame.headerLength + SessionCrypto.tagLength {
+                        throw FrameError.payloadTooLarge(UInt32(sealedLength))
+                    }
+                    let sealed = try await receiveExactly(sealedLength)
                     // The peer switched first (the host's challenge, a file channel's attach):
                     // hold the record until this side has the keys, or the channel closes.
                     if opener == nil { await withCheckedContinuation { keyWaiter = $0 } }
@@ -226,6 +250,7 @@ public actor MessageChannel {
                 } else {
                     guard opener == nil else { throw RecordError.plaintextAfterEncryption }
                     let header = try Frame.Header.decode(headerData)
+                    if let frameLimit, header.length > frameLimit { throw FrameError.payloadTooLarge(header.length) }
                     let payload = header.length == 0 ? Data() : try await receiveExactly(Int(header.length))
                     message = try Message.decode(kind: header.kind, payload: payload)
                 }

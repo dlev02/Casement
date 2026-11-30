@@ -85,8 +85,14 @@ nonisolated struct VideoPacer {
     /// The parameter sets in the last `videoConfig` sent: what the device's decoder is set up for.
     private var sentParameterSets: [Data]?
     private(set) var framesSent: UInt64 = 0
+    /// Bytes of video sent, for the menu's bit rate.
+    private(set) var bytesSent: UInt64 = 0
     /// The frame rate the encoder was last told; it and the capture hear only changes.
     private var currentFPS: Int
+    /// The device is away for a moment (`streamPause`): frames still refresh `latest`, but nothing
+    /// is encoded or sent, an answer still owed is thrown away, and `resume` starts again with a
+    /// keyframe of the screen as it is then.
+    private(set) var isPaused = false
 
     init(encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int, maxInFlight: Int = 1,
          send: @escaping @Sendable (Message) -> Void) {
@@ -106,6 +112,8 @@ nonisolated struct VideoPacer {
     }
 
     var bitrateKbps: Int { adaptive.bitrateKbps }
+    /// The frame rate capture and the encoder run at now.
+    var frameRate: Int { currentFPS }
 
     /// The encode in flight and the moment to call `encodeTimedOut` for it; nil when the encoder
     /// owes nothing.
@@ -160,6 +168,10 @@ nonisolated struct VideoPacer {
         inFlight.removeFirst(index + 1)
         var resend = false
         switch outcome {
+        case .encoded where isPaused:
+            // Finished after the pause began: the device isn't watching, and the keyframe the
+            // resume sends replaces it.
+            needsKeyframe = true
         case .encoded where finished.encodeID <= discardThrough:
             // It may refer to a frame the device never got; the keyframe owed replaces it.
             needsKeyframe = true
@@ -170,6 +182,7 @@ nonisolated struct VideoPacer {
             }
             send(.videoFrame(output.frame))
             framesSent &+= 1
+            bytesSent &+= UInt64(output.frame.data.count)
         case .skipped:
             // Rate control left it out; the device still has every frame the encoder refers to.
             // A keyframe asked for is still owed, and a change is sent again (the screen may stay
@@ -204,9 +217,25 @@ nonisolated struct VideoPacer {
         if inFlight.isEmpty, latest != nil { encodeLatest(now: now, reencoding: true) }
     }
 
+    /// Holds the stream while the device is away: no encodes start, no sharper pass is owed, and
+    /// feedback (a device receiving nothing on purpose) doesn't move the bitrate.
+    mutating func pause() {
+        isPaused = true
+        pendingEncode = false
+        sharpenAt = nil
+    }
+
+    /// The device is back: the screen as it is now goes out as a keyframe at once.
+    mutating func resume(now: ContinuousClock.Instant) {
+        guard isPaused else { return }
+        isPaused = false
+        requestKeyframe(now: now)
+    }
+
     /// Client feedback, and whether video has been piling up unsent since the last; a bitrate
     /// change reaches the encoder.
     mutating func apply(feedback: QualityFeedback, backlogged: Bool = false) {
+        guard !isPaused else { return }
         if let bitrate = adaptive.apply(feedback: feedback, backlogged: backlogged) { encoder.setBitrate(kbps: bitrate) }
     }
 
@@ -266,7 +295,7 @@ nonisolated struct VideoPacer {
     /// sets the sharper re-encode's deadline back. A re-encode of the same frame takes a fresh
     /// timestamp, so the encoder never sees two frames at one instant.
     private mutating func encodeLatest(now: ContinuousClock.Instant, reencoding: Bool, sharpening: Bool = false) {
-        guard let latest, canStartEncode, !sharpening || inFlight.isEmpty else { return }
+        guard !isPaused, let latest, canStartEncode, !sharpening || inFlight.isEmpty else { return }
         pendingEncode = false
         let force = needsKeyframe
         needsKeyframe = false

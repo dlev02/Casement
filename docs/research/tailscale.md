@@ -1,6 +1,6 @@
 # Tailscale engineering research for Vantage
 
-Research date: 2026-09-21. Verified locally against **Tailscale 1.102.4** (standalone / `macsys` variant, `io.tailscale.ipn.macsys`, Developer ID team `W5364U7YZB`) on Drew's MacBook Pro, tailnet `tail1234.ts.net`.
+Research date: 2026-09-21. Verified locally against **Tailscale 1.102.4** (standalone / `macsys` variant, `io.tailscale.ipn.macsys`, Developer ID team `W5364U7YZB`) on the development MacBook Pro, tailnet `tail1234.ts.net`.
 
 Scope: iPadOS 27 client discovers and connects to a macOS 27 host over Tailscale only. No app code is written here.
 
@@ -9,7 +9,7 @@ Scope: iPadOS 27 client discovers and connects to a macOS 27 host over Tailscale
 ## Summary of recommendations
 
 1. **Discovery on the iPad needs the Tailscale HTTP API (OAuth), or manual entry. There is no credential-free way for a third-party iPadOS app to enumerate tailnet peers.** The `http://100.100.100.100/api/data` endpoint is real, unauthenticated, and works today — but it returns **only the local device's own identity**, never a peer list. See §1.5. Plan for the Screens 5 model: user pastes a **Tailnet ID** + **OAuth client secret** (`tskey-client-…`) with scope `devices:core:read`.
-2. **Offer a "no credentials" path as the default and OAuth as an upgrade.** Most users have exactly one Mac. Let them type/paste the MagicDNS name (`drews-macbook-pro-1.tail1234.ts.net`) or the 100.x IP once. Use `/api/data` on the iPad purely to confirm Tailscale is up and to learn the tailnet's MagicDNS suffix so you can autocomplete `<hostname>.<suffix>`. Reserve the OAuth flow for the "show me a picker of all my devices" feature.
+2. **Offer a "no credentials" path as the default and OAuth as an upgrade.** Most users have exactly one Mac. Let them type/paste the MagicDNS name (`alexs-macbook-pro-1.tail1234.ts.net`) or the 100.x IP once. Use `/api/data` on the iPad purely to confirm Tailscale is up and to learn the tailnet's MagicDNS suffix so you can autocomplete `<hostname>.<suffix>`. Reserve the OAuth flow for the "show me a picker of all my devices" feature.
 3. **On the host, shell out to `/usr/local/bin/tailscale` — do not reimplement the LocalAPI handshake.** `/usr/local/bin/tailscale` is a 2-line `/bin/sh` shim that execs `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. It resolves the LocalAPI port + token itself and survives Tailscale upgrades that rotate the port. Direct LocalAPI is viable (verified working) but requires reading a root-owned, `admin`-group-only file and re-reading it after every Tailscale restart. See §1.4.
 4. **Authenticate iPad clients by tailnet identity using `tailscale whois <peer-ip>` on the host.** Verified working: it returns the peer's stable node ID, MagicDNS name, user ID, login name, tags, and CapMap. This is a genuinely strong authentication primitive — the source IP of a Tailscale connection cannot be spoofed by a non-tailnet party, and DERP/peer-relay do **not** change the observed source IP. Caveats in §1.6.
 5. **Bind the host listener to the Tailscale IP, and re-validate at accept time.** Use `NWParameters.requiredLocalEndpoint` on the current 100.x address (the utun interface index changes on every reconnect — locally it is `utun16` today), re-bind on `NWPathMonitor` changes, and independently check that the accepted peer address is inside `100.64.0.0/10` or `fd7a:115c:a1e0::/48` before doing anything. Belt and braces: the bind can silently become wrong, the CGNAT check cannot.
@@ -110,7 +110,7 @@ type Device struct {
     NodeID            string   `json:"nodeId"`         // stable node ID, e.g. "nABC123CNTRL"
     User              string   `json:"user"`           // login name of owner
     Name              string   `json:"name"`           // FQDN: "host.tail1234.ts.net"
-    Hostname          string   `json:"hostname"`       // OS hostname, e.g. "Drew's MacBook Pro"
+    Hostname          string   `json:"hostname"`       // OS hostname, e.g. "Alex's MacBook Pro"
     ClientVersion     string   `json:"clientVersion"`  // "" for external devices
     UpdateAvailable   bool     `json:"updateAvailable"`
     OS                string   `json:"os"`             // "macOS", "iOS", "linux", …
@@ -199,7 +199,7 @@ Authoritative semantics from `tailscale.com/ipn/ipnstate` `PeerStatus`:
 | Field | Meaning |
 | --- | --- |
 | `DNSName` | Peer FQDN **with a trailing dot**: `"host.<MagicDNSSuffix>."` — strip it before use. |
-| `HostName` | `HostInfo.Hostname`; "not a DNS name or necessarily unique" (ours is literally `Drew's MacBook Pro`). |
+| `HostName` | `HostInfo.Hostname`; "not a DNS name or necessarily unique" (ours is literally `Alex's MacBook Pro`). |
 | `CurAddr` | "one of Addrs, or unique if roaming". **Non-empty ⟹ direct connection.** |
 | `Relay` | DERP region code, e.g. `"dfw"`. |
 | `PeerRelay` | "peer relay address (`ip:port:vni`)". Empty when not using a peer relay. |
@@ -302,7 +302,7 @@ Do **not** ship a non-sandboxed app that assumes port 60091 or the current `utun
 
 ```bash
 $ curl -s http://100.100.100.100/api/data
-{"ID":"nABC123CNTRL","Status":"Running","DeviceName":"drews-macbook-pro-1",
+{"ID":"nABC123CNTRL","Status":"Running","DeviceName":"alexs-macbook-pro-1",
  "TailnetName":"tail1234.ts.net","DomainName":"Drew's Network",
  "IPv4":"100.64.0.2","IPv6":"fd7a:115c:a1e0::2","OS":"macOS",
  "IPNVersion":"1.102.4",
@@ -359,7 +359,7 @@ There is no other credential-free peer-listing surface. PeerAPI (`http://100.64.
 ```bash
 $ /usr/local/bin/tailscale whois 100.64.0.2
 Machine:
-  Name:          drews-macbook-pro-1.tail1234.ts.net
+  Name:          alexs-macbook-pro-1.tail1234.ts.net
   ID:            nABC123CNTRL
   Addresses:     [100.64.0.2/32 fd7a:115c:a1e0::2/128]
 User:
@@ -446,8 +446,8 @@ Caching guidance for Vantage:
 
 ### 1.9 Addressing: MagicDNS name vs IPv4 vs IPv6
 
-- **`device.name` from the API is already a fully-qualified MagicDNS name** — `drews-macbook-pro-1.tail1234.ts.net`. No suffix concatenation needed. Use it directly.
-- **`DNSName` from `tailscale status --json` has a trailing dot** — `"drews-macbook-pro-1.tail1234.ts.net."`. Strip it. `MagicDNSSuffix` is the bare `tail1234.ts.net`.
+- **`device.name` from the API is already a fully-qualified MagicDNS name** — `alexs-macbook-pro-1.tail1234.ts.net`. No suffix concatenation needed. Use it directly.
+- **`DNSName` from `tailscale status --json` has a trailing dot** — `"alexs-macbook-pro-1.tail1234.ts.net."`. Strip it. `MagicDNSSuffix` is the bare `tail1234.ts.net`.
 - **IPv4** comes from `100.64.0.0/10` (`tsaddr.CGNATRange()`), minus the ChromeOS carve-out `100.115.92.0/23`. Ours: `100.64.0.2`.
 - **IPv6** comes from `fd7a:115c:a1e0::/48` (`tsaddr.TailscaleULARange()`). Ours: `fd7a:115c:a1e0::2`. Note the interface reports `prefixlen 48`, so do not infer a /128 host route from the interface config.
 - **Prefer the FQDN for user-visible identity and for connecting**, because the 100.x address can change (it is stable in practice but not contractually). Keep the IP as a cached fallback for when DNS misbehaves — which on iOS it sometimes does (§2.3).
@@ -719,7 +719,7 @@ Consistent with the local machine: `/localapi/v0/prefs` shows `RunSSH` present b
 5. **Does `?fields=all` still gate the same three fields?** The Go client says `enabledRoutes`, `advertisedRoutes`, `clientConnectivity`. Confirm `connectedToControl` is present in the *default* field set, since it is the online indicator. The interactive API reference at `https://tailscale.com/api` is a client-rendered Next.js app and could not be scraped; check it in a browser, or just diff a live `fields=default` vs `fields=all` response.
 6. **Actual `api.tailscale.com` rate limits.** Undocumented. Empirically probe, or simply never exceed ~1 request/30 s in steady state.
 7. **iPad sustained-throughput ceiling.** Run a 30-minute sustained transfer at your target bitrate over both a direct path and a forced-DERP path, watching for NE teardown. This is the single most likely source of "it works in testing, fails in real use."
-8. **Does MagicDNS resolve from inside a third-party iPadOS app on 27?** Test `getaddrinfo` / `NWEndpoint.hostPort(host: "drews-macbook-pro-1.tail1234.ts.net", …)` directly. Implement the IP-fallback path regardless of the result.
+8. **Does MagicDNS resolve from inside a third-party iPadOS app on 27?** Test `getaddrinfo` / `NWEndpoint.hostPort(host: "alexs-macbook-pro-1.tail1234.ts.net", …)` directly. Implement the IP-fallback path regardless of the result.
 9. **`whois` behaviour for a connection arriving via a subnet router.** Confirm it reports the router node, and decide policy. Hard to test without a second site; reason about it and pin `StableID`s defensively.
 10. **App Store variant LocalAPI on a machine that has it installed.** All App Store paths in §1.4 come from `safesocket_darwin.go`, not from observation — this Mac runs the standalone variant and has no Tailscale group container. If Vantage ever talks to LocalAPI directly, test against both variants.
 11. **Does `Self.Relay` ever mislead?** Ours is `"dfw"` with `CurAddr: ""` and `RxBytes: 0` — that is the home DERP region, not an active relay. Make sure the path-type classifier only runs against `Peer[]` entries with nonzero traffic.
@@ -834,8 +834,8 @@ $ /usr/local/bin/tailscale status --json | head
   "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"],
   "Self": { "ID": "nABC123CNTRL", "NodeID": 6543210987654321, ...
 
-  Self.HostName      = "Drew's MacBook Pro"
-  Self.DNSName       = "drews-macbook-pro-1.tail1234.ts.net."
+  Self.HostName      = "Alex's MacBook Pro"
+  Self.DNSName       = "alexs-macbook-pro-1.tail1234.ts.net."
   Self.OS            = "macOS"
   Self.Relay         = "dfw"          (home DERP; CurAddr is "")
   Self.Online        = true
@@ -843,7 +843,7 @@ $ /usr/local/bin/tailscale status --json | head
                         "http://[fd7a:115c:a1e0::2]:36138"]
   Self.KeyExpiry     = "2027-02-16T16:22:49Z"
   MagicDNSSuffix     = "tail1234.ts.net"
-  CertDomains        = ["drews-macbook-pro-1.tail1234.ts.net"]
+  CertDomains        = ["alexs-macbook-pro-1.tail1234.ts.net"]
   CurrentTailnet     = {Name: "someone@privaterelay.appleid.com",
                         MagicDNSSuffix: "tail1234.ts.net",
                         MagicDNSEnabled: true}
@@ -869,7 +869,7 @@ Real (non-Mullvad) peer:
 ```
 $ /usr/local/bin/tailscale whois 100.64.0.2
 Machine:
-  Name:          drews-macbook-pro-1.tail1234.ts.net
+  Name:          alexs-macbook-pro-1.tail1234.ts.net
   ID:            nABC123CNTRL
   Addresses:     [100.64.0.2/32 fd7a:115c:a1e0::2/128]
 User:
@@ -886,12 +886,12 @@ Machine:
 
 $ /usr/local/bin/tailscale whois --json 100.64.0.2   (abridged)
 { "Node": { "ID": 6543210987654321, "StableID": "nABC123CNTRL",
-    "Name": "drews-macbook-pro-1.tail1234.ts.net.", "User": 1234567890123456,
+    "Name": "alexs-macbook-pro-1.tail1234.ts.net.", "User": 1234567890123456,
     "Key": "nodekey:0123abcd…", "KeyExpiry": "2027-02-16T16:22:49Z",
     "DiscoKey": "discokey:4567cdef…",
     "Addresses": ["100.64.0.2/32","fd7a:115c:a1e0::2/128"],
     "Endpoints": ["203.0.113.10:41641","192.168.1.20:41641", …],
-    "Hostinfo": { "Hostname": "Drew's MacBook Pro",
+    "Hostinfo": { "Hostname": "Alex's MacBook Pro",
       "Services": [{"Proto":"peerapi4","Port":34330},
                    {"Proto":"peerapi6","Port":36138},
                    {"Proto":"peerapi-dns-proxy","Port":1}] },
@@ -960,7 +960,7 @@ $ curl -s -u ":$TOK" "http://127.0.0.1:60091/localapi/v0/whois?addr=100.64.0.2:1
 
 ```
 $ curl -s --max-time 3 http://100.100.100.100/api/data
-{"ID":"nABC123CNTRL","Status":"Running","DeviceName":"drews-macbook-pro-1",
+{"ID":"nABC123CNTRL","Status":"Running","DeviceName":"alexs-macbook-pro-1",
 "TailnetName":"tail1234.ts.net","DomainName":"Drew's Network",
 "IPv4":"100.64.0.2","IPv6":"fd7a:115c:a1e0::2","OS":"macOS",
 "IPNVersion":"1.102.4","Profile":{"ID":1234567890123456,

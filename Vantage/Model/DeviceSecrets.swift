@@ -15,7 +15,7 @@ import os
 /// already-authenticated session.
 enum DeviceSecrets {
     static let keychainService = "com.benjaminlevinson.vantage.client.secrets"
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "secrets")
+    private static let log = Log(.secrets)
 
     enum Kind: String, CaseIterable {
         case password, username

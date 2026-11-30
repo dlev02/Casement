@@ -27,7 +27,7 @@ struct HostStatusBanner: View {
             if !status.isSecureInputActive, let app = status.blockedAdminApp { return AdminAppText.banner(app: app) }
             return status.message ?? "Typing is blocked by a Windows security prompt"
         }
-        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "Typing is blocked by a secure field")
+        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "A password field is blocking typing")
     }
 
     private var symbol: String {
@@ -54,6 +54,7 @@ struct HostStatusBanner: View {
                 }
                 .font(.callout.weight(.semibold))
                 .buttonStyle(.onCardProminent)
+                .prominentFill()
                 .disabled(offer.isBusy)
                 .accessibilityIdentifier("session.unlock")
             }
@@ -73,7 +74,7 @@ struct HostStatusBanner: View {
 /// isn't elevated: Windows shows it but drops every click and key sent to it.
 enum AdminAppText {
     static func banner(app: String) -> String {
-        "\(app) runs as administrator, so clicks and typing don't reach it. Click another window to carry on."
+        "\(app) runs as administrator, so \(LocalDevice.tap == "tap" ? "taps" : "clicks") and typing don't reach it. \(LocalDevice.tap.capitalized) another window to carry on."
     }
 
     static func confirmation(app: String) -> String {
@@ -155,10 +156,11 @@ struct SessionHaptics: ViewModifier {
 /// Why the Mac's sound stopped or didn't start; clears itself after a few seconds.
 struct MacAudioNotice: View {
     let message: String
+    var symbol = "speaker.slash"
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "speaker.slash")
+            Image(systemName: symbol)
                 .accessibilityHidden(true)
             Text(message)
         }
@@ -218,7 +220,7 @@ struct ScreenSharingTypingBadge: View {
     }
 }
 
-private extension View {
+extension View {
     /// Reads `text` aloud when the view appears and whenever it changes: these notices show up
     /// without VoiceOver's focus moving to them.
     func announcing(_ text: String) -> some View {
@@ -244,6 +246,7 @@ struct PasswordPromptSheet: View {
         switch prompt {
         case .missing: !password.isEmpty
         case .needsAccount: !username.trimmingCharacters(in: .whitespaces).isEmpty
+        case .logIn: !password.isEmpty && !username.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
 
@@ -252,30 +255,34 @@ struct PasswordPromptSheet: View {
             Form {
                 if prompt == .needsAccount {
                     Section {
-                        Label("macOS is blocking ordinary typing", systemImage: "lock.shield")
-                            .font(.headline)
+                        SignInPicture()
                     } footer: {
-                        Text("A password field, an authentication dialog, or the lock screen has focus, so macOS ignores keystrokes from apps. Casement can type the password through the Mac's own Screen Sharing instead. It signs in with your Mac account, so it needs the account name that goes with this password.")
+                        Text("A password field or the lock screen is blocking ordinary typing. Casement can type the password through the Mac's own Screen Sharing, which signs in with your account name.")
                     }
                 }
                 Section {
-                    TextField("Account name", text: $username)
+                    TextField("Account Name", text: $username)
                         .textContentType(.username)
                         #if !os(macOS)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
-                    if prompt == .missing {
+                    if prompt != .needsAccount {
                         PasswordField(title: "Mac Password", text: $password)
                     }
                 } footer: {
-                    Text(prompt == .missing
-                         ? "Casement keeps these in the Keychain and types the password when you \(LocalDevice.tap) the key button. The account name is optional; with it, the key button also works in password fields and on the lock screen."
-                         : "Your short account name or full name, as shown in System Settings → Users & Groups. Screen Sharing must be on for this account (System Settings → General → Sharing).")
+                    switch prompt {
+                    case .missing:
+                        Text("Kept in the Keychain; Type Password types the password. With the account name, it also works in password fields and at the lock screen.")
+                    case .needsAccount:
+                        Text("Your account name or full name from System Settings → Users & Groups, with Screen Sharing on for it in System Settings → General → Sharing.")
+                    case .logIn:
+                        Text("Casement keeps these in the Keychain and types them at the Mac's login window through Screen Sharing.")
+                    }
                 }
             }
             .macGroupedForm()
-            .navigationTitle(prompt == .missing ? "Save Password" : "Mac Account")
+            .navigationTitle(prompt == .needsAccount ? "Mac Account" : "Save Password")
             #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -284,8 +291,8 @@ struct PasswordPromptSheet: View {
                     Button("Cancel", action: onCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save & Type") {
-                        saveError = onSave(prompt == .missing ? password : nil, username.isEmpty ? nil : username)
+                    Button(prompt == .logIn ? "Save & Log In" : "Save & Type") {
+                        saveError = onSave(prompt != .needsAccount ? password : nil, username.isEmpty ? nil : username)
                     }
                     .disabled(!canSave)
                 }
@@ -302,3 +309,96 @@ struct PasswordPromptSheet: View {
         .presentationDetents([.medium])
     }
 }
+
+#if os(iOS)
+/// "Send Link to Mac": something copied in another app while Casement was away, offered by the
+/// control strip when the session comes back. Send puts it on the computer's clipboard; Paste also
+/// pastes it there. It goes by itself after a few seconds, or with the next input.
+struct ClipboardOfferPill: View {
+    let kind: ClipboardOfferKind
+    let host: HostNoun
+    let onSend: () -> Void
+    let onPaste: () -> Void
+
+    private var title: String { String(localized: "Send \(kind.noun) to \(host.name)") }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onSend) {
+                Label(title, systemImage: kind.symbol)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityIdentifier("session.clipboardOffer.send")
+            Capsule()
+                .fill(.primary.opacity(0.15))
+                .frame(width: 1, height: 22)
+                .accessibilityHidden(true)
+            Button(action: onPaste) {
+                Text("Paste")
+                    .padding(.leading, 12)
+                    .padding(.trailing, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Send and paste on \(host.the)")
+            .accessibilityIdentifier("session.clipboardOffer.paste")
+        }
+        .buttonStyle(.plain)
+        .font(.callout.weight(.medium))
+        .lineLimit(1)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.clipboardOffer")
+        .announcing(title)
+    }
+}
+
+/// Once, after iOS first asked "Allow Paste?": where to make it stop asking.
+struct PastePermissionNote: View {
+    let note: PasteNote
+    let onOpenSettings: () -> Void
+
+    private var text: String {
+        switch note {
+        case .declined: "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
+        case .unreadable: "Casement couldn't read what you copied. Check Paste from Other Apps in Settings."
+        case .allowTip: "To send without iOS asking each time, set Paste from Other Apps to Allow."
+        }
+    }
+
+    private var announcement: String {
+        switch note {
+        case .declined: "Casement wasn't allowed to paste."
+        case .unreadable: "Casement couldn't read what you copied."
+        case .allowTip: "Set Paste from Other Apps to Allow to send without iOS asking."
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard")
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Settings", action: onOpenSettings)
+                .buttonStyle(.onCardProminent)
+                .prominentFill()
+                .controlSize(.small)
+                .accessibilityLabel("Open Casement's Settings")
+                .accessibilityIdentifier("session.pasteNote.settings")
+        }
+        .font(.callout)
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .platformGlass(in: .rect(cornerRadius: 22))
+        .frame(maxWidth: 520)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.pasteNote")
+        .announcing(announcement)
+    }
+}
+#endif

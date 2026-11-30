@@ -52,7 +52,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`NSDownloadsFolderUsageDescription`; macOS asks once), `com.apple.quarantine` set per file via
   `URLResourceValues.quarantineProperties` (not `LSFileQuarantineEnabled`, which would also
   quarantine dictation WAVs and the Parakeet model), what happens on arrival (next bullet), menu
-  Files section with "Send File to ⟨iPad⟩…" (`NSOpenPanel`), progress and cancel. The iPad's name
+  Files section with "Send Files to ⟨device⟩…" (`NSOpenPanel`), progress and cancel. The iPad's name
   comes from `tailscale whois` (iOS only reports "iPad"). Synthetic hosts save to
   `$TMPDIR/VantageSynthetic/Received` and skip the arrival path. Client: transfers
   belong to the Mac, not the session: `FileTransferCenter.shared` keeps one `FileLink` per saved
@@ -70,7 +70,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `Documents/Received` (`UIFileSharingEnabled` +
   `LSSupportsOpeningDocumentsInPlace`: Files › On My iPad › Casement). Entry points: strip item
   `sendFile` (standard, before Mac Audio; a hairline ring shows progress; dimmed on older hosts;
-  long-press for Send Files… / Transfers…), session menu "Send File to Mac…" / "Transfers…"
+  long-press for Send Files… / Transfers…), session menu "Send Files to Mac…" / "Transfers…"
   (always there), **`TransferCapsule`** (`TransferProgressViews.swift`): a glass capsule that appears
   by itself in the session as soon as a run of files starts ("Report.pdf" / "Sending 3 of 12",
   percent, what's left, time; tap → Transfers), turns into a checkmark (or "2 of 3 files moved")

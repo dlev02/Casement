@@ -72,13 +72,59 @@ open -n ".deriveddata/Build/Products/Debug/Casement Host.app" --args --synthetic
 xcrun simctl launch <sim> me.drewlevinson.casement -VantageAutoConnect 127.0.0.1:47821 -VantagePairingCode 246810
 ```
 
+`--synthetic-name "Office PC"` has a synthetic host call itself that instead of "Studio", so two
+test hosts can be told apart on a device (a PC's link sheet then says "Ends your session with Office PC").
+`--host-model "MacBook Pro (14-inch, Nov 2023)"` (DEBUG) has a synthetic host report a model
+(`AuthResult.hostModel`) so cards show one; without it a synthetic host sends none.
 `--synthetic-capture` streams a rendered test pattern and never touches ScreenCaptureKit, so the
 whole encode → transport → decode → display path runs without Screen Recording access.
+`--synthetic-fits-display` (DEBUG) has a synthetic host offer to fit its pretend display to the
+device (Virtual Display and Display Size). The client's `-VantageReportLoss <seconds>` reports lost
+frames for that long after connecting, so the host lowers the picture and the session panel says so.
+`-VantageDropFirstKeyframe 1` keeps the first keyframe from the decoder, which then draws on blank
+grey as one that lost its reference picture does: the device log says "the picture is 95% blank
+grey… asking for a keyframe" within a second and the picture is whole again (`PictureCheck`).
+`--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
+(`SyntheticApps`, drawn icons, under the real apps' bundle ids so App Keys shows their built-in keys)
+change which is in front that often while a device watches the Apps rail or App Keys, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused
+after the next (pair it with the client's `-VantageIgnoreHardwareKeyboard 1`); both log in the
+`apps`/`windows` categories, as does Fill Windows being turned on or off.
+A DEBUG synthetic host (no input injector) logs each key event it receives in the `session`
+category ("synthetic key 0x03 down modifiers 2"; modifiers are `KeyModifiers` bits: ⇧ 2, ⌃ 4, ⌥ 8,
+⌘ 16), which is how to check what a shortcut or app key sent. The device tools can't rotate the
+simulator or press hardware-keyboard chords. **Rotating**: `scripts/sim-rotate.sh <udid>
+<portrait|left|right|upsideDown>` turns an iPhone or iPad simulator without touching the app on it:
+it runs only `SimulatorRotation/testRotate` (`Tests/VantageUITests/SimulatorRotation.swift`, skipped
+in ordinary UI test runs) from a copy of the UI tests' `.xctestrun` (`SimRotate.xctestrun` beside it)
+whose target app is the test runner, so a running Casement and its session stay up (the process id
+doesn't change). The first run builds the UI tests for testing into `.deriveddata` (`REBUILD=1` to
+redo it); after that a turn takes about 6 s. Hardware-keyboard chords still need a throwaway UI test
+(`XCUIApplication(bundleIdentifier:).typeKey(_:modifierFlags:)` against the running app, which
+reaches a shortcut editor that's recording). Run sessions with `-VantageIgnoreHardwareKeyboard 1`
+so the picture behaves as on an iPhone without a keyboard (it never takes first responder; input.md).
 `--synthetic-image <png>` (DEBUG) streams that picture instead, and the pretend display takes the
 picture's size at 2x (a 2752 × 2064 picture fills a 13" iPad in landscape). The README screenshots
 use it with the made-up desktops in `docs/images/source/` (HTML, rendered with headless Chrome:
 `"Google Chrome" --headless=new --force-device-scale-factor=2 --window-size=1376,1032
 --screenshot=out.png file://…/mac-desktop.html`); never screenshot a real desktop for the README.
+Render the desktop at the shape of the session area so the picture fills it: upright on an iPhone
+18 Pro that's 402 × 670 pt above the strip (`--window-size=536,893`, which takes the page's
+portrait layout), sideways 732 × 402 pt (`--window-size=1311,720`).
+
+**Update-log pictures** (DEBUG, 2026-11-29): the client's `-VantageDemoRoutes 1` names a loopback
+test host by the route it stands for (Tailscale, with `100.64.0.10` in the connection figures and
+Check Connection's Tailscale row) instead of "This Mac"; `-VantageAddressTestFixture <ms>` makes
+Edit Computer's Private Address test answer "Reached in <ms> ms" without the network and stay on
+it; `-VantageDemoICloud 1` has Settings' header say "Synced with iCloud"; `-VantageDeviceName <name>`
+is what the Mac shows for the device (a simulator otherwise sends its own name, where a real iPad
+sends "iPad"); `-VantageLogInFixture 1` also makes Check Connection's Screen Sharing row pass
+without trying port 5900; and `-VantageIgnoreHardwareKeyboard 1` also brings back the deck's keys
+and mode switch. On the host, `--demo-routes` names a loopback device's route Tailscale in the
+menu, `--show-pairing-code` opens Pair a Device at launch with a real code, countdown and QR code,
+`--preview-update uptodate` fills General's Updates section, and `--agents-demo` adds an idle Codex
+and shows Settings › Agents' address as `127.0.0.1:47810` whatever `--agents-port` is. A synthetic
+host's per-port suite keeps a paired device's name from its first pairing; `defaults delete
+com.benjaminlevinson.vantage.synthetic.<port>` and pair again to change it.
 
 To test against the **real** host (display capture + CGEvent input) from the simulator, launch the
 Debug host with `--pairing-code 246810` and no `--synthetic-capture`, then auto-connect the
@@ -100,7 +146,102 @@ first 3 for a second host) rather than a fixed number: on 2026-11-22 a fixed 478
 taken by another worktree's PC host, and the Mac host that lost the race only logged "Address
 already in use" every 3 s. The fixed ports in the recipes here (47821, 47822, 47862) are the
 defaults for one checkout at a time; 47821–47829 is also the PC's firewall range, so the script
-never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself. Client debug
+never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself.
+**Outside-Tailscale rules over loopback** (2026-11-29): by default a DEBUG client treats a computer
+saved at 127.0.0.1 like a Tailscale one (code pairing, key learned) and a DEBUG host answers its key
+share. To run the rules a VPN or home-network peer meets, start the host with
+`--loopback-as-private` (loopback becomes `PeerReach.privateNetwork`: key share required, paired
+already or the live pairing link) and the app with `-VantageLoopbackIsPrivate 1` (no six-digit code,
+no key from the network). `--print-pairing-link` makes the host print each pairing link to its own
+standard output (with `--pairing-code`, made at launch and never expiring); open it on the simulator
+with agent-device `open <bundle> "<link>"` or `simctl openurl`, then accept "Open in Casement?". A
+synthetic host always uses made-up names ("Studio", `studio.tail1234.ts.net`, as `--demo-names`) and
+lists only 127.0.0.1 as its own address, so its link, Settings and screenshots carry nothing of this
+Mac's; it keeps paired devices, the pairing pause and its settings in a defaults suite of its own port
+(`com.benjaminlevinson.vantage.synthetic.<port>`), so hosts in other worktrees don't overwrite or pause
+each other (before 2026-11-29 they shared one suite, and a host started during another's pause never
+showed a code). A
+private address of `127.0.0.1:<port>` is allowed in DEBUG. Don't test with the Mac's LAN or Tailscale
+address from the simulator: Little Snitch holds new processes' non-loopback traffic (the host logs
+the connection and then "said nothing in time") and puts an alert on Drew's screen. Client debug
 flags (`-VantageSeedSamples 1`, `-VantageSeedHost`, `-VantageAutoConnect`, `-VantagePairingCode`)
 are DEBUG-only. Read unified logs with `/usr/bin/log show --info --debug` (a shell function shadows
-`log` in Drew's profile).
+`log` in Drew's profile), or a run's own log file: a synthetic host writes
+`~/Library/Logs/Casement Host/Synthetic <port>/casement.log`, the simulator app
+`<data container>/Library/Logs/Casement/casement.log` (both redacted; see
+[diagnostics.md](diagnostics.md), which also has `--write-report` and `-VantageWriteReport`).
+
+**A reinstalled host, and seeded computers** (2026-11-29): start the synthetic host with
+`CFFIXED_USER_HOME` set to a new folder (a new identity file) whose `Library/Application Support/Vantage
+Host/Models` is a symlink to the real one (else it downloads Parakeet); its per-port suite still trusts
+devices that paired before, so delete that suite for a host that has never seen the device. To seed
+saved computers for a picture, write `vantage.savedDevices` (JSON as data) into the app container's
+`Library/Preferences/me.drewlevinson.casement.plist` while the app is quit, then touch the domain with
+any `simctl spawn … defaults write`; a `defaults write` of the list alone after the app had run didn't
+reach it. Debug: `-VantageFirstLaunch 1` and `-VantageOpenScreen greeting|welcome|setup` act once per
+launch, so a session closing doesn't bring the welcome back.
+
+## Input paths without a device (`--input-script`)
+
+A DEBUG host plays a file of steps through a real `InputInjector` and quits
+(`InputScript`; steps in its header: `wait`, `move x y`, `down`/`up`/`click <button>`, `key <code>
+down|up`, `press <code> [modifiers]`, `type`, `scroll`). For virtual HID, re-sign a copy with
+`scripts/sign-host-with-profile.sh` first (Virtual HID in [mac-host.md](mac-host.md)); add
+`--input-path cgevent` for the other path and `--log-input-events` to log each event's path and
+what the HID and session taps saw:
+
+```
+open a throwaway window of your own at a known place, then:
+"<copy>/Casement Host.app/Contents/MacOS/Casement Host" --synthetic-capture --port <test port> \
+  --input-script steps.txt --log-input-events --exit-after 20
+```
+
+The input is real and lands on whatever is on top. **Before every run, check that your own window
+is the topmost one at every point the steps touch** (`CGWindowListCopyWindowInfo`, front to back),
+and that it's the frontmost app before any key: on 2026-11-29 a Little Snitch alert (window level
+1490) from another test had opened over the test window, the clicks landed on it, the first click
+made it key, and the keys that followed went to it. Virtual HID input is exactly what Little Snitch
+accepts, so a click there can answer it. Keep runs to a few seconds; type only harmless letters.
+
+**The software keyboard and real key presses in the simulator** (2026-11-29): a simulator that has
+seen a hardware keyboard (any `xcui key` press counts) keeps the software keyboard minimised, so the
+session's keyboard and key row look down while the catcher holds first responder. Bring it back
+with `xcrun simctl spawn <sim> defaults write com.apple.keyboard.preferences
+AutomaticMinimizationEnabled -bool false` and `… HardwareKeyboardLastSeen -bool false`, then relaunch
+the app; put both back to `true` afterwards. `xcui key <HID usage> --udid <sim>` presses a key the way
+a hardware keyboard does (`--duration <s>` holds it: `xcui key 227 --duration 6` holds ⌘ through a
+pairing link), and the synthetic host's `synthetic key` lines show what arrived. A host started
+with `--pairing-code` pairs once by code or link; start another (or delete its suite) for the next
+device.
+
+## Face ID in the simulator
+
+App Lock can be walked for real: `xcrun simctl spawn <sim> notifyutil -s com.apple.BiometricKit.enrollmentChanged 1`
+then `… notifyutil -p com.apple.BiometricKit.enrollmentChanged` enrolls Face ID, and
+`… notifyutil -p com.apple.BiometricKit_Sim.pearl.match` (or `.nomatch`) answers a prompt that's up.
+Turn the lock on without Settings with `xcrun simctl spawn <sim> defaults write me.drewlevinson.casement
+vantage.requireBiometrics -bool YES` and `vantage.appLockDelay -int 0` (Immediately). Leave with
+agent-device `home` and come back with `simctl launch`; `app-switcher` opens the switcher from inside
+the app. Unenroll with `notifyutil -s com.apple.BiometricKit.enrollmentChanged 0` and the same `-p`.
+
+## A pretend external display
+
+The iPhone and iPad simulators have one (`xcrun simctl io <sim> enumerate` lists it as TVOut,
+`external-0`), driven from the shell: `xcrun simctl io <sim> screenConfig --display=external-0
+power on` plugs it in, `… power off` unplugs it, `… geometry 1920x1080` sets its mode, and
+`xcrun simctl io <sim> screenshot --display=external-0 out.png` captures it. With it plugged in, a
+screen session shows the computer there and the deck on the device (`ExternalDisplay` in
+[client.md](client.md)); the app's `display` log category says when the scene connects and the
+picture moves. To see the refit, the saved computer needs Virtual Display on (a Mac's default is
+off), and the synthetic host never refits mid-session (it reports no display management), so the
+display has to be plugged in before the session's first request reaches it, e.g. by reconnecting.
+Two automation gotchas: while the display's scene is connected, XCTest-driven taps (XCUITest,
+`agent-device press`) never reach the device's screen, though real touches and AXe's HID taps
+(`axe tap -x … -y … --udid …`) do; and the simulator's Settings has no Touch › AssistiveTouch or
+Trackpad & Mouse page, so iPhone mouse setup can't be walked through there.
+
+**Agents.** A synthetic host with `--agents --agents-port <port> --agent-token cas_…` serves the agent
+endpoint on loopback with agents working on a pretend desktop (`--agents-desktop-log` records what they
+did, `--agents-demo` adds a pretend agent for device screenshots). Point real MCP clients at it with their
+config in a scratch folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), never your own. The recipe and what it
+proved are in [agents.md](agents.md).

@@ -48,7 +48,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         var maxQP: Int?
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "encoder")
+    private let log = Log(.encoder)
     private let queue = DispatchQueue(label: "vantage.encoder", qos: .userInteractive)
     private var session: VTCompressionSession?
     private var config: Configuration

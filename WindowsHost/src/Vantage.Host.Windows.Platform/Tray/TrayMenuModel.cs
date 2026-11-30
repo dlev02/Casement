@@ -4,7 +4,7 @@ namespace Vantage.Host.Windows.Tray;
 
 /// <summary>A connected iPad, for the tray.</summary>
 /// <param name="SessionId">Session to disconnect.</param>
-/// <param name="Name">"Drew's iPad Pro" (whois name when known).</param>
+/// <param name="Name">"Alex's iPad Pro" (whois name when known).</param>
 public sealed record TrayClient(Guid SessionId, string Name);
 
 /// <summary>A file channel files can be sent on.</summary>
@@ -27,7 +27,7 @@ public sealed record TrayTransfer(Guid Id, string Name, string Detail, bool CanC
 }
 
 /// <summary>What the tray shows.</summary>
-/// <param name="HostName">This PC's name ("drew-pc").</param>
+/// <param name="HostName">This PC's name ("desk-pc").</param>
 /// <param name="IsListening">The listener is up.</param>
 /// <param name="Problem">Why it isn't (port in use, …), or null.</param>
 /// <param name="Clients">Screen sessions connected now.</param>
@@ -89,7 +89,7 @@ public sealed record TrayMenuItem(string Text, TrayCommand Command, bool IsEnabl
 
 /// <summary>
 /// The tray's menu and tooltip for a <see cref="TrayState"/> (plan §1): "Vantage Host: Listening on
-/// drew-pc" · "Connected: Drew's iPad" · — · Show Pairing Code… · Send File to ⟨iPad⟩… · Disconnect
+/// desk-pc" · "Connected: Alex's iPad" · — · Show Pairing Code… · Send File to ⟨iPad⟩… · Disconnect
 /// ⟨iPad⟩ · — · the Files section (each file's status, Cancel ⟨file⟩, Show ⟨file⟩ in folder, Open
 /// Receive Folder) · — · Settings… · Quit Vantage Host. Pure; unit-tested on macOS.
 /// </summary>

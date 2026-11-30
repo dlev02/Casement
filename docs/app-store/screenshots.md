@@ -41,7 +41,7 @@ xcrun simctl launch <sim> me.drewlevinson.casement \
   -VantageAutoConnect 127.0.0.1:47821 -VantagePairingCode 246810
 ```
 
-Other flags: `-VantageSeedSamples 1` (My Mac, Office Mac, MacBook Air, Drew's PC),
+Other flags: `-VantageSeedSamples 1` (My Mac, Office Mac, MacBook Air, Desk PC),
 `-vantage.availabilityChecks NO` (otherwise the seeded `*.example.ts.net` hosts show as offline),
 `-VantageOpenScreen settings|controls|security|help|about|tailscale|tailscaleOAuth|tailscaleToken|addDevice|controlStrip|controlStripMac|controlStripPC|editPC|transfers|widgets`,
 `-VantageTailscaleFixture 1 -VantageOpenTailscaleDevices 1`,
@@ -57,8 +57,7 @@ is never overwritten.
 Before capturing: set the status bar with `xcrun simctl status_bar <sim> override --time 9:41
 --batteryState charged --batteryLevel 100 --cellularBars 4`, close the debug pairing prompt, and
 check that no fixture shows a real name, address, or email (the Tailscale fixture uses
-`example.ts.net` addresses and `drew@example.com`). That's acceptable, but "Drew-PC" can be
-swapped for something neutral.
+`example.ts.net` addresses and `you@example.com`).
 
 ## iPad 13" (6 shots, landscape)
 

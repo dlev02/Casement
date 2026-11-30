@@ -10,8 +10,13 @@ struct DeviceListScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var availability = HostAvailabilityStore()
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
+    @State private var listWidth: CGFloat = 0
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     /// Files keep moving with a Mac after its session closes; its row shows them.
     private let transfers = FileTransferCenter.shared
+    private let previews = LastScreenStore.shared
 
     var body: some View {
         @Bindable var store = store
@@ -31,13 +36,15 @@ struct DeviceListScreen: View {
             #if os(iOS)
             .modifier(MacHostedListBar())
             #endif
-            .searchable(text: $store.searchText, prompt: "Search computers")
+            // Nothing to search, sort or lay out until there's a computer (the empty state, and the
+            // welcome in front of it, carry only the way forward).
+            .modifier(SearchableWhen(isOn: !store.devices.isEmpty, text: $store.searchText, prompt: "Search computers"))
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .top) { TailscaleBanner() }
             .deviceActionPresentations(actions)
             .task {
                 if selectedDevice == nil, let host = ClientOptions.takeAutoConnectHost() {
-                    let device = store.devices.first { $0.host == host }
+                    let device = ClientOptions.savedDevice(host, in: store.devices)
                     #if os(iOS)
                     if ClientOptions.autoConnectInputOnly { actions.inputOnlyDevice = device } else { selectedDevice = device }
                     #else
@@ -58,6 +65,12 @@ struct DeviceListScreen: View {
                 await availability.monitor(store.devices)
             }
             .onChange(of: availability.platforms) { _, platforms in store.recordPlatforms(platforms) }
+            .onChange(of: availability.models) { _, models in store.recordModels(models) }
+            .onChange(of: actions.connectDevice) { _, device in
+                guard let device else { return }
+                actions.connectDevice = nil
+                selectedDevice = device
+            }
             // Settings → Connection → Local Network: look for paired computers here while in front.
             .onChange(of: scenePhase, initial: true) { _, phase in LocalDiscovery.shared.update(active: phase == .active) }
         }
@@ -68,7 +81,7 @@ struct DeviceListScreen: View {
             let devices = store.sortedDevices
             ForEach(devices) { device in
                 DeviceListItem(device: device, isFirst: device.id == devices.first?.id, isLast: device.id == devices.last?.id,
-                               availability: status(of: device),
+                               showsPicture: showsPictures, availability: status(of: device), isStale: availability.stale.contains(device.id),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
                                onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
@@ -85,24 +98,49 @@ struct DeviceListScreen: View {
                 #endif
             }
         }
+        // A 13-inch iPad's rows would run a thousand points; keep them at a readable width.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
+        .contentMargins(.horizontal, max(20, (listWidth - 760) / 2), for: .scrollContent)
     }
 
     private var gridView: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], spacing: 16) {
+            LazyVGrid(columns: [gridColumn], spacing: isRegularWidth ? 20 : 16) {
                 ForEach(store.sortedDevices) { device in
-                    DeviceCard(device: device, availability: status(of: device),
+                    DeviceCard(device: device, showsPicture: showsPictures, availability: status(of: device),
+                               isStale: availability.stale.contains(device.id),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
                                onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
                     .contextMenu { DeviceMenu(device: device, actions: actions) }
                 }
+                if store.searchText.isEmpty {
+                    AddComputerTile(actions: actions, showsPicture: showsPictures)
+                }
             }
-            .padding()
+            .padding(isRegularWidth ? 20 : 16)
             #if os(visionOS)
             .padding(.horizontal, 8) // line the cards up with the window's toolbar and list insets
             #endif
         }
+        #if os(iOS)
+        .background(Color(uiColor: .systemGroupedBackground))
+        #endif
+    }
+
+    /// Cards with a picture are tall, so they go two across even on a phone; on an iPad they
+    /// grow to use its width, up to a size where a card still reads as one thing.
+    private var gridColumn: GridItem {
+        if isRegularWidth { return GridItem(.adaptive(minimum: 280, maximum: 380), spacing: 20) }
+        return GridItem(.adaptive(minimum: showsPictures ? 160 : 200), spacing: 16)
+    }
+
+    private var isRegularWidth: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .regular
+        #else
+        false
+        #endif
     }
 
     @ToolbarContentBuilder
@@ -113,17 +151,19 @@ struct DeviceListScreen: View {
                 .accessibilityIdentifier("deviceList.settings")
         }
         ToolbarItemGroup(placement: .listTrailing) {
-            // Layout is its own button, not an item tucked under Sort: it shows what a click
-            // switches to (also Settings → Appearance → Device List).
-            Button { store.isGridLayout.toggle() } label: {
-                Label(store.isGridLayout ? "Show as List" : "Show as Grid",
-                      systemImage: store.isGridLayout ? "list.bullet" : "square.grid.2x2")
-            }
-            .accessibilityIdentifier("deviceList.layout")
-            Menu {
-                DeviceSortPicker()
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
+            if !store.devices.isEmpty {
+                // Layout is its own button, not an item tucked under Sort: it shows what a click
+                // switches to (also Settings → Appearance → Device List).
+                Button { store.isGridLayout.toggle() } label: {
+                    Label(store.isGridLayout ? "Show as List" : "Show as Grid",
+                          systemImage: store.isGridLayout ? "list.bullet" : "square.grid.2x2")
+                }
+                .accessibilityIdentifier("deviceList.layout")
+                Menu {
+                    DeviceSortPicker()
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
             }
             AddDeviceMenu(actions: actions)
         }
@@ -141,9 +181,15 @@ struct DeviceListScreen: View {
         availabilityChecks ? availability.statuses[device.id] ?? .checking : nil
     }
 
+    /// Once any computer has a last screen, every card and row makes room for one, so the grid
+    /// and the list stay even; those without one show their glyph there.
+    private var showsPictures: Bool {
+        previews.isEnabled && store.devices.contains { previews.hasPicture($0.id) }
+    }
+
     private var availabilityKey: String {
         guard scenePhase == .active, selectedDevice == nil, availabilityChecks else { return "paused" }
-        return store.devices.map { "\($0.id):\($0.host):\($0.port)" }.joined(separator: "|")
+        return store.devices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 }
 
@@ -159,20 +205,44 @@ final class DeviceActions {
     #endif
 
     var showAddDevice = false
+    /// The read-only Info sheet (a computer's menu → Info).
+    var infoDevice: SavedDevice?
     var showSettings = false
     var showTailscaleDevices = false
     var editingDevice: SavedDevice?
     var deviceToDelete: SavedDevice?
     var deviceToLogIn: SavedDevice?
-    var logInStatus: LogInStatus?
-    /// A Mac that didn't answer over Tailscale, waiting for a yes before its home address is tried.
-    var deviceToLogInAtHome: SavedDevice?
     var transfersDevice: SavedDevice?
     /// Send Files… picks files for this Mac without opening its screen.
     var sendFilesDevice: SavedDevice?
     var showSendFiles = false
     /// Trackpad & Keyboard: this device as the Mac's trackpad and keyboard, with no picture.
     var inputOnlyDevice: SavedDevice?
+    /// Connect from a menu or Info: the list opens this computer's session and clears it.
+    var connectDevice: SavedDevice?
+    /// Info opens running Check Connection (the menu's Check Connection).
+    var infoStartsCheck = false
+    /// What Info asked for once it has closed (Connect, Trackpad & Keyboard, Send Files), so the
+    /// next presentation never fights the sheet on its way out.
+    private var afterInfo: (() -> Void)?
+
+    func showInfo(_ device: SavedDevice, checking: Bool = false) {
+        infoStartsCheck = checking
+        infoDevice = device
+    }
+
+    /// Closes Info, then does `action`.
+    func closeInfo(then action: @escaping () -> Void) {
+        afterInfo = action
+        infoDevice = nil
+    }
+
+    func infoDidClose() {
+        infoStartsCheck = false
+        let action = afterInfo
+        afterInfo = nil
+        action?()
+    }
 
     /// Files for this Mac, straight from the Files picker: they go over a files-only session, and
     /// the Mac's row shows them moving.
@@ -191,37 +261,10 @@ final class DeviceActions {
         }
     }
 
-    /// Asks for Face ID first unless `confirmed` (the home-address retry, already asked about).
-    func logIn(to device: SavedDevice, atHomeAddress: Bool = false, confirmed: Bool = false) {
-        guard logInStatus?.isTyping != true else { return }
-        Task {
-            if !confirmed {
-                switch await PasswordConfirmation.confirm("Log in to \(device.name)") {
-                case .confirmed: break
-                case .cancelled: return
-                case .failed(let message):
-                    logInStatus = .failed(message)
-                    try? await Task.sleep(for: .seconds(6))
-                    logInStatus = nil
-                    return
-                }
-            }
-            logInStatus = .typing(device.name)
-            do {
-                try await ScreenSharingPassword.logIn(to: device, atHomeAddress: atHomeAddress)
-                logInStatus = .sent(device.name)
-                try? await Task.sleep(for: .seconds(3))
-            } catch is ScreenSharingPassword.HomeAddressAvailable {
-                // The Mac didn't answer over Tailscale; ask before typing the password anywhere else.
-                logInStatus = nil
-                deviceToLogInAtHome = device
-                return
-            } catch {
-                logInStatus = .failed(ScreenSharingPassword.message(for: error))
-                try? await Task.sleep(for: .seconds(6))
-            }
-            logInStatus = nil
-        }
+    /// Asks for Face ID, types the password through Screen Sharing, then waits for Casement Host
+    /// and offers Connect (`ScreenSharingLogIn`).
+    func logIn(to device: SavedDevice) {
+        ScreenSharingLogIn.shared.start(device, fromSession: false)
     }
 }
 
@@ -236,6 +279,7 @@ private struct DeviceActionPresentations: ViewModifier {
     @Bindable var actions: DeviceActions
     @Environment(DeviceStore.self) private var store
     private let transfers = FileTransferCenter.shared
+    private let logIn = ScreenSharingLogIn.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -244,7 +288,8 @@ private struct DeviceActionPresentations: ViewModifier {
                 AddDeviceSheet().appLockCurtain()
             }
             #if os(iOS)
-            .fullScreenCover(item: $actions.inputOnlyDevice) { device in
+            // From UIKit, so an iPad's mouse can drive the computer through pointer lock (`SessionCover`).
+            .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false) { device in
                 RemoteSessionScreen(device: device, inputOnly: true).environment(store)
             }
             #endif
@@ -260,6 +305,9 @@ private struct DeviceActionPresentations: ViewModifier {
             }
             .sheet(item: $actions.editingDevice) { device in
                 AddDeviceSheet(existing: device).appLockCurtain()
+            }
+            .sheet(item: $actions.infoDevice, onDismiss: { actions.infoDidClose() }) { device in
+                DeviceInfoSheet(deviceID: device.id, actions: actions, startsCheck: actions.infoStartsCheck).appLockCurtain()
             }
             .sheet(item: $actions.transfersDevice) { device in
                 NavigationStack {
@@ -294,31 +342,25 @@ private struct DeviceActionPresentations: ViewModifier {
                 Button("Type Password") { actions.logIn(to: device) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("Casement signs in to the Mac's Screen Sharing and types your saved password and Return. Use this when the Mac is at its login or lock screen, for example after a restart.")
+                Text("Casement signs in to the Mac's Screen Sharing, types your saved password and Return, and tells you when the Mac is ready. Use this when the Mac is at its login or lock screen, for example after a restart.")
             }
-            .confirmationDialog(
-                actions.deviceToLogInAtHome.map { "Type the password at \(ScreenSharingPassword.homeAddress(of: $0) ?? "its home address")?" } ?? "",
-                isPresented: Binding(get: { actions.deviceToLogInAtHome != nil }, set: { if !$0 { actions.deviceToLogInAtHome = nil } }),
-                titleVisibility: .visible,
-                presenting: actions.deviceToLogInAtHome
-            ) { device in
-                Button("Type Password") { actions.logIn(to: device, atHomeAddress: true, confirmed: true) }
-                Button("Cancel", role: .cancel) {}
-            } message: { device in
-                Text("“\(device.name)” didn't answer over Tailscale. Its home network address is a plain local address: away from home, whatever answers there would receive the password. Continue only on your home network or through your Tailscale subnet router.")
-            }
+            .logInHomeAddressQuestion(fromSession: false)
             .overlay(alignment: .bottom) {
-                if let logInStatus = actions.logInStatus {
-                    LogInStatusBadge(status: logInStatus)
-                        .padding(.bottom, 24)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                if let progress = logIn.progress, !progress.fromSession {
+                    LogInStatusBadge(progress: progress) {
+                        logIn.clear(progress.deviceID)
+                        PendingConnection.shared.requestedMacID = progress.deviceID
+                    }
+                    .padding(.bottom, 24)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.smooth(duration: 0.3), value: actions.logInStatus)
+            .animation(.smooth(duration: 0.3), value: logIn.progress)
     }
 }
 
-/// A Mac's context menu, in the list and grid, and in the Mac's sidebar.
+/// A computer's context menu, in the list and grid, and in the Mac's sidebar: what you can do
+/// with it, then about it, then Remove.
 struct DeviceMenu: View {
     let device: SavedDevice
     let actions: DeviceActions
@@ -326,6 +368,9 @@ struct DeviceMenu: View {
 
     var body: some View {
         Section {
+            #if !os(macOS) // the Mac's sidebar connects on selection and its own button
+            Button { actions.connectDevice = device } label: { Label("Connect", systemImage: "play.fill") }
+            #endif
             #if os(iOS)
             if device.platform == .macOS {
                 Button { actions.inputOnlyDevice = device } label: {
@@ -338,17 +383,25 @@ struct DeviceMenu: View {
                 Button { actions.transfersDevice = device } label: { Label("Transfers…", systemImage: "arrow.up.arrow.down") }
             }
         }
-        Button { actions.editingDevice = device } label: { Label(Self.editTitle, systemImage: "pencil") }
-        if ScreenSharingPassword.canLogIn(device) {
-            Button { actions.requestLogIn(to: device) } label: { Label("Log In with Screen Sharing", systemImage: "key") }
+        Section {
+            Button { actions.showInfo(device) } label: { Label(Self.infoTitle, systemImage: "info.circle") }
+            Button { actions.showInfo(device, checking: true) } label: {
+                Label("Check Connection", systemImage: "stethoscope")
+            }
+            Button { actions.editingDevice = device } label: { Label(Self.editTitle, systemImage: "pencil") }
+            if ScreenSharingPassword.canLogIn(device) {
+                Button { actions.requestLogIn(to: device) } label: { Label("Log In with Screen Sharing", systemImage: "key") }
+            }
         }
         Button(role: .destructive) { actions.deviceToDelete = device } label: { Label("Remove", systemImage: "trash") }
     }
 
     #if os(macOS)
     static let editTitle = "Edit…" // it opens a sheet
+    static let infoTitle = "Get Info"
     #else
     static let editTitle = "Edit"
+    static let infoTitle = "Info"
     #endif
 }
 
@@ -358,11 +411,19 @@ struct AddDeviceMenu: View {
 
     var body: some View {
         Menu {
-            Button { actions.showTailscaleDevices = true } label: { Label("Add from Tailscale…", systemImage: "network") }
-            Button { actions.showAddDevice = true } label: { Label("Add Manually…", systemImage: "keyboard") }
+            AddDeviceMenuItems(actions: actions)
         } label: {
             Label("Add Computer", systemImage: "plus")
         }
+    }
+}
+
+struct AddDeviceMenuItems: View {
+    let actions: DeviceActions
+
+    var body: some View {
+        Button { actions.showTailscaleDevices = true } label: { Label("Add from Tailscale…", systemImage: "network") }
+        Button { actions.showAddDevice = true } label: { Label("Add Manually…", systemImage: "keyboard") }
     }
 }
 
@@ -379,54 +440,45 @@ struct DeviceSortPicker: View {
     }
 }
 
-/// No computers saved yet: the three steps to the first one, with the two ways to add it. The
-/// steps are the setup itself (Casement Host is a separate download), so they're spelled out
-/// rather than left to a one-line description.
+/// No computers saved yet: the way into Set Up a Computer (the same steps as the first launch,
+/// not a second copy of them), with the two ways to add one for those who know what they want.
 struct DeviceListEmptyState: View {
     let actions: DeviceActions
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                VStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.14))
-                        .frame(width: 76, height: 76)
-                        .overlay {
-                            Image(systemName: "desktopcomputer.and.macbook")
-                                .font(.system(size: 34, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                VStack(spacing: 18) {
+                    ComputerSearchAnimation(computerSymbol: "desktopcomputer.and.macbook")
                         .accessibilityHidden(true)
-                    Text("Add a Mac or PC")
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                }
-
-                VStack(alignment: .leading, spacing: 14) {
-                    step(1) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Install Casement Host on the computer")
-                            Link(destination: AppInfo.hostDownloadURL) {
-                                Label("Get Casement Host", systemImage: "arrow.up.right")
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.subheadline)
-                            }
-                        }
+                    VStack(spacing: 8) {
+                        Text("Add a Mac or PC")
+                            .font(.title2.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Install Casement Host on the computer, then pair once.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    step(2) { Text("Add the computer here") }
-                    step(3) { Text("Pair once with the code Casement Host shows") }
+                    .frame(maxWidth: 360)
                 }
-                .frame(maxWidth: 340, alignment: .leading)
 
-                // Side by side where there's room; stacked and full width on a phone.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { addButtons }
-                    VStack(spacing: 10) { addButtons }
+                VStack(spacing: 14) {
+                    Button { FirstRun.shared.showSetup() } label: {
+                        Text("Set Up a Computer").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .prominentFill()
+                    .controlSize(.large)
+                    .accessibilityIdentifier("deviceList.setUp")
+                    // Side by side where there's room; stacked on a narrow phone or large text.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { addButtons }
+                        VStack(spacing: 10) { addButtons }
+                    }
                 }
-                .controlSize(.large)
-                .frame(maxWidth: 440)
+                .frame(maxWidth: 400)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 32)
@@ -434,33 +486,21 @@ struct DeviceListEmptyState: View {
             .containerRelativeFrame(.vertical, alignment: .center) { length, _ in length }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .offersHostDownloadThroughHandoff()
         .accessibilityIdentifier("deviceList.empty")
     }
 
-    /// The same width each, so neither button looks like an afterthought.
+    /// The same width each, so neither looks like an afterthought. Titles never wrap: when the
+    /// pair doesn't fit on a line, `ViewThatFits` stacks them.
     @ViewBuilder private var addButtons: some View {
-        // Titles never wrap: when the pair doesn't fit on a line, `ViewThatFits` stacks them.
         Button { actions.showTailscaleDevices = true } label: {
             Text("Add from Tailscale…").fixedSize().frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         Button { actions.showAddDevice = true } label: {
             Text("Add Manually…").fixedSize().frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-    }
-
-    private func step(_ number: Int, @ViewBuilder _ text: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: "\(number).circle.fill")
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .accessibilityLabel("Step \(number)")
-            text()
-                .fixedSize(horizontal: false, vertical: true) // wrap, never truncate
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -492,37 +532,36 @@ struct TailscaleBanner: View {
     }
 }
 
+/// A computer in the list: its picture or glyph with the status dot, its name and how it's
+/// reached, what it is and (only then) what needs doing. At accessibility sizes it stacks, so
+/// names wrap at word boundaries instead of a letter at a time.
 struct DeviceRow: View {
     let device: SavedDevice
+    var showsPicture = false
     var availability: HostAvailability? = .checking
+    var isStale = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The last screen's thumbnail, 16:10 at the icon tile's height.
+    static let pictureWidth: CGFloat = 64
+
     var body: some View {
-        HStack(spacing: 14) {
-            DeviceIconTile(os: device.os, size: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                // One line each, except at accessibility sizes, where they wrap rather than truncate.
-                Text(device.name)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                Text(device.host)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                if let availability { AvailabilityLabel(status: availability) }
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            DeviceThumbnail(device: device, showsPicture: showsPicture, status: availability, isStale: isStale)
+                .frame(width: showsPicture && !stacked ? Self.pictureWidth : nil)
+            VStack(alignment: .leading, spacing: 2) {
+                DeviceNameLine(device: device)
+                DeviceKindLine(device: device, status: availability)
             }
-            Spacer(minLength: 12)
-            if let last = device.lastConnected {
-                Text(lastConnectedText(last))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            if !stacked { Spacer(minLength: 0) }
         }
         .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(DeviceAccessibility.label(device, status: availability))
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -533,7 +572,9 @@ private struct DeviceListItem: View {
     /// Where the row sits in its section, which rounds only its outer corners.
     let isFirst: Bool
     let isLast: Bool
+    let showsPicture: Bool
     let availability: HostAvailability?
+    let isStale: Bool
     let files: FileTransferController?
     let onOpen: () -> Void
     let onShowTransfers: () -> Void
@@ -541,6 +582,7 @@ private struct DeviceListItem: View {
     /// Files dropped on the row go to this Mac's queue.
     let dropFiles: () -> FileTransferController
     @State private var isDropTargeted = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     #if os(visionOS)
     static let rowInsets = EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20)
@@ -563,7 +605,7 @@ private struct DeviceListItem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
-                DeviceRow(device: device, availability: availability)
+                DeviceRow(device: device, showsPicture: showsPicture, availability: availability, isStale: isStale)
                     #if os(visionOS)
                     // The row's own insets, inside the button, so the gaze highlight fills the
                     // whole row rather than hugging its text (the list adds none; see below).
@@ -575,7 +617,8 @@ private struct DeviceListItem: View {
             .accessibilityAction(named: "Send Files") { onSendFiles() }
             if let files, files.hasActiveTransfers {
                 DeviceTransferBadge(files: files, macName: device.name, onOpen: onShowTransfers)
-                    .padding(.leading, 58 + Self.rowInsets.leading) // under the name, past the 44 pt icon and its spacing
+                    // Under the name, past the icon (or picture) and its spacing.
+                    .padding(.leading, (dynamicTypeSize.isAccessibilitySize ? 0 : (showsPicture ? DeviceRow.pictureWidth : 44) + 14) + Self.rowInsets.leading)
                     .padding(.bottom, 6 + Self.rowInsets.bottom)
                     .transition(.opacity)
             }
@@ -604,43 +647,48 @@ struct DropTargetHint: View {
     }
 }
 
-/// A Mac in the grid: the card opens the session; while files move with it a line at the
-/// bottom shows them.
+/// A computer in the grid: the card opens the session; while files move with it a line at the
+/// bottom shows them. Content on the grouped background, not glass (glass is for controls).
 struct DeviceCard: View {
     let device: SavedDevice
+    var showsPicture = false
     var availability: HostAvailability? = .checking
+    var isStale = false
     var files: FileTransferController?
     var onOpen: () -> Void = {}
     var onShowTransfers: () -> Void = {}
     var onSendFiles: () -> Void = {}
     var dropFiles: (() -> FileTransferController)?
     @State private var isDropTargeted = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top) {
-                        DeviceIconTile(os: device.os, size: 48)
-                        Spacer()
-                        if let last = device.lastConnected {
-                            Text(lastConnectedText(last))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                Group {
+                    if showsPicture {
+                        // The picture inset by the same margin all round, its corners concentric
+                        // with the card's.
+                        VStack(alignment: .leading, spacing: 12) {
+                            DeviceThumbnail(device: device, showsPicture: true, status: availability, isStale: isStale,
+                                            pictureCornerRadius: 20 - Self.pictureInset, glyphSize: 34)
+                                .padding([.horizontal, .top], Self.pictureInset)
+                            details
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 16)
                         }
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(device.name).font(.body.weight(.semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        Text(device.host).font(.subheadline).foregroundStyle(.secondary).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        if let availability { AvailabilityLabel(status: availability) }
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            DeviceThumbnail(device: device, showsPicture: false, status: availability, isStale: isStale, tileSize: 48)
+                            details
+                        }
+                        .padding(16)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // The button reaches the card's edges, so all of it opens the Mac and, on
                 // visionOS, the gaze highlight fills the card.
-                .padding(16)
                 .contentShape(.rect)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(DeviceAccessibility.label(device, status: availability))
             }
             .rowButtonStyle(in: .rect(cornerRadius: 20, style: .continuous))
             .accessibilityAction(named: "Send Files") { onSendFiles() }
@@ -652,7 +700,11 @@ struct DeviceCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(visionOS)
         .platformGlass(in: .rect(cornerRadius: 20))
+        #else
+        .background(Color.computerCardBackground, in: .rect(cornerRadius: 20, style: .continuous))
+        #endif
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -665,6 +717,20 @@ struct DeviceCard: View {
         .animation(.easeOut(duration: isDropTargeted ? 0.2 : 0.15), value: isDropTargeted)
         .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: dropFiles != nil, isTargeted: $isDropTargeted,
                                                         files: { dropFiles?() ?? FileTransferController() }))
+    }
+
+    private static let pictureInset: CGFloat = 8
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            DeviceNameLine(device: device)
+            // A computer named for its kind has no second line; its space stays, so every card
+            // in a row is the same height.
+            ZStack(alignment: .topLeading) {
+                Text(verbatim: " ").font(.subheadline).hidden()
+                DeviceKindLine(device: device, status: availability)
+            }
+        }
     }
 }
 
@@ -692,7 +758,7 @@ struct AvailabilityLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             if status == .checking {
-                ProgressView().controlSize(.mini)
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
             } else {
                 Circle().fill(status.tint).frame(width: 7, height: 7)
             }
@@ -702,7 +768,7 @@ struct AvailabilityLabel: View {
         }
         .padding(.top, 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Host status: \(status.label)")
+        .accessibilityLabel(status.label)
     }
 }
 
@@ -737,42 +803,18 @@ func osSymbol(_ os: String) -> String {
     }
 }
 
-/// Progress of "Log In with Screen Sharing" from the device list.
-enum LogInStatus: Equatable {
-    case typing(String), sent(String), failed(String)
+/// `.searchable` only while there's something to search.
+private struct SearchableWhen: ViewModifier {
+    let isOn: Bool
+    @Binding var text: String
+    let prompt: String
 
-    var isTyping: Bool {
-        if case .typing = self { true } else { false }
-    }
-}
-
-struct LogInStatusBadge: View {
-    let status: LogInStatus
-
-    var body: some View {
-        HStack(spacing: 10) {
-            switch status {
-            case .typing(let name):
-                ProgressView().controlSize(.small)
-                Text("Logging in to \(name)…")
-            case .sent(let name):
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    .accessibilityHidden(true)
-                Text("Password sent to \(name). Connect once it finishes logging in.")
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                Text(message)
-            }
+    func body(content: Content) -> some View {
+        if isOn {
+            content.searchable(text: $text, prompt: prompt)
+        } else {
+            content
         }
-        .font(.callout)
-        .multilineTextAlignment(.leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .platformGlass(in: .rect(cornerRadius: 22))
-        .frame(maxWidth: 560)
-        .padding(.horizontal)
-        .accessibilityElement(children: .combine)
     }
 }
 

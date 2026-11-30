@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- Merged into the generated Info.plist. vantage://connect/<device-id> opens a session;
+	     vantage://pair?… is the pairing link Casement Host shows as a QR code;
 	     widgets and Shortcuts use it. -->
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -57,6 +58,32 @@
 	     delivered once a frame: the pointer would move at half the rate an iPad's does. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- Setup says Open Tailscale or Get Tailscale depending on whether the app is installed. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tailscale</string>
+	</array>
+	<!-- A display connected by cable or AirPlay: iPhone and iPad hand Casement a scene for it, where a
+	     session shows the computer (ExternalDisplay.swift). SwiftUI makes every other scene. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>External Display</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Casement uses the camera to read the pairing code on your computer's screen.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Casement uses the microphone when you dictate text to your computer.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

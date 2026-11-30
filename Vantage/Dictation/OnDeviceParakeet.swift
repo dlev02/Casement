@@ -7,13 +7,14 @@ import os
 #if canImport(UIKit)
 import UIKit
 #endif
+import VantageCore
 
 /// Parakeet on this device: NVIDIA's Parakeet TDT 0.6B v3 on Core ML through FluidAudio, so a
 /// dictation that stays here (to a PC, or to a Mac without MacWhisper or its own Parakeet) gets
 /// the same model Casement Host offers.
 ///
 /// Optional and off until asked for. Nothing is downloaded, loaded or sent anywhere until the
-/// person chooses Download in Settings → Controls → Dictation; that fetches the model once from
+/// person chooses Download in Settings → Dictation; that fetches the model once from
 /// Hugging Face into Application Support (left out of backups), and Remove deletes it. The model
 /// is loaded when a dictation starts and let go two minutes after the last one, so it costs no
 /// memory the rest of the time.
@@ -39,7 +40,7 @@ final class OnDeviceParakeet {
     /// Measured on disk after a v3 download: 491.5 MB.
     static let approximateDownloadSize = Measurement(value: 490, unit: UnitInformationStorage.megabytes)
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "dictation")
+    private let log = Log(.dictation)
 
     private(set) var state: State
     /// Use it for dictation on this device (only matters once it's installed).
@@ -181,7 +182,7 @@ final class OnDeviceParakeet {
             log.info("Parakeet model removed")
         } catch {
             log.error("couldn't remove Parakeet model: \(error.localizedDescription, privacy: .public)")
-            state = .failed("Casement couldn't delete the model: \(error.localizedDescription)")
+            state = .failed("Casement couldn't delete the model. Try again.")
         }
     }
 

@@ -68,40 +68,98 @@ struct TabletopDeck<Strip: View>: View {
     let host: HostPlatform
     /// The trackpad takes the hardware keyboard (Trackpad & Keyboard, where there's no picture to).
     var takesHardwareKeyboard = false
+    /// The deck is all this device's screen shows (Trackpad & Keyboard, or the picture on a
+    /// connected display): a mouse moves the computer's pointer from the trackpad, a hardware
+    /// keyboard keeps the on-screen keys away, an upright phone stacks the keys under the trackpad,
+    /// and a phone on its side switches between the two rather than squeezing both in.
+    var fillsScreen = false
     let onKey: (UInt16, KeyModifiers) -> Void
     @ViewBuilder let strip: () -> Strip
-    @AppStorage(TabletopDeckMode.defaultsKey) private var mode = TabletopDeckMode.trackpad
+    @AppStorage private var mode: TabletopDeckMode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private let devices = ConnectedInputDevices.shared
+
+    /// `modeKey`: where the choice is kept (the fold's, or `ExternalDisplay.deckKey`).
+    init(input: InputController, stickyModifiers: Binding<KeyModifiers>, host: HostPlatform, takesHardwareKeyboard: Bool = false,
+         fillsScreen: Bool = false, modeKey: String = TabletopDeckMode.defaultsKey,
+         onKey: @escaping (UInt16, KeyModifiers) -> Void, @ViewBuilder strip: @escaping () -> Strip) {
+        self.input = input
+        _stickyModifiers = stickyModifiers
+        self.host = host
+        self.takesHardwareKeyboard = takesHardwareKeyboard
+        self.fillsScreen = fillsScreen
+        self.onKey = onKey
+        self.strip = strip
+        _mode = AppStorage(wrappedValue: .trackpad, modeKey)
+    }
+
+    /// A phone on its side has room for one or the other.
+    private var switchesInsteadOfBoth: Bool { fillsScreen && verticalSizeClass == .compact }
+    /// An upright phone puts the keys under the trackpad, so Both's button shows them that way.
+    private var stacksBoth: Bool { fillsScreen && horizontalSizeClass == .compact && verticalSizeClass == .regular }
+    /// A hardware keyboard is the keyboard.
+    private var keysAway: Bool { fillsScreen && devices.hasKeyboard }
+    private var shown: TabletopDeckMode {
+        if keysAway { return .trackpad }
+        if mode == .both && switchesInsteadOfBoth { return .trackpad }
+        return mode
+    }
+
+    /// A narrow deck (an upright phone) gives the strip the whole width, so it lays out in the
+    /// same two rows as in a session rather than three ragged ones beside the switch, and the
+    /// switch floats in the top corner of the trackpad (or the keys) instead.
+    private var switchOnTrackpad: Bool { horizontalSizeClass == .compact && verticalSizeClass == .regular }
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 strip()
                     .frame(maxWidth: .infinity)
-                modePicker
+                if !keysAway && !switchOnTrackpad { modePicker(axis: .vertical) }
             }
             GeometryReader { geometry in
-                HStack(alignment: .bottom, spacing: 12) {
-                    if mode != .trackpad {
-                        // Keys a laptop's height at most: a whole iPad screen (Trackpad & Keyboard)
-                        // would otherwise stretch them several times too tall.
-                        TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
-                            .frame(maxHeight: 440)
-                            .transition(.opacity)
-                    }
-                    if mode != .keyboard {
+                if shown == .both && geometry.size.height > geometry.size.width {
+                    // Held upright: the trackpad on top, the keys in the bottom third.
+                    VStack(spacing: 12) {
                         trackpad
-                            .frame(width: mode == .both ? min(geometry.size.width * 0.3, 300) : nil)
-                            .transition(.opacity)
+                        TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
+                            .frame(height: geometry.size.height / 3)
                     }
+                    .transition(.opacity)
+                } else {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        if shown != .trackpad {
+                            // Keys a laptop's height at most: a whole iPad screen (Trackpad & Keyboard)
+                            // would otherwise stretch them several times too tall.
+                            TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
+                                .frame(maxHeight: 440)
+                                .transition(.opacity)
+                        }
+                        if shown != .keyboard {
+                            trackpad
+                                .frame(width: shown == .both ? min(geometry.size.width * 0.3, 300) : nil)
+                                .transition(.opacity)
+                        }
+                    }
+                    // Keys shorter than the space sit at its foot, clear of the switch above them.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            // Over the top corner of whatever is below the strip (the trackpad, or the keys).
+            .overlay(alignment: .topTrailing) {
+                if !keysAway && switchOnTrackpad {
+                    modePicker(axis: .horizontal).padding(8)
                 }
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: mode)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: shown)
     }
 
     private var trackpad: some View {
-        TrackpadSurface(input: input, stickyModifiers: stickyModifiers, takesHardwareKeyboard: takesHardwareKeyboard)
+        TrackpadSurface(input: input, stickyModifiers: stickyModifiers, takesHardwareKeyboard: takesHardwareKeyboard,
+                        readsMouse: fillsScreen)
             .background(.white.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -109,27 +167,29 @@ struct TabletopDeck<Strip: View>: View {
             }
     }
 
-    /// Three small buttons stacked beside the strip, the height of its two rows.
-    private var modePicker: some View {
-        VStack(spacing: 4) {
-            ForEach(TabletopDeckMode.allCases) { option in
+    /// Three small buttons stacked beside the strip, the height of its two rows; on a narrow
+    /// deck, side by side in the trackpad's corner.
+    private func modePicker(axis: Axis) -> some View {
+        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            ForEach(switchesInsteadOfBoth ? [.trackpad, .keyboard] : TabletopDeckMode.allCases) { option in
                 Button {
                     mode = option
                 } label: {
-                    Image(systemName: option.symbol)
+                    Image(systemName: option == .both && stacksBoth ? "rectangle.split.1x2" : option.symbol)
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 40, height: 28)
-                        .foregroundStyle(mode == option ? .white : .primary)
-                        .background(mode == option ? Color.accentColor : .clear, in: .capsule)
+                        .foregroundStyle(shown == option ? .white : .primary)
+                        .background(shown == option ? Color.accentColor : .clear, in: .capsule)
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(option.label)
-                .accessibilityAddTraits(mode == option ? .isSelected : [])
+                .accessibilityAddTraits(shown == option ? .isSelected : [])
             }
         }
-        .padding(6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .padding(axis == .vertical ? 6 : 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: axis == .vertical ? 20 : 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Lower Half")
     }
@@ -142,9 +202,10 @@ struct TabletopKeyboard: View {
     let host: HostPlatform
     @Binding var modifiers: KeyModifiers
     let onKey: (UInt16, KeyModifiers) -> Void
-    /// Modifier keys latch and release with the strip's haptics. Other keys stay quiet: no
-    /// haptics for typing, and apps can't follow the system's Keyboard Feedback setting.
+    /// Modifier keys latch and release with the strip's haptics; every other key plays a light
+    /// `.keyPress` on iPhone, which Drew asked for: these keys are glass, with no travel to feel.
     @State private var modifierTap = ModifierTap()
+    @State private var keyPresses = 0
 
     private static let spacing: CGFloat = 5
 
@@ -158,6 +219,7 @@ struct TabletopKeyboard: View {
             }
         }
         .haptic(trigger: modifierTap) { _, tap in tap.latched ? .latch : .unlatch }
+        .haptic(.keyPress, trigger: keyPresses)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Keyboard")
     }
@@ -170,11 +232,11 @@ struct TabletopKeyboard: View {
                 Group {
                     if case .arrowsUpDown = key.kind {
                         VStack(spacing: 2) {
-                            keyButton(KeyCap("↑", 0x7E, name: "Up Arrow"), height: (height - 2) / 2)
-                            keyButton(KeyCap("↓", 0x7D, name: "Down Arrow"), height: (height - 2) / 2)
+                            keyButton(KeyCap("↑", 0x7E, name: "Up Arrow"), width: unit, height: (height - 2) / 2)
+                            keyButton(KeyCap("↓", 0x7D, name: "Down Arrow"), width: unit, height: (height - 2) / 2)
                         }
                     } else {
-                        keyButton(key, height: height)
+                        keyButton(key, width: unit * key.units, height: height)
                     }
                 }
                 .frame(width: unit * key.units)
@@ -182,12 +244,12 @@ struct TabletopKeyboard: View {
         }
     }
 
-    private func keyButton(_ key: KeyCap, height: CGFloat) -> some View {
+    private func keyButton(_ key: KeyCap, width: CGFloat, height: CGFloat) -> some View {
         let latched = key.modifier.map { modifiers.contains($0) } ?? false
         return Button {
             press(key)
         } label: {
-            label(for: key)
+            label(for: key, width: width)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.horizontal, key.units > 1.2 ? 6 : 0)
@@ -201,7 +263,7 @@ struct TabletopKeyboard: View {
     }
 
     @ViewBuilder
-    private func label(for key: KeyCap) -> some View {
+    private func label(for key: KeyCap, width: CGFloat) -> some View {
         let shifted = modifiers.contains(.shift)
         if let shiftLabel = key.shiftLabel {
             VStack(spacing: 0) {
@@ -211,12 +273,19 @@ struct TabletopKeyboard: View {
         } else if key.kind == .letter {
             Text(shifted ? key.label.uppercased() : key.label).font(.system(size: 17))
         } else {
-            Text(keycapText(key)).font(.system(size: keycapText(key).count > 2 ? 13 : 16))
+            let text = keycapText(key, width: width)
+            Text(text).font(.system(size: text.count > 2 ? 13 : 16))
         }
     }
 
     /// A PC's modifiers wear their own names; the codes are the same (the host maps ⌘ to Win).
-    private func keycapText(_ key: KeyCap) -> String {
+    /// On a narrow keyboard (a phone held upright) delete and caps lock wear their symbols, which
+    /// a Mac keyboard also prints, instead of a cut-off word.
+    private func keycapText(_ key: KeyCap, width: CGFloat) -> String {
+        if width < 56 {
+            if key.code == 0x33 { return "⌫" }
+            if key.code == 0x39 { return "⇪" }
+        }
         guard host == .windows, let modifier = key.modifier else { return key.label }
         switch modifier {
         case .control: return "ctrl"
@@ -234,6 +303,7 @@ struct TabletopKeyboard: View {
             return
         }
         onKey(key.code, modifiers)
+        keyPresses &+= 1
         modifiers = []
     }
 

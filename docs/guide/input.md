@@ -53,6 +53,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `editingInteractionConfiguration = .none`, or iPadOS's own three-finger undo, redo and copy
   gestures take the fingers. The recognizer needs real fingers: the simulator has no three-finger
   input, so the gesture itself is unverified until tried on a device.
+  **Outside the picture** (2026-11-29; a new install starts in Trackpad, where the whole view is the trackpad and a tap anywhere clicks at the pointer, which is why the final check saw the first session's first tap outside the picture click: in Direct Touch it doesn't, on that build or this one): in Direct Touch (and for the Pencil, and fingers beside a
+  connected mouse) a finger that *lands* more than `PointerMapping.touchMargin` (22 pt, about a
+  fingertip) outside the drawn picture does nothing: the finger and Pencil recognizers' delegate
+  (`gestureRecognizer(_:shouldReceive:)`, `takesTouch(at:)`) refuses the touch, two-finger taps and
+  scrolls included. On an upright iPhone the empty area under the picture was a third of the screen
+  and every stray tap there clicked the computer's bottom edge, where the Dock is (integration test
+  2, bug 1). A drag that began on the picture still follows the finger past the edge, and within the
+  margin a touch still lands on the edge (letterbox bars beside an iPad's picture). Trackpad mode, a
+  mouse or trackpad pointer, and the Pencil canvas keep the whole view. Checked on the iPhone
+  simulator against `--synthetic-text-focus` (taps above, below and beside the picture toggled
+  nothing; on it and within the margin they did) upright, with the keyboard up, and on an iPad
+  simulator sideways with letterbox bars. Tests: `PointerMappingTests.uprightPhoneIgnoresTouchesAwayFromThePicture`,
+  `letterboxBarsKeepAFingertipOfEdge`.
   **Edges**: every absolute position goes through `PointerMapping` (pure, `PointerMappingTests`):
   past or within `edgeSnap` (2 pt) of the picture's edge lands on the Mac's outermost row/column,
   and an edge position within `cornerSnap` (16 pt) of a corner lands in the corner. macOS reveals
@@ -65,12 +78,115 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   from `InputController.viewSize` + `displayPointSize` on every use (a rect stored at layout time
   kept the default display's shape). Cancelled pans/long presses release in place. UI test:
   `PointerEdgeUITests` (`hover()` to each edge; `-VantagePointerProbe 1` exposes the last Mac
-  position as `session.pointerProbe`'s value). **Pointer lock is off on purpose**: the session's
-  SwiftUI presentation controller never consults a child's `prefersPointerLocked`
-  (`childViewControllerForPointerLock` is nil), so locking would mean presenting the session from
-  UIKit; it also needs `GCMouse` deltas the simulator can't produce and a full-screen scene. Don't
-  add `prefersPointerLocked = true` back: if SwiftUI ever honoured it, UIKit hover stops and no
-  mouse would move the Mac's pointer.
+  position as `session.pointerProbe`'s value). **Pointer lock is on only where nothing is under the
+  pointer** (2026-11-29): while this device's screen is just the deck (the picture on an external
+  display, or Trackpad & Keyboard) `PointerLockRequest` asks, and `SessionHostingController` (the
+  session presented from UIKit, see Session cover in [client.md](client.md); SwiftUI's own cover
+  never consulted a child's `prefersPointerLocked`) answers `prefersPointerLocked`. iPadOS grants it
+  only to a full-screen app, so a Stage Manager window or Slide Over stays unlocked. Never ask for
+  it in an ordinary session where the picture is under the pointer: there the hover handler moves
+  the computer's pointer to where the iPad's is, and with the lock UIKit stops hovering, so no
+  mouse would move it. `scripts/lint.sh` still refuses a literal `prefersPointerLocked = true`.
+  While the scene's `pointerLockState.isLocked` (`UIPointerLockState.didChangeNotification`) the
+  deck's `TrackpadSurface(readsMouse:)` runs `DeckMouse` → `GameControllerMouse`: `GCMouse` motion
+  (`InputController.mouseMoved(by:)`, y turned over by `screenDelta`, accelerated with
+  `acceleratedGain`; `moveBy` without a picture, the tracked pointer on the streamed display with
+  one, so clicks land where the picture shows it and a PC's local pointer follows), the left, right,
+  middle and first two side buttons (`mouseButton`, through `MouseButtonMapping`; every button still
+  down is released when reading stops) and the wheel as lines (`mouseScrolled`, Natural Scrolling
+  applied); the surface's own wheel recognizers stand down meanwhile (`mouseReadElsewhere`). iPhone
+  has no pointer lock: a mouse pairs through AssistiveTouch, and with Perform Touch Gestures off its
+  clicks stop being taps, so there the reader runs whenever the deck is on screen (Settings →
+  Controls → Mouse → Set Up a Mouse on iPhone). Pure parts: `MouseInputTests`. Unverified without
+  hardware: whether iPadOS grants the lock to this presentation, the sign of `GCMouse` deltas and
+  wheel values, notch size, and what an iPhone app receives from an AssistiveTouch mouse.
+- **System swipes never click** (2026-11-29): swiping up for Home or the app switcher, or down for
+  Control Center, starts as an ordinary touch that iOS cancels once it claims it. In Direct touch a
+  drag pressed the button as it began and let go on the cancel, so the computer got a click where the
+  swipe started (the integration test saw a text field focus). A drag that begins within the top or
+  bottom safe-area inset (at least 20 pt) plus 12 pt now holds its press for 250 ms
+  (`pendingEdgePress` in `RemoteInteractionView.handlePan`): cancelled before then, nothing is sent;
+  a drag that lasts presses where it began and carries on; one that ends sooner presses and lets go
+  as a drag. Taps were never affected (a cancelled tap recognizer doesn't fire), nor Trackpad mode
+  (a pan presses nothing). `preferredScreenEdgesDeferringSystemGestures` on the session's view
+  controller has no effect: the session's UIKit cover never asks its children, so iOS's swipes keep
+  priority, which is what's wanted. The simulator can't perform Home by touch (AXe's HID swipe from
+  the bottom stays in the app), so the cancel was checked with a throwaway hook that cancelled the
+  pan 80 ms in: three swipes from the bottom edge, no click on the synthetic host; an uncancelled
+  edge drag and a tap still arrived. Needs a device check on a real iPhone's home swipe.
+- **Touch and Hold** (Settings → Controls, `TouchAndHold`, `vantage.touchAndHold`): a finger held
+  0.35 s either picks up (`.drag`, the default and what it always did: Direct Touch presses at the
+  finger and follows it; Trackpad, and the deck's trackpad, presses where the pointer is, moves it
+  with the finger and lets go on lift, so a hold that never moves is still a click) or right-clicks
+  once where the pointer is (`.secondaryClick`). Before 2026-11-29 a hold in Trackpad mode was only
+  a click; there was no secondary click on a held finger except on visionOS (pinch and hold, which
+  is unchanged). **Direct Touch with a Mouse or Trackpad** (`vantage.directTouchWithPointer`, on):
+  while `ConnectedInputDevices.hasPointer` (any `GCMouse`, which includes a Magic Keyboard's
+  trackpad), fingers on the picture point directly whatever the touch mode; the deck's trackpad is
+  always relative. **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
+  middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
+  take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
+  away from 1× whole lines and pixels carry their fraction to the next event, because the host
+  rounds each scroll (`MouseInputTests`). All three are read with the other pointer settings
+  (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
+- **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
+  first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with
+  `-VantageIgnoreHardwareKeyboard 1`), taking it when one connects and letting go when the last one
+  goes. Holding it with no keyboard made every system menu in the session leave iOS 27's
+  type-to-select key input on it, which raised the software keyboard (client.md, No system menus).
+  It needs first responder for nothing else: touches, the pointer, the Pencil and `GCMouse` don't.
+- **Nothing in front of the session gets its keys** (`SessionKeyboardGate`, 2026-11-29): the
+  picture and the software keyboard's catcher (`RemoteKeyboardView`) take first responder only while
+  nothing is presented over the session's cover and its window is key (App Lock's curtain takes
+  key), and drop and let go of keys that arrive otherwise. Before, the catcher asked again on every
+  SwiftUI update while the keyboard was meant to be up, so tapping a field in a pairing link's Add
+  Computer brought the session's keyboard and key row back over the sheet and Return reached the
+  computer. `SessionHostingController.present` posts `somethingCameInFront`, and the picture lets go
+  on the computer of every key it sent down (a ⌘ held as a sheet arrives used to stay down until its
+  key-up). UIKit hands first responder back when the sheet closes, so the keyboard returns only if it
+  was up. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
+  keyboard and over one raised by `--synthetic-text-focus` (the Name field edits, the host logs no
+  key, Cancel brings the keyboard and key row back, Pair and Connect opens the PC); with a hardware
+  keyboard (`xcui key 227 --duration 6` held through the link: ⌘ up logged as the sheet arrived;
+  keys typed with it up never reached the host; keys reach it again after Cancel).
+- **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
+  `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
+  in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
+  ⌃⌥⇧⌘ (Fn and Caps Lock are never stored; hosts add Fn), and a scope: every app or one bundle id
+  (chosen from the built-in apps and `ShortcutLibrary.seenApps`, the last 40 apps an `appList`
+  named, kept on the device only). Sent as written through `ScreenSessionModel.send(_:)`
+  (`tapChord`), never through ⌘-as-Ctrl, and held strip modifiers clear. **Storage**:
+  `vantage.shortcuts` (JSON; modifiers by name; unknown fields, modifiers and whole entries a newer
+  build wrote are dropped one by one, `LossyShortcutList`) and `vantage.shortcutsModified`; with
+  iCloud sync on, the same JSON goes to the key-value store (`CloudSync`, keys `shortcuts` and
+  `shortcutsModified`), the later list winning. **Editor**: Record from a Keyboard (only while one is
+  attached; `KeyRecorderView` reads `UIKey` presses through `HIDKeyMap`, or `NSEvent` on the Mac;
+  modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
+  (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
+  (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
+  chosen; it used to start as ⇧F. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
+  Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
+  (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
+  writes each in that notation (one made in a PC session reads Ctrl+D there, though it still applies to
+  every computer and a Mac's App Keys show it as ⌃D); older shortcuts fall back to a PC's notation
+  when every saved computer is one. **In a PC session** the editor leaves out For (a PC lists no apps:
+  every shortcut there is for Every App) and the ⌘ symbol, and writes PC notation throughout. **App keys**: `AppKeys.builtIn` holds only each app's own defaults (browsers: ⌘[ ⌘] ⌘R ⌘T ⌘W
+  ⌘L; Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack, Preview), matched by bundle id
+  ignoring case. Tests: `CustomShortcutTests` (encoding, a newer build's list, notation, which keys
+  show for which app, the browsers' real chords, the library, strip entries).
+- **Keyboard for text fields** (Settings → Controls → Show Keyboard for Text Fields,
+  `vantage.keyboardForTextFields`, on by default; iPhone and iPad): the session asks a host with
+  `textFocus` for focus reports (`WindowOptions.reportTextFocus`), and `TextFocusKeyboard` (pure,
+  `TextFocusKeyboardTests`) decides: a focus change counts only within 1 s of the person's own press
+  on the picture (a `pointerEvent` down passing through `InputController.send`), never with a
+  hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
+  closes only a keyboard it opened when focus leaves after the next press. The model publishes a
+  `KeyboardRequest`; the layout applies it and reports the keyboard's state back. Each decision is
+  logged (`session` category) with what decided it. The simulator reports the Mac's keyboard as
+  attached, so check it there with `-VantageIgnoreHardwareKeyboard 1` and a synthetic host started
+  with `--synthetic-text-focus`. Which Mac apps report focus: see Fill Windows and text focus in
+  [mac-host.md](mac-host.md) (not Chromium or Electron apps). Needs a device check on a real iPhone
+  with a real host.
 - **Trackpad & Keyboard** (input-only session; the Mac's menu in the list, iOS only, Macs only):
   `ClientFeatures.inputOnly` → `SessionAdmission.Kind.inputOnly` (signed as `.screen`, so an older
   host sees a screen session waiting for a display and the client hangs up when
@@ -82,8 +198,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   gesture it counts from its own last position, after a 100 ms pause from the system's). The client
   shows `TabletopDeck` full screen (trackpad, on-screen Mac keyboard, or both; the strip on top), its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
-  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's own trackpad or mouse
-  doesn't drive it (that needs pointer lock, see above).
+  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
+  pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a
@@ -102,6 +218,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   60 Hz until `CADisableMinimumFrameDurationOnPhone` (Info.plist), which halves pointer update rate
   there; iPads are 120 Hz anyway. The Pencil sends its coalesced samples; fingers and trackpads send
   the latest position per frame, which is what the Mac shows.
+- **Taking dictation back** (`DictationUndo`, `ScreenSessionModel.undoDictation`): Undo on the
+  dictation panel removes the last text sent the way the host delivered it: one Backspace (0x33)
+  per character for text up to 16 UTF-16 units (typed), Z with ⌘ on a Mac or Ctrl on a PC for
+  longer text (pasted), both through `tapChord`, so neither is remapped. Possible only while
+  nothing else has reached the computer since (`inputSent` clears it on a click, key, typing or
+  stylus touch) and never after Return. Details in [dictation-and-audio.md](dictation-and-audio.md).
+- **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
+  picker did (`vantage.touchMode`), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`
   is a typealias) sends system-default chords; for a Mac (⌘Space, ⌃↑, ⌃↓, F11). The host posts keys the way a Mac keyboard does
   (`KeyboardSequencer`): a chord's modifiers go down first as their own flagsChanged keys (with
@@ -112,13 +236,17 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   also sends `.function` on those shortcuts for older hosts. ⌘Space: Spotlight's hot key and
   Carbon hot keys (Alfred and co.) answer injected keys, but Raycast only answers a physical
   keyboard (session tap, HID tap, HID-state source, device bits and human timing all fail; it runs
-  a HID-level tap plus its own IOHID listener), so while Spotlight's shortcut (hot key 64) is off and
-  Raycast is running the host opens `raycast://` instead (`SearchShortcut`). That's a heuristic:
+  a HID-level tap plus its own IOHID listener). The virtual keyboard (below) is a keyboard as far as
+  macOS is concerned, so Raycast should answer it, but that hasn't been tried (it opens a launcher on
+  the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
+  key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
   Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
-  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. Keys stay on
+  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. CGEvent keys stay on
   `.cgSessionEventTap`: a HID-tap post buys nothing and runs through every other app's HID tap.
-  `--log-input-events` (DEBUG host) logs each key event reaching the session with its flags
-  (listen-only tap; text keys typed on the Mac itself are logged without a key code). Tests:
+  `--log-input-events` (DEBUG host) logs each key and click reaching the HID level (`hidtap`) and
+  the session (`tap`) with its flags, source state and origin (`casement-hid`, `hardware`, or the
+  posting pid), and which path the injector sent each one by (`path hid` / `path cgevent`); text
+  keys typed on the Mac itself are logged without a key code. Tests:
   `HostInputTests` (in `xcrun swift test`), `MacShortcutTests`. A PC's shortcuts: see
   [pc-on-the-client.md](pc-on-the-client.md).
   `DeviceSecrets` keeps one Mac password (and optional account name) per computer in the
@@ -130,7 +258,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the passcode as fallback (`.deviceOwnerAuthentication`; Settings → Privacy & Security → Require
   Face ID to Type Passwords, `vantage.confirmPasswordTyping`, default on; a device with no passcode
   types straight away). A password just typed into the sheet isn't asked about again. In the list,
-  Face ID is the confirmation, so Log In skips its dialog where Face ID is asked. **Unlock and
+  Face ID is the confirmation, so Log In skips its dialog where Face ID is asked; the connecting
+  screen's Log In to ⟨name⟩ goes through the same prompt (Login window in [mac-host.md](mac-host.md)). **Unlock and
   Approve**: while a Mac reports a locked screen or Secure Event Input, `HostStatusBanner` carries a
   button (`HostUnlockOffer`): "Unlock with Face ID" / "Approve with Face ID" types through Screen
   Sharing; without a saved password or account name it reads "Save Password…" / "Add Account
@@ -145,6 +274,51 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Secure Input. Shifted characters get an explicit Shift_L. The live handshake test is opt-in:
   `VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore` (a bogus
   account, expects a clean rejection). A real sign-in still needs a device check.
+- **Virtual HID** (Casement Host for Mac, `VirtualHIDInput`, 2026-11-29): when the host is signed
+  with `com.apple.developer.hid.virtual.device` and a profile that grants it (releases made with
+  `--hid-profile`, see [releases.md](releases.md)), each screen or Trackpad & Keyboard session's
+  injector makes a virtual mouse ("Casement Pointer": five buttons, relative X/Y) and keyboard
+  ("Casement Keyboard": US ANSI, 6-key rollover, LED output) with CoreHID, vendor 0xF0C5 (ours,
+  nobody's real ID), products 3 and 5, and sends **button presses and key strokes** through them:
+  macOS stamps their events like a USB mouse and keyboard (source state 1 = HID system, no posting
+  pid), so apps that drop injected input answer them. Little Snitch 6.5's alerts drop simulated
+  `leftMouseDown/Up` and `keyDown/Up` (`-[NSEvent isSimulated]`: state 1, its own pid, or Apple's
+  Screen Sharing binaries pass), which is why a device couldn't click them. **Pointer position stays
+  a CGEvent move** (`mouseMoved`/`…Dragged` posted as before, exact on every display, with
+  `PointerMapping`'s edges and `moveBy` unchanged); a press waits (≤ 50 ms, measured 1–8 ms) until
+  the system pointer is where the move put it, then sends a zero-movement report with the buttons,
+  so the click lands there and macOS applies no acceleration. That avoids the absolute-HID question
+  entirely (whether an absolute device maps to one display or all of them; untested here, this Mac
+  had one display). Reports go out synchronously through the device's `IOHIDUserDevice`
+  (`IOHIDUserDeviceHandleReportWithTimeStamp`), so they keep their order with the CGEvents. **What
+  stays on CGEvents**: scrolling (phases and momentum), the Pencil (pressure, tilt, proximity),
+  Unicode text (`typeText`, dictation, emoji), Fn on its own (no page-7 usage), every event until
+  the devices are ready, and everything for a client on this same Mac (`makeInputSink`'s
+  `clientOnThisComputer`): a virtual device's events can't carry `injectedEventMarker`, so the
+  client's echo guard would see them as the user's. **Keys**: `HIDKeyboardReport` keeps the report
+  in step with `KeyboardSequencer`'s strokes (`HIDKeyMap` backwards; Backslash 0x31 and Insert 0x49
+  where two usages share a key); repeats are dropped because macOS repeats a held key itself; a
+  click carrying modifiers (a sticky ⌘) presses them on the virtual keyboard for that click.
+  Measured: macOS adds Fn and the keypad bit to arrows and Fn to F-keys from a HID keyboard by
+  itself (↑ arrived with flags 0xa00100, Fn + keypad; F1 with 0x800100), so Mission Control's ⌃↑ needs nothing added, keys come out in the Mac's layout, no Keyboard Setup
+  Assistant and no "allow accessory" prompt (StandardType 0 = ANSI, localization US), no TCC grant
+  needed. Click counts come from macOS's own timing (double-click interval), not `clickCount`.
+  **Readiness**: reports sent before macOS has made and opened the device's event service are
+  dropped without an error (measured: clicks 0.6 s after creation lost); `make` waits until each
+  device has an `IOHIDEventService` with an `IOHIDEventServiceUserClient` under it (28–31 ms here),
+  and input goes by CGEvent until then. **Teardown**: `releaseAll` sends all-zero reports; the
+  devices go with the injector at the session's end (and with the process if the host dies, so
+  nothing stays held). Without the entitlement `HIDVirtualDevice(properties:)` is nil, one line
+  says "virtual HID unavailable", and everything stays on CGEvents as before. Side effects while a
+  session is open: System Settings may show a Mouse pane, and "Ignore built-in trackpad when mouse
+  is present" would ignore the trackpad (unverified). DEBUG: `--input-path hid|cgevent`,
+  `--input-script <file>` (steps through a real injector, then quits; see
+  [testing.md](testing.md)). Checked on this Mac (macOS 27.2) with a Developer ID-signed Debug host,
+  in a throwaway window: clicks, double-click, right-click, drag, letters, ⇧, ⌥, ↑ and F1 arrived as
+  state 1, pid 0, sender = the device's event service; a secure text field took the keys (it also
+  took CGEvent keys from the Accessibility-trusted host, so Secure Event Input in an ordinary app
+  isn't the wall `input.md` once said; the lock screen is untested). Needs a device check: a real
+  session from an iPad, the lock screen, Raycast's ⌘Space, two displays.
 - **Local pointer** (a PC; the Remote Desktop model): the client says `Hello.features.localCursor`;
   a host with `HostCapabilities.cursorShapes` (the Windows host: `ICursorSource`,
   `WindowsCursorSource` polls `GetCursorInfo` at 120 Hz and draws a new handle on black and white

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import SwiftUI
+import os
 import UIKit
 import VantageCore
 
@@ -16,6 +17,8 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var onPencilAction: (PencilAction) -> Void = { _ in }
     /// The host takes Pencil pressure and tilt (`HostCapabilities.stylus`).
     var stylus = false
+    /// Where the picture goes and what the keyboard leaves in sight.
+    var pictureLayout = PictureLayout()
 
     func makeUIViewController(context: Context) -> RemoteSessionViewController {
         RemoteSessionViewController(input: input, video: video)
@@ -29,6 +32,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.pencilDoubleTapAction = pencilDoubleTap
         view.onPencilAction = onPencilAction
         view.stylusEnabled = stylus
+        view.pictureLayout = pictureLayout
     }
 }
 
@@ -77,22 +81,85 @@ final class RemoteSessionViewController: UIViewController {
 #endif
 
 #if os(iOS)
-/// A trackpad of its own beside the picture (an iPhone Duo set up like a laptop): Trackpad mode's
-/// gestures, always relative, whatever the touch mode says about the picture.
+/// A trackpad of its own beside the picture (an iPhone Duo set up like a laptop), or the whole of
+/// this device's screen while the picture is elsewhere: Trackpad mode's gestures, always relative,
+/// whatever the touch mode says about the picture.
 struct TrackpadSurface: UIViewRepresentable {
     let input: InputController
     let stickyModifiers: KeyModifiers
     /// Keys from a hardware keyboard go to the computer through this pad (Trackpad & Keyboard).
     var takesHardwareKeyboard = false
+    /// A connected mouse moves the computer's pointer from here (`DeckMouse`): only where this
+    /// device's screen shows no picture to point at.
+    var readsMouse = false
 
     func makeUIView(context: Context) -> RemoteInteractionView {
         let view = RemoteInteractionView(input: input, displayLayer: nil)
         if takesHardwareKeyboard { DispatchQueue.main.async { view.becomeFirstResponder() } }
+        if readsMouse {
+            let mouse = context.coordinator
+            view.onWindowChange = { [weak view] window in
+                guard let view else { return }
+                mouse.follow(view, in: window)
+            }
+        }
         return view
     }
 
     func updateUIView(_ view: RemoteInteractionView, context: Context) {
         view.setStickyModifiers(stickyModifiers)
+    }
+
+    static func dismantleUIView(_ view: RemoteInteractionView, coordinator: DeckMouse) {
+        coordinator.follow(view, in: nil)
+    }
+
+    func makeCoordinator() -> DeckMouse { DeckMouse() }
+}
+
+/// Reads a connected mouse for the trackpad surface while it's the only thing on this device's
+/// screen. iPad: only while iPadOS has locked the pointer to the scene (`SessionHostingController`
+/// asks for it), because until then the mouse is iPadOS's own pointer, working this device's
+/// controls. iPhone has no pointer lock; there it reads whenever the surface is on screen.
+@MainActor
+final class DeckMouse {
+    private static let log = Log(.input)
+    private var reader: GameControllerMouse?
+    private var lockObserver: (any NSObjectProtocol)?
+    private weak var view: RemoteInteractionView?
+
+    func follow(_ view: RemoteInteractionView, in window: UIWindow?) {
+        self.view = view
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
+        lockObserver = nil
+        guard let scene = window?.windowScene else {
+            setReading(false)
+            return
+        }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            setReading(true)
+            return
+        }
+        lockObserver = NotificationCenter.default.addObserver(forName: UIPointerLockState.didChangeNotification, object: scene,
+                                                              queue: .main) { [weak self, weak scene] _ in
+            MainActor.assumeIsolated { self?.setReading(scene?.pointerLockState?.isLocked == true) }
+        }
+        setReading(scene.pointerLockState?.isLocked == true)
+    }
+
+    private func setReading(_ reading: Bool) {
+        guard reading != (reader != nil), let view else {
+            if !reading { reader?.stop(); reader = nil }
+            return
+        }
+        if reading {
+            reader = GameControllerMouse(input: view.input) { [weak view] in view?.currentModifiers ?? [] }
+        } else {
+            reader?.stop()
+            reader = nil
+        }
+        view.mouseReadElsewhere = reading
+        Self.log.notice("Deck mouse \(reading ? "reading" : "stopped", privacy: .public)")
     }
 }
 #endif

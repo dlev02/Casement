@@ -78,7 +78,8 @@ Swift 6, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, `SWIFT_APPROACHABLE_CONCUR
   the listener); see Host environment and Capture lifecycle in `docs/guide/connection.md`.
 - **Client pipeline**: `ClientSession` (handshake, reconnect with backoff) → `VideoStreamController`
   (`AVSampleBufferDisplayLayer.sampleBufferRenderer`, `DisplayImmediately`, flush + keyframe request
-  on decode failure). `RemoteInteractionView` captures touch/trackpad/mouse/hardware-keyboard and
+  on decode failure, and a keyframe request when the picture on screen is a decoder's blank grey:
+  `PictureCheck`). `RemoteInteractionView` captures touch/trackpad/mouse/hardware-keyboard and
   forwards through `InputController`. `ScreenSessionModel` owns one screen session's collaborators,
   choices and actions (see `docs/guide/client.md`). SwiftUI shell: `DeviceListScreen`, `RemoteSessionScreen`,
   `ControlStrip`, Liquid Glass throughout.
@@ -101,6 +102,8 @@ changing an area, read its guide; a change that spans areas reads each one.
 | `WindowsHost/`, golden vectors, the interop tests | [`windows-host.md`](docs/guide/windows-host.md) |
 | A release, a version bump, App Store Connect, the privacy manifest, the About links | [`releases.md`](docs/guide/releases.md) |
 | Running a real or synthetic host, loopback end-to-end tests, Keychain experiments | [`testing.md`](docs/guide/testing.md) |
+| Adding a log line (the `Log` helper, categories, what stays private), the log files, MetricKit, Report a Problem | [`diagnostics.md`](docs/guide/diagnostics.md) |
+| Agents: the local MCP endpoint, its tools, tokens and approvals, Settings → Agents, the device's agent banner | [`agents.md`](docs/guide/agents.md) |
 
 A change to any wire message updates the Swift and C# golden vectors together (see Golden vectors in
 `windows-host.md`). When a change alters what a guide says, update that guide in the same change.
@@ -202,6 +205,12 @@ decode, input, or Tailscale code.
   download and memory on a real iPhone, and every Mac change in a signed Mac build (see
   `mac-client.md`, Settings).
 
+- External display, mouse and touch settings (2026-11-29): checked on the iPhone simulator with its
+  pretend display and the synthetic host. Still needing hands: a real cable and AirPlay, iOS 26's
+  path, an iPad mirroring and one in Stage Manager, pointer lock and a real mouse on iPad, a mouse
+  through AssistiveTouch on iPhone, and the iOS Settings paths on the mouse setup page (see
+  `client.md` and `input.md`).
+
 - The published Windows ARM64 packages (1.5, 1.6) probably won't start: they were published with
   `-p:Platform=x64`, so 44 native files, `Microsoft.ui.xaml.dll` among them, were x64. The script now passes the
   real platform and `check-package-arch.ps1` fails a release on the wrong kind of binary; 1.7 (2026-11-20)
@@ -216,6 +225,6 @@ decode, input, or Tailscale code.
   topic guides name what else does).
 - Windows host (1.3, 2026-11-04): the lock screen, UAC prompts and administrator apps need the opt-in
   Casement Host Service (2026-11-22, ADR 0006), whose live checks are in `windows-host.md`. HEVC, the PC's
-  sound, display fitting and the restart guard were checked on Drew-PC with the console host and a
+  sound, display fitting and the restart guard were checked on the test PC with the console host and a
   throwaway client, not yet from a real iPad or through a real restart; the transfer UI was only
   compiled.

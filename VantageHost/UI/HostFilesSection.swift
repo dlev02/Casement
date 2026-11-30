@@ -1,7 +1,7 @@
 import SwiftUI
 import VantageCore
 
-/// The menu's Files section: "Send File to ⟨iPad⟩…" for each iPad that can take files, the
+/// The menu's Files section: "Send Files to ⟨device⟩…" for each device that can take files, the
 /// folder received files go to, and a row per file moving either way (progress, speed, time left
 /// and cancel while active, then how it ended for a minute).
 struct HostFilesSection: View {
@@ -15,7 +15,7 @@ struct HostFilesSection: View {
                 Button {
                     controller.chooseFilesToSend(to: channel)
                 } label: {
-                    SettingsRow("Send File to \(channel.clientName)…", symbol: "arrow.up.doc.fill", color: .blue)
+                    SettingsRow("Send Files to \(channel.clientName)…", symbol: "arrow.up.doc.fill", color: .blue)
                 }
                 .help("Choose files on this Mac to send to \(channel.clientName)")
             }
@@ -129,8 +129,8 @@ private struct HostTransferRow: View {
         }
     }
 
-    /// The row's status line, and the one place it's worded: "Waiting · 12 MB · From Drew's iPad",
-    /// "12.4 MB of 48 MB · 6.2 MB/s · 5 sec left", "Received from Drew's iPad · in Downloads".
+    /// The row's status line, and the one place it's worded: "Waiting · 12 MB · From Alex's iPad",
+    /// "12.4 MB of 48 MB · 6.2 MB/s · 5 sec left", "Received from Alex's iPad · in Downloads".
     private var detail: String {
         let total = Self.bytes(transfer.byteCount)
         let toFrom = transfer.direction == .sending ? "To \(transfer.deviceName)" : "From \(transfer.deviceName)"

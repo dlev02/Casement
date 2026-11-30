@@ -38,6 +38,17 @@ public enum Message: Sendable {
     case audioRequest(AudioRequest)
     case curtainRequest(CurtainRequest)
     case curtainStatus(CurtainStatus)
+    /// Capability-gated: only sent to hosts whose capabilities say `streamPause`.
+    case streamPause(StreamPause)
+    case appCommand(AppCommand)
+    case windowOptions(WindowOptions)
+    case appList(AppList)
+    case appIcon(AppIcon)
+    case textFocus(TextFocus)
+    /// Capability-gated: only sent to hosts whose capabilities say `agents`.
+    case agentControl(AgentControl)
+    /// Only sent to clients that said `ClientFeatures.agents`.
+    case agentState(AgentState)
     case audioConfig(AudioConfig)
     case audioPacket(AudioPacket)
     case fileOffer(FileOffer)
@@ -85,6 +96,14 @@ public enum Message: Sendable {
         case .audioRequest: .audioRequest
         case .curtainRequest: .curtainRequest
         case .curtainStatus: .curtainStatus
+        case .streamPause: .streamPause
+        case .appCommand: .appCommand
+        case .windowOptions: .windowOptions
+        case .appList: .appList
+        case .appIcon: .appIcon
+        case .textFocus: .textFocus
+        case .agentControl: .agentControl
+        case .agentState: .agentState
         case .audioConfig: .audioConfig
         case .audioPacket: .audioPacket
         case .fileOffer: .fileOffer
@@ -163,6 +182,14 @@ extension Message {
         case .audioRequest(let value): try Self.json(value)
         case .curtainRequest(let value): try Self.json(value)
         case .curtainStatus(let value): try Self.json(value)
+        case .streamPause(let value): try Self.json(value)
+        case .appCommand(let value): try Self.json(value)
+        case .windowOptions(let value): try Self.json(value)
+        case .appList(let value): try Self.json(value)
+        case .appIcon(let value): try Self.json(value)
+        case .textFocus(let value): try Self.json(value)
+        case .agentControl(let value): try Self.json(value)
+        case .agentState(let value): try Self.json(value)
         case .audioConfig(let value): try Self.json(value)
         case .audioPacket(let value): value.encode()
         case .fileOffer(let value): try Self.json(value)
@@ -216,6 +243,14 @@ extension Message {
         case .audioRequest: .audioRequest(try decodeJSON(AudioRequest.self, payload))
         case .curtainRequest: .curtainRequest(try decodeJSON(CurtainRequest.self, payload))
         case .curtainStatus: .curtainStatus(try decodeJSON(CurtainStatus.self, payload))
+        case .streamPause: .streamPause(try decodeJSON(StreamPause.self, payload))
+        case .appCommand: .appCommand(try decodeJSON(AppCommand.self, payload))
+        case .windowOptions: .windowOptions(try decodeJSON(WindowOptions.self, payload))
+        case .appList: .appList(try decodeJSON(AppList.self, payload))
+        case .appIcon: .appIcon(try decodeJSON(AppIcon.self, payload))
+        case .textFocus: .textFocus(try decodeJSON(TextFocus.self, payload))
+        case .agentControl: .agentControl(try decodeJSON(AgentControl.self, payload))
+        case .agentState: .agentState(try decodeJSON(AgentState.self, payload))
         case .audioConfig: .audioConfig(try decodeJSON(AudioConfig.self, payload))
         case .audioPacket: .audioPacket(try AudioPacket.decode(payload))
         case .fileOffer: .fileOffer(try decodeJSON(FileOffer.self, payload))

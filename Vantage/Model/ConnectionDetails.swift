@@ -55,3 +55,26 @@ nonisolated struct ConnectionMeter: Sendable {
                                  droppedFrames: dropped)
     }
 }
+
+/// Whether the computer is holding the picture back for the connection: the bitrate it reports
+/// (`streamStats`, sent whenever it moves) against what the stream started at. Below three
+/// quarters it is, and it stays so until it is back to nine tenths, so a bitrate hovering at the
+/// line doesn't make the panel flicker. The host only goes below its start after the link lost
+/// frames or backed up, so this never shows for a still screen or a quiet one.
+nonisolated struct PictureHoldback: Sendable {
+    private(set) var isHeldBack = false
+
+    static let heldBelow = 0.75
+    static let clearAt = 0.9
+
+    /// The host's latest report (nil: a new stream, or a host that doesn't send them).
+    mutating func update(_ stats: StreamStats?) -> Bool {
+        guard let stats, stats.targetBitrateKbps > 0 else {
+            isHeldBack = false
+            return false
+        }
+        let ratio = Double(stats.bitrateKbps) / Double(stats.targetBitrateKbps)
+        if ratio < Self.heldBelow { isHeldBack = true } else if ratio >= Self.clearAt { isHeldBack = false }
+        return isHeldBack
+    }
+}

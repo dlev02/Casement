@@ -1,11 +1,12 @@
 import Foundation
 import os
+import VantageCore
 
 /// Reads Tailscale state on the host by shelling out to the `tailscale` CLI, which robustly
 /// finds the GUI variant's LocalAPI regardless of the app flavor. Read-only: never runs
 /// `up`/`down`/`set`. Every invocation is wrapped in a watchdog so a hung CLI can't block.
 nonisolated enum TailscaleCLI {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "tailscale")
+    private static let log = Log(.tailscale)
 
     static let candidatePaths = [
         "/usr/local/bin/tailscale",
@@ -83,8 +84,8 @@ nonisolated enum TailscaleCLI {
         return name
     }
 
-    /// The connected device's own name on the tailnet ("Drew's iPad Pro", or its machine name
-    /// "drew-ipad-pro" where iOS reports "localhost"), for notifications and paired devices.
+    /// The connected device's own name on the tailnet ("Alex's iPad Pro", or its machine name
+    /// "alex-ipad-pro" where iOS reports "localhost"), for notifications and paired devices.
     /// Nil when the address isn't a tailnet peer (loopback tests) or the CLI isn't there.
     static func deviceName(host: String) -> String? {
         guard let data = try? run(["whois", "--json", host], timeout: 2),

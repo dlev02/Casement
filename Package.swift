@@ -11,15 +11,15 @@ let package = Package(
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
                     "Input/RemoteInteractionView.swift",
                     "Model/DeviceStore.swift", "Net/TailscaleReachability.swift"],
-                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Dictation/AudioResampler.swift",
+                sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/PointerMapping.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Model/RemoteApps.swift", "Model/TextFocusKeyboard.swift", "Model/FirstRun.swift", "Input/PointerPreferences.swift", "Net/PrivateAddressTest.swift", "Model/PairingLinkInbox.swift", "Model/AgentActivity.swift", "Net/AccountPairingItems.swift", "Model/CustomShortcut.swift", "Dictation/AudioResampler.swift",
                     "Audio/OpusDecoder.swift", "Audio/AudioJitterBuffer.swift", "Transfer/FileTransferController.swift", "Transfer/SharedFileInbox.swift",
                     "Transfer/FileLink.swift", "Transfer/FileTransferCenter.swift",
                     "Model/LocalDevice.swift", "Model/ClipboardSync.swift", "Audio/MacAudioPlayer.swift",
                     "Input/KeyTranslator.swift", "Input/KeyCapturePolicy.swift", "Input/ScrollTranslator.swift",
                     // The screen session model and what it drives (the picture, dictation, Type Password).
-                    "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/DisplayFrameRate.swift",
+                    "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/OwnSystemPrompt.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/PictureCheck.swift", "Video/DisplayFrameRate.swift",
                     "Dictation/DictationController.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
-                    "Net/ScreenSharingPassword.swift", "Mac/ThisMac.swift"],
+                    "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift"],
                 swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The Mac host's session (`HostSession`) with the synthetic stand-ins it runs on in tests
         // (`SyntheticHostEnvironment`: pretend display, test pattern, chime), its encoder and
@@ -27,8 +27,9 @@ let package = Package(
         // the Keychain, launch options or a real display, so loopback tests can drive the same
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements"],
-                sources: ["Engine/HostSession.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
+                path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements",
+                          "VantageHost-VirtualHID.entitlements"],
+                sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
@@ -38,13 +39,16 @@ let package = Package(
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),
         // Host keyboard sequencing and scroll momentum: the events the injector posts.
         .target(name: "VantageHostInput", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost/Input", sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift"]),
+                path: "VantageHost/Input", sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift"]),
         .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/ClientSessionTests"),
         // The Mac host's session over loopback with synthetic adapters: handshake, stream start,
         // display sleep and wake, a missing picture.
         .testTarget(name: "HostSessionTests", dependencies: ["VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostSessionTests"),
+        // Fill Windows' and text focus's rules: which windows, filling once, putting back.
+        .target(name: "VantageHostWindows", path: "VantageHost/System", sources: ["WindowRules.swift"]),
+        .testTarget(name: "HostWindowTests", dependencies: ["VantageHostWindows"], path: "Tests/HostWindowTests"),
         .testTarget(name: "HostInputTests", dependencies: ["VantageHostInput", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostInputTests"),
         .testTarget(name: "HostDictationTests", dependencies: ["VantageHostDictation", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
@@ -61,6 +65,17 @@ let package = Package(
         .target(name: "VantageHostClipboard", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/System", sources: ["ClipboardBridge.swift"]),
         .testTarget(name: "HostClipboardTests", dependencies: ["VantageHostClipboard", .product(name: "VantageCore", package: "VantageCore")],
-                    path: "Tests/HostClipboardTests")
+                    path: "Tests/HostClipboardTests"),
+        // Agents: the local MCP endpoint's security gate and both protocol eras, the policy that
+        // keeps agents out of security UI, the hub (pause, approvals, the lease), the tool runner,
+        // the log and reports, and the pretend desktop a synthetic host gives agents. Nothing here
+        // touches the real screen, input, Keychain or network.
+        .target(name: "VantageHostAgents", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
+                path: "VantageHost/Agents",
+                sources: ["MCPTypes.swift", "HTTPMessage.swift", "MCPEndpoint.swift", "AgentRecord.swift", "AgentDesktop.swift",
+                          "AgentKeys.swift", "AgentPolicy.swift", "AgentTools.swift", "AgentHub.swift", "AgentRunner.swift",
+                          "AgentLog.swift", "AgentReports.swift", "SyntheticAgentDesktop.swift"]),
+        .testTarget(name: "HostAgentsTests", dependencies: ["VantageHostAgents", .product(name: "VantageCore", package: "VantageCore")],
+                    path: "Tests/HostAgentsTests")
     ]
 )

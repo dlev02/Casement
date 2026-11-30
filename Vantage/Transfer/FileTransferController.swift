@@ -122,7 +122,7 @@ final class FileTransferController {
     /// long queue isn't rescanned from the top for every file.
     private var nextSendHint = 0
     private var rateSamples: [UUID: (time: ContinuousClock.Instant, bytes: UInt64)] = [:]
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
 
     /// `Documents/Received`, which Files shows as On My iPad → Vantage → Received. On the Mac,
     /// the Downloads folder (the sandbox's `Downloads` is a link to it; resolved so Finder shows

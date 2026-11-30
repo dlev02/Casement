@@ -6,29 +6,52 @@ import VantageCore
 import os
 
 /// The real Mac behind a `HostSession`: ScreenCaptureKit displays and capture, a BetterDisplay
-/// virtual display, the power assertion and `pmset`, the lock monitor, CGEvent input, the
+/// virtual display, the power assertion and `pmset`, the lock monitor, virtual HID and CGEvent input, the
 /// pasteboard, the Mac's sound, the curtain, dictation engines and the Tailscale CLI.
 nonisolated enum MacHostEnvironment {
     static func make(hostName: String, platform: HostPlatform, allowsSelfCurtain: Bool,
                      fileDestination: @escaping @Sendable () -> FileDestination, captureFailsFor: Duration?) -> HostEnvironment {
-        HostEnvironment(hostName: hostName, platform: platform,
+        HostEnvironment(hostName: hostName, platform: platform, model: MacModel.marketingName,
                         screen: MacScreen(),
                         screenRecordingGranted: { ScreenCapture.preflightPermission() },
                         accessibilityGranted: { InputInjector.hasPermission() },
                         makePower: { MacPower() },
                         makeStatusMonitor: { LockMonitor() },
-                        makeInputSink: { frame in
+                        makeInputSink: { frame, clientOnThisComputer in
                             #if DEBUG
                             InputEventLog.startIfRequested()
                             #endif
-                            return InputInjector(displayFrame: frame)
+                            return InputInjector(displayFrame: frame, allowsVirtualHID: !clientOnThisComputer)
                         },
                         makeClipboard: { ClipboardBridge() },
                         audio: MacAudio(), curtain: MacCurtain(allowsSelfCurtain: allowsSelfCurtain),
                         dictation: MacDictation(), peers: TailscalePeers(),
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
-                        naturalScroll: { naturalScrollSetting })
+                        naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
+                        openSiri: { Task { @MainActor in openSiri() } })
+    }
+
+    /// Siri's launcher app (`com.apple.siri.launcher`, a background app): opening it starts Siri
+    /// listening, as the Siri key or the menu bar's Siri item does, whatever keyboard shortcut is
+    /// set (or none). With Siri turned off, macOS itself offers to turn it on.
+    nonisolated static let siriLauncher = URL(fileURLWithPath: "/System/Applications/Siri.app")
+
+    @MainActor private static func openSiri() {
+        let started = ContinuousClock.now
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: siriLauncher, configuration: configuration) { _, error in
+            let log = Log(.session)
+            let elapsed = ContinuousClock.now - started
+            let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            if let error {
+                log.error("open Siri: \(error.localizedDescription, privacy: .public) after \(millis) ms")
+            } else {
+                log.info("open Siri: started after \(millis) ms")
+            }
+        }
     }
 
     /// System Settings → Trackpad/Mouse → Natural Scrolling, a global default that's absent while
@@ -40,7 +63,7 @@ nonisolated enum MacHostEnvironment {
 
 /// ScreenCaptureKit's displays, with a virtual display fitted to the viewport when asked for.
 nonisolated struct MacScreen: HostScreen {
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "session")
+    private static let log = Log(.session)
 
     var canRestartByDisplayID: Bool { true }
     var canManageVirtualDisplay: Bool { VirtualDisplayManager().isAvailable }

@@ -37,15 +37,23 @@ Implementation details live in the project guide; this file holds the judgement 
 - **Native first.** SwiftUI and system components, following the HIG. UIKit and AppKit only where
   SwiftUI can't (the input views, the display layer), bridged the way the existing code bridges them.
   For design questions reach for Axiom (`axiom-design` for the HIG, Liquid Glass and SF Symbols).
+- **Nothing that must happen during a session hangs off a view.** While the session's UIKit cover
+  is up (`SessionCover`), the SwiftUI views beneath it are out of the window and stop updating:
+  their `onChange`, `task` and state changes don't run. Leaving, returning, locking, links and
+  anything else that must react mid-session belongs to `AppPresence` or a model object.
 - **Liquid Glass.** Controls float on glass; content doesn't.
   - One glass surface per control: buttons on a glass card use `.onCard` / `.onCardProminent`.
   - One prominent action per screen.
   - A shape that changes morphs (one `glassEffectID`) rather than swapping.
   - visionOS has no Liquid Glass: use `platformGlass(in:)` and `rowButtonStyle(in:)`.
-- **Colour.** System semantic colours and the system accent; colour carries meaning (green ready,
-  orange needs attention, red destructive). The brand palette (plum and lavender for Casement, slate
-  for Casement Host) belongs to the icons and store art, per `brand/README.md`. A new hard-coded
-  colour needs a reason in the diff.
+- **Colour.** System semantic colours and the app's accent (`AccentColor`: plum in Casement, from
+  the icon; Casement Host keeps the system's); colour carries meaning (green ready, orange needs
+  attention, red destructive), and switches stay green. Beyond the accent, the brand palette belongs
+  to the icons, store art and the welcome's mark, per `brand/README.md`. A new hard-coded colour
+  needs a reason in the diff.
+- **Shapes.** Cards 20 pt corners, glass panels 24–28, icon tiles about 24 % of their size, buttons
+  capsules. Explanatory pictures come from `PictureInk` (`ExplanatoryPictures.swift`), never a new
+  drawing style.
 - **Type and size.** Dynamic Type text styles. Layouts hold at accessibility sizes: rows wrap rather
   than truncate.
 - **Every platform the view reaches.** A change to a shared view is judged on each platform it
@@ -68,6 +76,9 @@ Implementation details live in the project guide; this file holds the judgement 
   - Haptics name a moment from `Haptic` (latch, snap, success…) and never play for pointer motion,
     scrolling, typing or plain taps.
 - **Settings** (Casement Host on Mac and Windows, and Casement's own):
+  - row labels, toggles and section headers in title case ("Start at Login", "While a Device Is
+    Connected"); the line beneath a row, values and footers in sentence case;
+  - a new row in Casement's Settings gets a search entry (`SettingsSearchItem.all`) and an anchor;
   - a row says what it is, with at most one short line beneath it;
   - anything longer goes in the section footer;
   - values and buttons sit on the trailing edge;
@@ -113,15 +124,20 @@ Implementation details live in the project guide; this file holds the judgement 
 
 ## Security and privacy
 
-- **Tailscale only** (ADR-0001). The listener accepts only tailnet ranges (loopback in DEBUG). No new
-  listener, port, relay or discovery.
+- **Tailscale, or the person's own network** (ADR-0001). A peer is Tailscale only when it reached the
+  computer's own Tailscale address (`PeerReach.classify`); private, link-local and unique-local peers
+  only with Local and VPN Connections on, always sealed by Casement; never a public address
+  (loopback in DEBUG). A device learns a key or sends the six-digit code only over Tailscale
+  (`HostRoute.Rules`). No new listener, port, relay or discovery.
 - **Authentication.**
   - Transcripts change only by a new version that older peers still negotiate.
   - The host proves its key before the client signs anything or sends a pairing code.
   - A signature is bound to its purpose (screen, probe, files).
-  - The pairing code expires, and burns after five misses.
+  - The pairing code expires, and burns after five misses; a pairing link expires, works once, and
+    burns on one wrong proof.
 - **Secrets** live in the Keychain (when-unlocked), never in defaults, logs, URLs, command-line
-  arguments or temp files. Transcripts, clipboard contents and passwords log only as `.private`.
+  arguments or temp files. The one exception is the pairing link (`vantage://pair?…`), whose
+  one-time secret is meant to travel by QR code or Copy Link and lives only in memory on both ends. Transcripts, clipboard contents and passwords log only as `.private`.
 - **The clipboard.** The Mac client reads it only on the person's action. What a password manager
   marks private never leaves the computer.
 - **Input.** Every held key and button is released on every way a session ends.

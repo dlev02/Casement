@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VantageCore
 
 /// The first-run setup window: where the app lives (the menu bar), the two permissions it needs,
 /// Start at Login and notifications, then how to pair. One window, every step visible at once,
@@ -141,7 +142,7 @@ struct SetupView: View {
                         }
                     }
                     StepRow(number: 6, title: "Pair a device",
-                            subtitle: "In Casement on your iPad, iPhone, or Mac, add this Mac and enter the code it asks for.",
+                            subtitle: "In Casement on your device, add this Mac and enter the code it asks for.",
                             done: !controller.trustedClients.isEmpty) {
                         if controller.pairingCode == nil {
                             Button(controller.trustedClients.isEmpty ? "Show Code" : "Pair Another") { controller.generatePairingCode() }
@@ -151,6 +152,7 @@ struct SetupView: View {
                     }
                     if let code = controller.pairingCode {
                         PairingCodePanel(code: code, address: controller.tailscaleSelfName, expiresAt: controller.pairingCodeExpiresAt,
+                                         link: controller.pairingLink?.url,
                                          onNewCode: { controller.generatePairingCode() },
                                          onDone: { controller.cancelPairingCode() })
                             .padding(10)
@@ -192,7 +194,7 @@ struct SetupView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Set Up Casement Host")
                     .font(.title.weight(.semibold))
-                Text("Let your iPad, iPhone, or another Mac see and control this Mac over Tailscale.")
+                Text("Let your iPhone, iPad, Vision Pro or another Mac see and control this Mac.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 menuBarHint

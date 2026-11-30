@@ -3,12 +3,13 @@ import Foundation
 import IOKit.pwr_mgt
 import IOKit.ps
 import os
+import VantageCore
 
 /// Holds a display-sleep-prevention assertion while a client session is active, and wakes the
 /// display when the client needs it: at connect, on the Wake command, and on input while it's
 /// asleep. Thread-safe: the session actor and the input path both call in.
 nonisolated final class PowerManager: @unchecked Sendable {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "power")
+    private let log = Log(.power)
     private let lock = NSLock()
     private var assertionID: IOPMAssertionID = 0
     private var active = false

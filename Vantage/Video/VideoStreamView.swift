@@ -6,13 +6,15 @@ import os
 
 /// Renders the remote video stream with `AVSampleBufferDisplayLayer` using latest-frame-wins
 /// (`DisplayImmediately`). Rebuilds the format description whenever parameter sets change and
-/// recovers from decode failures by flushing and requesting a keyframe from the host.
+/// recovers from decode failures by flushing and requesting a keyframe from the host. A decoder
+/// that loses its reference picture without reporting a failure is caught by looking at the
+/// picture on screen (`PictureCheck`).
 nonisolated final class VideoStreamController: @unchecked Sendable {
     let displayLayer = AVSampleBufferDisplayLayer()
     /// The layer's renderer, looked up once on the main actor. The renderer itself is built for
     /// feeding from a background queue; the layer (main-actor isolated on visionOS) is not.
     private let renderer: AVSampleBufferVideoRenderer
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "video")
+    private let log = Log(.video)
     private var formatDescription: CMFormatDescription?
     private var currentConfig: VideoConfig?
     private let queue = DispatchQueue(label: "vantage.decode", qos: .userInteractive)
@@ -37,8 +39,24 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     /// with a `videoConfig`; frames still coming from the one it replaces don't).
     private var awaitingConfig = false
 
+    /// Whether the picture on screen looks like a decoder working without its reference.
+    private var pictureCheck = PictureCheck()
+    private var lastLookNanos: UInt64 = 0
+    private var lookPending = false
+    /// How often the picture on screen is looked at while frames arrive.
+    private static let lookEveryNanos: UInt64 = 2_000_000_000
+    /// How long after a frame the look comes, so it sees that frame decoded and not the one before.
+    private static let lookDelay: DispatchTimeInterval = .milliseconds(250)
+    #if DEBUG
+    /// `-VantageDropFirstKeyframe 1`: the first keyframe never reaches the decoder.
+    private var dropsNextKeyframe = false
+    #endif
+
     @MainActor init() {
         renderer = displayLayer.sampleBufferRenderer
+        #if DEBUG
+        dropsNextKeyframe = ClientOptions.dropsFirstKeyframe
+        #endif
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
         observeFailures()
@@ -84,12 +102,32 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         }
     }
 
+    /// The picture on screen right now, encoded small for the computer list
+    /// (`LastScreenEncoder`), or nil when nothing is showing. The renderer hands back the pixel
+    /// buffer it's displaying (`displayedPixelBuffer`), so nothing is decoded twice; the
+    /// encoding runs off the decode queue.
+    func captureDisplayedPicture(_ completion: @escaping @Sendable (Data?) -> Void) {
+        queue.async {
+            guard let pixelBuffer = self.renderer.displayedPixelBuffer() else {
+                completion(nil)
+                return
+            }
+            nonisolated(unsafe) let buffer = pixelBuffer
+            DispatchQueue.global(qos: .utility).async {
+                completion(LastScreenEncoder.encode(buffer))
+            }
+        }
+    }
+
     private func applyConfig(_ config: VideoConfig) {
+        let changed = currentConfig.map { ($0.codec, $0.width, $0.height) != (config.codec, config.width, config.height) } ?? true
         currentConfig = config
         awaitingConfig = false
         formatDescription = Self.makeFormatDescription(config)
         if formatDescription == nil {
-            log.error("failed to build format description")
+            log.error("couldn't build a format description for the \(config.codec.rawValue, privacy: .public) stream (\(config.width)x\(config.height))")
+        } else if changed {
+            log.info("video: \(config.codec.rawValue, privacy: .public) \(config.width)x\(config.height)")
         }
     }
 
@@ -104,6 +142,13 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
             framesDropped &+= 1
             return
         }
+        #if DEBUG
+        if dropsNextKeyframe, frame.isKeyframe {
+            dropsNextKeyframe = false
+            log.info("-VantageDropFirstKeyframe: the decoder starts without its first keyframe")
+            return
+        }
+        #endif
         // Latest-frame-wins.
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true),
            CFArrayGetCount(attachments) > 0 {
@@ -115,6 +160,7 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
 
         let start = DispatchTime.now().uptimeNanoseconds
         if renderer.status == .failed {
+            log.error("decoder failed: \(self.renderer.error.map { "\($0)" } ?? "no error given", privacy: .public); flushing and asking for a keyframe")
             renderer.flush()
             onNeedsKeyframe?()
         }
@@ -125,6 +171,24 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         if !deliveredFirstFrame, !awaitingConfig {
             deliveredFirstFrame = true
             onFirstFrame?(firstFrameEpoch)
+        }
+        if frame.isKeyframe { pictureCheck.keyframeArrived() }
+        lookAtPictureIfDue(now: start)
+    }
+
+    /// Every couple of seconds while frames arrive, checks that the picture on screen isn't the
+    /// blank grey of a decoder with no reference picture, and asks for a keyframe when it is.
+    private func lookAtPictureIfDue(now: UInt64) {
+        guard !lookPending, now &- lastLookNanos >= Self.lookEveryNanos else { return }
+        lookPending = true
+        queue.asyncAfter(deadline: .now() + Self.lookDelay) {
+            self.lookPending = false
+            self.lastLookNanos = DispatchTime.now().uptimeNanoseconds
+            guard let pixelBuffer = self.renderer.displayedPixelBuffer(),
+                  let share = PictureCheck.blankShare(of: pixelBuffer),
+                  self.pictureCheck.shouldAskForKeyframe(blankShare: share) else { return }
+            self.log.error("the picture is \(Int(share * 100))% blank grey, as a decoder with no reference picture draws it; asking for a keyframe")
+            self.onNeedsKeyframe?()
         }
     }
 
@@ -142,12 +206,14 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     private func observeFailures() {
         NotificationCenter.default.addObserver(forName: Notification.Name("AVSampleBufferVideoRendererDidFailToDecodeNotification"), object: renderer, queue: nil) { [weak self] _ in
             self?.queue.async {
+                self?.log.error("the decoder couldn't decode a frame; flushing and asking for a keyframe")
                 self?.renderer.flush()
                 self?.onNeedsKeyframe?()
             }
         }
         NotificationCenter.default.addObserver(forName: Notification.Name("AVSampleBufferVideoRendererRequiresFlushToResumeDecodingDidChangeNotification"), object: renderer, queue: nil) { [weak self] _ in
             self?.queue.async {
+                self?.log.info("the decoder needs a flush to carry on; flushing and asking for a keyframe")
                 self?.renderer.flush()
                 self?.onNeedsKeyframe?()
             }

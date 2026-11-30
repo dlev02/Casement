@@ -29,11 +29,12 @@ struct TransfersView: View {
                 ContentUnavailableView {
                     Label("No Transfers Yet", systemImage: "arrow.up.arrow.down")
                 } description: {
-                    Text("Files you send to \(macName) or receive from it show up here. Use Send File, or drop files onto \(host.the).")
+                    Text("Send files to \(macName), or drop them onto its screen.")
                 } actions: {
                     if canSend {
-                        Button("Send File…") { showImporter = true }
+                        Button("Send Files…") { showImporter = true }
                             .buttonStyle(.onCardProminent)
+                            .prominentFill()
                     }
                 }
             } else {
@@ -59,7 +60,11 @@ struct TransfersView: View {
                         } header: {
                             Text("Finished")
                         } footer: {
-                            Text("Files from \(macName) are \(ReceivedFiles.location).")
+                            // Only when something came from the computer: after sending alone it
+                            // pointed at a folder with nothing new in it.
+                            if finished.contains(where: { $0.direction == .receiving }) {
+                                Text("Files from \(macName) are \(ReceivedFiles.location).")
+                            }
                         }
                     }
                 }
@@ -78,7 +83,7 @@ struct TransfersView: View {
             if canSend, !files.transfers.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showImporter = true } label: {
-                        Label("Send File…", systemImage: StripItem.sendFile.symbol)
+                        Label("Send Files…", systemImage: StripItem.sendFile.symbol)
                     }
                     .accessibilityIdentifier("transfers.sendFile")
                 }
@@ -255,7 +260,7 @@ private struct TransferRow: View {
         case .done:
             if transfer.direction == .receiving { return "Received · \(total)" }
             if let saved = transfer.savedName, saved != transfer.name { return "Sent · saved on \(macName) as \(saved)" }
-            return "Sent to \(macName)'s Downloads · \(total)"
+            return "Sent to \(macName) · \(total)"
         case .failed(let reason):
             return reason
         case .cancelled:
@@ -358,7 +363,7 @@ enum ReceivedFiles {
     static let location = "in your Downloads folder"
     #else
     static let browser = "Files"
-    static let location = "in Files, under On My iPad › Casement › Received"
+    static let location = "in Files, under On My \(LocalDevice.noun) › Casement › Received"
     #endif
 
     /// Opens Files at the folder holding `url` (On My iPad › Vantage › Received).
@@ -503,7 +508,7 @@ struct FileDropDelegate: DropDelegate {
             let files = self.files()
             _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
                 guard let url else {
-                    Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+                    Log(.files)
                         .error("dropped item had no file: \(error?.localizedDescription ?? "?", privacy: .public)")
                     return
                 }
@@ -511,7 +516,7 @@ struct FileDropDelegate: DropDelegate {
                     let copy = try FileTransferController.copyToOutbox(url)
                     Task { @MainActor in files.sendOutboxCopy(copy) }
                 } catch {
-                    Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+                    Log(.files)
                         .error("couldn't copy a dropped file: \(error.localizedDescription, privacy: .public)")
                 }
             }
@@ -523,7 +528,7 @@ struct FileDropDelegate: DropDelegate {
     private func sendInPlace(_ provider: NSItemProvider) {
         let files = self.files()
         _ = provider.loadObject(ofClass: URL.self) { url, error in
-            let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+            let log = Log(.files)
             guard let url, url.isFileURL else {
                 log.error("dropped item had no file URL: \(error?.localizedDescription ?? "?", privacy: .public)")
                 return

@@ -35,6 +35,7 @@ struct MacRootView: View {
         .searchable(text: $store.searchText, placement: .sidebar, prompt: "Search")
         .focusedSceneValue(\.selectedMac, selectedDevice)
         .deviceActionPresentations(actions)
+        .firstRunPresentation { MacWindowRouter.shared.connect(to: $0) }
         // A file opened in Casement waits for a yes before it goes anywhere.
         .modifier(SharedFileConfirmation(destination: MacWindowRouter.shared.sharedFilesDestination,
                                          isActive: !AppLock.shared.isLocked,
@@ -43,10 +44,12 @@ struct MacRootView: View {
             // Runs before the window root's onAppear hands the router its openWindow.
             MacWindowRouter.shared.attach(openWindow)
             FileTransferCenter.shared.onHostKeyVerified = { id, key in DeviceStore.shared.recordHostKey(key, for: id) }
-            if let host = ClientOptions.takeAutoConnectHost(), let device = store.devices.first(where: { $0.host == host }) {
+            if let host = ClientOptions.takeAutoConnectHost(), let device = ClientOptions.savedDevice(host, in: store.devices) {
                 selectionID = device.id.uuidString
                 MacWindowRouter.shared.connect(to: device)
             }
+            // Edit Computer → Connect When Casement Opens, on a cold launch only.
+            Task { await ConnectAtLaunch.requestOnce() }
             #if DEBUG
             if ClientOptions.autoConnectHost == nil, let bytes = ClientOptions.takeSendTestFileBytes(),
                let device = store.devices.first {
@@ -66,7 +69,13 @@ struct MacRootView: View {
             await availability.monitor(store.devices)
         }
         .onChange(of: availability.platforms) { _, platforms in store.recordPlatforms(platforms) }
+        .onChange(of: availability.models) { _, models in store.recordModels(models) }
         .onChange(of: requireBiometrics) { _, _ in store.refreshSpotlight() }
+        // A pairing link opened in Casement (`vantage://pair…`): Add Computer, filled in from it.
+        .sheet(item: Binding(get: { AppLock.shared.isLocked ? nil : PairingLinkInbox.shared.opened },
+                             set: { PairingLinkInbox.shared.opened = $0 })) { link in
+            AddDeviceSheet(pairingLink: link).appLockCurtain()
+        }
         #if DEBUG
         .sheet(item: $debugScreen) { screen in
             NavigationStack { DebugScreenView(screen: screen) }
@@ -137,8 +146,7 @@ struct MacRootView: View {
                             files: transfers.files(for: device.id), actions: actions)
                 .id(device.id)
         } else {
-            ContentUnavailableView("Select a Mac or PC", systemImage: "macbook",
-                                   description: Text("Choose one in the sidebar to connect to it, send it files, or change its settings."))
+            ContentUnavailableView("Select a Computer", systemImage: "macbook")
         }
     }
 
@@ -158,7 +166,7 @@ struct MacRootView: View {
     /// Checks run while the device list is open and they're on (Settings › Connection).
     private var availabilityKey: String {
         guard availabilityChecks else { return "paused" }
-        return store.devices.map { "\($0.id):\($0.host):\($0.port)" }.joined(separator: "|")
+        return store.devices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 
     /// Nothing at all while checks are off, rather than a "Checking…" that never ends.
@@ -246,13 +254,12 @@ private struct MacDeviceDetail: View {
                                                          set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Fit Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                         set: { store.setUseVirtualDisplay($0, for: device.id) }))
+                    curtainToggle(for: device)
                     qualityPicker(for: device)
                     LabeledContent("⌘ Acts as Ctrl", value: device.keyRemap.swapsCommandAndControl ? "On" : "Off")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
                 } header: {
                     Text("Session")
-                } footer: {
-                    Text("Play PC Audio brings \(device.name)'s sound to this Mac while you're connected. Change the rest with Edit.")
                 }
             } else {
                 Section {
@@ -260,18 +267,22 @@ private struct MacDeviceDetail: View {
                                                           set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Virtual Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                             set: { store.setUseVirtualDisplay($0, for: device.id) }))
+                    curtainToggle(for: device)
                     qualityPicker(for: device)
                     LabeledContent("Video", value: (device.preferredCodec ?? .hevc) == .hevc ? "HEVC" : "H.264")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
                     LabeledContent("Mac Sign-In", value: DeviceSecrets.password(for: device) == nil ? "Not Saved" : "Saved")
                 } header: {
                     Text("Session")
-                } footer: {
-                    Text("Play Mac Audio brings \(device.name)'s sound to this Mac while you're connected. Change the rest with Edit.")
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func curtainToggle(for device: SavedDevice) -> some View {
+        Toggle("Curtain", isOn: Binding(get: { device.curtain == true }, set: { store.setCurtain($0, for: device.id) }))
+            .accessibilityIdentifier("macDetail.curtain")
     }
 
     private func qualityPicker(for device: SavedDevice) -> some View {
@@ -285,12 +296,17 @@ private struct MacDeviceDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
-                DeviceIconTile(os: device.os, size: 64)
+                if LastScreenStore.shared.hasPicture(device.id) {
+                    LastScreenThumbnail(device: device, cornerRadius: 10, glyphSize: 30)
+                        .frame(width: 128)
+                } else {
+                    DeviceIconTile(os: device.os, size: 64)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(device.name)
                         .font(.title.weight(.bold))
                         .lineLimit(1)
-                    Text(device.host)
+                    Text(device.kindName)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if let availability { AvailabilityLabel(status: availability) }
@@ -469,6 +485,8 @@ private struct MacWindowRoot: ViewModifier {
                 if url.isFileURL {
                     SharedFileInbox.shared.accept(url)
                     MacWindowRouter.shared.sendSharedFiles()
+                } else if let link = PairingLink(url: url) {
+                    PairingLinkInbox.shared.opened = link
                 } else if let id = DeviceCatalog.macID(from: url) {
                     pending.requestedMacID = id
                 }

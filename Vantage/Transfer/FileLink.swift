@@ -47,7 +47,7 @@ final class FileLink {
     private let identity: DeviceIdentity
     private let clientName: String
     private let clientModel: String
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
     private var engine: FileTransferEngine?
     private var linkTask: Task<Void, Never>?
     private var primary: MessageChannel?
@@ -337,8 +337,15 @@ enum FilesOnlySession {
         defer { timer.cancel() }
         do {
             try await channel.start()
-            let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
-                                           requiresEncryption: route.isLocal)
+            let rules: HostRoute.Rules
+            do {
+                rules = try route.rules(on: HostRoute.pathReach(of: channel))
+            } catch {
+                throw Failure.refused(error.message(deviceName: device.name, host: device.hostNoun))
+            }
+            if device.hostPublicKey == nil, !rules.mayLearnKey { throw Failure.pairingRequired }
+            let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
+                                           requiresEncryption: rules.requiresEncryption)
             try await channel.send(.hello(exchange.prepare(Hello(clientName: clientName, deviceModel: clientModel, appVersion: "1.0",
                                                                  clientPublicKey: identity.publicKeyData, supportedCodecs: [],
                                                                  maxDecodeWidth: 0, maxDecodeHeight: 0, viewport: nil,

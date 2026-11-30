@@ -3,6 +3,7 @@ import Foundation
 import QuickLookThumbnailing
 import UserNotifications
 import os
+import VantageCore
 
 /// File transfer notifications on the Mac: "Received Report.pdf" (one per batch, with a preview
 /// and Show in Finder), and the outcome of files sent to the iPad. Asks for permission the first
@@ -36,7 +37,7 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Notifications posted before batches carried one path.
     private nonisolated static let legacyPathKey = "path"
     private static let threadIdentifier = "vantage.files"
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "files")
+    private let log = Log(.files)
     private var didSetUp = false
 
     /// Installs the delegate so a click on a notification works even after a relaunch.
@@ -65,6 +66,35 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
     func failed(_ name: String, sending: Bool, device: String, reason: String) {
         post(title: sending ? "Couldn't Send \(name)" : "Couldn't Receive \(name)",
              body: sending ? "\(device): \(reason)" : reason, category: nil, userInfo: [:])
+    }
+
+    /// Wrong pairing codes paused pairing (`PairingLockout`). A synthetic host only logs it: asking
+    /// for notification permission would put a prompt on the screen of whoever runs the test.
+    func pairingPaused(until: Date) {
+        let time = until.formatted(date: .omitted, time: .shortened)
+        pairingNotice(title: "Pairing Paused",
+                      body: "Someone entered three wrong pairing codes. Pairing works again at \(time); paired devices connect as usual.")
+    }
+
+    /// Wrong pairing codes locked pairing until someone here allows it again.
+    func pairingLocked() {
+        pairingNotice(title: "Pairing Locked",
+                      body: "Too many wrong pairing codes. To pair a device, choose Allow Pairing Again in Casement Host. Paired devices connect as usual.")
+    }
+
+    /// A device paired itself through the Apple Account: someone at the Mac hears of every one,
+    /// since nobody typed a code here.
+    func pairedThroughAccount(_ device: String) {
+        pairingNotice(title: "\(device) Paired",
+                      body: "Through your Apple Account. If it isn't yours, remove it in Casement Host Settings › Devices.")
+    }
+
+    private func pairingNotice(title: String, body: String) {
+        guard !HostOptions.shared.syntheticCapture else {
+            Log(.trust).info("notification (synthetic, not posted): \(title, privacy: .private)") // titles name the device
+            return
+        }
+        post(title: title, body: body, category: nil, userInfo: [:])
     }
 
     /// Whether a banner would be seen while an iPad is watching this Mac's screen.

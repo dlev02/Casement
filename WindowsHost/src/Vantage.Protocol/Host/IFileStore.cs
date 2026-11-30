@@ -42,7 +42,7 @@ public interface IFileStore
     void OnSaved(string path, FileOffer offer);
 
     /// <summary>
-    /// The same, with who sent it (for "Report.pdf from Drew's iPad"). The core calls this one;
+    /// The same, with who sent it (for "Report.pdf from Alex's iPad"). The core calls this one;
     /// by default it forwards to <see cref="OnSaved(string, FileOffer)"/>.
     /// </summary>
     void OnSaved(string path, FileOffer offer, FileSender sender) => OnSaved(path, offer);

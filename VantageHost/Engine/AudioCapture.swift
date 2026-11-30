@@ -3,6 +3,7 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 import os
+import VantageCore
 
 /// Captures the Mac's sound output with its own ScreenCaptureKit stream.
 ///
@@ -15,7 +16,7 @@ import os
 /// the Mac's sound back into the capture: an echo that feeds on itself). Rides on the Screen
 /// Recording grant; there is no separate audio prompt.
 nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "audio")
+    private let log = Log(.audio)
     private let audioQueue = DispatchQueue(label: "vantage.audio.capture", qos: .userInteractive)
     private let screenQueue = DispatchQueue(label: "vantage.audio.capture.screen", qos: .utility)
     // Confined to `audioQueue` once started.

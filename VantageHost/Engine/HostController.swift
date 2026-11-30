@@ -18,9 +18,11 @@ final class HostController {
         case error(String)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "controller")
+    private let log = Log(.controller)
     private let identity: DeviceIdentity
     let trust = TrustStore()
+    /// Settings › Devices › Pair My Devices Automatically (Apple Account pairing).
+    let accountPairing: AccountPairingHost
     /// The real Mac or the synthetic stand-ins, chosen once here and handed to every session.
     let environment: HostEnvironment
     private let listener = TailscaleListener(port: HostOptions.shared.port)
@@ -36,6 +38,10 @@ final class HostController {
     /// Notifications, the on-screen notice, Finder, and Dock progress for files as they move.
     private let arrivals = FileArrivals()
     let loginItem = LoginItem()
+    /// Settings › Agents: agents on this Mac using it through the local endpoint.
+    let agents: AgentService
+    /// Settings › General › Keep This Mac Awake, for as long as the app runs.
+    let keepAwake = KeepAwake()
     private var displayObservers: [any NSObjectProtocol] = []
 
     private(set) var status: Status = .idle
@@ -54,6 +60,9 @@ final class HostController {
     private(set) var pairingCode: String?
     /// When `pairingCode` stops working; nil for a fixed DEBUG code, which never expires.
     private(set) var pairingCodeExpiresAt: Date?
+    /// The pairing link shown beside the code as a QR code (and behind Copy Link): this Mac's key
+    /// and a one-time secret, so a device can pair without Tailscale.
+    private(set) var pairingLink: PairingLink?
     private var pairingExpiryTask: Task<Void, Never>?
     /// A device that paired a moment ago, for a short "Paired with ⟨name⟩" in the menu.
     private(set) var recentlyPaired: String?
@@ -61,24 +70,41 @@ final class HostController {
     private var trustLoaded = false
     /// Who is watching right now: screen sessions that got past authentication, oldest first.
     private(set) var connectedDevices: [ConnectedDevice] = []
+    /// Each connected device's live numbers, by `ConnectedDevice.id`; filled only while the menu
+    /// is open (`followSessionStats`), empty otherwise.
+    private(set) var sessionStats: [ObjectIdentifier: HostSessionStats] = [:]
+    /// `sessionStats` has been sampled at least once since the menu opened.
+    private(set) var sessionStatsSampled = false
+    /// Whether a pairing code can be shown: open, paused after wrong codes, or locked until
+    /// someone here chooses Allow Pairing Again (`PairingLockout`, kept by `TrustStore`).
+    private(set) var pairingLockout: PairingLockout.State = .open
+    private var pairingPauseTask: Task<Void, Never>?
     /// When a device last went away (a screen, a files-only session, a file channel), for the
     /// updater's quiet period: availability checks don't count.
     private(set) var lastConnectionEndedAt: Date?
     /// A FileVault unlock key is waiting for the next restart, so don't ask again.
     private(set) var safeRestartStaged = false
 
-    /// This Mac's name as Sharing settings has it ("Drew's MacBook Pro"); never `Host.current()`,
+    /// This Mac's name as Sharing settings has it ("Alex's MacBook Pro"); never `Host.current()`,
     /// which can block on DNS.
     let computerName = readComputerName()
 
     private static func readComputerName() -> String {
-        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
+        if HostOptions.shared.syntheticCapture, let name = HostOptions.shared.syntheticName { return name }
+        if HostOptions.shared.demoNames { return "Studio" }
+        return (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac"
     }
 
     /// The composition root: a synthetic host (`--synthetic-capture`) gets a pretend display,
     /// test pattern and chime and never touches the real displays, input or permissions; a real
     /// host gets the Mac.
-    private static func makeEnvironment(hostName: String) -> HostEnvironment {
+    private static func makeEnvironment(hostName: String, agents: AgentService) -> HostEnvironment {
+        var environment = makeEnvironment(hostName: hostName, agentDesktopPicture: agents.syntheticDesktop?.picture())
+        environment.agents = agents.hub
+        return environment
+    }
+
+    private static func makeEnvironment(hostName: String, agentDesktopPicture: CGImage?) -> HostEnvironment {
         let options = HostOptions.shared
         let files: @Sendable () -> FileDestination = {
             let store = HostFileStore.current
@@ -86,12 +112,16 @@ final class HostController {
         }
         let captureFailsFor = options.captureFailsForSeconds.map { Duration.seconds($0) }
         if options.syntheticCapture {
-            return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform,
+            return SyntheticHostEnvironment.make(hostName: hostName, platform: options.platform, model: options.syntheticModel,
                                                  display: FakeDisplay(asleep: options.fakeDisplaySleep),
-                                                 picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage),
-                                                 refreshRate: options.syntheticRefresh,
+                                                 // With agents on, the device watches the pretend desktop they work on.
+                                                 picture: SyntheticHostEnvironment.loadPicture(atPath: options.syntheticImage)
+                                                    ?? (options.agentsForTesting ? agentDesktopPicture : nil),
+                                                 refreshRate: options.syntheticRefresh, fitsDisplay: options.syntheticFitsDisplay,
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
-                                                 captureFailsFor: captureFailsFor)
+                                                 captureFailsFor: captureFailsFor,
+                                                 apps: SyntheticApps(cycleEvery: options.syntheticAppCycleSeconds.map { .seconds($0) }),
+                                                 windows: SyntheticWindowAssist(textFocusOnClick: options.syntheticTextFocus))
         }
         return MacHostEnvironment.make(hostName: hostName, platform: options.platform, allowsSelfCurtain: options.allowsSelfCurtain,
                                        fileDestination: files, captureFailsFor: captureFailsFor)
@@ -112,22 +142,44 @@ final class HostController {
     /// to do so; past this many at once, new ones are turned away rather than buffered.
     private var pendingHandshakes: Set<ObjectIdentifier> = []
     static let maxPendingHandshakes = 8
+    /// Connections accepted that haven't said what they are yet, capped in total and per address.
+    private var greeting = GreetingGate()
+    /// How long a new connection has to send its first message.
+    static let helloLimit: Duration = .seconds(5)
+    /// The largest frame a connection may send before it has signed in (a hello is well under 4 KB).
+    static let preAuthFrameLimit: UInt32 = 64 * 1024
 
     init() {
         self.identity = Self.loadIdentity()
-        self.environment = Self.makeEnvironment(hostName: Self.readComputerName())
+        let agents = AgentService()
+        self.agents = agents
+        self.environment = Self.makeEnvironment(hostName: Self.readComputerName(), agents: agents)
+        agents.attach(makeInputSink: environment.makeInputSink)
+        self.accountPairing = AccountPairingHost(trust: trust, hostKey: identity.publicKeyData)
         trust.onChange = { [weak self] in
             Task { @MainActor in self?.refreshTrusted() }
         }
         trust.onPairingCodeCleared = { [weak self] in
             Task { @MainActor in self?.pairingCodeCleared() }
         }
+        trust.onPairingLockoutChanged = { [weak self] state, started in
+            Task { @MainActor in self?.pairingLockoutChanged(state, started: started) }
+        }
+        trust.onPairedThroughAccount = { name in
+            Task { @MainActor in HostNotifications.shared.pairedThroughAccount(name) }
+        }
+        accountPairing.start(name: computerName)
+        LogFile.shared.keepOut([computerName], from: "this Mac")
+        #if DEBUG
+        if let fingerprint = HostOptions.shared.removeDeviceAtLaunch { trust.revoke(fingerprint: fingerprint) }
+        #endif
         arrivals.isViewedRemotely = { [weak self] in self?.hasConnectedClients ?? false }
         arrivals.onCancel = { [weak self] id in self?.cancelTransfer(id) }
         refreshTrusted()
         refreshPermissions()
         refreshTailscale()
         refreshReadiness()
+        pairingLockoutChanged(trust.pairingLockoutState(), started: false)
     }
 
     private static func loadIdentity() -> DeviceIdentity {
@@ -145,6 +197,10 @@ final class HostController {
     func start() {
         #if DEBUG
         if HostOptions.shared.virtualHID { VirtualHIDProbe.run() }
+        if let script = HostOptions.shared.inputScript {
+            InputEventLog.startIfRequested()
+            InputScript.run(script)
+        }
         #endif
         refreshPermissions()
         refreshTailscale()
@@ -155,31 +211,33 @@ final class HostController {
                 Task { await session.curtainWindowsChanged() }
             }
         }
-        listener.onAccept = { [weak self] connection, reach in
-            Task { @MainActor in self?.accept(connection, reach: reach) }
+        listener.onAccept = { [weak self] connection in
+            Task { @MainActor in self?.accept(connection) }
         }
         listener.onStateChange = { [weak self] state in
             Task { @MainActor in self?.handleListenerState(state) }
         }
         startListener()
+        agents.start()
     }
 
     private func startListener() {
         listener.localAdvertisement = acceptsLocalNetwork
-            ? TailscaleListener.LocalAdvertisement(fingerprint: identity.fingerprint, platform: environment.platform ?? .macOS)
+            ? TailscaleListener.LocalAdvertisement(fingerprint: identity.fingerprint, platform: environment.platform)
             : nil
         do {
             try listener.start()
             if status == .idle || { if case .error = status { true } else { false } }() { status = .listening }
         } catch {
             status = .error(error.localizedDescription)
-            log.error("listener failed: \(error.localizedDescription)")
+            log.error("listener failed: \(error)")
         }
     }
 
-    /// Settings → General → Local Network Connections: devices that already paired (over
-    /// Tailscale) may also connect over this Mac's local network or a cable, encrypted end to end
-    /// by Casement, and the Mac advertises itself there over Bonjour. Off by default.
+    /// Settings → General → Local and VPN Connections: devices that already paired (or bring the
+    /// pairing link on show) may also connect over this Mac's local network, a cable or the
+    /// person's own VPN, encrypted end to end by Casement, and the Mac advertises itself on the
+    /// local network over Bonjour. Off by default.
     var localNetworkEnabled: Bool = UserDefaults.standard.bool(forKey: HostController.localNetworkKey) {
         didSet {
             guard localNetworkEnabled != oldValue else { return }
@@ -198,7 +256,35 @@ final class HostController {
         startListener()
     }
 
+    /// The sessions to tell why Casement Host is going away (`sayGoingAway(_:to:)`).
+    var sessionsToSayGoodbyeTo: [HostSession] { sessions }
+
+    /// Tells every screen session why Casement Host is going away, waiting at most half a second:
+    /// the app is quitting, and a dead connection mustn't hold the quit up. Off the main actor:
+    /// while AppKit waits for `terminateLater`'s answer it runs a modal loop that doesn't run
+    /// main-actor work.
+    nonisolated static func sayGoingAway(_ reason: HostGoingAway, to sessions: [HostSession]) async {
+        guard !sessions.isEmpty else { return }
+        Log(.controller).info("going away: \(reason.rawValue, privacy: .public); telling \(sessions.count) session(s)")
+        let once = OSAllocatedUnfairLock(initialState: false)
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            let finish: @Sendable () -> Void = { if once.withLock({ let first = !$0; $0 = true; return first }) { finished.resume() } }
+            Task.detached {
+                await withTaskGroup(of: Void.self) { group in
+                    for session in sessions { group.addTask { await session.sayGoingAway(reason) } }
+                }
+                finish()
+            }
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(500))
+                finish()
+            }
+        }
+    }
+
     func stop() {
+        agents.stop()
+        keepAwake.release()
         listener.stop()
         sessions.removeAll()
         fileSessions.removeAll()
@@ -249,9 +335,15 @@ final class HostController {
         done.runModal()
     }
 
-    /// Shows a fresh code, replacing any old one, and hides it when its ten minutes are up.
+    /// Shows a fresh code, replacing any old one, and hides it when its ten minutes are up. While
+    /// pairing is paused or locked there's no code, and the menu says why.
     func generatePairingCode() {
-        pairingCode = trust.newPairingCode()
+        guard let code = trust.newPairingCode() else {
+            pairingLockoutChanged(trust.pairingLockoutState(), started: false)
+            return
+        }
+        pairingCode = code
+        updatePairingLink()
         pairingExpiryTask?.cancel()
         guard HostOptions.shared.fixedPairingCode == nil else {
             pairingCodeExpiresAt = nil
@@ -276,8 +368,61 @@ final class HostController {
         guard trust.currentPairingCode == nil else { return }
         pairingCode = nil
         pairingCodeExpiresAt = nil
+        pairingLink = nil
         pairingExpiryTask?.cancel()
         pairingExpiryTask = nil
+    }
+
+    /// Builds the link for the code on show: this Mac's key, name, port and tailnet name, and, while
+    /// Local and VPN Connections is on, its own private addresses (filled in a moment later).
+    private func updatePairingLink() {
+        guard let current = trust.currentPairingLink else {
+            pairingLink = nil
+            return
+        }
+        var link = PairingLink(hostPublicKey: identity.publicKeyData, id: current.id, secret: current.secret, name: computerName,
+                               platform: environment.platform, port: HostOptions.shared.port,
+                               tailnetName: tailscaleSelfName.isEmpty ? nil : tailscaleSelfName)
+        pairingLink = link
+        guard acceptsLocalNetwork else { return printForTest(link) }
+        Task {
+            link.privateAddresses = await LocalAddresses.current().prefix(3).map(\.address)
+            if pairingLink?.id == link.id { pairingLink = link }
+            printForTest(link)
+        }
+    }
+
+    /// DEBUG `--print-pairing-link`: the link on standard output, for a simulator test to open.
+    private func printForTest(_ link: PairingLink) {
+        #if DEBUG
+        guard HostOptions.shared.printPairingLink else { return }
+        FileHandle.standardOutput.write(Data((link.url.absoluteString + "\n").utf8))
+        #endif
+    }
+
+    /// Allow Pairing Again (menu, Settings › Devices): someone at this Mac ends a pause or lock.
+    func allowPairingAgain() {
+        trust.allowPairingAgain()
+    }
+
+    private func pairingLockoutChanged(_ state: PairingLockout.State, started: Bool) {
+        pairingLockout = state
+        pairingPauseTask?.cancel()
+        pairingPauseTask = nil
+        switch state {
+        case .open:
+            break
+        case .paused(let until):
+            if started { HostNotifications.shared.pairingPaused(until: until) }
+            // The menu offers a code again by itself once the pause is over.
+            pairingPauseTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow) + 0.5)) } catch { return }
+                guard let self else { return }
+                self.pairingLockoutChanged(self.trust.pairingLockoutState(), started: false)
+            }
+        case .locked:
+            if started { HostNotifications.shared.pairingLocked() }
+        }
     }
 
     /// Opens the Tailscale app (whichever flavour is installed), for when it isn't running.
@@ -324,27 +469,70 @@ final class HostController {
         for channel in fileChannels where channel.clientKey == fingerprint { Task { await channel.engine.close() } }
     }
 
+    /// Disconnect on a connected device's row: the session ends and the device is told.
+    func disconnect(_ device: ConnectedDevice) {
+        Task { await device.session.endFromThisMac() }
+    }
+
+    /// The menu's live numbers, once a second for as long as the calling view's task runs (the
+    /// menu, while it's open); nothing is sampled when it's closed.
+    func followSessionStats() async {
+        defer { sessionStats = [:]; sessionStatsSampled = false }
+        while !Task.isCancelled {
+            var stats: [ObjectIdentifier: HostSessionStats] = [:]
+            for device in connectedDevices {
+                if let sample = await device.session.liveStats() { stats[device.id] = sample }
+            }
+            if stats != sessionStats { sessionStats = stats }
+            if !sessionStatsSampled { sessionStatsSampled = true }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
     func openTailscaleAdmin() {
         NSWorkspace.shared.open(TailscaleCLI.adminConsoleURL)
     }
 
     /// Every connection starts by saying what it is: a `hello` opens a session; an
     /// `attachMedia` with a live token from the same address becomes that session's file channel.
-    /// Anything else, or silence for 15 s, is dropped.
-    private func accept(_ connection: NWConnection, reach: PeerReach) {
+    /// Anything else, or silence for 5 s (`helloLimit`), is dropped.
+    ///
+    /// Before reading anything, the connection is classified by the address it arrived at
+    /// (`PeerReach.classify`): a peer in Tailscale's range that didn't reach this Mac's own
+    /// Tailscale address is a private-network peer, refused unless Local and VPN Connections is on.
+    private func accept(_ connection: NWConnection) {
         let peer = Self.describe(connection.endpoint)
         let peerHost = Self.hostPart(connection.endpoint)
-        // Bounded so a file arriving faster than the disk takes it pushes back through TCP.
-        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64)
+        let acceptsPrivate = acceptsLocalNetwork
+        guard greeting.enter(peerHost) else {
+            log.error("refusing \(peer, privacy: .public): too many connections that haven't said hello (\(self.greeting.total, privacy: .public))")
+            connection.cancel()
+            return
+        }
+        // Bounded so a file arriving faster than the disk takes it pushes back through TCP; small
+        // frames only until it signs in.
+        let channel = MessageChannel(connection: connection, label: "vantage.host.session", maxBufferedMessages: 64,
+                                     frameLimit: Self.preAuthFrameLimit)
         Task {
+            var greeted = false
             let timeout = Task {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                do { try await Task.sleep(for: Self.helloLimit) } catch { return }
                 await channel.close()
             }
-            defer { timeout.cancel() }
+            defer {
+                timeout.cancel()
+                if !greeted { greeting.leave(peerHost) }
+            }
+            let reach: PeerReach
             let first: Message?
             do {
                 try await channel.start()
+                guard let classified = Self.reach(of: channel, acceptsPrivate: acceptsPrivate) else {
+                    log.error("rejecting \(peer, privacy: .public): it didn't arrive through Tailscale (at \(String(describing: channel.localEndpoint), privacy: .public)) and Local and VPN Connections is off")
+                    await channel.close()
+                    return
+                }
+                reach = classified
                 first = try await channel.receive()
             } catch {
                 log.error("connection from \(peer, privacy: .public) ended before it said anything")
@@ -352,8 +540,11 @@ final class HostController {
                 return
             }
             timeout.cancel()
+            greeted = true
+            greeting.leave(peerHost)
             switch first {
             case .hello(let hello):
+                log.info("\(String(describing: reach), privacy: .public) connection from \(peer, privacy: .public)")
                 startSession(hello: hello, channel: channel, peer: peer, peerHost: peerHost, reach: reach)
             case .attachMedia(let attach):
                 guard let session = attachTokens.claim(attach.sessionToken, peer: peerHost) else {
@@ -362,11 +553,36 @@ final class HostController {
                     return
                 }
                 log.info("file channel from \(peer, privacy: .public)")
+                await channel.liftFrameLimit()
                 await session.attachFileChannel(channel)
+            case nil:
+                log.error("connection from \(peer, privacy: .public) said nothing in time")
             default:
                 log.error("refusing a connection from \(peer, privacy: .public) that opened with \(String(describing: first?.kind), privacy: .public)")
                 await channel.close()
             }
+        }
+    }
+
+    /// What a started connection is (`PeerReach.classify` against this Mac's Tailscale addresses
+    /// right now), or nil when this Mac doesn't take it. DEBUG `--loopback-as-private` treats a
+    /// loopback peer as a private-network one, so a test runs the rules a VPN or home-network
+    /// peer meets.
+    nonisolated private static func reach(of channel: MessageChannel, acceptsPrivate: Bool) -> PeerReach? {
+        guard case let .hostPort(remote, _)? = channel.remoteEndpoint ?? Optional(channel.endpoint) else { return nil }
+        let local: NWEndpoint.Host? = if case let .hostPort(host, _)? = channel.localEndpoint { host } else { nil }
+        guard let reach = PeerReach.classify(remote: remote, local: local, ownTailscaleAddresses: VantageNetwork.localTailscaleAddressBytes()) else {
+            return nil
+        }
+        switch reach {
+        case .tailnet: return .tailnet
+        case .privateNetwork: return acceptsPrivate ? .privateNetwork : nil
+        case .loopback:
+            #if DEBUG
+            return HostOptions.shared.loopbackAsPrivate ? .privateNetwork : .loopback
+            #else
+            return nil
+            #endif
         }
     }
 
@@ -382,8 +598,11 @@ final class HostController {
                                   onStreaming: { [weak self] session, name, model, key in
                                       Task { @MainActor in
                                           guard let self else { return }
-                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key))
+                                          let route = RouteName.of(reach, peerHost: peerHost)
+                                          self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key,
+                                                                                       reach: reach, route: route))
                                           self.status = .connected(clientCount: self.connectedDevices.count)
+                                          self.trust.recordConnection(fingerprint: key, route: route)
                                       }
                                   },
                                   onAuthenticated: { [weak self] session in
@@ -434,7 +653,7 @@ final class HostController {
         fileChannels.removeAll { $0.session === fileChannel.session }
         fileChannels.append(fileChannel)
         if fileChannel.sessionEnded { watchDetached(fileChannel.engine) }
-        log.info("file channel from \(fileChannel.clientName, privacy: .public) is up\(fileChannel.isFilesOnly ? " (files only)" : "", privacy: .public)")
+        log.info("file channel from \(fileChannel.clientName, privacy: .private(mask: .hash)) is up\(fileChannel.isFilesOnly ? " (files only)" : "", privacy: .public)")
         if let missing = HostFileStore.current.unavailableChoice {
             log.error("can't save received files to \(missing, privacy: .public); using Downloads")
         }
@@ -522,7 +741,7 @@ final class HostController {
         expireInterruptions()
         let ids = transfers.filter { $0.direction == .sending && $0.interruptedAt != nil && $0.clientKey == fileChannel.clientKey }.map(\.id)
         guard !ids.isEmpty else { return }
-        log.info("resuming \(ids.count, privacy: .public) interrupted file(s) to \(fileChannel.clientName, privacy: .public)")
+        log.info("resuming \(ids.count, privacy: .public) interrupted file(s) to \(fileChannel.clientName, privacy: .private(mask: .hash))")
         for id in ids {
             if let index = transfers.firstIndex(where: { $0.id == id }) { transfers[index].interruptedAt = nil }
         }
@@ -591,7 +810,7 @@ final class HostController {
         ResumeFolders.shared.set(nil, for: id)
     }
 
-    /// "Send File to ⟨iPad⟩…": an open panel, then the queue.
+    /// "Send Files to ⟨device⟩…": an open panel, then the queue.
     func chooseFilesToSend(to fileChannel: HostFileChannel) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -645,7 +864,7 @@ final class HostController {
         switch state {
         case .failed(let error):
             status = .error(error.localizedDescription)
-            log.error("listener failed: \(error.localizedDescription, privacy: .public); retrying in 3s")
+            log.error("listener failed: \(error); retrying in 3s")
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(3))
                 self.listener.stop()
@@ -691,10 +910,13 @@ final class HostController {
         let screen = ScreenCapture.preflightPermission()
         let input = InputInjector.hasPermission()
         let lost = (hasScreenPermission && !screen) || (hasInputPermission && !input)
-        if screen != hasScreenPermission { hasScreenPermission = screen }
+        if screen != hasScreenPermission {
+            hasScreenPermission = screen
+            Log(.permissions).notice("Screen Recording \(screen ? "allowed" : "not allowed", privacy: .public)")
+        }
         if input != hasInputPermission {
             hasInputPermission = input
-            log.info("accessibility \(input ? "allowed" : "not allowed", privacy: .public)")
+            Log(.permissions).notice("Accessibility \(input ? "allowed" : "not allowed", privacy: .public)")
         }
         if lost { onRequiredPermissionLost?() }
     }
@@ -716,8 +938,14 @@ final class HostController {
             let running = TailscaleCLI.isRunning()
             let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
             await MainActor.run {
+                if running != self.tailscaleRunning { Log(.tailscale).notice("Tailscale \(running ? "running" : "not running", privacy: .public)") }
                 self.tailscaleRunning = running
-                self.tailscaleSelfName = name.hasSuffix(".") ? String(name.dropLast()) : name
+                let selfName = HostOptions.shared.demoNames ? "studio.tail1234.ts.net"
+                    : name.hasSuffix(".") ? String(name.dropLast()) : name
+                guard selfName != self.tailscaleSelfName else { return }
+                self.tailscaleSelfName = selfName
+                // A link made before Tailscale answered gets the name too.
+                if self.pairingLink != nil { self.updatePairingLink() }
             }
         }
     }
@@ -742,6 +970,32 @@ final class HostController {
     }
 }
 
+/// Caps connections that haven't said what they are yet: `maxTotal` at once and `maxPerSource`
+/// from one address (loopback, a DEBUG test client, only the total), so nobody who can reach the
+/// port holds sockets and buffers open before signing in. A slot is held from accept until the
+/// first message or `HostController.helloLimit`. The Windows host's `GreetingGate` has the same numbers.
+struct GreetingGate {
+    static let maxTotal = 16
+    static let maxPerSource = 2
+    private var bySource: [String: Int] = [:]
+    private(set) var total = 0
+
+    mutating func enter(_ source: String) -> Bool {
+        guard total < Self.maxTotal else { return false }
+        let current = bySource[source, default: 0]
+        if !VantageNetwork.isLoopback(NWEndpoint.Host(source)), current >= Self.maxPerSource { return false }
+        bySource[source] = current + 1
+        total += 1
+        return true
+    }
+
+    mutating func leave(_ source: String) {
+        guard let current = bySource[source] else { return }
+        bySource[source] = current > 1 ? current - 1 : nil
+        total -= 1
+    }
+}
+
 /// A device watching this Mac's screen, as the menu lists it.
 struct ConnectedDevice: Identifiable {
     let session: HostSession
@@ -750,6 +1004,10 @@ struct ConnectedDevice: Identifiable {
     let model: String
     /// Its key's fingerprint, matching `TrustStore.TrustedClient.fingerprint`.
     let fingerprint: String
+    /// Tailscale or the local network (loopback for a DEBUG test client).
+    let reach: PeerReach
+    /// How it reached this Mac, in the device's words (Tailscale, Local Network, Private Address).
+    let route: RouteName
     var id: ObjectIdentifier { ObjectIdentifier(session) }
 
     var symbol: String { DeviceSymbol.for(model: model, name: name) }
@@ -761,11 +1019,13 @@ nonisolated enum DeviceSymbol {
     static func `for`(model: String?, name: String) -> String {
         if let model, !model.isEmpty {
             if model.hasPrefix("iPhone") { return "iphone" }
+            if model.hasPrefix("iPad") { return "ipad.landscape" }
             if model.hasPrefix("Mac") { return "laptopcomputer" }
             if model.hasPrefix("RealityDevice") { return "vision.pro" }
-            return "ipad.landscape"
+            // Anything else ("arm64", which a simulator from before 2026-11-29 reported) says
+            // nothing: the name decides.
         }
-        // A name says "Drew's iPad Pro" or "Files Mac iPad": the most specific word wins.
+        // A name says "Alex's iPad Pro" or "Files Mac iPad": the most specific word wins.
         for (word, symbol) in [("iPad", "ipad.landscape"), ("iPhone", "iphone"), ("Vision", "vision.pro"),
                                ("MacBook", "laptopcomputer"), ("iMac", "desktopcomputer"), ("Mac", "desktopcomputer")]
         where name.localizedStandardContains(word) { return symbol }

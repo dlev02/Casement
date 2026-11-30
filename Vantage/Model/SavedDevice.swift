@@ -37,11 +37,28 @@ struct ConnectionAddress: Equatable {
         self.port = number
     }
 
+    /// Why `text` can't be a private address, or nil when it can (a VPN or home-network IP, or a
+    /// name that isn't Tailscale's, which is checked once it resolves).
+    static func privateAddressProblem(_ text: String, port: UInt16) -> String? {
+        guard let address = try? ConnectionAddress(host: text, port: String(port)) else {
+            return "Enter an IP address or name, optionally followed by :port."
+        }
+        let host = NWEndpoint.Host(address.host)
+        if VantageNetwork.isTailscaleAddress(host) { return "That's a Tailscale address. Put it in Tailscale Address." }
+        if VantageNetwork.addressBytes(of: host) != nil, !VantageNetwork.isLocalNetworkAddress(host) {
+            #if DEBUG
+            if VantageNetwork.isLoopback(host) { return nil } // a test host on this machine
+            #endif
+            return "That address is on the internet. Use your VPN's address."
+        }
+        return nil
+    }
+
     enum AddressError: LocalizedError {
         case invalidHost, invalidPort
         var errorDescription: String? {
             switch self {
-            case .invalidHost: "Enter a Tailscale IP or MagicDNS name, optionally followed by :port."
+            case .invalidHost: "Enter a Tailscale name or IP address, optionally followed by :port."
             case .invalidPort: "Enter a port between 1 and 65535. Casement normally uses 47820."
             }
         }
@@ -90,9 +107,16 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     var playMacAudio: Bool?
     /// Black out the computer's own screen while connected (nil = off).
     var curtain: Bool?
+    /// Fill Windows: each window brought forward on the Mac fills its screen while this device is
+    /// connected (iPhone and iPad; nil = off). Syncs with the rest of the entry.
+    var fillWindows: Bool?
     /// Fluid, Balanced or Sharp Text (`QualityPreset`); nil is Balanced. Optional so devices saved
     /// by earlier builds decode; syncs with the rest of the entry.
     var quality: QualityPreset?
+    /// How much fits on the computer's display while it is fitted to this device (the session
+    /// panel's Display Size); nil is Default. Optional so devices saved by earlier builds decode;
+    /// syncs with the rest of the entry.
+    var displaySize: DisplaySize?
     /// On a PC, the keyboard's ⌘ presses Ctrl (and Control the Windows key), so ⌘C copies as it
     /// does on a Mac (`KeyRemap`). Nil means on for a PC; a Mac ignores it. Optional so devices
     /// saved by earlier builds decode.
@@ -102,11 +126,42 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// devices saved by earlier builds decode; nil until the first connection with a host that
     /// proves its identity. Syncs with the entry.
     var hostPublicKey: Data?
+    /// Where Casement Host answers without Tailscale: the computer's address on the person's own
+    /// VPN (WireGuard, ZeroTier, a work VPN) or home network, an IP or name with an optional
+    /// `:port` (the computer's port otherwise). Tried after the Bonjour route and before Tailscale,
+    /// always with Casement's own encryption and only against `hostPublicKey`, so it does nothing
+    /// until this device has paired. Not `homeAddress`, which is where Screen Sharing answers at the
+    /// login window. Optional so devices saved by earlier builds decode; syncs with the entry.
+    var privateAddress: String?
+    /// What the computer is, as its Casement Host last said ("MacBook Pro (14-inch, Nov 2023)",
+    /// `AuthResult.hostModel`). Nil until a host that sends it has answered, and from a PC for
+    /// now; cards then say "Mac" or "PC". Optional so earlier builds decode; syncs with the entry.
+    var model: String?
+
+    /// The private address as host and port, nil when none is saved or it doesn't parse.
+    var privateEndpoint: ConnectionAddress? {
+        guard let privateAddress, !privateAddress.isEmpty else { return nil }
+        return try? ConnectionAddress(host: privateAddress, port: String(port))
+    }
 
     /// What the device runs, from `os` (recorded from the host itself once it has answered).
     var platform: HostPlatform { HostPlatform(savedOS: os) }
+    /// Changes whenever the saved identity does (learned, forgotten, replaced), so a status checked
+    /// against the old one is checked again (the list, Info).
+    var identityCheckKey: String { hostPublicKey.map { $0.base64EncodedString() } ?? "none" }
     /// "Mac" or "PC" for this device.
     var hostNoun: HostNoun { HostNoun(platform) }
+    /// What the list says the computer is: the model it reported, short enough for one line
+    /// ("MacBook Pro (14-inch)"), else "Mac" or "PC". Info shows the whole model.
+    var kindName: String { model.map(Self.shortModel) ?? hostNoun.name }
+
+    /// "MacBook Pro (14-inch, Nov 2023)" → "MacBook Pro (14-inch)"; "Mac Studio (2023)" stays.
+    nonisolated static func shortModel(_ model: String) -> String {
+        guard let open = model.firstIndex(of: "("), let close = model.lastIndex(of: ")"), open < close else { return model }
+        let parts = model[model.index(after: open)..<close].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count > 1, let first = parts.first, !first.isEmpty else { return model }
+        return "\(model[..<open])(\(first))"
+    }
     /// Whether sessions fit the computer's display to this device, for a computer running
     /// `platform` (what the session heard, else what was saved).
     func fitsDisplay(on platform: HostPlatform) -> Bool {
@@ -124,7 +179,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -142,6 +197,44 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.playMacAudio = playMacAudio
         self.commandSendsControl = commandSendsControl
         self.hostPublicKey = hostPublicKey
+        self.privateAddress = privateAddress
+        self.model = model
+    }
+}
+
+/// Display Size: the computer's display, fitted to this device, with fewer points (everything
+/// larger) or more (more room). The device asks for its own size in points scaled by `factor` and
+/// the pixels it shows divided by it, so the picture keeps every pixel of the screen.
+nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case larger
+    case standard
+    case moreSpace
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .larger: String(localized: "Larger Text")
+        case .standard: String(localized: "Default")
+        case .moreSpace: String(localized: "More Space")
+        }
+    }
+
+    /// Points asked for, against this device's own.
+    var factor: Double {
+        switch self {
+        case .larger: 0.8
+        case .standard: 1
+        case .moreSpace: 1.25
+        }
+    }
+
+    /// `viewport` as the computer is asked to fit it: points times `factor`, scale divided by it,
+    /// so the pixels stay the same.
+    func applied(to viewport: Viewport) -> Viewport {
+        guard self != .standard else { return viewport }
+        return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
+                        scale: viewport.scale / factor)
     }
 }
 

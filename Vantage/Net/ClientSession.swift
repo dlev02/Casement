@@ -22,28 +22,76 @@ final class ClientSession {
         case failed(String)
     }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "client")
+    private let log = Log(.client)
     private let identity: DeviceIdentity
     private let deviceName: String
     private let deviceModel: String
 
     private(set) var state: State = .idle
     private(set) var pairingError: String?
+    /// Why the last attempt didn't get through, in the terms a person can act on; nil once a
+    /// session is up, and before the first attempt has ended.
+    private(set) var lastFailure: ConnectFailure?
+    /// When attempts started failing since the last open session (or since Connect).
+    private(set) var failingSince: Date?
+    /// A session was open on this computer since it was chosen, so a later attempt is a
+    /// reconnection rather than a first connection.
+    private(set) var hasConnected = false
+
+    /// Why an attempt failed, coarse enough to say in one sentence.
+    enum ConnectFailure: Equatable, Sendable {
+        /// No route opened a connection in time: asleep, off, or not on the network.
+        case noAnswer
+        /// The computer turned the connection away: nothing listening on Casement Host's port.
+        case refused
+        /// A connection opened but ended before it was ready (Casement Host quit or closed it).
+        case dropped
+    }
     private(set) var displays: [DisplayInfo] = []
     private(set) var capabilities: HostCapabilities?
     private(set) var activeConfig: StreamConfig?
+    /// The host's word on the stream's bitrate, sent whenever it moves (current hosts); nil until
+    /// then, and again with each new stream.
+    private(set) var streamStats: StreamStats?
     private(set) var hostName: String = ""
     private(set) var peerTailnetName: String?
     /// What the host runs: from the challenge as soon as it arrives, then from its capabilities.
     /// Nil from older hosts, which are all Macs.
     private(set) var hostPlatform: HostPlatform?
+    /// What the computer is, as its host said once this device signed in (`AuthResult.hostModel`).
+    private(set) var hostModel: String?
     /// The host's verified Ed25519 public key, once its challenge checked out. The session
     /// screen remembers it on the saved device (`DeviceStore.recordHostKey`), and every later
     /// connection must present the same one.
     private(set) var hostPublicKey: Data?
+    /// How this device paired on this connection (a code, a link, the Apple Account); nil when it
+    /// was already paired. The session screen keeps it in `ConnectionHistory` for Info.
+    private(set) var pairedBy: PairingMethod?
+    /// The computer's new identity, when the person chose to replace a changed one with a pairing
+    /// link's (`PairingLinkInbox.remember(_:for:replacesIdentity:)`) and this connection proved it:
+    /// the computer signed with the link's key and then took the link's proof (or already trusted
+    /// this device). The session screen writes it over the saved key (`DeviceStore.replaceHostKey`).
+    /// Never set for a link whose key or proof failed: the saved identity stays as it was.
+    private(set) var replacedHostKey: Data?
+    /// Why the session failed, when the connecting card can offer something better than Try Again.
+    private(set) var refusal: Refusal?
+
+    enum Refusal: Equatable, Sendable {
+        /// The computer proved a key other than the saved one.
+        case identityChanged
+        /// Too many wrong pairing codes: pairing opens again at `until`.
+        case pairingPaused(until: Date)
+        /// Too many wrong pairing codes: someone at the computer must allow pairing again.
+        case pairingLocked
+    }
     private(set) var lastRTTMillis: Double = 0
     /// How the current connection reaches the computer; nil until one is open.
     private(set) var route: HostRoute?
+    /// Where the current connection actually goes (Tailscale, a private network, …); nil until one is open.
+    private(set) var path: HostRoute.PathReach?
+    /// The connection is outside Tailscale: the local network, a cable or the person's own VPN.
+    /// (`-VantageDemoRoutes 1` counts a DEBUG test host on loopback as Tailscale, for pictures.)
+    var isOffTailnet: Bool? { path.map { $0 != .tailnet && !($0 == .loopback && ClientOptions.demoRoutes) } }
     /// The address the current connection reached, as the path resolved it (an IP for a name or a
     /// Bonjour service); nil until one is open.
     private(set) var remoteAddress: String?
@@ -51,6 +99,10 @@ final class ClientSession {
     /// keyboard, and nothing asks for a picture.
     private(set) var isInputOnly = false
     private(set) var hostStatus: HostStatus?
+    /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
+    /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
+    /// power cut looks the same), and again once a connection is open.
+    private(set) var goingAway: HostGoingAway?
 
     private var channel: MessageChannel?
     private var device: SavedDevice?
@@ -79,6 +131,17 @@ final class ClientSession {
     /// Mac audio (`audioConfig`, then `audioPacket`s) for the player. Only flows after
     /// `setMacAudio(true)` on a host that offers audio.
     var onAudio: ((Message) -> Void)?
+    /// The Apps rail and text focus (`appList`, `appIcon`, `textFocus`). Only flows after the
+    /// device subscribed or asked (`appCommand`, `windowOptions`).
+    var onApps: ((Message) -> Void)?
+    /// What agents on the computer are doing (`agentState`). Only flows from a host that offers agents.
+    var onAgents: ((AgentState) -> Void)?
+    /// Agents use the computer (`HostCapabilities.agents`); never send `agentControl` otherwise.
+    var hostOffersAgents: Bool { capabilities?.agents == true }
+    /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
+    var hostOffersApps: Bool { capabilities?.apps == true }
+    /// The host fills windows and reports text focus; never send `windowOptions` otherwise.
+    var hostOffersWindowOptions: Bool { capabilities?.windowFill == true || capabilities?.textFocus == true }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
@@ -136,28 +199,41 @@ final class ClientSession {
     /// What the Mac shows for this device ("iPad" on iOS, which hides the user's device name;
     /// the computer name from Sharing settings on a Mac).
     static var localDeviceName: String {
+        #if DEBUG
+        // `-VantageDeviceName <name>`: what the Mac shows for this device. A simulator gives its own
+        // name ("Casement Dec iPad") where a real iPad gives "iPad" (update-log pictures).
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-VantageDeviceName"), index + 1 < args.count { return args[index + 1] }
+        #endif
         #if canImport(UIKit)
-        UIDevice.current.name
+        return UIDevice.current.name
         #elseif os(macOS)
-        MacComputer.name
+        return MacComputer.name
         #else
-        "iPad"
+        return "iPad"
         #endif
     }
 
     var fingerprint: String { identity.fingerprint }
 
     func connect(to device: SavedDevice, viewport: Viewport, pairingCode: String? = nil, inputOnly: Bool? = nil) {
+        if self.device?.id != device.id { hasConnected = false }
         disconnect()
         if let inputOnly { isInputOnly = inputOnly }
         pairingError = nil
+        lastFailure = nil
+        failingSince = nil
+        refusal = nil
+        replacedHostKey = nil
         self.device = device
         fileLink.update(device)
+        log.notice("connecting to \(device.name, privacy: .private(mask: .hash)) (\(String(describing: device.platform), privacy: .public), \(ReportRedactor.addressKind(device.host), privacy: .public)\(self.isInputOnly ? ", trackpad and keyboard only" : "", privacy: .public))")
         do {
             let address = try ConnectionAddress(host: device.host, port: String(device.port))
             self.device?.host = address.host
             self.device?.port = address.port
         } catch {
+            log.error("can't connect: the saved address doesn't work: \(error)")
             state = .failed(error.localizedDescription)
             return
         }
@@ -180,12 +256,94 @@ final class ClientSession {
     }
 
     /// Release capture and held input while backgrounded; preserve the user's session intent.
+    /// The socket is cancelled at once: the app may be suspended before an awaited close runs.
     func suspendForBackground() {
         switch state {
         case .connecting, .authenticating, .connected, .reconnecting:
+            channel?.cancelNow()
+            log.info("leaving for the background: connection let go (was \(String(describing: self.state), privacy: .public))")
             disconnect()
             state = .suspended
         default: break // Keep a pairing prompt or explicit error intact.
+        }
+    }
+
+    // MARK: Away for a moment
+
+    /// The app went to the background and kept this connection (Settings → Connection → Stay
+    /// Connected After Leaving): the state stays `connected`, so nothing on screen changes, and
+    /// the host is asked to hold the stream. Ended by `resumeFromHold` (back in time) or
+    /// `suspendForBackground` (the time ran out).
+    private(set) var isHeldInBackground = false
+    /// The host holds video and sound on request (`streamPause`). False for older hosts and a PC.
+    var hostOffersStreamPause: Bool { capabilities?.streamPause == true }
+    /// Since the resume, no frame has come yet; checked by `watchForResumedPicture`.
+    private var awaitingResumedFrame = false
+    private var resumedPictureCheck: Task<Void, Never>?
+    /// How long the picture may stay as it was left after a resume before the connection is
+    /// taken for dead and made again (tests shorten it).
+    var resumedPictureLimit: Duration = .seconds(4)
+
+    /// Keeps the connection while the app is away. A host that offers it holds the stream (no
+    /// video or sound); an older one keeps sending, and what arrives is dropped here, with its
+    /// sound turned off meanwhile. Keys and buttons held on the computer are let go. Returns false
+    /// when there's no connected session to keep (the caller suspends as before).
+    func holdForBackground() -> Bool {
+        guard state == .connected, !isHeldInBackground else { return false }
+        isHeldInBackground = true
+        resumedPictureCheck?.cancel()
+        awaitingResumedFrame = false
+        if !isInputOnly {
+            if hostOffersStreamPause {
+                send(.streamPause(StreamPause(paused: true)))
+            } else if wantsMacAudio, hostOffersAudio {
+                send(.audioRequest(AudioRequest(enabled: false)))
+            }
+        }
+        send(.hostCommand(HostCommandMessage(command: .releaseAllInput)))
+        log.info("away: holding the connection (host pauses: \(self.hostOffersStreamPause, privacy: .public))")
+        return true
+    }
+
+    /// Back before the time ran out: the stream picks up where it was, with a keyframe at once and
+    /// no new handshake. The last picture stays until that keyframe lands; if none comes within
+    /// `resumedPictureLimit` (and the host hasn't said its display is asleep), the connection is
+    /// made again. Returns false when there was nothing held (the caller reconnects as before).
+    @discardableResult
+    func resumeFromHold() -> Bool {
+        guard isHeldInBackground else { return false }
+        isHeldInBackground = false
+        guard state == .connected else { return false }
+        log.info("back: resuming the held connection")
+        guard !isInputOnly else { return true }
+        if hostOffersStreamPause {
+            send(.streamPause(StreamPause(paused: false)))
+        } else {
+            send(.requestKeyframe)
+            if wantsMacAudio, hostOffersAudio { send(.audioRequest(AudioRequest(enabled: true))) }
+        }
+        // The view may have changed shape meanwhile (the app switcher's snapshots rotate it), and
+        // Low Power Mode may have come or gone.
+        if wantsFitDisplay, hostOffersDisplayFitting, case .fitViewport(let asked)? = lastRequest?.selection, asked != viewport {
+            sendStreamRequest(useVirtualDisplay: true)
+        }
+        frameRateMayHaveChanged()
+        watchForResumedPicture()
+        return true
+    }
+
+    private func watchForResumedPicture() {
+        awaitingResumedFrame = true
+        resumedPictureCheck?.cancel()
+        let id = connectionID
+        resumedPictureCheck = Task { [weak self, limit = resumedPictureLimit] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            guard let self, self.connectionID == id, self.awaitingResumedFrame, self.state == .connected else { return }
+            self.awaitingResumedFrame = false
+            // A sleeping display or a missing picture is already explained on screen.
+            guard !self.isDisplayAsleep, !self.isScreenUnavailable, let device = self.device else { return }
+            self.log.info("no picture since resuming; connecting again")
+            self.connect(to: device, viewport: self.viewport, pairingCode: self.pairingCode, inputOnly: self.isInputOnly)
         }
     }
 
@@ -197,6 +355,10 @@ final class ClientSession {
         connectionID = UUID()
         connectionTask?.cancel()
         connectionTask = nil
+        isHeldInBackground = false
+        awaitingResumedFrame = false
+        resumedPictureCheck?.cancel()
+        resumedPictureCheck = nil
         fileLink.screenDidEnd() // files keep moving on a Mac that allows it
         let oldChannel = channel
         channel = nil
@@ -205,6 +367,7 @@ final class ClientSession {
         hostStatus = nil
         stopAwaitingFittedStream()
         route = nil
+        path = nil
         Task {
             if saysGoodbye { try? await oldChannel?.send(.disconnect(DisconnectMessage(reason: "closed"))) }
             await oldChannel?.close()
@@ -237,7 +400,7 @@ final class ClientSession {
     func updateViewport(_ viewport: Viewport) {
         guard viewport != self.viewport else { return }
         self.viewport = viewport
-        guard state == .connected, wantsFitDisplay, hostOffersDisplayFitting else { return }
+        guard state == .connected, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting else { return }
         // Before the first picture the host's answer brings the refit: one request at a time.
         guard !isAwaitingFittedStream else { return }
         sendStreamRequest(useVirtualDisplay: true)
@@ -260,7 +423,7 @@ final class ClientSession {
     /// isn't sent 120 fps, and gets 120 back once it can show them.
     private func frameRateMayHaveChanged() {
         let fps = DisplayFrameRate.current()
-        guard state == .connected, !isAwaitingFittedStream, var request = lastRequest, request.targetFPS != fps else { return }
+        guard state == .connected, !isHeldInBackground, !isAwaitingFittedStream, var request = lastRequest, request.targetFPS != fps else { return }
         log.info("asking for \(fps) fps (was \(request.targetFPS))")
         request.targetFPS = fps
         lastRequest = request
@@ -429,40 +592,56 @@ final class ClientSession {
                 state = .failed("Invalid port")
                 return
             }
-            let routes = HostRoute.candidates(for: device, port: port)
-            var channel = MessageChannel(connection: NWConnection(to: routes[0].endpoint, using: VantageNetwork.tcpParameters()),
-                                         label: "vantage.client.session")
+            var remaining = HostRoute.candidates(for: device, port: port)
+            var channel: MessageChannel?
             var timeout: Task<Void, Never>?
             do {
-                // The local network first when the computer is advertising there; anything going
-                // wrong on it (gone a moment ago, Local Network off on the computer, a device that
-                // can't prove the key) falls through to Tailscale at once.
+                // The local service, then the private address, then Tailscale, each started if the
+                // one before hasn't connected in a moment (`HostRoute.connectFirst`); a handshake
+                // that goes wrong on any but the last (gone a moment ago, Local and VPN Connections
+                // off on the computer, a device that can't prove the key) falls through to the next.
                 var opened: (authenticated: Bool, fileToken: Data?, keys: SessionKeys?)?
-                for (index, candidate) in routes.enumerated() {
-                    if index > 0 {
-                        channel = MessageChannel(connection: NWConnection(to: candidate.endpoint, using: VantageNetwork.tcpParameters()),
-                                                 label: "vantage.client.session")
+                // A computer that proved another identity on any route: a fact about the computer,
+                // not the route. The other routes are still tried (a private address may now lead
+                // to another machine while Tailscale reaches the right one), but if none gets
+                // through, this is what the person hears: the identity-changed card, no retries.
+                var identityChanged: ProtocolErrorMessage?
+                while opened == nil, !remaining.isEmpty {
+                    var refused = false
+                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session", refused: &refused) else {
+                        if let identityChanged { throw identityChanged }
+                        // Logged, so no name: "refused" is what `failure(of:)` looks for.
+                        throw ChannelError.connectionFailed(refused ? "the computer refused the connection" : "no route to the computer answered")
                     }
-                    self.channel = channel
+                    let candidate = remaining[index]
+                    channel = connected
+                    self.channel = connected
+                    guard connectionID == id, !Task.isCancelled else { await connected.close(); return }
                     // Also bound the handshake: an accepted socket need not send a challenge.
-                    timeout = Task { [channel] in
+                    log.info("trying the \(candidate.description, privacy: .public) route (\(ReportRedactor.addressKind("\(candidate.endpoint)"), privacy: .public), \(index + 1) of \(remaining.count), attempt \(self.reconnectAttempts + 1), timeout \(candidate.connectTimeout.components.seconds) s)")
+                    timeout = Task {
                         do { try await Task.sleep(for: candidate.connectTimeout) } catch { return }
-                        await channel.close()
+                        await connected.close()
                     }
                     do {
-                        try await channel.start()
-                        guard connectionID == id, !Task.isCancelled else {
-                            timeout?.cancel(); await channel.close(); return
-                        }
-                        opened = try await handshake(channel: channel, viewport: viewport, id: id, route: candidate)
+                        opened = try await handshake(channel: connected, viewport: viewport, id: id, route: candidate)
                         route = candidate
-                        break
-                    } catch where candidate.isLocal && index + 1 < routes.count && connectionID == id && !Task.isCancelled {
+                        log.info("handshake done over the \(candidate.description, privacy: .public) route: \(opened?.authenticated == true ? "signed in" : "waiting for a pairing code", privacy: .public), \(opened?.keys != nil ? "encrypted by Casement" : "Tailscale's encryption", privacy: .public)")
+                    } catch {
+                        if let refusal = error as? ProtocolErrorMessage, refusal.code == Self.identityChangedCode { identityChanged = refusal }
+                        guard index + 1 < remaining.count, connectionID == id, !Task.isCancelled else {
+                            // The last route went wrong without a refusal of its own.
+                            if let identityChanged, !(error is ProtocolErrorMessage) { throw identityChanged }
+                            throw error
+                        }
                         timeout?.cancel()
-                        await channel.close()
-                        log.info("local connection didn't work (\(error.localizedDescription, privacy: .public)); trying Tailscale")
+                        await connected.close()
+                        let routeName = candidate.description
+                        log.info("\(routeName, privacy: .public) route didn't work (\(Self.loggable(error), privacy: .public)); trying the next")
+                        remaining.removeFirst(index + 1)
                     }
                 }
+                guard let channel else { throw ClientHandshakeError.badHandshake }
                 guard let opened else { throw ClientHandshakeError.badHandshake }
                 let (authenticated, fileToken, keys) = opened
                 timeout?.cancel()
@@ -495,7 +674,14 @@ final class ClientSession {
                     }
                 }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
+                let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
+                log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
+                goingAway = nil
                 state = .connected
+                hasConnected = true
+                lastFailure = nil
+                failingSince = nil
+                log.notice("connected: \(self.isInputOnly ? "trackpad and keyboard" : "screen", privacy: .public) session, host \(self.hostPlatform.map { String(describing: $0) } ?? "unknown", privacy: .public), codecs \(self.capabilities?.codecs.map(\.rawValue).joined(separator: ",") ?? "?", privacy: .public), max \(self.capabilities?.maxFPS ?? 0) fps")
                 connectedAt = .now
                 if !isInputOnly {
                     // The file channel goes to the address this connection resolved to, so the
@@ -509,8 +695,10 @@ final class ClientSession {
                 while let message = try await channel.receive() {
                     guard connectionID == id, !Task.isCancelled else { break }
                     if case .disconnect = message {
+                        log.notice("the computer ended the session")
                         await channel.close()
                         self.channel = nil
+                        isHeldInBackground = false
                         fileLink.screenDidEnd()
                         state = .failed("The Mac ended the session.")
                         return
@@ -518,69 +706,166 @@ final class ClientSession {
                     if reconnectAttempts > 0, Self.answersStream(message) { reconnectAttempts = 0 }
                     route(message)
                 }
+                if connectionID == id, !Task.isCancelled { log.notice("the connection closed (the computer quit, slept or went away)") }
             } catch let error as ProtocolErrorMessage {
                 timeout?.cancel()
-                await channel.close()
+                await channel?.close()
                 guard connectionID == id, !Task.isCancelled else { return }
+                // The words name the computer ("Studio Mac's identity has changed…"); the code says which refusal.
+                log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .private)")
                 self.channel = nil
                 fileLink.screenDidEnd()
+                refusal = Self.refusal(of: error)
                 state = .failed(error.message)
                 return
             } catch {
-                log.error("connection error: \(error.localizedDescription)")
+                if connectionID == id, !Task.isCancelled {
+                    lastFailure = Self.failure(of: error, opened: channel != nil)
+                    if failingSince == nil { failingSince = Date() }
+                }
+                log.error("connection error: \(error)\(connectedAt.map { " after \(($0.duration(to: .now)).components.seconds) s connected" } ?? "", privacy: .public)")
             }
             timeout?.cancel()
-            await channel.close()
+            await channel?.close()
             guard connectionID == id, !Task.isCancelled else { return }
             self.channel = nil
             route = nil
+            path = nil
             remoteAddress = nil
             fileLink.screenDidDrop() // an older Mac's file channel goes too; files wait for the next one
+            if isHeldInBackground {
+                // Dropped while the app is away: nothing retries in the background; coming back does.
+                isHeldInBackground = false
+                fileLink.screenDidEnd()
+                state = .suspended
+                log.info("away: the held connection dropped; reconnecting on return")
+                return
+            }
             if let connectedAt, ContinuousClock.now - connectedAt > .seconds(10) { reconnectAttempts = 0 }
             reconnectAttempts += 1
             guard reconnectAttempts <= 40 else {
+                log.error("gave up reconnecting after 40 attempts")
                 fileLink.screenDidEnd()
                 state = .failed("Couldn’t reach the Mac. Check that Casement Host and Tailscale are running on both devices.")
                 return
             }
             state = .reconnecting
-            do { try await Task.sleep(for: reconnectDelay(reconnectAttempts)) }
+            let delay = reconnectDelay(reconnectAttempts)
+            log.info("reconnecting: attempt \(self.reconnectAttempts) of 40 in \(Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18, format: .fixed(precision: 1)) s")
+            do { try await Task.sleep(for: delay) }
             catch { return }
         }
+    }
+
+    /// What a failed attempt means for the person: no answer at all, a refusal, or a connection
+    /// that ended early. `opened` is whether any route connected.
+    /// An error as a log line may write it: a refusal by its code, since its words name the computer.
+    nonisolated static func loggable(_ error: any Error) -> String {
+        if let refusal = error as? ProtocolErrorMessage { return "refused (\(refusal.code))" }
+        return error.localizedDescription
+    }
+
+    nonisolated static func failure(of error: any Error, opened: Bool) -> ConnectFailure {
+        let text = "\(error)".lowercased()
+        if text.contains("refused") || text.contains("econnrefused") { return .refused }
+        return opened ? .dropped : .noAnswer
     }
 
     /// Returns whether the session is authenticated, the host's file channel token if it gave one,
     /// and the keys sealing this connection when it's encrypted.
     private func handshake(channel: MessageChannel, viewport: Viewport, id: UUID,
                            route: HostRoute) async throws -> (authenticated: Bool, fileToken: Data?, keys: SessionKeys?) {
-        let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: route.offersEncryption,
-                                       requiresEncryption: route.isLocal)
+        // Where this connection really goes decides what it may do: only over Tailscale may a key
+        // this device has never seen be accepted, or the six-digit code sent.
+        let path = HostRoute.pathReach(of: channel)
+        let rules: HostRoute.Rules
+        do {
+            rules = try route.rules(on: path)
+            if device?.hostPublicKey == nil, !rules.mayLearnKey { throw HostRoute.Refusal.needsPairing }
+        } catch let refusal as HostRoute.Refusal {
+            let pathName = path.description, routeName = route.description
+            log.error("not signing in over \(pathName, privacy: .public) (\(routeName, privacy: .public)): \(String(describing: refusal), privacy: .public)")
+            throw ProtocolErrorMessage(code: "route", message: refusal.message(deviceName: device?.name ?? "the computer",
+                                                                                 host: device?.hostNoun ?? HostNoun(.macOS)))
+        }
+        self.path = path
+        let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
+                                       requiresEncryption: rules.requiresEncryption)
         let features = isInputOnly
             ? ClientFeatures(dictation: true, inputOnly: true)
-            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true)
+            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true)
         let hello = Hello(clientName: deviceName, deviceModel: deviceModel, appVersion: "1.0",
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
                           maxDecodeWidth: isInputOnly ? 0 : 4096, maxDecodeHeight: isInputOnly ? 0 : 2304, viewport: isInputOnly ? nil : viewport,
                           features: features)
-        try await channel.send(.hello(exchange.prepare(hello)))
+        // A pairing link scanned or pasted for this computer: the hello names it, so a computer
+        // off Tailscale lets this unpaired device get as far as a challenge.
+        let link = device.flatMap { PairingLinkInbox.shared.link(for: $0.id) }
+        // The person chose to replace this computer's changed identity with the link's: the link's
+        // key is the one the computer must prove, instead of the saved one.
+        let replacing = link != nil && device.map { PairingLinkInbox.shared.replacesIdentity(for: $0.id) } == true
+        // Off Tailscale an unpaired device must also name an Apple Account pairing secret before
+        // any challenge: the one held for the key on record (never one learned here), and only
+        // when this device has never signed in to the computer, so a paired device's hellos
+        // don't carry it.
+        let namedAccount = link == nil && !rules.mayLearnKey && device.map { ConnectionHistory.entry(for: $0.id)?.firstConnected == nil } == true
+            ? device?.hostPublicKey.flatMap(AccountPairingItems.secret(for:)) : nil
+        var prepared = exchange.prepare(hello)
+        prepared.pairingLink = link?.id ?? namedAccount?.id
+        pairedBy = nil
+        try await channel.send(.hello(prepared))
 
-        guard case let .challenge(challenge)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
+        let first = try await channel.receive()
+        if case .authResult(let refused)? = first {
+            // Turned away before a challenge (off Tailscale and not paired, or a link it no longer shows).
+            if link != nil, let device { PairingLinkInbox.shared.done(for: device.id) }
+            throw ProtocolErrorMessage(code: refused.status.rawValue, message: Self.earlyRefusal(refused, sentLink: link != nil,
+                                                                                                sentAccount: namedAccount != nil, device: device))
+        }
+        guard case let .challenge(challenge)? = first else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
         hostName = challenge.hostName
         peerTailnetName = challenge.peerTailnetName
         hostPlatform = challenge.hostPlatform
         state = .authenticating
+        log.info("challenge from a \(String(describing: challenge.hostPlatform ?? .macOS), privacy: .public) host: \(challenge.isPaired ? "already paired" : "not paired yet", privacy: .public), \(self.device?.hostPublicKey == nil ? "first connection" : "identity on record", privacy: .public)")
 
         // The host proves it holds the key it names, and that key must be the one this device was
         // first connected to. Only then is anything signed or a pairing code sent.
         do {
-            hostPublicKey = try exchange.verify(challenge, expected: device?.hostPublicKey)
+            hostPublicKey = try exchange.verify(challenge, expected: replacing ? link?.hostPublicKey : device?.hostPublicKey)
+            // A key learned on this first connection holds for the rest of the session too: a
+            // reconnection used to compare against the copy taken before it was learned (none) and
+            // accepted whatever key answered next.
+            if device?.hostPublicKey == nil { device?.hostPublicKey = hostPublicKey }
         } catch let failure as HostIdentityCheck.Failure {
-            throw ProtocolErrorMessage(code: "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
+            log.error("the computer's identity check failed: \(String(describing: failure), privacy: .public)")
+            throw ProtocolErrorMessage(code: failure == .changed ? Self.identityChangedCode : "hostIdentity", message: failure.message(deviceName: device?.name ?? challenge.hostName,
                                                                                       host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
-        let signature = try identity.sign(exchange.transcript(for: challenge, purpose: .screen))
-        let auth = Authenticate(signature: signature, pairingCode: challenge.isPaired ? nil : pairingCode)
+        // Not paired yet and no link: the Apple Account pairing secret the person's iCloud Keychain
+        // holds for exactly the key this computer just proved it has. On Tailscale with no key on
+        // record, that item is what authenticates a never-seen computer's key; off Tailscale the
+        // key is the one on record. A code the person typed (over Tailscale) goes instead.
+        let typedCode = challenge.isPaired || !rules.mayLearnKey ? nil : pairingCode
+        let account = challenge.isPaired || link != nil || typedCode != nil ? nil
+            : namedAccount.flatMap { $0.hostPublicKey == hostPublicKey ? $0 : nil } ?? hostPublicKey.flatMap(AccountPairingItems.secret(for:))
+        // Off Tailscale the code would only go to a computer this device can't tell from one in
+        // the middle, so it stays here; that computer pairs this device over Tailscale.
+        // A pairing link or Apple Account secret proves itself anywhere: its key was pinned.
+        if !challenge.isPaired, !rules.mayLearnKey, link == nil, account == nil {
+            throw ProtocolErrorMessage(code: "route", message: HostRoute.Refusal.needsPairing.message(
+                deviceName: device?.name ?? challenge.hostName, host: HostNoun(challenge.hostPlatform ?? .macOS)))
+        }
+        let transcript = exchange.transcript(for: challenge, purpose: .screen)
+        let signature = try identity.sign(transcript)
+        // Unpaired: a code the person typed (over Tailscale) goes as before; otherwise the link's or
+        // the account secret's proof over exactly what was signed. The secret never leaves this device.
+        let proof = challenge.isPaired || typedCode != nil ? nil
+            : link.map { PairingLink.proof(secret: $0.secret, id: $0.id, clientBytes: transcript) }
+                ?? account.map { AccountPairing.proof($0, clientBytes: transcript) }
+        if account != nil, proof != nil { log.info("pairing through the Apple Account") }
+        let auth = Authenticate(signature: signature, pairingCode: typedCode, pairingProof: proof)
         // Sealed from here when the host answered the key share; the pairing code with it.
         let keys = try exchange.sessionKeys(for: challenge)
         if let keys { await channel.encrypt(with: keys) }
@@ -588,22 +873,61 @@ final class ClientSession {
 
         guard case let .authResult(result)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
+        log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message == nil ? "" : ": ", privacy: .public)\(result.message ?? "", privacy: .private)")
+        // A link that paired, or one the computer refused, is spent either way.
+        if link != nil, proof != nil, result.status == .ok || result.status == .denied, let device { PairingLinkInbox.shared.done(for: device.id) }
         switch result.status {
         case .ok:
+            if !challenge.isPaired { pairedBy = typedCode != nil ? .code : link != nil ? .link : account != nil ? .appleAccount : nil }
+            // The link's key, proved by its signature above, and its secret by the host's answer
+            // (or the computer already trusted this device under that key).
+            if replacing, let key = hostPublicKey, key == link?.hostPublicKey, challenge.isPaired || pairedBy == .link {
+                replacedHostKey = key
+                device?.hostPublicKey = key // reconnections in this session expect it from now on
+                log.notice("replaced the computer's identity with the pairing link's")
+            }
             displays = result.displays ?? []
             capabilities = result.capabilities
             if let platform = result.capabilities?.platform { hostPlatform = platform }
+            hostModel = result.hostModel
             onCursorShape?(nil) // until the host sends the pointer it leaves out of the video
             return (true, result.sessionToken, keys)
         case .pairingRequired, .badPairingCode:
+            // The host says why (wrong, or expired); older hosts' wording was always one of those.
             pairingError = result.status == .badPairingCode
-                ? "Incorrect pairing code. Check the code in Casement Host on your Mac and try again."
+                ? result.message ?? "Incorrect pairing code. Check the code in Casement Host on \(HostNoun(hostPlatform ?? .macOS).the) and try again."
                 : nil
             state = .pairingRequired
             return (false, nil, nil)
         default:
             throw ProtocolErrorMessage(code: result.status.rawValue, message: result.message ?? "Authentication failed")
         }
+    }
+
+    private static let identityChangedCode = "hostIdentityChanged"
+
+    private static func refusal(of error: ProtocolErrorMessage) -> Refusal? {
+        if error.code == identityChangedCode { return .identityChanged }
+        guard error.code == AuthStatus.denied.rawValue else { return nil }
+        if let minutes = SessionAdmission.pausedMinutes(in: error.message) {
+            return .pairingPaused(until: Date().addingTimeInterval(TimeInterval(minutes * 60)))
+        }
+        return error.message == SessionAdmission.lockedResult.message ? .pairingLocked : nil
+    }
+
+    /// What to say when the computer turns the hello away. A Casement Host from before pairing
+    /// links refuses an unpaired device off Tailscale with its own words about Tailscale.
+    private static func earlyRefusal(_ result: AuthResult, sentLink: Bool, sentAccount: Bool, device: SavedDevice?) -> String {
+        let message = result.message ?? "\(device?.name ?? "The computer") refused the connection."
+        if sentLink, message.hasPrefix("Pair this device over Tailscale first") {
+            return "Update Casement Host on \(device?.hostNoun.the ?? "the computer") to pair this way."
+        }
+        // The computer doesn't take the Apple Account secret this device holds (turned off there,
+        // replaced and not synced yet, or this device was removed): its words are about links.
+        if sentAccount, result.status == .denied, !message.hasPrefix("Too many") {
+            return HostRoute.Refusal.needsPairing.message(deviceName: device?.name ?? "the computer", host: device?.hostNoun ?? HostNoun(.macOS))
+        }
+        return message
     }
 
     /// The host took the stream request: it said how it's doing or started sending.
@@ -616,7 +940,10 @@ final class ClientSession {
 
     private func route(_ message: Message) {
         switch message {
+        case .videoFrame where isHeldInBackground, .audioPacket where isHeldInBackground:
+            break // an older host still sending while the app is away
         case .videoConfig, .videoFrame:
+            if case .videoFrame = message { awaitingResumedFrame = false }
             onVideo?(message)
         case .cursorPosition(let position):
             onCursor?(position)
@@ -626,7 +953,10 @@ final class ClientSession {
             onClipboard?(payload)
         case .streamConfig(let config):
             activeConfig = config
+            streamStats = nil // a new stream starts at its own bitrate
             if isAwaitingFittedStream { fittedStreamAnswered() }
+        case .streamStats(let stats):
+            streamStats = stats
         case .hostStatus(var status):
             #if DEBUG
             switch ClientOptions.hostStatusFixture {
@@ -635,9 +965,18 @@ final class ClientSession {
             default: break
             }
             #endif
-            hostStatus = status
+            if let reason = status.goingAway {
+                goingAway = reason
+                log.notice("the computer is going away: \(reason.rawValue, privacy: .public)")
+            } else {
+                hostStatus = status
+            }
         case .curtainStatus(let status):
             curtainStatus = status
+        case .appList, .appIcon, .textFocus:
+            onApps?(message)
+        case .agentState(let state):
+            onAgents?(state)
         case .dictationResult(let result):
             onDictationResult?(result)
         case .audioConfig, .audioPacket:
@@ -654,6 +993,8 @@ final class ClientSession {
 
     #if canImport(UIKit)
     static func hardwareModel() -> String {
+        // A simulator's `uname` says "arm64", which gave every simulator an iPad's glyph on the Mac.
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
         var systemInfo = utsname()
         uname(&systemInfo)
         let mirror = Mirror(reflecting: systemInfo.machine)
@@ -710,7 +1051,7 @@ extension HostIdentityCheck.Failure {
         case .badSignature:
             "\(deviceName) couldn't prove its identity, so Casement didn't sign in. Check that this is the right \(host.name) and try again."
         case .changed:
-            "\(deviceName)'s identity has changed since Casement last connected to it. If Casement Host was reinstalled there, edit \(deviceName) in Casement and choose Forget Identity. Otherwise, don't connect."
+            "\(deviceName)'s identity has changed since Casement last connected to it. If Casement Host was reinstalled or reset there, scan its pairing QR code. Otherwise, don't connect."
         case .unencrypted:
             "Update Casement Host on \(deviceName) to connect over the local network."
         }

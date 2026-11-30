@@ -49,12 +49,12 @@ public class GoldenVectorTests
         }),
         ("challenge", new Challenge
         {
-            HostName = "DREW-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = false,
-            PeerTailnetName = "drew@example.com", HostPlatform = "windows",
+            HostName = "DESK-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = false,
+            PeerTailnetName = "you@example.com", HostPlatform = "windows",
         }),
         ("challengeSigned", new Challenge
         {
-            HostName = "DREW-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = true,
+            HostName = "DESK-PC", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = true,
             HostPlatform = "windows", HostSignature = Signature64,
         }),
         ("helloKeyShare", new Hello
@@ -69,6 +69,13 @@ public class GoldenVectorTests
             HostPlatform = "macos", HostSignature = Signature64, HostKeyShare = Token,
         }),
         ("authenticate", new Authenticate { Signature = Signature64, PairingCode = "024680" }),
+        ("helloPairingLink", new Hello
+        {
+            ProtocolVersion = 2, ClientName = "iPhone", DeviceModel = "iPhone18,1", AppVersion = "1.0", ClientPublicKey = Key32,
+            SupportedCodecs = [VideoCodec.Hevc, VideoCodec.H264], MaxDecodeWidth = 4096, MaxDecodeHeight = 2304,
+            ClientNonce = Token, ClientKeyShare = Key32, PairingLink = [.. Token.Take(8)],
+        }),
+        ("authenticatePairingProof", new Authenticate { Signature = Signature64, PairingProof = Token }),
         ("authResultInputOnly", new AuthResult
         {
             Status = AuthStatus.Ok,
@@ -76,6 +83,24 @@ public class GoldenVectorTests
             {
                 Codecs = [], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 0, Platform = "macos",
                 InputOnlySessions = true, Stylus = true,
+            },
+        }),
+        ("authResultStreamPause", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                StreamPause = true,
+            },
+        }),
+        ("authResultSiri", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                Siri = true,
             },
         }),
         ("authResultOk", new AuthResult
@@ -89,6 +114,11 @@ public class GoldenVectorTests
         }),
         ("authResultPairing", new AuthResult { Status = AuthStatus.PairingRequired, Message = "Enter the pairing code shown on the PC" }),
         ("authResultProbe", new AuthResult { Status = AuthStatus.Ok, Readiness = new HostReadiness { ScreenRecordingGranted = true, AccessibilityGranted = true } }),
+        ("authResultProbeModel", new AuthResult
+        {
+            Status = AuthStatus.Ok, Readiness = new HostReadiness { ScreenRecordingGranted = true, AccessibilityGranted = false },
+            HostModel = "MacBook Pro (14-inch, Nov 2023)",
+        }),
         ("displayList", new DisplayList { Displays = [Display] }),
         ("selectDisplayFit", new SelectDisplay
         {
@@ -106,8 +136,62 @@ public class GoldenVectorTests
         ("requestKeyframe", RequestKeyframe.Instance),
         ("curtainRequest", new CurtainRequest { Enabled = true }),
         ("curtainStatus", new CurtainStatus { IsUp = false, Unavailable = "Casement Host can't do this." }),
+        ("streamPause", new StreamPause { Paused = true }),
+        ("appCommandActivate", new AppCommand { Action = AppActions.Activate, Pid = 4242, BundleID = "com.apple.Safari" }),
+        ("appCommandIcons", new AppCommand { Action = AppActions.Icons, IconIDs = ["3f2a9c01b7e4d5a6", "0011223344556677"] }),
+        ("windowOptions", new WindowOptions { FillWindows = true, ReportTextFocus = false }),
+        ("appList", new AppList
+        {
+            Apps =
+            [
+                new RunningApp { Pid = 4242, BundleID = "com.apple.Safari", Name = "Safari", IsFront = true, IsHidden = false, IconID = "3f2a9c01b7e4d5a6" },
+                new RunningApp { Pid = 77, Name = "Ünïcode Tool ✓", IsFront = false, IsHidden = true, IconID = "0011223344556677" },
+            ],
+        }),
+        ("appIcon", new AppIcon { IconID = "3f2a9c01b7e4d5a6", Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF] }),
+        ("textFocus", new TextFocus { IsTextField = true }),
+        ("authResultAgents", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos", Agents = true,
+            },
+        }),
+        ("agentControlApprove", new AgentControl
+        {
+            Action = AgentControlActions.Approve, AgentID = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", ApprovalID = "a12", Remember = true,
+        }),
+        ("agentControlPauseAll", new AgentControl { Action = AgentControlActions.Pause }),
+        ("agentStateWorking", new AgentState
+        {
+            Agents =
+            [
+                new AgentSummary
+                {
+                    Id = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", Name = "Claude Code", Kind = "claudeCode", Color = 3, State = AgentRunStates.Working,
+                    Activity = "Pressing “New issue” in Safari", Point = new AgentPoint { DisplayID = 1, X = 1180.5, Y = 240.25 }, UnreadReports = 1,
+                },
+                new AgentSummary { Id = "0F1E2D3C-4B5A-4968-8776-655443322110", Name = "Codex", Kind = "codex", Color = 5, State = AgentRunStates.PausedForYou },
+            ],
+            Approvals =
+            [
+                new AgentApproval
+                {
+                    Id = "a12", AgentID = "9C1D2E3F-4A5B-4C6D-8E7F-0A1B2C3D4E5F", Title = "Open Terminal?",
+                    Detail = "Claude Code wants to open Terminal.", BundleID = "com.apple.Terminal", CanRemember = true, ExpiresIn = 118,
+                },
+            ],
+            IsPaused = false, Revision = 4_294_967_295,
+        }),
         ("clipboard", new ClipboardPayload { Text = "Line one\nLíne two ✓", ImagePNG = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE], Rtf = Encoding.UTF8.GetBytes("{\\rtf1 hi}") }),
         ("hostCommand", new HostCommandMessage { Command = HostCommand.SleepDisplay }),
+        ("hostCommandOpenSiri", new HostCommandMessage { Command = HostCommand.OpenSiri }),
+        ("streamStats", new StreamStats
+        {
+            CaptureFPS = 59.5, EncodeMillis = 4.25, BitrateKbps = 8_400, TargetBitrateKbps = 20_000,
+            FramesSent = 9_007_199_254_740_993, FramesSkipped = 12,
+        }),
         ("ping", new Ping { SentAtNanos = 18_446_744_073_709_551_615 }),
         ("pong", new Pong { EchoNanos = 9_007_199_254_740_993 }),
         ("disconnect", new DisconnectMessage { Reason = "The PC ended the session." }),
@@ -131,6 +215,10 @@ public class GoldenVectorTests
         {
             IsScreenLocked = true, IsSecureInputActive = false, InputPath = HostInputPath.Native, Message = "The PC is locked",
             ControlsSecureDesktop = true,
+        }),
+        ("hostStatusGoingAway", new HostStatus
+        {
+            IsScreenLocked = false, IsSecureInputActive = false, InputPath = HostInputPath.Native, GoingAway = "quitting",
         }),
         ("fileOffer", new FileOffer
         {
@@ -261,5 +349,16 @@ public class GoldenVectorTests
                     break;
             }
         }
+    }
+
+    /// <summary>The pairing link's proof, as the Swift side computes it (<c>SessionAdmissionTests.thePairingProofMatchesItsVector</c>).</summary>
+    [Fact]
+    public void PairingProofMatchesSwift()
+    {
+        byte[] secret = [.. Enumerable.Range(0, 32).Select(i => (byte)i)];
+        byte[] id = [.. Enumerable.Range(0, 8).Select(i => (byte)(0xA0 + i))];
+        byte[] clientBytes = [.. Encoding.UTF8.GetBytes("vantage-auth-v2"), .. Enumerable.Repeat((byte)1, 129)];
+        Assert.Equal("b095c07a0d76c67c9c248a9b26eeec79bfea7bbece2995d458d048f5b7f6c531",
+                     Convert.ToHexStringLower(Vantage.Protocol.Auth.PairingLinkProof.Compute(secret, id, clientBytes)));
     }
 }

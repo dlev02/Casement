@@ -114,7 +114,7 @@ public actor FileTransferEngine {
     private let channel: MessageChannel
     private let role: FileTransferRole
     private let config: FileTransferConfiguration
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage", category: "files")
+    private let log = Log(.files)
     private var isClosed = false
 
     // Outgoing: one at a time, FIFO.

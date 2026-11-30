@@ -1,0 +1,74 @@
+using System.Text.Json.Serialization;
+
+namespace Vantage.Protocol.Messages;
+
+// The Apps rail, Fill Windows and text focus (Swift Messages/AppMessages.swift). This host knows
+// the types so both sides stay in step, but doesn't offer any of it: it never advertises
+// HostCapabilities.Apps, WindowFill or TextFocus, so a device never sends AppCommand or
+// WindowOptions here, and the host never sends AppList, AppIcon or TextFocus.
+
+/// <summary>What an <see cref="AppCommand"/> asks for (a string, so a newer action still decodes).</summary>
+public static class AppActions
+{
+    public const string Subscribe = "subscribe";
+    public const string Unsubscribe = "unsubscribe";
+    public const string Activate = "activate";
+    public const string Hide = "hide";
+    public const string Quit = "quit";
+    public const string Icons = "icons";
+}
+
+/// <summary>Device → host (67): the Apps rail's requests. Gated on <c>HostCapabilities.apps</c>.</summary>
+public sealed record AppCommand : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.AppCommand;
+    /// <summary>An <see cref="AppActions"/> value.</summary>
+    [JsonPropertyName("action")] public required string Action { get; init; }
+    [JsonPropertyName("pid")] public int? Pid { get; init; }
+    [JsonPropertyName("bundleID")] public string? BundleID { get; init; }
+    [JsonPropertyName("iconIDs")] public IReadOnlyList<string>? IconIDs { get; init; }
+}
+
+/// <summary>One running app as the rail shows it.</summary>
+public sealed record RunningApp
+{
+    [JsonPropertyName("pid")] public required int Pid { get; init; }
+    [JsonPropertyName("bundleID")] public string? BundleID { get; init; }
+    [JsonPropertyName("name")] public required string Name { get; init; }
+    [JsonPropertyName("isFront")] public required bool IsFront { get; init; }
+    [JsonPropertyName("isHidden")] public required bool IsHidden { get; init; }
+    [JsonPropertyName("iconID")] public required string IconID { get; init; }
+}
+
+/// <summary>Host → device (76): every ordinary running app, front first, then most recently used.</summary>
+public sealed record AppList : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.AppList;
+    [JsonPropertyName("apps")] public required IReadOnlyList<RunningApp> Apps { get; init; }
+}
+
+/// <summary>Host → device (77): one app icon as a PNG of about 120 pixels.</summary>
+public sealed record AppIcon : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.AppIcon;
+    [JsonPropertyName("iconID")] public required string IconID { get; init; }
+    [JsonPropertyName("png")] public required byte[] Png { get; init; }
+}
+
+/// <summary>
+/// Device → host (68): this session's window choices; null leaves one as it was. Gated on
+/// <c>HostCapabilities.windowFill</c> or <c>textFocus</c>.
+/// </summary>
+public sealed record WindowOptions : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.WindowOptions;
+    [JsonPropertyName("fillWindows")] public bool? FillWindows { get; init; }
+    [JsonPropertyName("reportTextFocus")] public bool? ReportTextFocus { get; init; }
+}
+
+/// <summary>Host → device (78): the front app's focus moved into or out of a text field.</summary>
+public sealed record TextFocus : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.TextFocus;
+    [JsonPropertyName("isTextField")] public required bool IsTextField { get; init; }
+}

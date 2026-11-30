@@ -38,7 +38,7 @@ struct TailscaleAccountScreen: View {
                 } header: {
                     Text("Tailscale")
                 } footer: {
-                    Text("Casement only reads your tailnet's device list. It never changes your tailnet.")
+                    Text("Casement only reads your Tailscale device list. It never changes anything in Tailscale.")
                 }
                 Section {
                     Button("Sign Out", role: .destructive) {
@@ -48,7 +48,7 @@ struct TailscaleAccountScreen: View {
                 }
             } else {
                 Section {
-                    Text("Tailscale has no sign-in for third-party apps. Instead you create a read-only key in the Tailscale admin console and paste it here — then Casement can list your tailnet and add Macs with \(Pointing.oneTap).")
+                    Text("Tailscale has no sign-in for other apps. Create a read-only key in the Tailscale admin console and paste it here, and Casement can list your Macs and PCs and add one with \(Pointing.oneTap).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -135,7 +135,7 @@ struct TailscaleOAuthSetup: View {
                 SetupStep(4) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Under **Scopes**, find the **Devices** row and turn on **Read** under **Core**.")
-                        Text("That is the only permission Casement needs. Leave every other scope off — it can't change anything on your tailnet.")
+                        Text("That is the only permission Casement needs. Leave every other scope off, so it can't change anything in Tailscale.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

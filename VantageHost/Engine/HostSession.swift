@@ -19,12 +19,12 @@ import os
 /// keyboard: input, typed text, dictation and the clipboard, and never a display list, capture,
 /// video, audio or curtain.
 ///
-/// A connection from outside the tailnet (`PeerReach.localNetwork`) is sealed from the challenge
+/// A connection from outside the tailnet (`PeerReach.privateNetwork`) is sealed from the challenge
 /// on (`SessionCrypto`), and so is its file channel.
 actor HostSession {
     enum State: Equatable { case handshaking, streaming, filesOnly, closed }
 
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "session")
+    private let log = Log(.session)
     private let channel: MessageChannel
     private let identity: DeviceIdentity
     private let trust: any HostTrust
@@ -50,6 +50,11 @@ actor HostSession {
     /// From captured frames to wire frames: two encodes in flight, the latest frame wins, idle
     /// suppression, keyframes on demand, the adaptive rate and bitrate. One per capture.
     private var pacer: VideoPacer?
+    /// What is streaming now and the last sample of the pacer's counters, for `liveStats`.
+    private var streamFacts: (display: DisplayInfo, codec: VideoCodec, quality: QualityPreset)?
+    /// The bitrate this stream started at (its `streamConfig`), what `streamStats` is measured against.
+    private var streamStartBitrateKbps = 0
+    private var statsSample: (frames: UInt64, bytes: UInt64, at: ContinuousClock.Instant)?
     /// Video the pacer sent that the network stack hasn't taken yet, for the current capture.
     private var videoBacklog: SendBacklog?
     /// Wakes the pacer when the encode in flight reaches its deadline (`VideoPacer.outstanding`),
@@ -74,6 +79,12 @@ actor HostSession {
     private var audioSource: (any AudioSource)?
     private var audioEncoder: AudioEncoder?
     private var audioStartedAt: UInt64 = 0
+    /// The device is away for a moment (`streamPause`): no video or sound goes out until it's back.
+    private var isPaused = false
+    /// Sound was on (or asked for) when the pause began, so the resume starts it again, fresh.
+    private var audioResumes = false
+    /// The clipboard as the session started has gone to the device (once; capture restarts don't resend it).
+    private var sentInitialClipboard = false
     /// The client said it can open a file channel; only then is a token issued.
     private var clientTakesFiles = false
     private let attachTokens: AttachTokenRegistry<HostSession>
@@ -94,6 +105,14 @@ actor HostSession {
     private let onAuthenticated: @Sendable (HostSession) -> Void
     /// `--capture-fails-for` (DEBUG): capture fails until then.
     private var captureFailsUntil: ContinuousClock.Instant?
+    /// The device subscribed to the running apps (`appCommand`).
+    private var appsSubscribed = false
+    /// The device asked for Fill Windows or text focus (`windowOptions`).
+    private var usesWindowAssist = false
+    /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
+    private var iconSender: Task<Void, Never>?
+    /// The device hears about agents (`agentState`).
+    private var agentsSubscribed = false
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -139,8 +158,9 @@ actor HostSession {
             }
         } catch {
             deadline.cancel()
-            log.error("session error: \(error.localizedDescription, privacy: .public)")
+            log.error("session error: \(error)")
         }
+        log.notice("session ended (\(String(describing: self.state), privacy: .public))")
         await teardown()
     }
 
@@ -154,6 +174,7 @@ actor HostSession {
     private func handshake(_ hello: Hello) async throws -> Bool {
         let begin = try SessionAdmission.begin(hello: hello, identity: identity, hostName: env.hostName, platform: env.platform,
                                                isPaired: trust.isTrusted(hello.clientPublicKey), peer: reach,
+                                               linkStatus: hello.pairingLink.map { trust.pairingLinkStatus(id: $0) } ?? .unavailable,
                                                peerTailnetName: { reach == .tailnet ? env.peers?.userName(ofPeer: peerDescription) : nil })
         guard case .challenged(let challenge, let pending) = begin else {
             if case .refused(let result) = begin {
@@ -180,6 +201,8 @@ actor HostSession {
         case .admitted(let admitted, _):
             kind = admitted
         }
+        // Signed in: full-size frames from here (clipboard, files).
+        await channel.liftFrameLimit()
         if kind != .availabilityCheck { nameFromTailnet(DeviceIdentity.fingerprint(of: hello.clientPublicKey)) }
         // Dictation kinds are new, so they're advertised only to a client that said it knows them.
         if kind == .screen || kind == .inputOnly, hello.features?.dictation == true, let dictation = env.dictation {
@@ -188,7 +211,9 @@ actor HostSession {
         let abilities = SessionAdmission.HostAbilities(platform: env.platform, screenRecordingGranted: env.screenRecordingGranted(),
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
-                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true)
+                                                       naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
+                                                       appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
+                                                       agents: env.agents?.isOn == true, model: env.model)
 
         switch kind {
         case .availabilityCheck:
@@ -204,7 +229,8 @@ actor HostSession {
             let token = attachTokens.issue(for: self, peer: peerHost)
             fileToken = token
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token,
-                                                          capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .filesOnly
             log.info("files-only session for \(hello.clientName)")
             return true
@@ -226,7 +252,8 @@ actor HostSession {
             let token = clientTakesFiles ? attachTokens.issue(for: self, peer: peerHost) : nil
             fileToken = token
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
-                                                          capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("client authenticated: \(hello.clientName)")
@@ -240,6 +267,12 @@ actor HostSession {
                     return false
                 }
                 if adopted { channel.sendDetached(.curtainStatus(CurtainStatus(isUp: true))) }
+            }
+            if hello.features?.agents == true, let agents = env.agents, agents.isOn {
+                agentsSubscribed = true
+                let channel = self.channel
+                await agents.subscribe(ObjectIdentifier(self)) { state in channel.sendDetached(.agentState(state)) }
+                if state != .streaming { await agents.unsubscribe(ObjectIdentifier(self)) } // ended meanwhile
             }
             return true
 
@@ -255,13 +288,14 @@ actor HostSession {
             // No display list (that would need Screen Recording) and no capture: positions are
             // the pointer's own from here on.
             if let makeInputSink = env.makeInputSink {
-                let sink = makeInputSink(.zero)
+                let sink = makeInputSink(.zero, isLoopbackPeer)
                 sink.followPointer()
                 injector = sink
             }
             startClipboard()
             try await channel.send(.authResult(AuthResult(status: .ok,
-                                                          capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities))))
+                                                          capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities),
+                                                          hostModel: env.model)))
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("input-only session for \(hello.clientName)")
@@ -278,7 +312,8 @@ actor HostSession {
         while state == .streaming, let message = try await channel.receive() {
             guard state == .streaming else { return }
             switch message {
-            case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly:
+            case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly,
+                 .appCommand where isInputOnly, .windowOptions where isInputOnly:
                 break // nothing to show or hear
             case .selectDisplay(let select):
                 if captureFailsUntil == nil, let failsFor = env.captureFailsFor {
@@ -288,17 +323,30 @@ actor HostSession {
                 await dispatch(.selectionRequested(select))
             case .pointerEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
+                if event.action == .down, usesWindowAssist { env.windows?.clicked(ObjectIdentifier(self)) }
             case .scrollEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
             case .keyEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
+                #if DEBUG
+                // A synthetic host has no injector: say what arrived, so a test can check the keys
+                // a device sent (its shortcuts and app keys).
+                if injector == nil {
+                    log.info("synthetic key \(String(format: "0x%02X", event.keyCode), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) modifiers \(event.modifiers.rawValue, privacy: .public)")
+                }
+                #endif
             case .stylusEvent(let event):
                 pacer?.noteInput()
+                env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
             case .textInput(let input):
+                env.agents?.humanInput()
                 guard admitsInput(isRelease: false), let injector else { break }
                 // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
                 // Chromium and Electron apps drop keys from a fast burst of typed text.
@@ -314,7 +362,9 @@ actor HostSession {
                 let waiting = videoBacklog?.takePeak() ?? 0
                 let backlogged = waiting >= SendBacklog.fullAt
                 if backlogged { log.info("send backlog: \(waiting) video frames waiting for the network") }
+                let before = pacer?.bitrateKbps
                 pacer?.apply(feedback: feedback, backlogged: backlogged)
+                reportBitrate(since: before)
             case .requestKeyframe:
                 requestKeyframe()
             case .hostCommand(let command):
@@ -332,9 +382,23 @@ actor HostSession {
                 }
             case .audioRequest(let request):
                 guard clientTakesAudio else { break } // never send audio kinds to a client that didn't ask for them
-                if request.enabled { await startAudio() } else { await stopAudio() }
+                if isPaused {
+                    // Kept for the resume; nothing plays to a device that's away.
+                    audioResumes = request.enabled
+                    if !request.enabled { await stopAudio() }
+                } else if request.enabled { await startAudio() } else { await stopAudio() }
             case .curtainRequest(let request):
                 await handleCurtain(request.enabled)
+            case .streamPause(let pause):
+                guard !isInputOnly else { break } // nothing streams to pause
+                await setPaused(pause.paused)
+            case .appCommand(let command):
+                await handleApps(command)
+            case .windowOptions(let options):
+                await handleWindowOptions(options)
+            case .agentControl(let control):
+                // Pause, Resume and approvals come from the people at their devices, never an agent.
+                if let agents = env.agents, agents.isOn { await agents.control(control, from: clientName) }
             case .disconnect:
                 return
             default:
@@ -362,6 +426,62 @@ actor HostSession {
         guard state == .streaming else { return }
         log.info("curtain request \(enabled): up \(status.isUp)")
         channel.sendDetached(.curtainStatus(status))
+    }
+
+    /// The Apps rail: the list while the device is subscribed, icons it lacks, and activating,
+    /// hiding or quitting an app. Nothing without `env.apps` (never advertised then).
+    private func handleApps(_ command: AppCommand) async {
+        guard let apps = env.apps else { return }
+        let holder = ObjectIdentifier(self)
+        switch command.action {
+        case .subscribe:
+            guard !appsSubscribed else { return }
+            appsSubscribed = true
+            let channel = self.channel
+            await apps.subscribe(holder) { list in channel.sendDetached(.appList(AppList(apps: list))) }
+            if state != .streaming { await apps.unsubscribe(holder) } // ended meanwhile
+        case .unsubscribe:
+            guard appsSubscribed else { return }
+            appsSubscribed = false
+            await apps.unsubscribe(holder)
+        case .icons:
+            sendIcons(command.iconIDs ?? [])
+        case .activate, .hide, .quit:
+            guard let pid = command.pid else { return }
+            log.info("app \(command.action.rawValue, privacy: .public) pid \(pid) \(command.bundleID ?? "", privacy: .public)")
+            await apps.perform(command.action, pid: pid, bundleID: command.bundleID)
+        default:
+            break // a newer device's action
+        }
+    }
+
+    /// Icons go one at a time, each awaited into the connection before the next, so a rail of
+    /// thirty never queues ahead of video. A new request replaces what was left of the last one.
+    private func sendIcons(_ ids: [String]) {
+        guard let apps = env.apps, !ids.isEmpty else { return }
+        iconSender?.cancel()
+        let channel = self.channel
+        iconSender = Task { [clock = env.clock] in
+            for id in ids.prefix(64) {
+                guard !Task.isCancelled else { return }
+                guard let png = await apps.icon(id) else { continue }
+                do {
+                    try await channel.send(.appIcon(AppIcon(iconID: id, png: png)))
+                    try await clock.sleep(for: .milliseconds(8))
+                } catch { return }
+            }
+        }
+    }
+
+    private func handleWindowOptions(_ options: WindowOptions) async {
+        guard let windows = env.windows else { return }
+        usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
+        log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
+        let channel = self.channel
+        await windows.set(options, for: ObjectIdentifier(self)) { focused in
+            channel.sendDetached(.textFocus(TextFocus(isTextField: focused)))
+        }
+        if state != .streaming { await windows.sessionEnded(ObjectIdentifier(self)) }
     }
 
     /// The curtain's windows came or went: the capture's filter follows.
@@ -426,12 +546,14 @@ actor HostSession {
             backlog.sent()
             channel.send(message) { _ in backlog.taken() }
         }
+        // A stream (re)started while the device is away stays quiet until it's back.
+        if isPaused { pacer?.pause() }
         // A frame may arrive before `start` returns; the lifecycle credits it to this start.
 
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
         if let makeInputSink = env.makeInputSink {
-            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame) }
+            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame, isLoopbackPeer) }
         }
 
         let capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
@@ -467,8 +589,10 @@ actor HostSession {
 
         startClipboard()
 
+        streamStartBitrateKbps = adaptive.bitrateKbps
         try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
-        log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary"), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
+        streamFacts = (chosen, codec, select.quality)
+        log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
     }
 
@@ -483,8 +607,12 @@ actor HostSession {
         }
         clipboard.start()
         self.clipboard = clipboard
+        // Once per session, not per capture restart: every resend overwrote what the person had
+        // copied on the device since.
+        guard !sentInitialClipboard else { return }
+        sentInitialClipboard = true
         let initial = clipboard.currentPayload()
-        if !initial.isEmpty { channel.sendDetached(.clipboard(initial)) }
+        if !initial.isEmpty { sendClipboard(initial) }
     }
 
     private func ingest(_ frame: CapturedFrame, epoch: UInt64) {
@@ -502,6 +630,17 @@ actor HostSession {
         pacer?.encoderReported(outcome, now: now)
         watchStall()
         watchSharpen()
+    }
+
+    /// Tells the device the stream's bitrate whenever it moves (the connection lost frames, or a
+    /// quality change moved its floor), measured against what the stream started at, so the
+    /// device can say honestly when the picture is held back for the connection. Devices before
+    /// this ignore the kind, which they have always decoded.
+    private func reportBitrate(since before: Int?) {
+        guard let pacer, let before, pacer.bitrateKbps != before, streamStartBitrateKbps > 0 else { return }
+        channel.sendDetached(.streamStats(StreamStats(captureFPS: Double(pacer.frameRate), encodeMillis: 0,
+                                                      bitrateKbps: pacer.bitrateKbps, targetBitrateKbps: streamStartBitrateKbps,
+                                                      framesSent: pacer.framesSent, framesSkipped: 0)))
     }
 
     private func requestKeyframe() {
@@ -577,8 +716,39 @@ actor HostSession {
         pacer?.encodeTimedOut(encodeID, now: now)
     }
 
+    /// Holds or brings back the stream for a device that left its screen for a moment. Capture
+    /// keeps running, so frames still reach the lifecycle (its watchdog sees a live capture) and the
+    /// resume has the screen as it is now; the pacer encodes nothing meanwhile, so the stall watch
+    /// has nothing to wait on. Sound stops and starts over on the resume (a new `audioConfig`), so
+    /// nothing queued while away plays late.
+    private func setPaused(_ paused: Bool) async {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if paused {
+            pacer?.pause()
+            sharpenWatch?.cancel()
+            sharpenWatch = nil
+            audioResumes = audioSource != nil
+            await stopAudio()
+            log.info("stream paused: the device is away")
+        } else {
+            pacer?.resume(now: now)
+            watchStall()
+            watchSharpen()
+            log.info("stream resumed with a keyframe")
+            if audioResumes, clientTakesAudio, state == .streaming {
+                audioResumes = false
+                await startAudio()
+            }
+        }
+    }
+
+    /// Made to fit one frame first: an oversized one would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
-        channel.sendDetached(.clipboard(payload))
+        let (fitted, trimmed) = payload.fittingTheWire()
+        if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
+        guard !fitted.isEmpty else { return }
+        channel.sendDetached(.clipboard(fitted))
     }
 
     private func handle(_ command: HostCommand) async {
@@ -597,6 +767,10 @@ actor HostSession {
             }
         case .restoreDisplays:
             await env.screen.restoreDisplays()
+        case .openSiri:
+            guard let openSiri = env.openSiri else { return } // never advertised, so never sent
+            log.info("open Siri")
+            openSiri()
         }
     }
 
@@ -710,7 +884,7 @@ actor HostSession {
         configuration.partialDirectory = env.resumeFolder
         let engine = FileTransferEngine(channel: fileChannel, role: .host, configuration: configuration)
         fileEngine = engine
-        log.info("file channel attached; receiving into \(destination.directory.path(percentEncoded: false), privacy: .public)")
+        log.info("file channel attached; receiving into \(destination.directory.path(percentEncoded: false), privacy: .private)")
         let host = peerHost, fallback = clientName, peers = env.peers
         Task { await engine.run() }
         // The name it has under Paired Devices, unless that's still iOS's "iPad"; then the
@@ -777,7 +951,10 @@ actor HostSession {
             case .requestKeyframe:
                 requestKeyframe()
             case .applyQuality(let preset):
+                let before = pacer?.bitrateKbps
                 if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }
+                reportBitrate(since: before)
+                streamFacts?.quality = preset
                 watchSharpen()
                 log.info("quality \(preset.rawValue, privacy: .public)")
             case .note(let text):
@@ -924,6 +1101,41 @@ actor HostSession {
         await teardown()
     }
 
+    /// Casement Host is on its way out: tell a screen session why, so the device knows whether
+    /// the Mac stays logged in. The connection closes as the app quits.
+    func sayGoingAway(_ reason: HostGoingAway) async {
+        guard state == .streaming else { return }
+        var status = lifecycle.lastSentStatus ?? HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native)
+        status.goingAway = reason
+        try? await channel.send(.hostStatus(status))
+    }
+
+    /// Disconnect in the menu: tell the device and end the session.
+    func endFromThisMac() async {
+        guard state != .closed else { return }
+        try? await channel.send(.disconnect(DisconnectMessage(reason: "Disconnected from the Mac.")))
+        await teardown()
+    }
+
+    /// What the menu shows while it's open (`HostController.followSessionStats`, once a second):
+    /// the display, codec and quality streaming now, how the device reaches this Mac, and the
+    /// frames and bits a second sent since the last call (nil on the first call or after a
+    /// capture restart, which starts the pacer's counts over). Nil while nothing streams.
+    func liveStats() -> HostSessionStats? {
+        guard state == .streaming, let facts = streamFacts, let pacer else { statsSample = nil; return nil }
+        let sample = (frames: pacer.framesSent, bytes: pacer.bytesSent, at: now)
+        defer { statsSample = sample }
+        var rates: (fps: Double, kbps: Double)?
+        if let last = statsSample, sample.frames >= last.frames, sample.bytes >= last.bytes {
+            let seconds = (sample.at - last.at) / .seconds(1)
+            if seconds > 0.2 {
+                rates = (Double(sample.frames - last.frames) / seconds, Double(sample.bytes - last.bytes) * 8 / 1000 / seconds)
+            }
+        }
+        return HostSessionStats(display: facts.display, codec: facts.codec, quality: facts.quality, reach: reach,
+                                framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: pacer.bitrateKbps)
+    }
+
     private func teardown() async {
         guard state != .closed else { return }
         let wasFilesOnly = state == .filesOnly
@@ -935,6 +1147,11 @@ actor HostSession {
         if let curtain = env.curtain {
             await curtain.sessionEnded(ObjectIdentifier(self))
         }
+        iconSender?.cancel()
+        iconSender = nil
+        if appsSubscribed { await env.apps?.unsubscribe(ObjectIdentifier(self)) }
+        if usesWindowAssist { await env.windows?.sessionEnded(ObjectIdentifier(self)) }
+        if agentsSubscribed { await env.agents?.unsubscribe(ObjectIdentifier(self)) }
         // The file channel, if any, carries on without the session (see `attachFileChannel`); a
         // files-only session never started anything else.
         if !wasFilesOnly {
@@ -961,7 +1178,7 @@ nonisolated final class ResumeFolders: Sendable {
 struct HostFileChannel: Sendable, Identifiable {
     let session: HostSession
     let engine: FileTransferEngine
-    /// Who is on the other end ("Drew's iPad Pro").
+    /// Who is on the other end ("Alex's iPad Pro").
     let clientName: String
     /// The iPad's key fingerprint, the same on every connection it makes.
     let clientKey: String

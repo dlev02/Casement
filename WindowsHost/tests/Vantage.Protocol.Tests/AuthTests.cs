@@ -138,9 +138,9 @@ public class AuthTests
             Assert.False(trust.Rename(original.Fingerprint, "  "));
             Assert.False(trust.Rename(original.Fingerprint, new string('x', 101)));
             Assert.False(trust.Rename("unknown", "Another device"));
-            Assert.True(trust.Rename(original.Fingerprint, "  Drew's iPad  "));
+            Assert.True(trust.Rename(original.Fingerprint, "  Alex's iPad  "));
             var renamed = new ProtectedTrustStore(storage, TimeProvider.System).List().Single();
-            Assert.Equal("Drew's iPad", renamed.DisplayName);
+            Assert.Equal("Alex's iPad", renamed.DisplayName);
             Assert.Equal(original.Fingerprint, renamed.Fingerprint);
             Assert.Equal(original.AddedAt, renamed.AddedAt);
             Assert.Equal(1, changes);
@@ -167,6 +167,24 @@ public class AuthTests
     [InlineData("::ffff:127.0.0.1", true, true)]
     public void PeerPolicyAcceptsTailnetAndOptionalLoopback(string address, bool allowLoopback, bool allowed) =>
         Assert.Equal(allowed, PeerPolicy.IsAllowed(IPAddress.Parse(address), allowLoopback));
+
+    /// <summary>Tailscale's range is also carrier-grade NAT's and other VPNs': only a connection that reached this PC's own Tailscale address counts.</summary>
+    [Theory]
+    [InlineData("100.64.0.9", "100.64.0.1", false, true)]
+    [InlineData("::ffff:100.64.0.9", "::ffff:100.64.0.1", false, true)]
+    [InlineData("fd7a:115c:a1e0::9", "fd7a:115c:a1e0::1", false, true)]
+    [InlineData("100.64.0.44", "100.64.0.41", false, false)]
+    [InlineData("100.64.0.9", "192.168.1.20", false, false)]
+    [InlineData("100.64.0.9", null, false, false)]
+    [InlineData("192.168.1.30", "100.64.0.1", false, false)]
+    [InlineData("127.0.0.1", "127.0.0.1", false, false)]
+    [InlineData("::1", "::1", true, true)]
+    public void OnlyAConnectionToThisPCsTailscaleAddressCountsAsTailscale(string remote, string? local, bool allowLoopback, bool allowed)
+    {
+        var own = new HashSet<IPAddress> { IPAddress.Parse("100.64.0.1"), IPAddress.Parse("fd7a:115c:a1e0::1") };
+        Assert.Equal(allowed, PeerPolicy.IsAllowed(IPAddress.Parse(remote), local is null ? null : IPAddress.Parse(local), own, allowLoopback));
+        Assert.False(PeerPolicy.IsAllowed(IPAddress.Parse("100.64.0.9"), IPAddress.Parse("100.64.0.1"), new HashSet<IPAddress>(), allowLoopback: true));
+    }
 
     [Theory]
     [InlineData(1600, 1000, 4096, 2304, 1600, 1000)]

@@ -76,7 +76,7 @@ nonisolated final class AudioEncoder: @unchecked Sendable {
     private let queue = DispatchQueue(label: "vantage.audio.encode", qos: .userInteractive)
     private let encoder: OpusEncoder
     private let onPacket: @Sendable (AudioPacket) -> Void
-    private let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "audio")
+    private let log = Log(.audio)
     // Queue-confined.
     private var sequence: UInt64 = 0
     private var pendingTimes: [UInt64] = []

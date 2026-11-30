@@ -7,7 +7,7 @@ and file transfer, for the Vantage host (macOS 26+, unsandboxed, Developer ID) a
 **How this was verified.** API names, availability, and header comments come from the **Xcode 27.0
 (27A266a) `MacOSX27.0.sdk` and `iPhoneOS27.0.sdk`** under `/Applications/Xcode.app`. Codec, Speech,
 MacWhisper, and Tailscale behaviour was checked with small throwaway probes in the session scratchpad
-on Drew's Mac (Apple M3 Max, macOS 27, MacWhisper 14.8.1, Tailscale 1.102.4) and in the booted iOS 26.5
+on the development Mac (Apple M3 Max, macOS 27, MacWhisper 14.8.1, Tailscale 1.102.4) and in the booted iOS 26.5
 simulator. Nothing in the repo was built or run.
 
 > Status legend: ✅ verified in SDK headers or by a local probe · 🧪 measured on this Mac ·
@@ -54,7 +54,7 @@ direction is what remote dictation with MacWhisper needs.
    (`NSAudioCaptureUsageDescription`). (§A.6)
 5. **File transfer: use Taildrop now and build our own later only if needed.** No public API lets a
    third-party iOS app drive Taildrop. ✅ The Mac side *is* scriptable: `tailscale file cp <file>
-   drews-ipad-pro:` works, and `--targets` lists the iPad. So "Send to iPad" in the host menu costs
+   alexs-ipad-pro:` works, and `--targets` lists the iPad. So "Send to iPad" in the host menu costs
    almost nothing. For iPad → Mac, the system share sheet already contains Tailscale. A native
    transfer feature should use a **second authenticated connection**. The protocol already has an
    unused `attachMedia(sessionToken)` message for this. Effort is M–L. (§C)
@@ -474,7 +474,7 @@ What MacWhisper exposes for automation:
 [--persist] [--stream] [--format txt|srt|vtt|json|csv|md|html|avid] … <paths>`. The transcript goes
 to **stdout**. `--stream` emits segments as they finalize (single input). `--persist` saves to
 history. Leave it off so dictations stay out of MacWhisper's history. 📄 `txt` output doesn't need
-Pro. ✅ `mw models list` on Drew's Mac shows the selection **▸ `whisperkit:openai_whisper-large-v3-v20240930`
+Pro. ✅ `mw models list` on the development Mac shows the selection **▸ `whisperkit:openai_whisper-large-v3-v20240930`
 (Large v3 Turbo)**, plus `parakeet-pro:nvidia_parakeet-v3`, `apple:en-US`, and OpenAI cloud models.
 A `--model` override applies to that run only (✅ the selection was unchanged afterwards).
 
@@ -613,7 +613,7 @@ Mac clipboard** as a secondary action costs nothing, since the clipboard message
 
 | Surface | Finding |
 |---|---|
-| **macOS CLI** | ✅ `tailscale file cp <files...> <target>:` (flags `--name`, `--targets`, `--verbose`). ✅ `tailscale file cp --targets` on Drew's Mac lists `drew-pc`, **`drews-ipad-pro`**, and `drews-iphone-16-pro`. The host already shells out to this binary (`TailscaleCLI.candidatePaths` → `/Applications/Tailscale.app/Contents/MacOS/Tailscale`), and `whois` gives it the connected iPad's name. **So "Send to iPad" from the host is a one-line `Process` call.** Files land in the Tailscale app on iOS: a notification opens them in Files 📄 ([Taildrop docs](https://tailscale.com/docs/features/taildrop)) |
+| **macOS CLI** | ✅ `tailscale file cp <files...> <target>:` (flags `--name`, `--targets`, `--verbose`). ✅ `tailscale file cp --targets` on the development Mac lists `desk-pc`, **`alexs-ipad-pro`**, and `alexs-iphone-16-pro`. The host already shells out to this binary (`TailscaleCLI.candidatePaths` → `/Applications/Tailscale.app/Contents/MacOS/Tailscale`), and `whois` gives it the connected iPad's name. **So "Send to iPad" from the host is a one-line `Process` call.** Files land in the Tailscale app on iOS: a notification opens them in Files 📄 ([Taildrop docs](https://tailscale.com/docs/features/taildrop)) |
 | macOS LocalAPI | Works, but the CLI is the stable surface (`tailscale.md` §1.4) |
 | **iOS LocalAPI** | ❌ tailscaled runs inside the Tailscale app's sandboxed Network Extension. No IPC or LocalAPI is exposed to other apps (`tailscale.md`: quad100 serves self-identity only). **No public API** |
 | iOS Shortcuts | 📄 Tailscale ships a **"Send File"** Shortcuts action ([docs](https://tailscale.com/docs/features/mac-ios-shortcuts)). Vantage can't call it directly. A user-built shortcut can be launched with `shortcuts://run-shortcut?name=…`, but passing a file into it is clumsy |

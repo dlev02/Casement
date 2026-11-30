@@ -88,7 +88,7 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 13 | viewportChanged | JSON | C→H | force a keyframe; current clients never send it |
 | 20 | qualityFeedback | JSON | C→H | handle (4 Hz) |
 | 21 | requestKeyframe | **empty payload** | C→H | handle; don't JSON-parse it |
-| 22 | streamStats | JSON | H→C | don't send (the Mac never does; the client ignores it) |
+| 22 | streamStats | JSON | H→C | sent whenever the bitrate moves (2026-11-29, both hosts); clients before that ignore it |
 | 30 | clipboard | JSON | both | handle and send |
 | 40 | hostCommand | JSON | C→H | handle |
 | 50 | ping | JSON | C→H | answer with pong |
@@ -107,6 +107,13 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 74 | dictationResult | JSON | H→C | never send |
 | 65 | curtainRequest | JSON | C→H | handle when `curtain` is advertised: raise or lower the curtain |
 | 75 | curtainStatus | JSON | H→C | send after a `curtainRequest`, when it comes down by itself, and at sign-in to a client with `features.curtain` if it's up |
+| 67 | appCommand | JSON | C→H | gated by `apps`; not advertised by the Windows host (types and golden vectors only) |
+| 68 | windowOptions | JSON | C→H | gated by `windowFill`/`textFocus`; not advertised |
+| 69 | agentControl | JSON | C→H | gated by `agents`; not advertised by the Windows host (types and golden vectors only) |
+| 76 | appList | JSON | H→C | only after `appCommand{subscribe}`; never sent |
+| 77 | appIcon | JSON | H→C | only for ids asked for in `appCommand{icons}`; never sent |
+| 78 | textFocus | JSON | H→C | only to a client whose `windowOptions.reportTextFocus` is true; never sent |
+| 79 | agentState | JSON | H→C | only to a client that said `features.agents`, from a host advertising `agents`; never sent |
 | 80–84 | fileOffer/Accept/Complete/Result/Cancel | JSON | both, file channel only | handle and send |
 | 100 | videoFrame | bin | H→C | send |
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |
@@ -170,7 +177,8 @@ message. The host must **never send** a kind the client didn't opt into.
   `"versionMismatch"`
 - `HostInputPath`: `"native"`, `"screenSharingBridge"` (Windows always sends `"native"`)
 - `HostCommand`: `"lockScreen"`, `"sleepDisplay"`, `"wakeDisplay"`, `"releaseAllInput"`,
-  `"refreshDisplays"`, `"restoreDisplays"`
+  `"refreshDisplays"`, `"restoreDisplays"`, `"openSiri"` (only to a host whose capabilities say
+  `siri`; Windows never advertises it and ignores it)
 - `KeyModifiers` bits: capsLock `1<<0`, shift `1<<1`, control `1<<2`, option `1<<3` (Alt), command
   `1<<4` (Win), function `1<<5` (Fn; no Windows equivalent)
 
@@ -190,6 +198,11 @@ message. The host must **never send** a kind the client didn't opt into.
 - `clientNonce?` base64, 32 random bytes from a CSPRNG. The host signs it back in
   `challenge.hostSignature`, and the client binds it into its own signature (§7.1). Absent from
   clients that predate host authentication, which sign the older transcript.
+- `clientKeyShare?` base64, 32-byte X25519 share, sent off Tailscale (the Mac's Local and VPN
+  Connections). The Windows host never answers it.
+- `pairingLink?` base64, 8 bytes: the id of the pairing link the device scanned or pasted (the Mac
+  host's QR code, 2026-11-29). The Windows host shows no link and ignores it; the device then falls
+  back to the six-digit code over Tailscale.
 
 **Challenge (2, H→C)**
 - `hostName` String; the Mac uses its computer name. On Windows use the DNS hostname, case preserved.
@@ -204,7 +217,11 @@ message. The host must **never send** a kind the client didn't opt into.
 
 **Authenticate (3, C→H)**
 - `signature` base64, 64 bytes (over the client transcript, §7.1)
-- `pairingCode?` String: six digits, sent only when `isPaired == false`
+- `pairingCode?` String: six digits, sent only when `isPaired == false` and the connection is over Tailscale
+- `pairingProof?` base64, 32 bytes: instead of a code, `HMAC-SHA256(HKDF-SHA256(ikm: link secret,
+  salt: link id, info: "casement-pair-link-v1"), "casement-pair-proof-v1" ‖ client transcript)`
+  (`PairingLinkProof.Compute`; vector in `GoldenVectorTests.PairingProofMatchesSwift`). Ignored by
+  the Windows host.
 
 **AuthResult (4, H→C)**
 - `status` AuthStatus
@@ -251,7 +268,9 @@ message. The host must **never send** a kind the client didn't opt into.
 - `windowSeconds` Double (0.25)
 
 **StreamStats (22)**: `captureFPS` Double, `encodeMillis` Double, `bitrateKbps` Int,
-`targetBitrateKbps` Int, `framesSent` UInt64, `framesSkipped` UInt64
+`targetBitrateKbps` Int, `framesSent` UInt64, `framesSkipped` UInt64. Sent on each bitrate change:
+`bitrateKbps` the current target, `targetBitrateKbps` the stream's start (its `streamConfig`),
+`captureFPS` the current rate, `encodeMillis` and `framesSkipped` 0.
 
 **Clipboard (30)**
 - `text?` String
@@ -773,6 +792,7 @@ Windows mapping:
 | releaseAllInput | release all | release all |
 | refreshDisplays | send `displayList` | same |
 | restoreDisplays | disconnect the virtual display | put back the display mode this session fitted (§7.2) |
+| openSiri | open `/System/Applications/Siri.app` (Siri's launcher) | not advertised; ignored |
 
 Synthetic mode on the Mac ignores commands except sleep/wake with the pretend display. While any
 session is active the Mac prevents idle display sleep. On Windows, hold

@@ -49,6 +49,13 @@ extension PrimitiveButtonStyle where Self == GlassProminentButtonStyle {
 #endif
 
 extension View {
+    /// A filled button's plum, dark enough for its white label in light and dark (6.5:1). The
+    /// accent's dark variant is lighter so that plum *text* reads on dark backgrounds, which left
+    /// white on light lavender (3.5:1) on filled buttons in dark mode and on the connecting card.
+    func prominentFill() -> some View {
+        tint(Color("ProminentFill"))
+    }
+
     /// `.buttonStyle(.plain)`, except that on visionOS the gaze highlight fills the whole label in
     /// `shape`. The plain style's own highlight is a capsule hugging the label, which lit only part
     /// of a list row or card.

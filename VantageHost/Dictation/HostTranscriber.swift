@@ -23,7 +23,7 @@ nonisolated struct HostTranscriber: Sendable {
         var message: String
     }
 
-    private static let log = Logger(subsystem: "com.benjaminlevinson.vantage.host", category: "dictation")
+    private static let log = Log(.dictation)
 
     /// Automatic: the order when neither the client nor Settings picked an engine (or picked one
     /// this Mac doesn't have).
@@ -123,7 +123,7 @@ nonisolated struct HostTranscriber: Sendable {
         let samples = Self.paddedForTranscription(recorded)
         let usable = Self.order(requested: requested, preferred: preferred).filter(isUsable)
         guard !usable.isEmpty else {
-            throw Failure(message: "This Mac has no speech engine. Install MacWhisper or turn on built-in transcription in Casement Host, or transcribe on the iPad.")
+            throw Failure(message: "This Mac has no speech engine. Install MacWhisper or turn on built-in transcription in Casement Host, or transcribe on your device.")
         }
 
         // Written only when a file-based engine runs, and always deleted afterwards.

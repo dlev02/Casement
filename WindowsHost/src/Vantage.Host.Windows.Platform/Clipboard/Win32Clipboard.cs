@@ -80,7 +80,7 @@ public sealed class Win32Clipboard : IClipboard
             }
             catch (Exception ex)
             {
-                _log.LogWarning("couldn't decode the iPad's image: {Message}", ex.Message);
+                _log.LogWarning("couldn't decode the device's image: {Message}", ex.Message);
             }
         }
 
@@ -105,8 +105,7 @@ public sealed class Win32Clipboard : IClipboard
             _appliedSequence = PInvoke.GetClipboardSequenceNumber();
         });
         lock (_lock) _lastSentHash = Hash(payload);
-        _log.LogInformation("clipboard set from the iPad (text {Text}, rtf {Rtf}, image {Image})",
-                            payload.Text is not null, payload.Rtf is not null, payload.ImagePNG is not null);
+        _log.LogInformation("from the device: {Summary}", payload.Summary());
     }
 
     /// <inheritdoc />
@@ -221,13 +220,18 @@ public sealed class Win32Clipboard : IClipboard
             _log.LogDebug("reading the clipboard failed: {Message}", ex.Message);
             return;
         }
-        if (payload is null) return;
+        if (payload is null)
+        {
+            _log.LogInformation("copied here: nothing to send");
+            return;
+        }
         var hash = Hash(payload);
         lock (_lock)
         {
             if (_lastSentHash is not null && hash.AsSpan().SequenceEqual(_lastSentHash)) return;
             _lastSentHash = hash;
         }
+        _log.LogInformation("copied here: {Summary}", payload.Summary());
         foreach (var watcher in watchers) watcher(payload);
     }
 

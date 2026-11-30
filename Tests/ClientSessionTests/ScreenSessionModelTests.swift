@@ -105,7 +105,7 @@ private final class MockScreenHost: @unchecked Sendable {
 
     private func screen(_ channel: MessageChannel, hello: Hello, peer: String) async throws {
         let number = lock.withLock { screens += 1; screenChannel = channel; return screens }
-        try await channel.send(.challenge(MockHost.challenge(for: hello, identity: DeviceIdentity(), hostName: "Mock Mac", isPaired: true,
+        try await channel.send(.challenge(MockHost.challenge(for: hello, identity: MockHost.identity, hostName: "Mock Mac", isPaired: true,
                                                              hostPlatform: platform).0))
         guard case .authenticate? = try await channel.receive() else { throw ChannelError.closed }
         let owner = MockOwner()
@@ -276,6 +276,31 @@ struct ScreenSessionModelTests {
     /// A dropped connection forgets the first frame (the overlay comes back until the next
     /// one) and tells dictation, which loses the recording on its way to the Mac; the
     /// reconnection starts clean.
+    /// Forget Identity on the identity-changed card is the person's decision that the next
+    /// connection is a first one: the retry connects without the key the session opened with and
+    /// learns the computer's new one. Before 2026-11-29 the retry still carried the old key and met
+    /// the same refusal. Without forgetting, a retry still refuses the other key.
+    @Test @MainActor func forgettingTheIdentityLetsTheRetryConnect() async throws {
+        let host = try await MockScreenHost(keepsFiles: true)
+        defer { host.stop() }
+        var device = SavedDevice(name: "Mock Mac", host: "127.0.0.1", port: host.port)
+        device.hostPublicKey = DeviceIdentity().publicKeyData // the identity before a reinstall
+        let store = FakeStore(device: device)
+        let model = try makeModel(host: host, store: store)
+        model.start(viewport: viewport)
+        try await waitUntil("refused") { model.session.refusal == .identityChanged }
+
+        model.retry()
+        try await waitUntil("refused again") { model.session.refusal == .identityChanged }
+        #expect(!model.isConnected, "a plain retry keeps the identity on record")
+
+        store.device.hostPublicKey = nil // Forget Identity
+        model.retry()
+        try await waitUntil("connected") { model.isConnected }
+        #expect(store.device.hostPublicKey == MockHost.identity.publicKeyData, "the new identity is learned and recorded")
+        model.stop()
+    }
+
     @Test @MainActor func reconnectResetsTheFirstFrameAndDictation() async throws {
         let host = try await MockScreenHost(keepsFiles: true, behaviour: .dropAfter(3))
         defer { host.stop() }

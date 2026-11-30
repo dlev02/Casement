@@ -30,6 +30,14 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case dictationControl = 64
     /// Capability-gated: only sent to hosts whose capabilities say `curtain`.
     case curtainRequest = 65
+    /// Capability-gated: only sent to hosts whose capabilities say `streamPause`.
+    case streamPause = 66
+    /// Capability-gated: only sent to hosts whose capabilities say `apps`.
+    case appCommand = 67
+    /// Capability-gated: only sent to hosts whose capabilities say `windowFill` or `textFocus`.
+    case windowOptions = 68
+    /// Capability-gated: only sent to hosts whose capabilities say `agents`.
+    case agentControl = 69
     case cursorShape = 70
     case videoConfig = 71
     case hostStatus = 72
@@ -39,6 +47,14 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case dictationResult = 74
     /// Only sent to clients that sent `curtainRequest`.
     case curtainStatus = 75
+    /// Only sent to a client that subscribed with `appCommand`.
+    case appList = 76
+    /// Only sent for icons a client asked for with `appCommand`.
+    case appIcon = 77
+    /// Only sent to a client that asked for it in `windowOptions`.
+    case textFocus = 78
+    /// Only sent to a client whose `Hello.features` says `agents`.
+    case agentState = 79
     /// File transfer (§C.3). Only on the file channel, which only a client that said
     /// `Hello.features.fileTransfer` opens to a host that advertised `HostCapabilities.fileTransfer`.
     case fileOffer = 80
