@@ -98,7 +98,8 @@ final class RemoteInteractionView: UIView {
         layer.addSublayer(cursorLayer)
         setUpPanIndicator()
         input.onLocalCursorChange = { [weak self] in self?.updateLocalCursor() }
-        input.onPointerMoved = { [weak self] in self?.updatePan(animated: true) }
+        input.onPointerMoved = { [weak self] in self?.updatePan(animated: true, pointerMoved: true) }
+        input.onPictureScrubbed = { [weak self] in self?.applyScrub() }
         input.onDisplaySizeChange = { [weak self] in self?.setNeedsLayout() }
         setupPointer()
         #if !os(visionOS)
@@ -198,6 +199,7 @@ final class RemoteInteractionView: UIView {
         input.viewSize = bounds.size
         input.pictureArea = pictureLayout.area
         input.pictureAlignsTop = pictureLayout.alignsTop
+        input.pictureVisible = pictureLayout.visible
         updatePan(animated: false)
         placePicture()
     }
@@ -210,6 +212,7 @@ final class RemoteInteractionView: UIView {
             guard pictureLayout != oldValue, displayLayer != nil else { return }
             input.pictureArea = pictureLayout.area
             input.pictureAlignsTop = pictureLayout.alignsTop
+            input.pictureVisible = pictureLayout.visible
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.3)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
@@ -220,23 +223,28 @@ final class RemoteInteractionView: UIView {
     }
 
     /// Puts the picture where the mapping says (so a touch lands where it's drawn) and redraws
-    /// the pointer and the pan indicator to match.
+    /// the pointer, the minimap and the pan indicator to match.
     private func placePicture() {
         guard let displayLayer else { return }
         let rect = input.pointerMapping.videoRect
         if displayLayer.frame != rect { displayLayer.frame = rect }
         updateLocalCursor()
+        input.updateViewport()
         updatePanIndicator(picture: rect)
     }
 
-    /// Slides the picture to keep the pointer in sight above the keyboard (`PicturePan`).
-    private func updatePan(animated: Bool) {
+    /// Slides the picture to keep the pointer in sight above the keyboard, or holds it where the
+    /// minimap put it (`PicturePan.resolve`).
+    private func updatePan(animated: Bool, pointerMoved: Bool = false) {
         guard displayLayer != nil else { return }
         var unpanned = input.pointerMapping
         unpanned.panY = 0
         let picture = unpanned.videoRect
         let pointerY = unpanned.viewPoint(forDisplayPoint: input.cursorPoint).y
-        let pan = PicturePan.offset(picture: picture, pointerY: pointerY, visible: pictureLayout.visible, current: input.picturePanY)
+        let resolved = PicturePan.resolve(picture: picture, pointerY: pointerY, visible: pictureLayout.visible,
+                                          current: input.picturePanY, manual: input.manualPanY, pointerMoved: pointerMoved)
+        input.manualPanY = resolved.manual
+        let pan = resolved.pan
         guard abs(pan - input.picturePanY) > 0.5 else { return }
         input.picturePanY = pan
         guard animated else { return }
@@ -247,8 +255,22 @@ final class RemoteInteractionView: UIView {
         CATransaction.commit()
     }
 
+    /// The minimap moved the picture: it follows the finger exactly, so no implicit animation, and
+    /// one still running from the pointer's last pan is dropped rather than finished.
+    private func applyScrub() {
+        guard let displayLayer, let manual = input.manualPanY, abs(manual - input.picturePanY) > 0.01 else { return }
+        input.picturePanY = manual
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        displayLayer.removeAnimation(forKey: "position")
+        displayLayer.removeAnimation(forKey: "bounds")
+        placePicture()
+        CATransaction.commit()
+    }
+
     /// While the picture is moved up, a small outline of the whole screen in the corner of what's
-    /// visible, with the part in sight filled, so it's clear the rest is below.
+    /// visible, with the part in sight filled, so it's clear the rest is below. Hidden while the
+    /// minimap shows the same (`InputController.viewport`), on a picture too tall to fit.
     private let panIndicator = CALayer()
     private let panIndicatorShown = CALayer()
 
@@ -268,7 +290,7 @@ final class RemoteInteractionView: UIView {
     }
 
     private func updatePanIndicator(picture: CGRect) {
-        guard let visible = pictureLayout.visible, picture.height > 0,
+        guard input.viewport.visibleRange == nil, let visible = pictureLayout.visible, picture.height > 0,
               picture.maxY > visible.maxY + 0.5 || picture.minY < visible.minY - 0.5 else {
             panIndicator.opacity = 0
             return

@@ -466,6 +466,35 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `InputController.onPointerMoved`; 0.22 s ease-out, none with Reduce Motion) and a small outline of
   the whole screen in the corner of what's visible shows which part is in view. Tests:
   `CustomShortcutTests.thePictureFollowsThePointerAboveTheKeyboard`.
+- **Viewport minimap** (`UI/ViewportMinimap.swift`, iOS; `ViewportPanState` in
+  `Input/ViewportPan.swift`; the math in `PicturePan`, 2026-11-29): while the keyboard is up and the
+  picture is taller than what it leaves in sight (`PicturePan.isPannable`; a shorter picture that's
+  only partly covered still slides up whole with the pointer and keeps the old outline), a live
+  thumbnail of the whole screen with the part in sight outlined in white and the rest dimmed
+  (black 0.45). Touching or dragging it (`DragGesture(minimumDistance: 0)`) moves the picture at
+  once without closing the keyboard: `InputController.scrubPicture(toCenterFraction:)` sets
+  `manualPanY` (`PicturePan.panY(forCenterFraction:)`, kept between the picture's own place and its
+  bottom edge meeting the keyboard) and the view places it with implicit animations off, dropping a
+  pointer pan still in flight, so it tracks the finger exactly; a drag that starts on the outline
+  keeps its grip rather than jumping. `PicturePan.resolve` holds that pan through layouts and through
+  pointer moves that stay in sight; a move that leaves the pointer out of sight goes back to
+  following it from where the picture is, and the keyboard going down forgets it.
+  `InputController.updateViewport()` sets `viewport.visibleRange` (0–1, nil when nothing needs
+  panning) and `aspectRatio` as the picture is placed, only when they change, and the CALayer
+  outline hides while it's set. The thumbnail comes from `VideoStreamController.captureDisplayedThumbnail`
+  (the renderer's displayed buffer scaled to the minimap's pixels, `LastScreenEncoder.scaledImage`)
+  every 0.75 s in the minimap's own `.task`, so nothing runs while it's hidden. iPhone: in the key
+  row before Hide Keyboard (at most 56 × 36 on glass). iPad: a glass pill (at most 64 × 48) at the
+  trailing edge just above the keyboard, stepping up above the strip when the strip is under it
+  (`floatingMinimapFrame`); it takes no focus, so `RemoteKeyboardField` keeps the keyboard. No
+  haptics (scrubbing is scrolling). VoiceOver: "Screen position", valued Top, Bottom or a
+  percentage, swipe up or down to move most of a screenful (`stepPicture`). Tests:
+  `PointerMappingTests` (pannable, fractions and clamping, the manual pan's rules). Checked on the
+  iPad Pro 11" simulator upright (pill above the keyboard, drag to the bottom and back, keyboard
+  closed and reopened resets it to Top) and the iPhone 17e simulator sideways (key row, drag to the
+  top) against a synthetic host; pictures in `~/Developer/release-shots/casement/2026-11-29-viewport-minimap-*`.
+  Needs a device check: the feel of the drag on glass, VoiceOver's adjustable action, Dynamic Type
+  in the key row, an iPad with the strip at the trailing bottom corner, a real Mac's picture.
 - **Apps rail** (`RemoteApps` in `Model/RemoteApps.swift`, `AppsRail`/`AppsStackGlyph`/
   `AppsRailPlacement` in `UI/AppsRail.swift`; iPhone and iPad, a Mac host with `HostCapabilities.apps`;
   `StripItem.apps` is unavailable on the Mac client, visionOS and for a PC, and hidden until a host

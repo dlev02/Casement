@@ -125,4 +125,52 @@ nonisolated enum PicturePan {
         if y < visible.minY + margin { pan = visible.minY + margin - pointerY }
         return min(0, max(lowest, pan))
     }
+
+    /// Whether the picture is taller than what's `visible`, so some of it is always out of sight
+    /// and the minimap can move it (`ViewportMinimap`). A shorter picture that's only partly
+    /// covered slides up whole with the pointer instead.
+    static func isPannable(picture: CGRect, visible: CGRect?) -> Bool {
+        guard let visible, picture.height > 0 else { return false }
+        return picture.height > visible.height + 0.5 && picture.maxY > visible.maxY + 0.5
+    }
+
+    /// How far the picture can move: from its own place (0) up to its bottom edge meeting the
+    /// bottom of what's visible.
+    static func panRange(picture: CGRect, visible: CGRect) -> ClosedRange<CGFloat> {
+        min(0, visible.maxY - picture.maxY)...0
+    }
+
+    /// The part of the picture in sight with it moved by `panY`, from 0 (its top) to 1 (its bottom).
+    static func visibleFractionRange(picture: CGRect, visible: CGRect, panY: CGFloat) -> ClosedRange<CGFloat> {
+        guard picture.height > 0 else { return 0...1 }
+        let top = picture.minY + panY
+        let shownTop = ((max(visible.minY, top) - top) / picture.height).clamped(0, 1)
+        let shownBottom = ((min(visible.maxY, top + picture.height) - top) / picture.height).clamped(shownTop, 1)
+        return shownTop...shownBottom
+    }
+
+    /// The pan that puts `fraction` of the picture's height (0 its top, 1 its bottom) in the
+    /// middle of what's visible, kept within `panRange` so no empty space opens past either edge.
+    static func panY(forCenterFraction fraction: CGFloat, picture: CGRect, visible: CGRect) -> CGFloat {
+        let range = panRange(picture: picture, visible: visible)
+        let pan = visible.midY - picture.minY - fraction.clamped(0, 1) * picture.height
+        return pan.clamped(range.lowerBound, range.upperBound)
+    }
+
+    /// The pan with the person's own choice from the minimap (`manual`) taken into account: it
+    /// holds while the pointer is in sight, through layouts and moves alike, and a pointer move
+    /// that leaves the pointer out of sight goes back to following it from where the picture is.
+    /// Returns the pan and the manual pan to keep (nil once following again, and whenever the
+    /// keyboard is down or the whole picture fits).
+    static func resolve(picture: CGRect, pointerY: CGFloat, visible: CGRect?, current: CGFloat,
+                        manual: CGFloat?, pointerMoved: Bool) -> (pan: CGFloat, manual: CGFloat?) {
+        guard let visible, let manual, isPannable(picture: picture, visible: visible) else {
+            return (offset(picture: picture, pointerY: pointerY, visible: visible, current: current), nil)
+        }
+        let range = panRange(picture: picture, visible: visible)
+        let held = manual.clamped(range.lowerBound, range.upperBound)
+        let pointerInSight = (visible.minY...visible.maxY).contains(pointerY + held)
+        if !pointerMoved || pointerInSight { return (held, held) }
+        return (offset(picture: picture, pointerY: pointerY, visible: visible, current: held), nil)
+    }
 }

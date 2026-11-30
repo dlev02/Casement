@@ -83,8 +83,53 @@ final class InputController {
     var pictureArea: CGRect?
     var pictureAlignsTop = false
     var picturePanY: CGFloat = 0
+    /// What the keyboard and the controls leave in sight (`PictureLayout.visible`), set with the area.
+    var pictureVisible: CGRect?
+    /// Where the person put the picture with the minimap; nil while it follows the pointer
+    /// (`PicturePan.resolve` decides when that ends).
+    var manualPanY: CGFloat?
     /// After every pointer position this controller sends, so the view can keep it in sight.
     var onPointerMoved: (() -> Void)?
+    /// The minimap moved the picture (`manualPanY`): the view puts it there at once, unanimated.
+    var onPictureScrubbed: (() -> Void)?
+    /// What the minimap shows; `updateViewport()` keeps it current.
+    let viewport = ViewportPanState()
+
+    /// Where the picture is drawn before any pan.
+    var unpannedPictureRect: CGRect {
+        var mapping = pointerMapping
+        mapping.panY = 0
+        return mapping.videoRect
+    }
+
+    /// Moves the picture so `fraction` of its height (0 its top, 1 its bottom) is in the middle
+    /// of what's in sight, for the minimap. It stays there until the keyboard goes down or a
+    /// pointer move leaves the pointer out of sight.
+    func scrubPicture(toCenterFraction fraction: CGFloat) {
+        let picture = unpannedPictureRect
+        guard let visible = pictureVisible, PicturePan.isPannable(picture: picture, visible: visible) else { return }
+        manualPanY = PicturePan.panY(forCenterFraction: fraction, picture: picture, visible: visible)
+        onPictureScrubbed?()
+    }
+
+    /// VoiceOver's swipe up or down on the minimap: most of a screenful at a time.
+    func stepPicture(down: Bool) {
+        guard let range = viewport.visibleRange else { return }
+        let span = range.upperBound - range.lowerBound
+        let middle = (range.lowerBound + range.upperBound) / 2
+        scrubPicture(toCenterFraction: middle + (down ? 1 : -1) * span * 0.75)
+    }
+
+    /// Works out what the minimap shows from the picture as it's placed now.
+    func updateViewport() {
+        let picture = unpannedPictureRect
+        var range: ClosedRange<CGFloat>?
+        if let visible = pictureVisible, PicturePan.isPannable(picture: picture, visible: visible) {
+            range = PicturePan.visibleFractionRange(picture: picture, visible: visible, panY: picturePanY)
+        }
+        let aspect = displayPointSize.height > 0 ? displayPointSize.width / displayPointSize.height : 0
+        viewport.update(visibleRange: range, aspectRatio: aspect)
+    }
 
     /// Current cursor position in display points (trackpad mode maintains this).
     private(set) var cursorPoint: CGPoint = CGPoint(x: 605, y: 417)

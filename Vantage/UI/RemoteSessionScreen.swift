@@ -323,6 +323,7 @@ struct RemoteSessionLayout: View {
             }
             #endif
             #if os(iOS)
+            floatingViewportMinimap
             if railPresented { appsRail }
             floatingSessionPanel
             #endif
@@ -806,6 +807,46 @@ struct RemoteSessionLayout: View {
                 .frame(maxWidth: 560)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
         }
+    }
+
+    /// iPad: the viewport minimap floats on glass at the trailing edge just above the keyboard,
+    /// while the keyboard hides part of the picture, and steps up above the strip when the strip
+    /// sits there, so it never covers it. It takes no focus, so the keyboard stays up. An iPhone
+    /// has it in the key row instead.
+    private var floatingViewportMinimap: some View {
+        let frame = isPhone || !showKeyboard || !model.isConnected || model.input.viewport.visibleRange == nil
+            ? nil : floatingMinimapFrame
+        return GeometryReader { proxy in
+            if let frame {
+                let origin = proxy.frame(in: .global).origin
+                ViewportMinimap(model: model, maxWidth: Self.floatingMinimapSize.width, maxHeight: Self.floatingMinimapSize.height)
+                    .padding(Self.floatingMinimapPadding)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 14))
+                    .frame(width: frame.width, height: frame.height, alignment: .bottomTrailing)
+                    .offset(x: frame.minX - origin.x, y: frame.minY - origin.y)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: frame != nil)
+    }
+
+    private static let floatingMinimapSize = CGSize(width: 64, height: 48)
+    private static let floatingMinimapPadding: CGFloat = 6
+
+    /// The area the floating minimap sits in the bottom-trailing corner of (screen points): what's
+    /// in sight, down to the keyboard's top unless the strip is in that corner.
+    private var floatingMinimapFrame: CGRect? {
+        guard let visible = pictureLayout.visible, let screen = screenSize else { return nil }
+        let trailing = visible.maxX - max(16, screenInsets.trailing)
+        var bottom = screen.height - screenInsets.bottom - 12
+        let size = ViewportMinimap.size(aspectRatio: model.input.viewport.aspectRatio, maxWidth: Self.floatingMinimapSize.width,
+                                        maxHeight: Self.floatingMinimapSize.height)
+        let pill = CGRect(x: trailing - size.width - 2 * Self.floatingMinimapPadding, y: bottom - size.height - 2 * Self.floatingMinimapPadding,
+                          width: size.width + 2 * Self.floatingMinimapPadding, height: size.height + 2 * Self.floatingMinimapPadding)
+        if !model.areControlsHidden, let strip = stripScreenFrame, strip.intersects(pill.insetBy(dx: -8, dy: -8)) {
+            bottom = min(bottom, strip.minY - 12)
+        }
+        return CGRect(x: visible.minX, y: visible.minY, width: max(0, trailing - visible.minX), height: max(0, bottom - visible.minY))
     }
 
     /// The row above an iPhone's keyboard.

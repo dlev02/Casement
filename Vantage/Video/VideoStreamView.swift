@@ -119,6 +119,22 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         }
     }
 
+    /// The picture on screen right now, scaled to at most `longSide` pixels, for the viewport
+    /// minimap (`ViewportMinimap`), or nil when nothing is showing. Like `captureDisplayedPicture`
+    /// it reads the buffer the renderer is displaying, and scales it off the decode queue.
+    func captureDisplayedThumbnail(longSide: CGFloat, _ completion: @escaping @Sendable (CGImage?) -> Void) {
+        queue.async {
+            guard let pixelBuffer = self.renderer.displayedPixelBuffer() else {
+                completion(nil)
+                return
+            }
+            nonisolated(unsafe) let buffer = pixelBuffer
+            DispatchQueue.global(qos: .utility).async {
+                completion(LastScreenEncoder.scaledImage(buffer, longSide: longSide))
+            }
+        }
+    }
+
     private func applyConfig(_ config: VideoConfig) {
         let changed = currentConfig.map { ($0.codec, $0.width, $0.height) != (config.codec, config.width, config.height) } ?? true
         currentConfig = config
