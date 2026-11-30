@@ -174,8 +174,10 @@ nonisolated protocol HostWindowAssist: Sendable {
     /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
     /// it asked for that (and the current state when it starts asking).
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async
-    /// The session clicked (only a synthetic host acts on this).
-    func clicked(_ holder: ObjectIdentifier)
+    /// The session pressed a button at `point`, in global display coordinates (the same as
+    /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
+    /// after counts only if the press landed on that field.
+    func clicked(_ holder: ObjectIdentifier, at point: CGPoint?)
     /// The session ended: windows it filled go back where they were if nobody else wants them filled.
     func sessionEnded(_ holder: ObjectIdentifier) async
 }

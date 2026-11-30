@@ -192,7 +192,7 @@ actor SyntheticWindowAssist: HostWindowAssist {
         }
     }
 
-    nonisolated func clicked(_ holder: ObjectIdentifier) {
+    nonisolated func clicked(_ holder: ObjectIdentifier, at point: CGPoint?) {
         Task { await self.toggleFocusSoon() }
     }
 

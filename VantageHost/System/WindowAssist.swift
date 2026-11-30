@@ -39,11 +39,16 @@ import os
     private var observer: AXObserver?
     private var observedApp: AXUIElement?
     private var observedPID: pid_t = 0
+    private var observedIsTerminal = false
     private var ledger = WindowFillLedger<WindowKey>()
     private var textFocus: Bool?
     /// Focus settles before it's reported: moving between fields passes through an element with
     /// no role for a moment, which would close and reopen the device's keyboard.
     private var focusSettle: Task<Void, Never>?
+    /// The last click from a device, in Accessibility's coordinates. Focus that lands in a text
+    /// field right after it counts only if the click landed on that field: a Copy or toolbar
+    /// button that hands focus back to a chat's composer mustn't bring up the keyboard.
+    private var lastClick: (point: CGPoint, at: ContinuousClock.Instant, answered: Bool)?
 
     private var wantsFill: Bool { sessions.values.contains { $0.fill } }
     private var wantsFocus: Bool { sessions.values.contains { $0.focus } }
@@ -84,6 +89,7 @@ import os
             detach()
             focusSettle?.cancel()
             textFocus = nil
+            lastClick = nil
             log.info("stopped watching the front app")
         } else if needed, !hadFill, wantsFill {
             fillFocusedWindow() // turned on: the window in front now fills straight away
@@ -173,6 +179,7 @@ import os
         observer = created
         observedApp = app
         observedPID = pid
+        observedIsTerminal = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(TextFocusRule.terminals.contains) ?? false
         fillFocusedWindow()
         reportFocus(of: copyElement(app, kAXFocusedUIElementAttribute))
     }
@@ -184,6 +191,7 @@ import os
         observer = nil
         observedApp = nil
         observedPID = 0
+        observedIsTerminal = false
     }
 
     private func notified(_ name: String, element: AXUIElement) {
@@ -191,12 +199,7 @@ import os
         case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
             fillFocusedWindow()
         case kAXFocusedUIElementChangedNotification:
-            focusSettle?.cancel()
-            focusSettle = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-                guard let self, let app = observedApp else { return }
-                reportFocus(of: copyElement(app, kAXFocusedUIElementAttribute))
-            }
+            checkFocus(after: .milliseconds(80))
         default:
             break
         }
@@ -204,15 +207,73 @@ import os
 
     // MARK: Text focus
 
+    /// A device clicked at `point` (Accessibility's coordinates). Clicking into the field that
+    /// already has focus moves no focus and sends no notification, so focus is looked at again
+    /// once the app has handled the click.
+    func clicked(at point: CGPoint, when instant: ContinuousClock.Instant) {
+        guard wantsFocus else { return }
+        lastClick = (point, instant, false)
+        checkFocus(after: .milliseconds(150))
+    }
+
+    private func checkFocus(after delay: Duration) {
+        focusSettle?.cancel()
+        focusSettle = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, let app = observedApp else { return }
+            reportFocus(of: copyElement(app, kAXFocusedUIElementAttribute))
+        }
+    }
+
+    /// Says whether focus is in a text field the person can type into. Within
+    /// `TextFocusRule.clickWindow` of a click, only a field the click landed on counts, and the
+    /// first such answer is sent even when nothing changed, so tapping a field whose keyboard the
+    /// person closed brings it back.
     private func reportFocus(of element: AXUIElement?) {
         guard wantsFocus else { return }
-        let isText = element.map { element in
-            TextFocusRule.isTextInput(role: copyString(element, kAXRoleAttribute), subrole: copyString(element, kAXSubroleAttribute),
-                                      isEditable: copyElement(element, "AXEditableAncestor") != nil && copyString(element, kAXRoleAttribute) == "AXGroup")
-        } ?? false
-        guard isText != textFocus else { return }
+        let field = element.flatMap(textInput)
+        var isText = field != nil
+        var click = lastClick.flatMap { ContinuousClock.now - $0.at <= TextFocusRule.clickWindow ? $0 : nil }
+        if let field, let point = click?.point {
+            let fieldFrame = frame(of: field)
+            let match = TextFocusRule.match(click: point, fieldFrame: fieldFrame)
+            isText = match == .inside || (match == .unknown && clickHits(field, at: point))
+            if !isText, textFocus != false {
+                log.info("text field focused after a click outside it (\(String(describing: match), privacy: .public)): not offered for typing")
+            }
+        }
+        let answersClick = isText && click?.answered == false
+        if answersClick { click?.answered = true; lastClick = click }
+        guard isText != textFocus || answersClick else { return }
         textFocus = isText
         for wants in sessions.values where wants.focus { wants.onTextFocus(isText) }
+    }
+
+    /// The element that takes typing for a focused element (itself, or a web page's editable area
+    /// for a group inside it), or nil when it doesn't take typing.
+    private func textInput(_ element: AXUIElement) -> AXUIElement? {
+        let role = copyString(element, kAXRoleAttribute)
+        let editableArea = role == "AXGroup" ? copyElement(element, "AXEditableAncestor") : nil
+        let isEditable = editableArea.map { isSettable($0, kAXValueAttribute) || copyString($0, kAXRoleAttribute) == "AXWebArea" } ?? false
+        let isEnabled = (copyAttribute(element, kAXEnabledAttribute) as? Bool) ?? true
+        let takesTyping = TextFocusRule.isTextInput(role: role, subrole: copyString(element, kAXSubroleAttribute), isEditable: isEditable,
+                                                    isValueSettable: isSettable(element, kAXValueAttribute), isEnabled: isEnabled,
+                                                    isTerminal: observedIsTerminal)
+        guard takesTyping else { return nil }
+        return isEditable ? editableArea : element
+    }
+
+    /// For a field with no frame: the element under the click is the field or inside it.
+    private func clickHits(_ field: AXUIElement, at point: CGPoint) -> Bool {
+        var hit: AXUIElement?
+        guard let app = observedApp, AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+              var current = hit else { return false }
+        for _ in 0..<8 {
+            if CFEqual(current, field) { return true }
+            guard let parent = copyElement(current, kAXParentAttribute) else { return false }
+            current = parent
+        }
+        return false
     }
 
     // MARK: Fill Windows
@@ -246,8 +307,8 @@ import os
                      canMove: isSettable(window, kAXPositionAttribute), canResize: isSettable(window, kAXSizeAttribute))
     }
 
-    private func frame(of window: AXUIElement) -> CGRect? {
-        guard let positionValue = copyValue(window, kAXPositionAttribute), let sizeValue = copyValue(window, kAXSizeAttribute) else { return nil }
+    private func frame(of element: AXUIElement) -> CGRect? {
+        guard let positionValue = copyValue(element, kAXPositionAttribute), let sizeValue = copyValue(element, kAXSizeAttribute) else { return nil }
         var position = CGPoint.zero, size = CGSize.zero
         guard AXValueGetValue(positionValue, .cgPoint, &position), AXValueGetValue(sizeValue, .cgSize, &size) else { return nil }
         return CGRect(origin: position, size: size)
@@ -309,7 +370,11 @@ nonisolated struct MacWindowAssist: HostWindowAssist {
         await WindowAssist.shared.set(options, for: holder, onTextFocus: onTextFocus)
     }
 
-    func clicked(_ holder: ObjectIdentifier) {} // the front app says where focus went
+    func clicked(_ holder: ObjectIdentifier, at point: CGPoint?) {
+        guard let point else { return }
+        let instant = ContinuousClock.now
+        Task { @MainActor in WindowAssist.shared.clicked(at: point, when: instant) }
+    }
 
     func sessionEnded(_ holder: ObjectIdentifier) async {
         await WindowAssist.shared.sessionEnded(holder)

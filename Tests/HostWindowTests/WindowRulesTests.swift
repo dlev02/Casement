@@ -113,11 +113,29 @@ import Testing
     @Test func textInputRoles() {
         for (role, subrole) in [("AXTextField", nil), ("AXTextArea", nil), ("AXComboBox", nil), ("AXTextField", "AXSecureTextField"),
                                 ("AXTextField", "AXSearchField")] as [(String, String?)] {
-            #expect(TextFocusRule.isTextInput(role: role, subrole: subrole), "\(role) \(subrole ?? "")")
+            #expect(TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: true), "\(role) \(subrole ?? "")")
+            // Read-only (a transcript, a log, a readonly textarea) or disabled: nothing to type into.
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: false), "read-only \(role)")
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: subrole, isValueSettable: true, isEnabled: false), "disabled \(role)")
         }
         for role in ["AXButton", "AXWindow", "AXStaticText", "AXWebArea", "AXGroup"] {
-            #expect(!TextFocusRule.isTextInput(role: role, subrole: nil), "\(role)")
+            #expect(!TextFocusRule.isTextInput(role: role, subrole: nil, isValueSettable: true), "\(role)")
         }
-        #expect(TextFocusRule.isTextInput(role: "AXGroup", subrole: nil, isEditable: true))
+        #expect(TextFocusRule.isTextInput(role: "AXGroup", subrole: nil, isEditable: true, isValueSettable: false))
+        // A terminal's text area can't be set through Accessibility but takes typing; its other fields follow the rule.
+        #expect(TextFocusRule.isTextInput(role: "AXTextArea", subrole: nil, isValueSettable: false, isTerminal: true))
+        #expect(!TextFocusRule.isTextInput(role: "AXTextField", subrole: nil, isValueSettable: false, isTerminal: true))
+    }
+
+    /// A Copy or toolbar button that hands focus back to a chat's composer must not count as
+    /// clicking the composer.
+    @Test func focusAfterAClickCountsOnlyWhereTheClickLanded() {
+        let composer = CGRect(x: 193, y: 600, width: 400, height: 60)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: composer) == .inside)
+        #expect(TextFocusRule.match(click: CGPoint(x: 190, y: 665), fieldFrame: composer) == .inside) // its padding
+        #expect(TextFocusRule.match(click: CGPoint(x: 220, y: 420), fieldFrame: composer) == .outside) // Copy, above it
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 680), fieldFrame: composer) == .outside)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: nil) == .unknown)
+        #expect(TextFocusRule.match(click: CGPoint(x: 300, y: 630), fieldFrame: CGRect(x: 300, y: 630, width: 0, height: 0)) == .unknown)
     }
 }

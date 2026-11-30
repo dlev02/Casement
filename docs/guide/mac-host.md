@@ -206,8 +206,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   turns it off or ends, windows still where they were put go back. With Stage Manager on, the visible
   frame is the intended result. An app's open panel at launch is a standard window too, so it fills.
   Text focus counts text fields, text areas, search fields, combo boxes, secure fields and a web
-  page's editable area, settles for 80 ms (moving between fields passes through an element with no
-  role), and is sent only on change. **Chromium and Electron apps** (Chrome, Slack, VS Code…) keep
+  page's editable area that can take typing (enabled, `AXValue` settable, terminals excepted),
+  settles for 80 ms (moving between fields passes through an element with no role), and is sent only
+  on change or once in answer to a press inside the field; right after a press it counts only where
+  the press landed (see Keyboard for text fields in [input.md](input.md)). **Chromium and Electron apps** (Chrome, Slack, VS Code…) keep
   their accessibility tree off unless an assistive app sets `AXManualAccessibility` or
   `AXEnhancedUserInterface`, which slows them and changes some of their animations, so the host
   doesn't, and their fields aren't reported; the FAQ tells people to use the keyboard button there.

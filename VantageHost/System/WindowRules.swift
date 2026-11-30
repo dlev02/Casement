@@ -145,17 +145,42 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
     }
 }
 
-/// Which focused elements take typing, for the keyboard that comes up for text fields.
+/// Which focused elements take typing, for the keyboard that comes up for text fields, and
+/// whether a focus change right after a click answers that click.
 nonisolated enum TextFocusRule {
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
     static let textSubroles: Set<String> = ["AXSecureTextField", "AXSearchField"]
+    /// Terminals: their text area takes typing, but Accessibility can't set its value, exactly
+    /// like a read-only text view (checked on Terminal, macOS 27.2).
+    static let terminals: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
+    ]
+    /// How long after a click a focus change is still that click's answer (a little longer than
+    /// the device's own second, so the two never disagree at the edge).
+    static let clickWindow: Duration = .milliseconds(1200)
+    /// Points around a text field that still count as clicking it (its padding, a finger's slop).
+    static let clickSlop: CGFloat = 12
 
-    /// Text fields, text areas, search fields, combo boxes and secure fields. `isEditable` is a
-    /// web page's editable area (`AXEditableAncestor` present on the element itself), which
-    /// reports a plain group role.
-    static func isTextInput(role: String?, subrole: String?, isEditable: Bool = false) -> Bool {
-        if let role, textRoles.contains(role) { return true }
-        if let subrole, textSubroles.contains(subrole) { return true }
+    /// An enabled text field, text area, search field, combo box or secure field whose value can be
+    /// set; a read-only text view (a transcript, a log, selectable text) or a disabled field can't.
+    /// A terminal's text area counts though its value can't be set (`isTerminal`). `isEditable` is a
+    /// web page's editable area: a plain group whose `AXEditableAncestor` can be typed into.
+    static func isTextInput(role: String?, subrole: String?, isEditable: Bool = false, isValueSettable: Bool,
+                            isEnabled: Bool = true, isTerminal: Bool = false) -> Bool {
+        guard isEnabled else { return false }
+        let hasTextRole = role.map(textRoles.contains) == true || subrole.map(textSubroles.contains) == true
+        if hasTextRole { return isValueSettable || (isTerminal && role == "AXTextArea") }
         return isEditable
+    }
+
+    enum ClickMatch: Equatable, Sendable { case inside, outside, unknown }
+
+    /// Where a click landed against the focused text field's frame (both in Accessibility's
+    /// coordinates). A Copy or toolbar button that hands focus back to a chat's composer lands
+    /// outside it; `unknown` when the field has no usable frame.
+    static func match(click: CGPoint, fieldFrame: CGRect?) -> ClickMatch {
+        guard let fieldFrame, fieldFrame.width > 0, fieldFrame.height > 0 else { return .unknown }
+        return fieldFrame.insetBy(dx: -clickSlop, dy: -clickSlop).contains(click) ? .inside : .outside
     }
 }

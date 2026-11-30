@@ -325,7 +325,11 @@ actor HostSession {
                 pacer?.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
-                if event.action == .down, usesWindowAssist { env.windows?.clicked(ObjectIdentifier(self)) }
+                if event.action == .down, usesWindowAssist {
+                    // Where the injector presses: the display's origin plus the event's display points.
+                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(event.x), y: $0.display.originY + Double(event.y)) }
+                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                }
             case .scrollEvent(let event):
                 pacer?.noteInput()
                 env.agents?.humanInput()

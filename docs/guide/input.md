@@ -180,7 +180,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `TextFocusKeyboardTests`) decides: a focus change counts only within 1 s of the person's own press
   on the picture (a `pointerEvent` down passing through `InputController.send`), never with a
   hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
-  closes only a keyboard it opened when focus leaves after the next press. The model publishes a
+  closes only a keyboard it opened when focus leaves after the next press. One press opens it at
+  most once, so a keyboard the person closes stays closed until their next tap. On the Mac host
+  (`TextFocusRule`, `WindowRulesTests`) a text field counts only when it can take typing: its
+  `AXValue` is settable and it isn't disabled, so a read-only text view (a transcript, a log, a
+  `readonly` textarea) doesn't; terminals (`TextFocusRule.terminals`) are the exception, since
+  Terminal's text area reports its value as unsettable exactly like a read-only one. Within 1.2 s of
+  a press (`HostWindowAssist.clicked(_:at:)`, the display's origin plus the event's display points,
+  which is Accessibility's space) a field counts only if the press landed inside its frame, give or
+  take 12 pt (a web group's editable ancestor's frame; with no frame, `AXUIElementCopyElementAtPosition`
+  decides), so a Copy or toolbar button that hands focus back to a chat's composer doesn't bring the
+  keyboard up. Each press also looks at focus again 150 ms later and sends `true` once even when
+  nothing changed, so tapping the field that already has focus reopens a keyboard the person closed.
+  Checked against real Accessibility reads on macOS 27.2 (TextEdit, Terminal, a WebKit page with a
+  composer, a `readonly` textarea and a Copy button that refocuses the composer); not yet from a
+  device. The model publishes a
   `KeyboardRequest`; the layout applies it and reports the keyboard's state back. Each decision is
   logged (`session` category) with what decided it. The simulator reports the Mac's keyboard as
   attached, so check it there with `-VantageIgnoreHardwareKeyboard 1` and a synthetic host started

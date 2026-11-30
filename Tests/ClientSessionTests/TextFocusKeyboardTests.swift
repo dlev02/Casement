@@ -57,6 +57,21 @@ import Testing
                                     hasHardwareKeyboard: false, isKeyboardShown: true) == nil)
     }
 
+    @Test func oneTapOpensTheKeyboardOnce() {
+        var rule = TextFocusKeyboard()
+        rule.notePress(at: start)
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(150), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
+        // The person closes it; the app moves focus out of the field and back within the second.
+        rule.keyboardClosed()
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(400), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
+        // Their next tap on the field opens it again.
+        rule.notePress(at: start + .seconds(3))
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(3150), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
+    }
+
     @MainActor @Test func iconCacheKeepsTheMostRecentlyUsed() throws {
         let cache = AppIconCache(limit: 3)
         let image = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
