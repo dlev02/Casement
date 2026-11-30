@@ -24,10 +24,11 @@ are in `~/Developer/Casement-Releases/1.3-12/`.
 
 - [What to Test](../app-store/testflight-1.3-build-12.txt) (`en-US`) is attached to all three builds.
 - **Internal** group: `IN_BETA_TESTING` on all three platforms (live now).
-- **Testers** (external) group: attached on all three platforms (`READY_FOR_BETA_SUBMISSION`).
-  Submitting to Beta App Review returned "Another build in the same train is already in beta review"
-  because build 11 is still in review; submit build 12 for external testers once build 11's review
-  clears or is cancelled. Nothing was submitted to App Review.
+- **Testers** (external) group: attached on all three platforms. The first Beta App Review submit
+  returned "Another build in the same train is already in beta review" because build 11 was still
+  waiting for review. App Store Connect can't withdraw a beta submission, so build 11 was expired on
+  all three platforms and build 12 submitted; all three are `WAITING_FOR_BETA_REVIEW`. Nothing was
+  submitted to App Review.
 
 ## Proof boundaries
 
