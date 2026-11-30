@@ -29,6 +29,29 @@ public class SessionAdmissionTests
     };
 
     [Fact]
+    public async Task ADeviceRemovedWhileItsChallengeIsOutIsRefused()
+    {
+        await using var host = new TestHost(pairingCode: null);
+        var environment = host.Listener.Environment;
+        var seed = s_ed25519.GenerateSeed();
+        var publicKey = s_ed25519.PublicKeyFromSeed(seed);
+        var clientNonce = AuthTranscript.RandomNonce();
+
+        var admission = new SessionAdmission(environment, new PairingCodes(new FakeTimeProvider()), HelloFrom(publicKey, clientNonce));
+        environment.Trust.Trust(admission.Fingerprint, "Test iPad");
+        var challenge = admission.Challenge(peerTailnetName: null);
+        Assert.True(challenge.IsPaired);
+        var signature = s_ed25519.Sign(seed, AuthTranscript.ClientBytes(clientNonce, challenge.Nonce, challenge.HostPublicKey, publicKey, AuthPurpose.Screen));
+
+        // Removed at the PC before the device answered.
+        Assert.True(environment.Trust.Revoke(admission.Fingerprint));
+        var verdict = admission.Judge(new Authenticate { Signature = signature }, peerDeviceName: null);
+        Assert.Null(verdict.Kind);
+        Assert.Equal(AuthStatus.Denied, verdict.Refusal!.Status);
+        Assert.Contains("removed", verdict.Refusal.Message);
+    }
+
+    [Fact]
     public async Task APairingCodeThatRanOutIsRefusedAsExpiredWithTheDelayAndTrustsNobody()
     {
         await using var host = new TestHost(pairingCode: null);

@@ -26,7 +26,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   send at a time per direction (FIFO), 4 chunks in flight through `MessageChannel.send(_:completion:)`,
   incremental SHA-256 on both sides, receives into a hidden `.vantage-<id>.partial` renamed to a
   Finder-style unique name (`FileNames.sanitize`/`uniqueURL`: last path component only, no
-  control/bidi characters or leading dots, ≤ 200 UTF-8 bytes); the file channel uses
+  control/bidi characters or leading dots, ≤ 200 UTF-8 bytes; it works by Unicode scalar, since a
+  `/` followed by a joiner is one Character that isn't `/`, which let a name out of the folder until
+  2026-11-30, and `place` refuses a target outside the folder whatever the name); the file channel uses
   `maxBufferedMessages` 64 so a slow disk pushes back through TCP; the receive loop sends its answers
   (accept, result) without waiting on the connection (`reply`, `sendDetached`), so two big files
   crossing never leave both loops waiting on full pipes. **Resume**: a lost connection

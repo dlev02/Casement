@@ -94,6 +94,10 @@ import Testing
     ("Cafe\u{0301}.txt", "Caf\u{00E9}.txt"),
     ("trailing dot. ", "trailing dot"),
     ("Résumé 🎉.key", "Résumé 🎉.key"),
+    // A joiner after each slash made "/" part of a longer Character, which no split by Character saw.
+    ("../\u{200D}../\u{200D}Library/\u{200D}LaunchAgents/\u{200D}evil.plist", "evil.plist"),
+    ("a\\\u{200D}..\\\u{200D}b.txt", "b.txt"),
+    ("./\u{0301}../\u{0301}.zshenv", "\u{0301}.zshenv"),
 ])
 func sanitizesUntrustedNames(input: String, expected: String) {
     #expect(FileNames.sanitize(input) == expected)

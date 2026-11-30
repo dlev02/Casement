@@ -522,6 +522,11 @@ public actor FileTransferEngine {
         var lastError: (any Error)?
         for _ in 0..<8 {
             let target = FileNames.uniqueURL(for: state.name, in: state.directory)
+            // The name came off the network. `FileNames.sanitize` leaves no separators in it; this
+            // holds the line where the file is made, should that ever stop being true.
+            guard target.deletingLastPathComponent().standardizedFileURL.path == state.directory.standardizedFileURL.path else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
             do {
                 try manager.moveItem(at: state.partial, to: target)
                 return target

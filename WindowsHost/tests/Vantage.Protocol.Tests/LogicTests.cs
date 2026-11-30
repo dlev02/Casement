@@ -75,6 +75,7 @@ public class FileNamesTests
     [InlineData("", "Untitled")]
     [InlineData("///", "Untitled")]
     [InlineData("e\u0301t\u00e9.txt", "\u00e9t\u00e9.txt")]
+    [InlineData("../\u200D../\u200DLibrary/\u200Devil.plist", "evil.plist")]
     public void Sanitizes(string raw, string expected) => Assert.Equal(expected, FileNames.Sanitize(raw));
 
     [Fact]

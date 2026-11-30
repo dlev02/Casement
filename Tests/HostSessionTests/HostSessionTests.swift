@@ -178,6 +178,36 @@ struct HostSessionTests {
         await connection.close()
     }
 
+    /// Security: a device removed while it is still signing in (it kept a challenge waiting for
+    /// that moment) is found by the removal and never gets a session. The trust list is left as
+    /// it was here, so only the session's own handling is on trial; `SessionAdmissionTests` has
+    /// the second look at the list.
+    @Test func aDeviceRemovedWhileSigningInGetsNoSession() async throws {
+        let host = try await TestHost()
+        defer { host.stop() }
+        let device = TestClient.shared.identity
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: device.publicKeyData))
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: host.port)!, using: VantageNetwork.tcpParameters())
+        let channel = MessageChannel(connection: connection)
+        try await channel.start()
+        let nonce = AuthTranscript.randomNonce()
+        try await channel.send(.hello(Hello(clientName: "Test iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: device.publicKeyData,
+                                            supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 4096,
+                                            viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2), clientNonce: nonce)))
+        guard case .challenge(let challenge)? = try await channel.receive() else { throw Failure.unexpected }
+        #expect(challenge.isPaired)
+
+        await host.removeDevice(DeviceIdentity.fingerprint(of: device.publicKeyData))
+
+        let signature = try device.sign(AuthTranscript.clientBytes(clientNonce: nonce, hostNonce: challenge.nonce, hostPublicKey: challenge.hostPublicKey,
+                                                                   clientPublicKey: device.publicKeyData, purpose: .screen))
+        try? await channel.send(.authenticate(Authenticate(signature: signature)))
+        // The removal's goodbye, not the answer to a sign-in.
+        let answer = try? await channel.receive()
+        #expect(answer?.kind == .disconnect, "a removed device got \(String(describing: answer?.kind)) after its answer")
+        await channel.close()
+    }
+
     @Test func aLostEncoderAnswerIsWrittenOffByTheSessionsWatchOnAStillScreen() async throws {
         // The capture delivers two frames and then nothing (a still screen), and the encoder's
         // answer to the second never comes. No later frame can notice the stall, so only the

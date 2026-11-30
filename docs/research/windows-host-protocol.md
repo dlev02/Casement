@@ -978,10 +978,13 @@ kind, including ping, closes the channel.** Nothing pings a file channel.
 ### 10.7 Name sanitising (`FileNames.sanitize`)
 
 1. NFC-normalise.
-2. Split on `/` and `\`; take the last component that isn't blank.
+2. Split on `/` and `\`; take the last component that isn't blank. Split by Unicode scalar (or
+   UTF-16 unit), never by grapheme cluster: a separator followed by a joiner or a combining mark is
+   one cluster that isn't the separator, and a name split that way kept its slashes once step 3
+   dropped the joiner (`../<U+200D>../<U+200D>Library/x` left the receive folder until 2026-11-30).
 3. Drop Unicode scalars in categories Cc, Cf, Zl, Zp, Cs and Cn.
 4. Replace `:` with `-`.
-5. Trim whitespace. Repeatedly strip leading `.`/whitespace and trailing `.`/whitespace.
+5. Trim whitespace. Repeatedly strip leading `.`/whitespace and trailing `.`/whitespace, by scalar too.
 6. If empty, use `"Untitled"`.
 7. If longer than **200 UTF-8 bytes**: keep the extension (last `.`, not first or last character)
    when `".ext"` is ≤ 16 bytes, and cut the base name on whole grapheme clusters (`StringInfo` text

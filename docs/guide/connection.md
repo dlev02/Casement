@@ -10,7 +10,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   that key must be the one remembered for the saved device from its first connection
   (`SavedDevice.hostPublicKey`, recorded by the session screen and files-only sessions through
   `DeviceStore.recordHostKey`; Edit Computer shows the fingerprint and offers Forget Identity after a
-  reinstall, and the list shows "Identity changed"). The client then signs
+  reinstall, and the list shows "Identity changed"). A computer with no key on record that proves a
+  key already saved for another computer gets no signature (`SavedIdentities`, kept by `DeviceStore`;
+  checked by the screen, input-only and files-only handshakes): inside Tailscale nothing ties a
+  sign-in to its connection, so a computer added at one address could pass the handshake on to one
+  this device is paired with and be admitted there as it. The person reads "<new> answered as
+  <saved>…"; the same computer saved twice meets it too, and opens the first. The client then signs
   `AuthTranscript.clientBytes`, which also binds the connection's purpose (screen, probe, files), so
   a signature made for an availability check can't open a screen and one made for one host is
   useless at another; the host derives the purpose from the hello (`AuthPurpose`). A client without
@@ -68,7 +73,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   20 sockets at once leave 16 open, all closed after 5 s, a 1 MB header closes the connection.
   Revoking a device (`HostController.revoke`) also ends whatever it has open: each of its sessions
   sends `disconnect` ("This device was removed from the Mac.") and tears down
-  (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. Teardown closes the
+  (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. That includes a session
+  still signing in: the session knows the device from its hello (`helloKey`, set before the trust
+  list is read, so a removal either finds it or came first), and `Pending.finish` (C# `Judge`) reads
+  the trust list again when the device answers, refusing one paired at the hello and removed since
+  (`denied`, "This device was removed…"). Before 2026-11-30 a device that kept a challenge waiting
+  could answer it after being removed and get a full session. A file channel still being attached
+  closes with it. Teardown closes the
   connection first, and everything the receive loop awaits (a curtain request, a display change, a
   capture start) checks the session is still streaming afterwards, so a request in flight when the
   device was removed can't leave a curtain holder or a capture behind for a dead session (a start

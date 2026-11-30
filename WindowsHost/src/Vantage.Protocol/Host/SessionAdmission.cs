@@ -109,6 +109,9 @@ internal sealed class SessionAdmission
             : AuthTranscript.VerifyClient(_env.Ed25519, auth.Signature, _clientNonce, nonce, identity.PublicKey, _hello.ClientPublicKey,
                                           AuthTranscript.Purpose(_hello));
         if (!signatureValid) return Refuse(new AuthResult { Status = AuthStatus.BadSignature });
+        // Paired when the challenge went out; a device removed since then is no longer paired.
+        if (_isPaired && !_env.Trust.IsTrusted(Fingerprint))
+            return Refuse(new AuthResult { Status = AuthStatus.Denied, Message = $"This device was removed from the {HostNoun}." });
 
         var pairedNow = false;
         if (!_isPaired)

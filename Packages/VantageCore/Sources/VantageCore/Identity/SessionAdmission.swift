@@ -343,6 +343,11 @@ public enum SessionAdmission {
                 AuthTranscript.verify(signature: auth.signature, nonce: hostNonce, hostPublicKey: hostPublicKey, clientPublicKey: hello.clientPublicKey)
             }
             guard signatureValid else { return .refused(AuthResult(status: .badSignature), delay: .zero) }
+            // `isPaired` is what the trust store said at the hello. A device removed since then
+            // (its challenge was still out) is no longer paired, whatever it was a moment ago.
+            if isPaired, !pairing.isTrusted(hello.clientPublicKey) {
+                return .refused(AuthResult(status: .denied, message: "This device was removed from the Mac."), delay: .zero)
+            }
             var newlyPaired = false
             // A proof is over exactly what the device signed.
             let clientBytes = clientNonce.map {

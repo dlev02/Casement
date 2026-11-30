@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import Testing
 import VantageCore
 @testable import VantageClientLogic
@@ -420,6 +421,39 @@ struct SessionLifecycleTests {
         session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
         try await eventually { session.refusal == .identityChanged }
         guard case .failed = session.state else { Issue.record("still trying: \(session.state)"); return }
+    }
+
+    /// Security: a computer added at a new address that proves the identity of a computer already
+    /// saved gets no signature. Inside Tailscale it could otherwise hand this device's sign-in on
+    /// to that computer and be let in there as this device.
+    @Test @MainActor func aNewComputerProvingASavedComputersIdentityGetsNoSignature() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let studio = DeviceIdentity()
+        let signed = Mutex(false)
+        let server = Task {
+            for await channel in channels {
+                try await channel.start()
+                guard case .hello(let hello)? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+                try await channel.send(.challenge(MockHost.challenge(for: hello, identity: studio, hostName: "Studio", isPaired: true).0))
+                if case .authenticate? = try? await channel.receive() { signed.withLock { $0 = true } }
+                await channel.close()
+            }
+        }
+        defer { server.cancel() }
+        var saved = SavedDevice(name: "Studio", host: "studio.tail1234.ts.net", port: 47820)
+        saved.hostPublicKey = studio.publicKeyData
+        SavedIdentities.shared.update([saved])
+        defer { SavedIdentities.shared.update([]) }
+        let added = SavedDevice(name: "Den PC", host: "127.0.0.1", port: listener.port!.rawValue)
+        let session = ClientSession(identity: DeviceIdentity())
+        session.reconnectDelay = { _ in .milliseconds(50) }
+        defer { session.disconnect() }
+        session.connect(to: added, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { if case .failed = session.state { true } else { false } }
+        guard case .failed(let message) = session.state else { return }
+        #expect(message.contains("answered as Studio"))
+        #expect(!signed.withLock { $0 } && session.hostPublicKey == nil)
     }
 
     /// The live pairing link a host shows, judged as `TrustStore` does.
