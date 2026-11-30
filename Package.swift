@@ -31,7 +31,7 @@ let package = Package(
                           "VantageHost-VirtualHID.entitlements"],
                 sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift",
-                          "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift",
+                          "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift", "Engine/StillFrameEncoder.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
                           "Dictation/DictationClip.swift"]),
         // Host dictation (WAV, MacWhisper `mw` and SpeechAnalyzer runners).

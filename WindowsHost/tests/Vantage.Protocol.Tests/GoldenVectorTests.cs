@@ -140,6 +140,7 @@ public class GoldenVectorTests
         ("appCommandActivate", new AppCommand { Action = AppActions.Activate, Pid = 4242, BundleID = "com.apple.Safari" }),
         ("appCommandIcons", new AppCommand { Action = AppActions.Icons, IconIDs = ["3f2a9c01b7e4d5a6", "0011223344556677"] }),
         ("windowOptions", new WindowOptions { FillWindows = true, ReportTextFocus = false }),
+        ("windowOptionsHideCursor", new WindowOptions { ShowsCursor = false }),
         ("appList", new AppList
         {
             Apps =
@@ -157,6 +158,31 @@ public class GoldenVectorTests
             {
                 Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos", Agents = true,
             },
+        }),
+        ("authResultCursorVisibility", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                CursorVisibility = true,
+            },
+        }),
+        ("authResultStillFrame", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                StillFrame = true,
+            },
+        }),
+        ("helloStillFrame", new Hello
+        {
+            ProtocolVersion = 2, ClientName = "iPad", DeviceModel = "iPad16,6", AppVersion = "1.0", ClientPublicKey = Key32,
+            SupportedCodecs = [VideoCodec.Hevc, VideoCodec.H264], MaxDecodeWidth = 4096, MaxDecodeHeight = 2304,
+            Viewport = new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 },
+            Features = new ClientFeatures { MacAudio = true, StillFrame = true },
         }),
         ("agentControlApprove", new AgentControl
         {
@@ -235,6 +261,16 @@ public class GoldenVectorTests
         {
             Sequence = 42, CaptureNanos = 123_456_789_012, IsKeyframe = true, Width = 1600, Height = 1000,
             Data = new byte[] { 0, 0, 0, 5, 0x65, 0x88, 0x84, 0x00, 0x21 },
+        }),
+        ("stillFramePNG", new StillFrame
+        {
+            Sequence = 42, Width = 1600, Height = 1000, Format = StillFrameFormat.Png,
+            Data = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A },
+        }),
+        ("stillFrameJPEG", new StillFrame
+        {
+            Sequence = 0x0102_0304_0506_0708, Width = 3024, Height = 1964, Format = StillFrameFormat.Jpeg,
+            Data = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 },
         }),
         ("pointerEvent", new PointerEvent { Action = PointerAction.Down, Button = PointerButton.Right, X = 400.5f, Y = 250.25f, ClickCount = 2, Modifiers = KeyModifiers.Shift | KeyModifiers.Command }),
         ("scrollEvent", new ScrollEvent

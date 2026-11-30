@@ -26,6 +26,8 @@ public enum Message: Sendable {
     case videoConfig(VideoConfig)
     case hostStatus(HostStatus)
     case videoFrame(VideoFrame)
+    /// Only sent to clients that said `ClientFeatures.stillFrame`.
+    case stillFrame(StillFrame)
     case cursorPosition(CursorPosition)
     case pointerEvent(PointerEvent)
     case scrollEvent(ScrollEvent)
@@ -85,6 +87,7 @@ public enum Message: Sendable {
         case .videoConfig: .videoConfig
         case .hostStatus: .hostStatus
         case .videoFrame: .videoFrame
+        case .stillFrame: .stillFrame
         case .cursorPosition: .cursorPosition
         case .pointerEvent: .pointerEvent
         case .scrollEvent: .scrollEvent
@@ -171,6 +174,7 @@ extension Message {
         case .videoConfig(let value): try Self.json(value)
         case .hostStatus(let value): try Self.json(value)
         case .videoFrame(let value): value.encode()
+        case .stillFrame(let value): value.encode()
         case .cursorPosition(let value): value.encode()
         case .pointerEvent(let value): value.encode()
         case .scrollEvent(let value): value.encode()
@@ -232,6 +236,7 @@ extension Message {
         case .videoConfig: .videoConfig(try decodeJSON(VideoConfig.self, payload))
         case .hostStatus: .hostStatus(try decodeJSON(HostStatus.self, payload))
         case .videoFrame: .videoFrame(try VideoFrame.decode(payload))
+        case .stillFrame: .stillFrame(try StillFrame.decode(payload))
         case .cursorPosition: .cursorPosition(try CursorPosition.decode(payload))
         case .pointerEvent: .pointerEvent(try PointerEvent.decode(payload))
         case .scrollEvent: .scrollEvent(try ScrollEvent.decode(payload))

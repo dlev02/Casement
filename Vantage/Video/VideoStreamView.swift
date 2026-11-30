@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import ImageIO
 import Synchronization
 import VantageCore
 import os
@@ -9,8 +10,18 @@ import os
 /// recovers from decode failures by flushing and requesting a keyframe from the host. A decoder
 /// that loses its reference picture without reporting a failure is caught by looking at the
 /// picture on screen (`PictureCheck`).
+///
+/// A host that sends `stillFrame` refines a screen that has gone still with a full-RGB picture of
+/// it: the video's 4:2:0 chroma blurs small coloured detail. It is drawn in `stillLayer`, inside
+/// the display layer and above its video, so it goes wherever the picture goes (the session, an
+/// external display, the Mac window). It shows only while the frame it was taken over is still
+/// the newest one here, and the next video frame, configuration or stream reset hides it.
 nonisolated final class VideoStreamController: @unchecked Sendable {
     let displayLayer = AVSampleBufferDisplayLayer()
+    /// The full-RGB still, over the video; hidden whenever the video is newer. Main thread only.
+    private let stillLayer = CALayer()
+    /// Keeps `stillLayer` the size of the display layer.
+    private let stillFitter: StillLayerFitter
     /// The layer's renderer, looked up once on the main actor. The renderer itself is built for
     /// feeding from a background queue; the layer (main-actor isolated on visionOS) is not.
     private let renderer: AVSampleBufferVideoRenderer
@@ -25,6 +36,10 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     private var bytesReceived: UInt64 = 0
     private var lastDecodeMillis: Double = 0
     private let lastFrameNanos = Atomic<UInt64>(0)
+    /// The newest video frame's sequence (decode queue), what a still must have been taken over.
+    private var latestVideoSequence: UInt64?
+    /// A still is showing, or on its way to the main thread to show (decode queue).
+    private var showsStill = false
 
     /// When a frame last reached the renderer (`DispatchTime` uptime), for `StreamRefreshHint`.
     var lastFrameUptimeNanos: UInt64 { lastFrameNanos.load(ordering: .relaxed) }
@@ -59,6 +74,14 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         #endif
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
+        // Fitted as the video is, above the layer's own video sublayer, with no fade in or out.
+        stillLayer.contentsGravity = .resizeAspect
+        stillLayer.isHidden = true
+        stillLayer.zPosition = 1_000
+        stillLayer.actions = ["contents": NSNull(), "hidden": NSNull()]
+        displayLayer.addSublayer(stillLayer)
+        stillFitter = StillLayerFitter(still: stillLayer)
+        displayLayer.delegate = stillFitter
         observeFailures()
     }
 
@@ -68,6 +91,8 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
             queue.async { self.applyConfig(config) }
         case .videoFrame(let frame):
             queue.async { self.enqueue(frame) }
+        case .stillFrame(let still):
+            queue.async { self.receive(still) }
         default:
             break
         }
@@ -136,6 +161,8 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     }
 
     private func applyConfig(_ config: VideoConfig) {
+        hideStill()
+        latestVideoSequence = nil
         let changed = currentConfig.map { ($0.codec, $0.width, $0.height) != (config.codec, config.width, config.height) } ?? true
         currentConfig = config
         awaitingConfig = false
@@ -149,6 +176,9 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
 
     private func enqueue(_ frame: VideoFrame) {
         bytesReceived &+= UInt64(frame.data.count)
+        // Motion wins at once: the still goes as this frame comes.
+        latestVideoSequence = frame.sequence
+        hideStill()
         guard let formatDescription else {
             // Can't decode without parameter sets; ask the host for a keyframe.
             onNeedsKeyframe?()
@@ -192,6 +222,52 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         lookAtPictureIfDue(now: start)
     }
 
+    // MARK: Full-RGB still
+
+    /// A still from the host: decoded off the decode queue, shown only if no newer frame came
+    /// meanwhile and it has the picture's shape.
+    private func receive(_ still: StillFrame) {
+        bytesReceived &+= UInt64(still.data.count)
+        guard still.sequence == latestVideoSequence, let config = currentConfig, config.width > 0, config.height > 0,
+              still.width > 0, still.height > 0,
+              abs(Double(still.width) / Double(still.height) - Double(config.width) / Double(config.height)) < 0.01 else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = Self.decodeStill(still)
+            self.queue.async {
+                guard let image, still.sequence == self.latestVideoSequence else { return }
+                self.showsStill = true
+                self.log.debug("full-RGB still \(still.width)x\(still.height) shown over frame \(still.sequence)")
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.stillLayer.contents = image
+                        self.stillLayer.isHidden = false
+                    }
+                }
+            }
+        }
+    }
+
+    /// Decoded now, here, so the main thread only hands the bitmap over.
+    private static func decodeStill(_ still: StillFrame) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(still.data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              image.width == Int(still.width), image.height == Int(still.height) else { return nil }
+        return image
+    }
+
+    /// Takes the still down (on the decode queue; the main thread follows in order).
+    private func hideStill() {
+        guard showsStill else { return }
+        showsStill = false
+        log.debug("full-RGB still hidden")
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.stillLayer.isHidden = true
+                self.stillLayer.contents = nil
+            }
+        }
+    }
+
     /// Every couple of seconds while frames arrive, checks that the picture on screen isn't the
     /// blank grey of a decoder with no reference picture, and asks for a keyframe when it is.
     private func lookAtPictureIfDue(now: UInt64) {
@@ -216,6 +292,8 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
             self.deliveredFirstFrame = false
             self.firstFrameEpoch = epoch
             self.awaitingConfig = requiringNewConfig
+            self.latestVideoSequence = nil
+            self.hideStill()
         }
     }
 
@@ -279,6 +357,21 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
             sampleSizeEntryCount: 1, sampleSizeArray: &sampleSize, sampleBufferOut: &sampleBuffer)
         guard status == noErr else { return nil }
         return sampleBuffer
+    }
+}
+
+/// Keeps the still the size of the display layer it sits in. A move carries it along; only a
+/// change of size reaches here (checked: an `AVSampleBufferDisplayLayer` has no delegate of its own).
+@MainActor private final class StillLayerFitter: NSObject, CALayerDelegate {
+    private weak var still: CALayer?
+
+    init(still: CALayer) {
+        self.still = still
+    }
+
+    func layoutSublayers(of layer: CALayer) {
+        guard let still, still.frame != layer.bounds else { return }
+        still.frame = layer.bounds
     }
 }
 

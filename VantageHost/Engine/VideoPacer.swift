@@ -35,7 +35,8 @@ extension VideoEncoder: VideoEncoding {}
 /// quality's idle ceiling (`AdaptiveController.Limits.idleMaxQP`): motion leaves text soft at the
 /// motion ceiling, and a still screen sends nothing else to fix it. Every other encode puts the
 /// deadline back, so a screen that keeps changing never pays for it; the owner calls
-/// `sharpenIfDue` at `sharpenDeadline`.
+/// `sharpenIfDue` at `sharpenDeadline`. One that rate control leaves out is tried again
+/// (`sharpenRetryDelay`, up to `sharpenRetryLimit` times), or the text would stay soft.
 ///
 /// Every encode gets a number, and the encoder's answer carries it back, so an answer from an
 /// encode already written off is recognised and dropped: it never frees the slot of the encode
@@ -56,6 +57,10 @@ nonisolated struct VideoPacer {
     static let encodeLimit: Duration = .seconds(1)
     /// How long the screen stays still after an encode before the sharper re-encode.
     static let sharpenDelay: Duration = .milliseconds(300)
+    /// A sharper re-encode that rate control left out is tried again this much later, up to
+    /// `sharpenRetryLimit` times: a detailed frame right after scrolling is the one it skips most.
+    static let sharpenRetryDelay: Duration = .milliseconds(250)
+    static let sharpenRetryLimit = 3
 
     private let encoder: any VideoEncoding
     private let send: @Sendable (Message) -> Void
@@ -81,6 +86,11 @@ nonisolated struct VideoPacer {
     private var encoderMaxQP: Int
     /// When the still screen gets its sharper re-encode; nil when it has had it or never will.
     private var sharpenAt: ContinuousClock.Instant?
+    /// How many times rate control has left out this still screen's sharper re-encode.
+    private var sharpenRetries = 0
+    /// The sequence of the last `videoFrame` sent: what the device shows now, and what a full-RGB
+    /// still of the screen refines.
+    private(set) var lastSentVideoSequence: UInt64?
     private var needsKeyframe = true
     /// The parameter sets in the last `videoConfig` sent: what the device's decoder is set up for.
     private var sentParameterSets: [Data]?
@@ -122,6 +132,13 @@ nonisolated struct VideoPacer {
     /// When to call `sharpenIfDue`; nil while an encode is in flight (its answer takes over) or
     /// when nothing is owed.
     var sharpenDeadline: ContinuousClock.Instant? { inFlight.isEmpty ? sharpenAt : nil }
+
+    /// The picture the device has is the screen as it is, at its best: something has been sent,
+    /// nothing is in flight, waiting or owed, and no sharper re-encode is still to come. What a
+    /// full-RGB still of the screen waits for.
+    var isSettled: Bool {
+        framesSent > 0 && !isPaused && inFlight.isEmpty && !pendingEncode && !needsKeyframe && sharpenAt == nil
+    }
 
     /// Whether another encode may start now: always with nothing in flight; beside others only
     /// for an ordinary changed frame (no keyframe owed) while there's room.
@@ -183,12 +200,21 @@ nonisolated struct VideoPacer {
             send(.videoFrame(output.frame))
             framesSent &+= 1
             bytesSent &+= UInt64(output.frame.data.count)
+            lastSentVideoSequence = output.frame.sequence
+            if finished.sharpening { sharpenRetries = 0 }
+        case .skipped where finished.sharpening:
+            // The sharper pass changed nothing the device lacks, but the screen would stay at the
+            // motion ceiling for as long as it stays still: try again shortly, a few times.
+            if sharpenRetries < Self.sharpenRetryLimit, adaptive.limits.idleMaxQP != nil, !isPaused {
+                sharpenRetries += 1
+                sharpenAt = now + Self.sharpenRetryDelay
+            }
         case .skipped:
             // Rate control left it out; the device still has every frame the encoder refers to.
             // A keyframe asked for is still owed, and a change is sent again (the screen may stay
-            // still now). A skipped sharper re-encode changed nothing the device lacks.
+            // still now).
             if finished.forced { needsKeyframe = true }
-            resend = !finished.sharpening
+            resend = true
         case .dropped:
             // The client's decoder has a hole now; the next frame fills it.
             markLost(through: finished.encodeID)
@@ -306,6 +332,7 @@ nonisolated struct VideoPacer {
             encoderMaxQP = ceiling
         }
         sharpenAt = sharpens || adaptive.limits.idleMaxQP == nil ? nil : now + Self.sharpenDelay
+        if !sharpens { sharpenRetries = 0 }
         lastEncodeID &+= 1
         inFlight.append((lastEncodeID, now + Self.encodeLimit, force, sharpens))
         encoder.encode(latest, ptsNanos: reencoding ? MonotonicClock.nanos() : latestPTSNanos, forceKeyframe: force, encodeID: lastEncodeID)

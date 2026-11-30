@@ -340,8 +340,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   - **Shape** (`VirtualDisplayGeometry`, `HostDisplayTests`): the viewport's exact aspect, so the
     device shows no bars, in even points, grown until the short side is at least 560 pt (macOS
     refuses a 2× mode under 526 pt, research §2.3 rule 4: an iPhone at 402 × 874 gets 560 × 1218)
-    and shrunk until the long side fits 5120 px at 2×. On an iPhone every Display Size lands on
-    the floor, so all three look the same there; on an iPad they differ as before.
+    and shrunk until the long side fits 5120 px at 2×. On an iPhone `DisplaySize` scales the short
+    side to 560 / 640 / 780 pt so all three choices differ cleanly above the 560 pt floor.
   - **Native backend** (2026-11-29, macOS 26+): CoreGraphics' private `CGVirtualDisplay` classes,
     found by name and every selector checked first (`NativeVirtualDisplay.missing`), in a helper
     copy of Casement Host (`--virtual-display-helper <pt wide> <pt high> <Hz>`,
@@ -528,12 +528,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   decoding a stream with every other frame skipped), so the change is just encoded again; a skipped
   forced keyframe is still owed, and any other failure (`.dropped`) still forces one.
   `VideoPacerTests` cover these on a fake encoder.
-- **Quality and the sharper still screen** (`AdaptiveController.Limits(preset:)`, `VideoPacer`; the
+- **Quality, the sharper still screen, and 4:4:4 full-RGB stills** (`AdaptiveController.Limits(preset:)`, `VideoPacer`, `StillFrameEncoder`; the
   Windows host's `QualityProfile` has the same numbers): `SelectDisplay.quality` picks the limits.
-  Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 24, floor
+  Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 20, floor
   2 Mbit/s; Fluid (`motion`) 60 fps on a still-ish screen and 120 in motion, 36 / 44, no still
-  pass; Sharp Text (`text`) 30/60 fps, 28 / 38, still 20, floor 6 Mbit/s (`maximum`, not offered:
-  30/60, 24 / 34 / 18, 10 Mbit/s). **Held back for the connection** (2026-11-29): both hosts send
+  pass; Sharp Text (`text`) 30/60 fps, 24 / 36, still 14, floor 8 Mbit/s (`maximum`, not offered:
+  30/60, 24 / 34 / 18, 10 Mbit/s). `ScreenCapture` pins `colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2`
+  and `captureResolution = .best`; `VideoEncoder` gives `DataRateLimits` 3× burst headroom; a
+  rate-control-skipped still pass retries after 250 ms up to 3 times.
+  Once a screen has settled after the HEVC still pass, a Mac host talking to a client with
+  `ClientFeatures.stillFrame` captures one full-RGB (4:4:4) frame via `SCScreenshotManager` (350 ms
+  later in Sharp Text, 600 ms in Balanced; never in Fluid) and sends it as `stillFrame` (kind 104):
+  lossless PNG when ≤ 650 KB, else the smaller of PNG and JPEG at quality 1.0 (empirical macOS 27.2
+  finding: ImageIO JPEG writes 4:2:0 from 0.90 to 0.994 and only outputs true 4:4:4 at quality 1.0),
+  capped at 1.2 MB and half a second of stream bitrate, deferred if the link is backlogged and
+  cancelled on any dirty frame or input. `VideoStreamController` decodes it off-main and displays it
+  in `stillLayer` inside `displayLayer` only while its `sequence` still matches the newest video
+  frame, hiding it immediately on the next video frame. **Held back for the connection** (2026-11-29): both hosts send
   `streamStats` (kind 22, which every client since 2026-09-22 decodes and older ones ignored, so it
   needs no gate) whenever the stream's bitrate moves: `bitrateKbps` is the AIMD target now,
   `targetBitrateKbps` the stream's start (its `streamConfig`), `captureFPS` the current rate,

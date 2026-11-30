@@ -64,6 +64,59 @@ public sealed record VideoFrame : IBinaryMessage
     }
 }
 
+/// <summary>How a <see cref="StillFrame"/>'s image is compressed.</summary>
+public enum StillFrameFormat : byte
+{
+    /// <summary>Lossless.</summary>
+    Png = 0,
+    /// <summary>Full-resolution chroma (4:4:4).</summary>
+    Jpeg = 1,
+}
+
+/// <summary>
+/// Kind 104: the screen in full RGB once it has gone still, covering the video until the next video
+/// frame (Swift <c>StillFrame</c>). 17-byte header, then the image. <see cref="Sequence"/> is the
+/// <see cref="VideoFrame.Sequence"/> of the last frame sent before it was taken. Only the Mac host
+/// sends it; this host knows it for the golden vectors.
+/// </summary>
+public sealed record StillFrame : IBinaryMessage
+{
+    public const int HeaderLength = 17;
+    MessageKind IMessage.Kind => MessageKind.StillFrame;
+
+    public required ulong Sequence { get; init; }
+    public required uint Width { get; init; }
+    public required uint Height { get; init; }
+    public required StillFrameFormat Format { get; init; }
+    public required ReadOnlyMemory<byte> Data { get; init; }
+
+    public int EncodedLength => HeaderLength + Data.Length;
+
+    public void Encode(Span<byte> destination)
+    {
+        var writer = new LittleEndianWriter(destination);
+        writer.Write(Sequence);
+        writer.Write(Width);
+        writer.Write(Height);
+        writer.Write((byte)Format);
+        writer.WriteBytes(Data.Span);
+    }
+
+    /// <summary>Decodes; <see cref="Data"/> slices <paramref name="payload"/> (no copy).</summary>
+    public static StillFrame Decode(ReadOnlyMemory<byte> payload)
+    {
+        var reader = new LittleEndianReader(payload.Span);
+        return new StillFrame
+        {
+            Sequence = reader.ReadUInt64(),
+            Width = reader.ReadUInt32(),
+            Height = reader.ReadUInt32(),
+            Format = reader.ReadEnum<StillFrameFormat>(),
+            Data = payload[reader.Offset..],
+        };
+    }
+}
+
 /// <summary>Kind 101, 9 bytes. Not sent by Windows v1.</summary>
 public sealed record CursorPosition : IBinaryMessage
 {

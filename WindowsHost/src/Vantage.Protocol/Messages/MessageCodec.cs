@@ -89,6 +89,7 @@ public static class MessageCodec
         MessageKind.FileResult => FromJson(payload, Json.FileResult),
         MessageKind.FileCancel => FromJson(payload, Json.FileCancel),
         MessageKind.VideoFrame => VideoFrame.Decode(payload),
+        MessageKind.StillFrame => StillFrame.Decode(payload),
         MessageKind.CursorPosition => CursorPosition.Decode(payload.Span),
         MessageKind.AudioPacket => AudioPacket.Decode(payload),
         MessageKind.FileChunkToClient => FileChunk.Decode(payload, toHost: false),

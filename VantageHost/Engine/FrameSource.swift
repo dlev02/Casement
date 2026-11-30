@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreVideo
 import Foundation
 
@@ -18,9 +19,22 @@ nonisolated protocol FrameSource: AnyObject, Sendable {
 
     func start(onFrame: @escaping @Sendable (CapturedFrame) -> Void, onStop: @escaping @Sendable ((any Error)?) -> Void) async throws
     func updateFPS(_ fps: Int)
+    /// Draw the pointer into the frames or leave it out, without restarting. Called before
+    /// `start` too, so the first frame already follows it.
+    func updateShowsCursor(_ showsCursor: Bool)
     /// The windows to leave out of the picture changed (the curtain came or went).
     func refreshFilter() async
+    /// The screen as the stream shows it (same windows left out, same pointer), in full RGB,
+    /// without touching the running stream; nil when there is nothing to take it from.
+    func captureStillImage() async -> CGImage?
     func stop() async
+}
+
+nonisolated extension FrameSource {
+    /// A synthetic pattern has no pointer to show.
+    func updateShowsCursor(_ showsCursor: Bool) {}
+    /// A source with no still of its own: the session sends none.
+    func captureStillImage() async -> CGImage? { nil }
 }
 
 enum CaptureError: Error {

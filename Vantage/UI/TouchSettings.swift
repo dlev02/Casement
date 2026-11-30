@@ -10,10 +10,10 @@ struct TouchSettingsSections: View {
     @AppStorage(PointerPreferences.directTouchOneFingerScrollKey) private var directTouchOneFingerScroll = true
     @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
     @AppStorage(TouchAndHold.defaultsKey) private var touchAndHold = TouchAndHold.drag
-    @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = 1.5
+    @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = InputController.defaultTrackpadSensitivity
     @AppStorage(ScrollSpeed.defaultsKey) private var scrollSpeed = ScrollSpeed.standard
 
-    private static let defaultSensitivity = 1.5
+    private static let defaultSensitivity = InputController.defaultTrackpadSensitivity
 
     private var speedsAreDefault: Bool {
         abs(sensitivity - Self.defaultSensitivity) < 0.01 && abs(scrollSpeed - ScrollSpeed.standard) < 0.01

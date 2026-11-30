@@ -16,22 +16,31 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     private let displayID: CGDirectDisplayID
     let pixelWidth: Int
     let pixelHeight: Int
-    private var fps: Int
-    /// `updateFPS` coalesces: the rate wanted, whether an update is applying one, under `fpsLock`.
-    private let fpsLock = NSLock()
-    private var wantedFPS: Int
-    private var fpsUpdateRunning = false
+    /// What a stream configuration carries that can change while it runs.
+    private struct Settings: Equatable {
+        var fps: Int
+        var showsCursor: Bool
+    }
+    /// `updateFPS` and `updateShowsCursor` coalesce: what the stream has, what's wanted, and
+    /// whether an update is applying it, all under `configLock`.
+    private let configLock = NSLock()
+    private var applied: Settings
+    private var wanted: Settings
+    private var updateRunning = false
+    /// What the running stream captures (the display, less the curtain or the client), under
+    /// `configLock`, so a still shows exactly what the video does.
+    private var filter: SCContentFilter?
     private var onFrame: (@Sendable (Frame) -> Void)?
     private var onStop: (@Sendable ((any Error)?) -> Void)?
     /// Apps left out of the picture (the Vantage client when it runs on this Mac).
     private let excludedBundleIDs: [String]
 
-    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, excludingBundleIDs: [String] = []) {
+    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true, excludingBundleIDs: [String] = []) {
         self.displayID = displayID
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
-        self.fps = fps
-        self.wantedFPS = fps
+        applied = Settings(fps: fps, showsCursor: showsCursor)
+        wanted = applied
         self.excludedBundleIDs = excludingBundleIDs
     }
 
@@ -47,12 +56,21 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             throw CaptureError.displayNotFound
         }
         let filter = makeFilter(display: display, content: content)
-        let config = makeConfiguration(fps: fps)
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        // Whatever was asked before the start (the pointer's visibility) is in the first frame.
+        let settings = configLock.withLock {
+            applied = wanted
+            return wanted
+        }
+        let stream = SCStream(filter: filter, configuration: makeConfiguration(settings), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
         try await stream.startCapture()
-        self.stream = stream
-        log.info("capture started for display \(self.displayID) at \(self.pixelWidth)x\(self.pixelHeight)@\(self.fps)")
+        configLock.withLock {
+            self.stream = stream
+            self.filter = filter
+        }
+        log.info("capture started for display \(self.displayID) at \(self.pixelWidth)x\(self.pixelHeight)@\(settings.fps)\(settings.showsCursor ? "" : ", no pointer", privacy: .public)")
+        // A change asked while the stream was starting.
+        applyWantedSoon()
     }
 
     private func makeFilter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
@@ -73,7 +91,9 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-            try await stream.updateContentFilter(makeFilter(display: display, content: content))
+            let filter = makeFilter(display: display, content: content)
+            try await stream.updateContentFilter(filter)
+            configLock.withLock { self.filter = filter }
         } catch {
             log.error("couldn't update the capture filter: \(error.localizedDescription, privacy: .public)")
         }
@@ -82,50 +102,97 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     /// Changes the stream's frame rate. Called for every change the adaptive controller makes,
     /// so at most one `updateConfiguration` runs at a time and it always ends at the latest rate.
     func updateFPS(_ fps: Int) {
-        fpsLock.lock()
-        wantedFPS = fps
-        guard let stream, fps != self.fps, !fpsUpdateRunning else {
-            fpsLock.unlock()
-            return
-        }
-        fpsUpdateRunning = true
-        fpsLock.unlock()
-        Task { await applyWantedFPS(to: stream) }
+        configLock.withLock { wanted.fps = fps }
+        applyWantedSoon()
     }
 
-    private func applyWantedFPS(to stream: SCStream) async {
+    /// Draws the pointer into the frames or leaves it out, on the running stream (no restart).
+    /// Before `start`, the stream starts that way.
+    func updateShowsCursor(_ showsCursor: Bool) {
+        configLock.withLock { wanted.showsCursor = showsCursor }
+        applyWantedSoon()
+    }
+
+    /// Starts applying `wanted` to the running stream unless it's there already or an update is
+    /// on its way (which picks up the latest when it finishes).
+    private func applyWantedSoon() {
+        let stream: SCStream? = configLock.withLock {
+            guard let stream = self.stream, wanted != applied, !updateRunning else { return nil }
+            updateRunning = true
+            return stream
+        }
+        guard let stream else { return }
+        Task { await applyWantedConfiguration(to: stream) }
+    }
+
+    private func applyWantedConfiguration(to stream: SCStream) async {
         while true {
-            let target: Int? = fpsLock.withLock {
-                if wantedFPS == fps { fpsUpdateRunning = false; return nil }
-                return wantedFPS
+            let target: Settings? = configLock.withLock {
+                if wanted == applied { updateRunning = false; return nil }
+                return wanted
             }
             guard let target else { return }
             do {
-                try await stream.updateConfiguration(makeConfiguration(fps: target))
+                try await stream.updateConfiguration(makeConfiguration(target))
             } catch {
-                log.error("couldn't change the capture frame rate to \(target): \(error.localizedDescription, privacy: .public)")
+                log.error("couldn't change the capture to \(target.fps) fps, pointer \(target.showsCursor ? "shown" : "hidden", privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
-            fpsLock.withLock { fps = target } // a failed update isn't retried until the rate changes again
+            configLock.withLock { applied = target } // a failed update isn't retried until something changes again
+        }
+    }
+
+    /// One full-RGB (4:4:4 BGRA) picture of what the stream captures, with the pointer as the
+    /// stream last asked for, from `SCScreenshotManager`: the running stream isn't touched.
+    func captureStillImage() async -> CGImage? {
+        let current: (filter: SCContentFilter, showsCursor: Bool)? = configLock.withLock {
+            guard stream != nil, let filter else { return nil }
+            return (filter, wanted.showsCursor)
+        }
+        guard let current else { return nil }
+        let config = SCStreamConfiguration()
+        config.width = pixelWidth
+        config.height = pixelHeight
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.showsCursor = current.showsCursor
+        config.preservesAspectRatio = true
+        config.scalesToFit = false
+        config.captureResolution = .best
+        do {
+            return try await SCScreenshotManager.captureImage(contentFilter: current.filter, configuration: config)
+        } catch {
+            log.error("couldn't take a still of display \(self.displayID): \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 
     func stop() async {
+        let stream: SCStream? = configLock.withLock {
+            defer {
+                self.stream = nil
+                filter = nil
+            }
+            return self.stream
+        }
         guard let stream else { return }
-        self.stream = nil
         try? await stream.stopCapture()
     }
 
-    private func makeConfiguration(fps: Int) -> SCStreamConfiguration {
+    private func makeConfiguration(_ settings: Settings) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.width = pixelWidth
         config.height = pixelHeight
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
         // A surface must come back within interval × (depth − 1): 58 ms at 120 fps with 8, while
         // the pacer holds the latest frame and the encoder one more.
         config.queueDepth = 8
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange // '420v'
         config.colorSpaceName = CGColorSpace.sRGB
-        config.showsCursor = true
+        // BT.709, the matrix the encoder tags the stream with; left unset, the conversion to
+        // '420v' picks its own and colours shift slightly on the device.
+        config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        config.captureResolution = .best
+        config.showsCursor = settings.showsCursor
         config.preservesAspectRatio = true
         config.capturesAudio = false
         config.scalesToFit = false

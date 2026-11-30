@@ -145,4 +145,35 @@ import VantageCore
         #expect(began.deltaX == -12 && began.deltaY == -24)
         #expect(ended.velocityX == -100 && ended.velocityY == -600)
     }
+
+    /// A one-finger Direct Touch swipe moves the content with the finger even with Natural
+    /// Scrolling off (that setting is for trackpads and wheels); a two-finger scroll still follows it.
+    @Test func oneFingerDirectTouchScrollFollowsTheFinger() throws {
+        let (input, sent) = controller(relativeOnly: false)
+        input.naturalScroll = false
+        input.touchScroll(translation: CGSize(width: 0, height: -24), phase: .began, directManipulation: true)
+        input.touchScroll(translation: .zero, velocity: CGSize(width: 0, height: -600), phase: .ended, momentum: .began, directManipulation: true)
+        #expect(sent.scrolls.first?.deltaY == 24 && sent.scrolls.last?.velocityY == 600)
+
+        sent.messages.removeAll()
+        input.touchScroll(translation: CGSize(width: 0, height: -24), phase: .began)
+        #expect(sent.scrolls.first?.deltaY == -24)
+    }
+
+    /// On the on-screen trackpad a slow, careful move goes at exactly the sensitivity and a quick
+    /// swipe at up to 2.6 times it.
+    @Test func trackpadMovesAccelerateSmoothly() throws {
+        let (input, sent) = controller(relativeOnly: false)
+        let start = input.cursorPoint
+        input.moveRelative(translation: CGSize(width: 2, height: 0))
+        let slow = try #require(sent.pointers.last)
+        #expect(Double(slow.x) == start.x + 2 && Double(slow.y) == start.y)
+        input.moveRelative(translation: CGSize(width: 0, height: 10))
+        let medium = try #require(sent.pointers.last)
+        #expect(abs(Double(medium.y) - (start.y + 16.4)) < 0.001)
+        input.moveRelative(translation: CGSize(width: 0, height: 40))
+        let fast = try #require(sent.pointers.last)
+        #expect(abs(Double(fast.y) - (start.y + 16.4 + 104)) < 0.001)
+        #expect(InputController.trackpadGain(sensitivity: 1.8, step: 1) == 1.8)
+    }
 }

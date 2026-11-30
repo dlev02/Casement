@@ -57,13 +57,15 @@ public sealed record AppIcon : IMessage
 
 /// <summary>
 /// Device → host (68): this session's window choices; null leaves one as it was. Gated on
-/// <c>HostCapabilities.windowFill</c> or <c>textFocus</c>.
+/// <c>HostCapabilities.windowFill</c>, <c>textFocus</c> or <c>cursorVisibility</c>.
 /// </summary>
 public sealed record WindowOptions : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.WindowOptions;
     [JsonPropertyName("fillWindows")] public bool? FillWindows { get; init; }
     [JsonPropertyName("reportTextFocus")] public bool? ReportTextFocus { get; init; }
+    /// <summary>Draw the pointer into the picture (<c>cursorVisibility</c>; the Mac host only).</summary>
+    [JsonPropertyName("showsCursor")] public bool? ShowsCursor { get; init; }
 }
 
 /// <summary>Host → device (78): the front app's focus moved into or out of a text field.</summary>

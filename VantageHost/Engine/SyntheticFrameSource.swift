@@ -48,6 +48,17 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
 
     func refreshFilter() async {}
 
+    /// A `--synthetic-image` picture at the stream's size, as a still of it; the moving test
+    /// pattern never goes still, so it has none.
+    func captureStillImage() async -> CGImage? {
+        guard let picture,
+              let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        return context.makeImage()
+    }
+
     func stop() async {
         queue.sync {
             timer?.cancel()
@@ -60,7 +71,9 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
         timer.schedule(deadline: .now(), repeating: 1.0 / Double(max(1, fps)))
         timer.setEventHandler { [weak self] in
             guard let self, let buffer = self.render() else { return }
-            onFrame(CapturedFrame(pixelBuffer: buffer, displayNanos: MonotonicClock.nanos(), dirtyRatio: 0.05))
+            // A picture never changes after its first frame, so it goes still as a real screen does.
+            let dirty = self.picture != nil && self.tick > 1 ? 0 : 0.05
+            onFrame(CapturedFrame(pixelBuffer: buffer, displayNanos: MonotonicClock.nanos(), dirtyRatio: dirty))
         }
         timer.resume()
         self.timer = timer

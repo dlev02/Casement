@@ -42,6 +42,54 @@ public struct VideoFrame: Sendable, Equatable {
     }
 }
 
+/// How a `StillFrame`'s image is compressed.
+public enum StillFrameFormat: UInt8, Sendable {
+    /// Lossless.
+    case png = 0
+    /// Full-resolution chroma (4:4:4), for a picture PNG can't keep small.
+    case jpeg = 1
+}
+
+/// Host → client: the screen as it is, in full RGB, once it has been still for a moment. The
+/// video's 4:2:0 chroma blurs small coloured detail (icons, badges, subpixel text); this picture
+/// covers the video until the next video frame, which always replaces it. `sequence` is the
+/// `VideoFrame.sequence` of the last frame sent before it was taken: a client that has had a
+/// newer frame since throws it away.
+public struct StillFrame: Sendable, Equatable {
+    public var sequence: UInt64
+    public var width: UInt32
+    public var height: UInt32
+    public var format: StillFrameFormat
+    public var data: Data
+
+    public init(sequence: UInt64, width: UInt32, height: UInt32, format: StillFrameFormat, data: Data) {
+        self.sequence = sequence
+        self.width = width
+        self.height = height
+        self.format = format
+        self.data = data
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: 17 + data.count)
+        writer.write(sequence)
+        writer.write(width)
+        writer.write(height)
+        writer.write(format.rawValue)
+        writer.writeRaw(data)
+        return writer.data
+    }
+
+    static func decode(_ payload: Data) throws -> StillFrame {
+        var reader = BinaryReader(payload)
+        let sequence = try reader.readUInt64()
+        let width = try reader.readUInt32()
+        let height = try reader.readUInt32()
+        let format = try reader.readEnum(StillFrameFormat.self)
+        return StillFrame(sequence: sequence, width: width, height: height, format: format, data: reader.readRemaining())
+    }
+}
+
 /// Host → client cursor location in display points (origin top-left of the streamed display).
 public struct CursorPosition: Sendable, Equatable {
     public var x: Float

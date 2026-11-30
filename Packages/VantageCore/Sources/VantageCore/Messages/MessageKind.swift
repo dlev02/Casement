@@ -70,6 +70,8 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case audioPacket = 102
     /// A file chunk from the host (file channel only).
     case fileChunkToClient = 103
+    /// Only sent to a client whose `Hello.features` says `stillFrame`.
+    case stillFrame = 104
     case pointerEvent = 120
     case scrollEvent = 121
     case keyEvent = 122

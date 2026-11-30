@@ -119,6 +119,7 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |
 | 102 | audioPacket | bin | H→C | send while audio is on (§9.5) |
 | 103 | fileChunkToClient | bin | H→C, file channel | send |
+| 104 | stillFrame | bin | H→C | only to a client that said `features.stillFrame`, from a host advertising `stillFrame`; never sent (the Mac host only) |
 | 120 | pointerEvent | bin | C→H | handle |
 | 121 | scrollEvent | bin | C→H | handle |
 | 122 | keyEvent | bin | C→H | handle |
@@ -194,7 +195,8 @@ message. The host must **never send** a kind the client didn't opt into.
 - `maxDecodeWidth` Int (4096), `maxDecodeHeight` Int (2304); 0 for probes and files-only
 - `viewport?` {`widthPoints` Double, `heightPoints` Double, `scale` Double}
 - `isReadinessProbe?` Bool
-- `features?` {`dictation?` Bool, `macAudio?` Bool, `fileTransfer?` Bool, `filesOnly?` Bool}
+- `features?` {`dictation?` Bool, `macAudio?` Bool, `fileTransfer?` Bool, `filesOnly?` Bool,
+  `stillFrame?` Bool, …}
 - `clientNonce?` base64, 32 random bytes from a CSPRNG. The host signs it back in
   `challenge.hostSignature`, and the client binds it into its own signature (§7.1). Absent from
   clients that predate host authentication, which sign the older transcript.
@@ -235,6 +237,8 @@ message. The host must **never send** a kind the client didn't opt into.
 - `codecs` [VideoCodec], `canManageVirtualDisplay` Bool, `clipboard` Bool, `maxFPS` Int (all required)
 - `dictationEngines?` [String], `audio?` Bool, `fileTransfer?` Bool, `filesOnlySessions?` Bool
 - `platform?` String `"macos"|"windows"`
+- `stillFrame?` Bool: the host sends `stillFrame` (104) to a client with `features.stillFrame`
+  (Mac host only)
 
 **DisplayInfo** (all required)
 - `id` UInt32
@@ -383,6 +387,20 @@ one 10 ms Opus packet, `frameCount` 480, `seq` from 0 for each stream and contin
 `captureNanos` the host's monotonic time of its first frame (§9.5).
 
 **micAudio (123)**: `dictationID 16B | seq u32 | format u8 | pcm…` (21-byte header). Not used.
+
+**stillFrame (104, H→C)**: 17-byte header, then the image. The Mac host only; the Windows host
+decodes it for the golden vectors and never sends it.
+
+| Off | Type | Field |
+|---|---|---|
+| 0 | u64 | sequence: the `videoFrame.sequence` of the last frame sent before the still was taken |
+| 8 | u32 | width |
+| 12 | u32 | height |
+| 16 | u8 | format: 0 PNG, 1 JPEG (4:4:4) |
+| 17 | … | data: the encoded image, full RGB |
+
+The client shows it over the video only while `sequence` is still the newest `videoFrame` it has,
+and hides it on the next `videoFrame`, `videoConfig` or stream restart.
 
 **fileChunkToClient (103) / fileChunkToHost (124)**: `id 16B (RFC order) | offset u64 LE | bytes…`.
 24-byte header; 256 KiB of data (262 144 bytes) except the last chunk.

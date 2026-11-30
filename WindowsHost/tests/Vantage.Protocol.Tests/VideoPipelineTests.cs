@@ -196,7 +196,7 @@ public class VideoPipelineTests
 
     /// <summary>
     /// Balanced: nothing extra while the picture keeps changing; once it holds still for
-    /// <see cref="VideoPipeline.IdleSharpenDelay"/>, one P-frame re-encode under the idle ceiling (24),
+    /// <see cref="VideoPipeline.IdleSharpenDelay"/>, one P-frame re-encode under the idle ceiling (20),
     /// never repeated; the next changed frame goes back to the mode's ceiling.
     /// </summary>
     [Fact]
@@ -213,13 +213,13 @@ public class VideoPipelineTests
             }
             await DrainAsync(queue);
             Assert.Equal(10, encoder.Forced.Count);
-            Assert.DoesNotContain(24, encoder.MaxQPs);
+            Assert.DoesNotContain(20, encoder.MaxQPs);
 
             clock.Advance(VideoPipeline.IdleSharpenDelay);
             await DrainAsync(queue);
             Assert.Equal(11, encoder.Forced.Count);
             Assert.False(encoder.Forced[^1]); // a P-frame refining the picture, not an IDR
-            Assert.Equal(24, encoder.MaxQPs[^1]);
+            Assert.Equal(20, encoder.MaxQPs[^1]);
             Assert.False(Assert.IsType<VideoFrame>(lane.Posted[^1]).IsKeyframe);
 
             clock.Advance(VideoPipeline.IdleSharpenDelay * 10);
@@ -229,7 +229,7 @@ public class VideoPipelineTests
             await queue.RunAsync(() => pipeline.IngestAsync(new Frame(100)));
             await DrainAsync(queue);
             Assert.Equal(12, encoder.Forced.Count);
-            Assert.NotEqual(24, encoder.MaxQPs[^1]); // the mode's ceiling is back before the changed frame
+            Assert.NotEqual(20, encoder.MaxQPs[^1]); // the mode's ceiling is back before the changed frame
         }
         finally
         {

@@ -278,6 +278,8 @@ nonisolated final class SleepingFrameSource: FrameSource, @unchecked Sendable {
 
     func refreshFilter() async {}
 
+    func captureStillImage() async -> CGImage? { await source.captureStillImage() }
+
     func stop() async {
         if let token { display.removeObserver(token) }
         token = nil

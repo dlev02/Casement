@@ -267,12 +267,19 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// Casement Host lets agents on the computer use it and reports them (`agentState`), and
     /// takes `agentControl`. Nil from older hosts, the Windows host, and a Mac with agents off.
     public var agents: Bool?
+    /// The host leaves its pointer out of the picture when asked (`WindowOptions.showsCursor`),
+    /// without restarting the stream. Nil from older hosts and the Windows host.
+    public var cursorVisibility: Bool?
+    /// The host sends a full-RGB `stillFrame` of a screen that has gone still, to a client that
+    /// said `ClientFeatures.stillFrame`. Nil from older hosts and the Windows host.
+    public var stillFrame: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
-                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil) {
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -294,6 +301,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.textFocus = textFocus
         self.siri = siri
         self.agents = agents
+        self.cursorVisibility = cursorVisibility
+        self.stillFrame = stillFrame
     }
 }
 

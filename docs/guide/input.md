@@ -126,13 +126,21 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   always relative. **One-Finger Scroll in Direct Touch** (`vantage.directTouchOneFingerScroll`, on;
   iPhone and iPad only, never visionOS): in Direct Touch (and for fingers beside a connected
   pointer) a one-finger swipe moves the pointer once to the touch and emits continuous phased scroll
-  events + momentum through `InputController.touchScroll` instead of dragging with the left button
+  events + momentum through `InputController.touchScroll(..., directManipulation: true)` instead of dragging with the left button
   (which highlighted items and drew selection boxes in Finder and browsers); `Touch and Hold`
   (`.drag`), Apple Pencil, and turning the switch off still drag, and two-finger scroll still works
-  everywhere. Both one-finger and two-finger continuous touch scrolls share
-  `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`), matching the Mac and
-  Windows hosts' negation of continuous deltas so swiping a finger up (`translation.y < 0`) sends
-  positive wire `deltaY` and moves content up (revealing items below) when Natural Scrolling is on.
+  everywhere. One-finger Direct Touch scroll is direct manipulation and always uses sign `-1` so
+  content follows your finger regardless of `naturalScroll`; two-finger scroll, indirect trackpad
+  scroll and mouse wheels continue applying `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`).
+  **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
+  `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
+  (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).
+  **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
+  (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
+  and asks a Mac host advertising `HostCapabilities.cursorVisibility` for `WindowOptions.showsCursor = false`
+  (applied live via `SCStream.updateConfiguration` without restarting capture). Switching to Trackpad,
+  connecting a mouse/trackpad, or hovering an Apple Pencil (with a 1 s linger so strokes don't blink)
+  shows the pointer again.
   **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;

@@ -77,6 +77,8 @@ public enum MessageKind : byte
     AudioPacket = 102,
     /// <summary>A file chunk from the host (file channel only).</summary>
     FileChunkToClient = 103,
+    /// <summary>A full-RGB still of a still screen; only for clients that said <c>stillFrame</c>. This host never sends it.</summary>
+    StillFrame = 104,
     PointerEvent = 120,
     ScrollEvent = 121,
     KeyEvent = 122,

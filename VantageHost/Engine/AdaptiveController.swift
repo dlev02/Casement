@@ -17,7 +17,7 @@ nonisolated struct AdaptiveController {
         var textMaxQP = 32
         var motionMaxQP = 44
         /// The ceiling for the one re-encode of a still screen once motion stops; nil never sharpens.
-        var idleMaxQP: Int? = 24
+        var idleMaxQP: Int? = 20
 
         /// Balanced (`auto`) adapts to the screen and sharpens it when it stops; Fluid (`motion`)
         /// never drops under 60 fps and never spends a burst on a still screen; Sharp Text (`text`)
@@ -33,10 +33,10 @@ nonisolated struct AdaptiveController {
                 idleMaxQP = nil
             case .text:
                 motionFPS = 60
-                minBitrateKbps = 6_000
-                textMaxQP = 28
-                motionMaxQP = 38
-                idleMaxQP = 20
+                minBitrateKbps = 8_000
+                textMaxQP = 24
+                motionMaxQP = 36
+                idleMaxQP = 14
             case .maximum:
                 motionFPS = 60
                 minBitrateKbps = 10_000

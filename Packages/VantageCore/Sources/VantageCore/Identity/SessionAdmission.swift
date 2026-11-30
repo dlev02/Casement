@@ -289,13 +289,17 @@ public enum SessionAdmission {
         public var siri: Bool
         /// Agents are on (`agents`; Casement Host for Mac with Let Agents Use This Mac on).
         public var agents: Bool
+        /// Leaves the pointer out of the picture on request (`cursorVisibility`; Casement Host for Mac).
+        public var cursorVisibility: Bool
+        /// Sends a full-RGB still of a still screen (`stillFrame`; Casement Host for Mac).
+        public var stillFrame: Bool
         /// `AuthResult.hostModel`, sent with every `ok`; nil sends none.
         public var model: String?
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
                     streamPause: Bool = false, appsAndWindows: Bool = false, siri: Bool = false, agents: Bool = false,
-                    model: String? = nil) {
+                    cursorVisibility: Bool = false, stillFrame: Bool = false, model: String? = nil) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -307,6 +311,8 @@ public enum SessionAdmission {
             self.appsAndWindows = appsAndWindows
             self.siri = siri
             self.agents = agents
+            self.cursorVisibility = cursorVisibility
+            self.stillFrame = stillFrame
             self.model = model
         }
     }
@@ -551,7 +557,8 @@ public enum SessionAdmission {
                                     streamPause: host.streamPause ? true : nil,
                                     apps: host.appsAndWindows ? true : nil, windowFill: host.appsAndWindows ? true : nil,
                                     textFocus: host.appsAndWindows ? true : nil, siri: host.siri ? true : nil,
-                                    agents: host.agents ? true : nil)
+                                    agents: host.agents ? true : nil, cursorVisibility: host.cursorVisibility ? true : nil,
+                                    stillFrame: host.stillFrame ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,

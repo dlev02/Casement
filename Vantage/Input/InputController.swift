@@ -40,7 +40,9 @@ final class InputController {
     }
 
     var mode: TouchMode = .trackpad
-    var trackpadSensitivity: Double = 1.5
+    /// Settings → Controls → Trackpad Speed starts here.
+    nonisolated static let defaultTrackpadSensitivity = 1.8
+    var trackpadSensitivity: Double = InputController.defaultTrackpadSensitivity
     var naturalScroll = true
     /// An input-only session: there's no picture, so this device can't know where the computer's
     /// pointer is. Moves go as `moveBy` deltas (with acceleration, so a phone-sized pad still
@@ -144,6 +146,21 @@ final class InputController {
     /// The session view redraws the pointer: after every move this controller sends, and when the
     /// shape or visibility changes.
     var onLocalCursorChange: (() -> Void)?
+    /// Direct Touch on a screen with no mouse or trackpad: the finger is the pointer, so the one
+    /// this device draws stays hidden (an Apple Pencil hovering still shows it).
+    var hidesLocalCursor = false {
+        didSet { if hidesLocalCursor != oldValue { onLocalCursorChange?() } }
+    }
+    /// An Apple Pencil is hovering over the picture, so the pointer shows where it will land even
+    /// while `hidesLocalCursor` is on. The session model passes it on to a Mac's capture.
+    var isPencilHovering = false {
+        didSet {
+            guard isPencilHovering != oldValue else { return }
+            onLocalCursorChange?()
+            onPencilHoverChange?()
+        }
+    }
+    var onPencilHoverChange: (() -> Void)?
 
     func setCursorShape(_ shape: CursorShape?) {
         localCursor = shape.flatMap(LocalCursor.init)
@@ -175,10 +192,18 @@ final class InputController {
                                              modifiers: modifiers)))
             return
         }
-        let scale = trackpadSensitivity
+        let scale = Self.trackpadGain(sensitivity: trackpadSensitivity, step: hypot(translation.width, translation.height))
         cursorPoint.x = (cursorPoint.x + translation.width * scale).clamped(0, displayPointSize.width - 1)
         cursorPoint.y = (cursorPoint.y + translation.height * scale).clamped(0, displayPointSize.height - 1)
         emitPointer(action: action, button: button, clickCount: 1, modifiers: modifiers)
+    }
+
+    /// The on-screen trackpad's gain for one step of a finger (points since the last update): the
+    /// sensitivity itself for slow, pixel-careful moves of up to 2 points, rising smoothly to
+    /// 2.6 times it for a quick swipe, so a flick crosses a wide display without the slow end
+    /// getting jumpy. Gentler than `acceleratedGain`, which has no picture to aim at.
+    nonisolated static func trackpadGain(sensitivity: Double, step: Double) -> Double {
+        sensitivity * min(1 + 0.08 * max(step - 2, 0), 2.6)
     }
 
     /// The pointer's gain for one step of a finger (points since the last update): the sensitivity
@@ -241,15 +266,19 @@ final class InputController {
     /// `WindowsInputTranslator.Scroll`), so positive wire `deltaY` reveals what's below (content
     /// moves up) and negative reveals what's above: with Natural Scrolling on, swiping up
     /// (`translation.y < 0`) multiplies by `-1` to send positive `deltaY`.
-    nonisolated static func continuousTouchScrollSign(naturalScroll: Bool) -> Double {
-        naturalScroll ? -1 : 1
+    /// `directManipulation` is a finger on the picture itself (One-Finger Scroll in Direct
+    /// Touch): the content follows the finger whatever Natural Scrolling says, as it does
+    /// everywhere else on a touchscreen. Natural Scrolling is for trackpads and wheels.
+    nonisolated static func continuousTouchScrollSign(naturalScroll: Bool, directManipulation: Bool = false) -> Double {
+        directManipulation || naturalScroll ? -1 : 1
     }
 
     /// Sends one step of a continuous touch scroll (one-finger Direct Touch swipe or two-finger
-    /// scroll) from UIKit screen-space translation and velocity, applying `naturalScroll`.
+    /// scroll) from UIKit screen-space translation and velocity. A two-finger scroll applies
+    /// `naturalScroll`; a one-finger Direct Touch swipe (`directManipulation`) always follows the finger.
     func touchScroll(translation: CGSize, velocity: CGSize = .zero, phase: ScrollPhase,
-                     momentum: MomentumPhase = .none, modifiers: KeyModifiers = []) {
-        let sign = Self.continuousTouchScrollSign(naturalScroll: naturalScroll)
+                     momentum: MomentumPhase = .none, directManipulation: Bool = false, modifiers: KeyModifiers = []) {
+        let sign = Self.continuousTouchScrollSign(naturalScroll: naturalScroll, directManipulation: directManipulation)
         scroll(deltaX: Double(translation.width) * sign, deltaY: Double(translation.height) * sign,
                phase: phase, momentum: momentum, continuous: true,
                velocity: CGSize(width: velocity.width * sign, height: velocity.height * sign),

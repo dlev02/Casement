@@ -129,6 +129,8 @@ public sealed record ClientFeatures
     [JsonPropertyName("inputOnly")] public bool? InputOnly { get; init; }
     /// <summary>The client understands <see cref="AgentState"/>. This host never sends it.</summary>
     [JsonPropertyName("agents")] public bool? Agents { get; init; }
+    /// <summary>The client shows <see cref="StillFrame"/> over the video. This host never sends it.</summary>
+    [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
 }
 
 public sealed record Hello : IMessage
@@ -251,6 +253,13 @@ public sealed record HostCapabilities
     [JsonPropertyName("siri")] public bool? Siri { get; init; }
     /// <summary>Agents on the computer (<see cref="AgentControl"/>, <see cref="AgentState"/>; the Mac host only).</summary>
     [JsonPropertyName("agents")] public bool? Agents { get; init; }
+    /// <summary>
+    /// Leaves the pointer out of the picture on request (<see cref="WindowOptions.ShowsCursor"/>; the Mac
+    /// host only, where the pointer is drawn into the video).
+    /// </summary>
+    [JsonPropertyName("cursorVisibility")] public bool? CursorVisibility { get; init; }
+    /// <summary>Sends a full-RGB <see cref="StillFrame"/> of a still screen (the Mac host only).</summary>
+    [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
 }
 
 public sealed record HostReadiness

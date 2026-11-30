@@ -111,10 +111,14 @@ public struct WindowOptions: Codable, Sendable, Equatable {
     public var fillWindows: Bool?
     /// Send `textFocus` when the front app's focus moves into or out of a text field.
     public var reportTextFocus: Bool?
+    /// Draw the pointer into the picture (false: Direct Touch, where the finger is the pointer).
+    /// Only for a host that offers `HostCapabilities.cursorVisibility`; nil leaves it as it is.
+    public var showsCursor: Bool?
 
-    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil) {
+    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil, showsCursor: Bool? = nil) {
         self.fillWindows = fillWindows
         self.reportTextFocus = reportTextFocus
+        self.showsCursor = showsCursor
     }
 }
 

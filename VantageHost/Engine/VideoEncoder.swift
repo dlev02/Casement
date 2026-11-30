@@ -123,10 +123,15 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
             self.config.bitrateKbps = kbps
             let bps = kbps * 1000
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
-            let limit: [Any] = [NSNumber(value: bps / 8 * 2), NSNumber(value: 1)]
+            let limit: [Any] = [NSNumber(value: Self.burstBytesPerSecond(bitsPerSecond: bps)), NSNumber(value: 1)]
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limit as CFArray)
         }
     }
+
+    /// The hard ceiling `DataRateLimits` puts on any one second: three times the average. At twice
+    /// it, rate control often left out the sharper re-encode of a still screen (a detailed frame
+    /// right after scrolling), so text stayed at the motion ceiling.
+    static func burstBytesPerSecond(bitsPerSecond: Int) -> Int { bitsPerSecond / 8 * 3 }
 
     /// A new QP ceiling, from the next frame on (text or motion mode, or the one sharper
     /// re-encode of a still screen). VideoToolbox takes it mid-session.
@@ -181,7 +186,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         // 2420 × 1668); `Int32.max` holds.
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: Int32.max))
         set(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: config.bitrateKbps * 1000))
-        set(kVTCompressionPropertyKey_DataRateLimits, [NSNumber(value: config.bitrateKbps * 1000 / 8 * 2), NSNumber(value: 1)] as CFArray)
+        set(kVTCompressionPropertyKey_DataRateLimits, [NSNumber(value: Self.burstBytesPerSecond(bitsPerSecond: config.bitrateKbps * 1000)), NSNumber(value: 1)] as CFArray)
         if let maxQP = config.maxQP {
             set(kVTCompressionPropertyKey_MaxAllowedFrameQP, NSNumber(value: maxQP))
         }

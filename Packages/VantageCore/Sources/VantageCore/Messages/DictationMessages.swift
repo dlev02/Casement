@@ -67,9 +67,11 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
     public var inputOnly: Bool?
     /// The client understands `agentState` (and shows agents working on the computer).
     public var agents: Bool?
+    /// The client shows `stillFrame` over the video until the next video frame.
+    public var stillFrame: Bool?
 
     public init(dictation: Bool? = nil, macAudio: Bool? = nil, fileTransfer: Bool? = nil, filesOnly: Bool? = nil, localCursor: Bool? = nil, curtain: Bool? = nil,
-                inputOnly: Bool? = nil, agents: Bool? = nil) {
+                inputOnly: Bool? = nil, agents: Bool? = nil, stillFrame: Bool? = nil) {
         self.dictation = dictation
         self.macAudio = macAudio
         self.fileTransfer = fileTransfer
@@ -78,6 +80,7 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
         self.curtain = curtain
         self.inputOnly = inputOnly
         self.agents = agents
+        self.stillFrame = stillFrame
     }
 }
 

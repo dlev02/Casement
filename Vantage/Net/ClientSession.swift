@@ -141,7 +141,9 @@ final class ClientSession {
     /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
     var hostOffersApps: Bool { capabilities?.apps == true }
     /// The host fills windows and reports text focus; never send `windowOptions` otherwise.
-    var hostOffersWindowOptions: Bool { capabilities?.windowFill == true || capabilities?.textFocus == true }
+    var hostOffersWindowOptions: Bool {
+        capabilities?.windowFill == true || capabilities?.textFocus == true || capabilities?.cursorVisibility == true
+    }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
@@ -793,7 +795,7 @@ final class ClientSession {
                                        requiresEncryption: rules.requiresEncryption)
         let features = isInputOnly
             ? ClientFeatures(dictation: true, inputOnly: true)
-            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true)
+            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true, stillFrame: true)
         let hello = Hello(clientName: deviceName, deviceModel: deviceModel, appVersion: "1.0",
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
                           maxDecodeWidth: isInputOnly ? 0 : 4096, maxDecodeHeight: isInputOnly ? 0 : 2304, viewport: isInputOnly ? nil : viewport,
@@ -940,9 +942,10 @@ final class ClientSession {
 
     private func route(_ message: Message) {
         switch message {
-        case .videoFrame where isHeldInBackground, .audioPacket where isHeldInBackground:
+        case .videoFrame where isHeldInBackground, .stillFrame where isHeldInBackground, .audioPacket where isHeldInBackground:
             break // an older host still sending while the app is away
-        case .videoConfig, .videoFrame:
+        case .videoConfig, .videoFrame, .stillFrame:
+            // One path, so the decode queue sees them in the order they came.
             if case .videoFrame = message { awaitingResumedFrame = false }
             onVideo?(message)
         case .cursorPosition(let position):

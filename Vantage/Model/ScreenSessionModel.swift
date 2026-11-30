@@ -220,7 +220,7 @@ final class ScreenSessionModel {
 
     // Settings that apply to every session, read from the defaults and refreshed when they change.
     private(set) var keyboardForTextFields = true
-    private(set) var trackpadSensitivity = 1.5
+    private(set) var trackpadSensitivity = InputController.defaultTrackpadSensitivity
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
     private(set) var defaultStripLayout = ControlStripLayout.platformStandard
@@ -383,6 +383,10 @@ final class ScreenSessionModel {
         refreshSavedSignIn()
         input.relativeOnly = isInputOnly
         input.hostPlatform = hostPlatform
+        input.onPencilHoverChange = { [weak self] in
+            guard let self, isPencilHovering != input.isPencilHovering else { return }
+            isPencilHovering = input.isPencilHovering
+        }
         watchDefaults()
         startWatching()
         connect(pairingCode: ClientOptions.pairingCode)
@@ -1130,24 +1134,48 @@ final class ScreenSessionModel {
         store.setFillWindows(!wantsFillWindows, for: device.id)
     }
 
-    /// What this session asks of the computer's windows: Fill Windows, and focus reports for
-    /// the keyboard (iPhone and iPad, where there is a software keyboard to show).
-    var windowOptions: WindowOptions {
+    /// Direct Touch on an iPhone or iPad with no mouse or trackpad: the finger is the pointer, so
+    /// the computer's pointer stays out of sight. Trackpad mode, a connected mouse or trackpad,
+    /// the Mac and Vision Pro always show it.
+    var hidesPointer: Bool {
         #if os(iOS)
-        WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly)
+        touchMode == .direct && !ConnectedInputDevices.shared.hasPointer && !isInputOnly
         #else
-        WindowOptions(fillWindows: false, reportTextFocus: false)
+        false
         #endif
     }
 
-    /// Tells the computer at each connection and on each change; a host that can't do either
-    /// never hears it, and a connection that never wanted either sends nothing.
+    /// An Apple Pencil hovering shows the pointer where it will land, even in Direct Touch.
+    private(set) var isPencilHovering = false
+
+    var wantsPointerVisible: Bool { !hidesPointer || isPencilHovering }
+
+    /// What this session asks of the computer's windows: Fill Windows, and focus reports for
+    /// the keyboard (iPhone and iPad, where there is a software keyboard to show), and whether a
+    /// Mac draws its pointer into the picture.
+    var windowOptions: WindowOptions {
+        let showsCursor = session.capabilities?.cursorVisibility == true ? wantsPointerVisible : nil
+        #if os(iOS)
+        return WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly, showsCursor: showsCursor)
+        #else
+        return WindowOptions(fillWindows: false, reportTextFocus: false, showsCursor: showsCursor)
+        #endif
+    }
+
+    /// Tells the computer at each connection and on each change; a host that can't do any of it
+    /// never hears it, and a connection that asks for nothing a host doesn't already do sends nothing.
     private func sendWindowOptions() {
         guard isConnected, session.hostOffersWindowOptions else { return }
         let options = windowOptions
-        guard options != sentWindowOptions, sentWindowOptions != nil || options != WindowOptions(fillWindows: false, reportTextFocus: false) else { return }
+        guard options != sentWindowOptions, sentWindowOptions != nil || !Self.asksNothing(options) else { return }
         sentWindowOptions = options
         session.send(.windowOptions(options))
+    }
+
+    /// What every host does before it hears from a device: no Fill Windows, no focus reports, and
+    /// the pointer in the picture.
+    private static func asksNothing(_ options: WindowOptions) -> Bool {
+        options.fillWindows != true && options.reportTextFocus != true && options.showsCursor != false
     }
 
     /// The layout says whether the software keyboard is up.
@@ -1352,6 +1380,7 @@ final class ScreenSessionModel {
         watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
         watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
         watch({ $0.windowOptions }) { model, _ in model.sendWindowOptions() }
+        watch({ $0.hidesPointer }, initial: true) { model, hides in model.input.hidesLocalCursor = hides }
         // Files opened in Casement from other apps join this session's queue once approved.
         watch({ _ in SharedFileInbox.shared.pending.count }, initial: true) { model, count in
             guard count > 0 else { return }
@@ -1580,7 +1609,7 @@ final class ScreenSessionModel {
             readDefaults.touchMode = touch
             if touch != touchMode { touchMode = touch }
         }
-        let sensitivity = defaults.object(forKey: Self.trackpadSensitivityKey) as? Double ?? 1.5
+        let sensitivity = defaults.object(forKey: Self.trackpadSensitivityKey) as? Double ?? InputController.defaultTrackpadSensitivity
         if sensitivity != readDefaults.trackpadSensitivity {
             readDefaults.trackpadSensitivity = sensitivity
             trackpadSensitivity = sensitivity

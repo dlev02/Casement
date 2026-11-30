@@ -42,6 +42,9 @@ actor HostSession {
 
     private var state: State = .handshaking
     private var capture: (any FrameSource)?
+    /// Whether the picture shows the pointer (`WindowOptions.showsCursor`): off while the device
+    /// is in Direct Touch, where the finger is the pointer. Every capture starts with it.
+    private var wantsShowsCursor = true
     private var encoder: (any VideoEncoding)?
     /// Bumped by every `stopCapture`; frame, encoder and stall callbacks carry the epoch they were
     /// made in, so a late one from a stopped capture or encoder can't touch its replacement's state.
@@ -63,6 +66,19 @@ actor HostSession {
     private var stallWatch: Task<Void, Never>?
     /// Waits for the still screen's sharper re-encode (`watchSharpen`).
     private var sharpenWatch: Task<Void, Never>?
+    /// The client shows a full-RGB still over the video until the next frame (`Hello.features.stillFrame`).
+    private var clientTakesStillFrame = false
+    /// When the settled screen's still is due; nil when none is waiting (`armStill`).
+    private var stillDueAt: ContinuousClock.Instant?
+    /// Waits for `stillDueAt` and sends the still (`watchStill`).
+    private var stillWatch: Task<Void, Never>?
+    /// Bumped by whatever makes a still on its way stale: a change on screen, input, a keyframe
+    /// request, the pointer shown or hidden, a pause or a stop. Checked after every await of the pass.
+    private var stillGeneration: UInt64 = 0
+    /// The video frame the last still was taken over (or given up on), so a still screen gets one.
+    private var stillTakenOver: UInt64?
+    /// How many times the still now due has waited for the link to clear.
+    private var stillLinkWaited = 0
     private let power: any HostPowerControl
     private var clipboard: (any HostClipboard)?
     private let lockMonitor: any HostStatusMonitor
@@ -213,7 +229,8 @@ actor HostSession {
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
-                                                       agents: env.agents?.isOn == true, model: env.model)
+                                                       agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
+                                                       stillFrame: env.platform == .macOS, model: env.model)
 
         switch kind {
         case .availabilityCheck:
@@ -245,6 +262,7 @@ actor HostSession {
             let displays = try await env.screen.displays()
             clientTakesAudio = hello.features?.macAudio == true
             clientTakesFiles = hello.features?.fileTransfer == true
+            clientTakesStillFrame = hello.features?.stillFrame == true && abilities.stillFrame
             clientName = hello.clientName
             clientModel = hello.deviceModel
             clientKey = DeviceIdentity.fingerprint(of: hello.clientPublicKey)
@@ -323,6 +341,7 @@ actor HostSession {
                 await dispatch(.selectionRequested(select))
             case .pointerEvent(let event):
                 pacer?.noteInput()
+                interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
                 if event.action == .down, usesWindowAssist {
@@ -332,10 +351,12 @@ actor HostSession {
                 }
             case .scrollEvent(let event):
                 pacer?.noteInput()
+                interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
             case .keyEvent(let event):
                 pacer?.noteInput()
+                interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
                 #if DEBUG
@@ -347,10 +368,12 @@ actor HostSession {
                 #endif
             case .stylusEvent(let event):
                 pacer?.noteInput()
+                interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
             case .textInput(let input):
                 env.agents?.humanInput()
+                interruptStill()
                 guard admitsInput(isRelease: false), let injector else { break }
                 // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
                 // Chromium and Electron apps drop keys from a fast burst of typed text.
@@ -478,6 +501,14 @@ actor HostSession {
     }
 
     private func handleWindowOptions(_ options: WindowOptions) async {
+        if let shows = options.showsCursor, shows != wantsShowsCursor {
+            wantsShowsCursor = shows
+            log.info("pointer \(shows ? "shown" : "hidden", privacy: .public) in the picture")
+            capture?.updateShowsCursor(shows)
+            // A still already on the device shows the pointer as it was: take another.
+            stillTakenOver = nil
+            interruptStill()
+        }
         guard let windows = env.windows else { return }
         usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
         log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
@@ -565,6 +596,7 @@ actor HostSession {
         // Known as the current capture before it starts, so a stop that fires while it's starting
         // (`captureStopped` checks the id) isn't lost.
         self.capture = capture
+        capture.updateShowsCursor(wantsShowsCursor)
         do {
             try await capture.start(onFrame: { [weak self] frame in
                 guard let self else { return }
@@ -624,6 +656,7 @@ actor HostSession {
         let decisions = lifecycle.handle(.frameArrived, now: now)
         if !decisions.isEmpty { Task { await self.apply(decisions) } }
         if !lifecycle.wantsTicks { syncTicker() }
+        if frame.dirtyRatio > VideoPacer.idleDirtyRatio { interruptStill() }
         if let fps = pacer?.ingest(frame, now: now) { capture?.updateFPS(fps) }
         watchStall()
         watchSharpen()
@@ -634,6 +667,7 @@ actor HostSession {
         pacer?.encoderReported(outcome, now: now)
         watchStall()
         watchSharpen()
+        armStill()
     }
 
     /// Tells the device the stream's bitrate whenever it moves (the connection lost frames, or a
@@ -648,9 +682,131 @@ actor HostSession {
     }
 
     private func requestKeyframe() {
+        interruptStill()
         pacer?.requestKeyframe(now: now)
         watchStall()
         watchSharpen()
+    }
+
+    // MARK: Full-RGB still
+
+    /// How long a settled screen waits for its full-RGB still: soon on Sharp Text, longer on
+    /// Balanced (a pause between keystrokes shouldn't pay for one); Fluid never sends one.
+    static func stillDelay(for quality: QualityPreset) -> Duration? {
+        switch quality {
+        case .text, .maximum: .milliseconds(350)
+        case .auto: .milliseconds(600)
+        case .motion: nil
+        }
+    }
+
+    /// Whether the screen as the device has it now should get a still: a client that shows them,
+    /// on a quality that sends them, the picture settled (the sharper pass done or given up) and
+    /// not yet covered by one, and the bitrate not held back for the connection. (Whether the
+    /// link is clear is asked when it's due: the frame that settled it is still going out now.)
+    private func stillWanted() -> Bool {
+        guard clientTakesStillFrame, !isPaused, state == .streaming, let pacer, pacer.isSettled,
+              let sequence = pacer.lastSentVideoSequence, sequence != stillTakenOver,
+              let quality = streamFacts?.quality, Self.stillDelay(for: quality) != nil else { return false }
+        return pacer.bitrateKbps * 100 >= streamStartBitrateKbps * 80
+    }
+
+    /// Nothing sent is still waiting for the network.
+    private var linkIsClear: Bool { (videoBacklog?.waiting ?? 0) == 0 }
+    /// A still that finds the link busy waits this long, at most `stillLinkWaits` times.
+    private static let stillLinkWait: Duration = .milliseconds(100)
+    private static let stillLinkWaits = 10
+
+    /// Starts the wait for a still once `stillWanted`; a wait already running keeps its time.
+    private func armStill() {
+        guard stillDueAt == nil, stillWanted(), let quality = streamFacts?.quality, let delay = Self.stillDelay(for: quality) else { return }
+        stillDueAt = now + delay
+        watchStill()
+    }
+
+    /// Something made a still on its way stale: it's dropped, and the wait starts over from now.
+    private func interruptStill() {
+        stillGeneration &+= 1
+        stillDueAt = nil
+        stillLinkWaited = 0
+        armStill()
+    }
+
+    /// Keeps one timer on `stillDueAt`. Input moves the time on without waking it more than once
+    /// per delay; it ends once nothing is waiting.
+    private func watchStill() {
+        guard stillDueAt != nil, stillWatch == nil else { return }
+        let epoch = captureEpoch
+        stillWatch = Task { [weak self, clock = env.clock] in
+            while !Task.isCancelled {
+                guard let self, let due = await self.stillToWatch(epoch: epoch) else { return }
+                try? await clock.sleep(for: due - clock.now)
+                guard !Task.isCancelled else { return }
+                await self.sendStillIfDue(epoch: epoch)
+            }
+        }
+    }
+
+    /// The time the still timer waits for next; nil ends it, with no await between the check and
+    /// clearing it, so a still armed meanwhile starts a new one.
+    private func stillToWatch(epoch: UInt64) -> ContinuousClock.Instant? {
+        guard epoch == captureEpoch, let due = stillDueAt else {
+            if epoch == captureEpoch { stillWatch = nil }
+            return nil
+        }
+        return due
+    }
+
+    /// The still is due: the screen in full RGB, compressed off the actor, sent only if nothing
+    /// changed meanwhile (the generation, the capture, the last frame sent, the link). One that
+    /// can't be taken or won't fit is given up on until the screen changes.
+    private func sendStillIfDue(epoch: UInt64) async {
+        guard epoch == captureEpoch, let due = stillDueAt, now >= due else { return }
+        stillDueAt = nil
+        guard stillWanted(), let capture, let pacer, let sequence = pacer.lastSentVideoSequence else { return }
+        guard linkIsClear else {
+            // Video still going out: wait for it a little, then leave this picture as it is.
+            stillLinkWaited += 1
+            if stillLinkWaited <= Self.stillLinkWaits { stillDueAt = now + Self.stillLinkWait } else { stillTakenOver = sequence }
+            return
+        }
+        stillLinkWaited = 0
+        let generation = stillGeneration
+        // Half a second of the stream's own bitrate at most: a still never holds the video up longer.
+        let maxBytes = min(StillFrameEncoder.hardCap, pacer.bitrateKbps * 1000 / 8 / 2)
+        let started = MonotonicClock.nanos()
+        let image = await capture.captureStillImage()
+        guard stillIsCurrent(epoch: epoch, generation: generation, sequence: sequence) else { return }
+        guard let image else {
+            stillTakenOver = sequence
+            return
+        }
+        let captured = MonotonicClock.nanos()
+        let encoded = await Self.compressStill(image, maxBytes: maxBytes)
+        guard stillIsCurrent(epoch: epoch, generation: generation, sequence: sequence) else { return }
+        stillTakenOver = sequence
+        let millis = { (from: UInt64, to: UInt64) in (to - from) / 1_000_000 }
+        guard let encoded else {
+            log.info("still of \(image.width)x\(image.height) not sent: over \(maxBytes) bytes (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
+            return
+        }
+        let still = StillFrame(sequence: sequence, width: UInt32(image.width), height: UInt32(image.height), format: encoded.format, data: encoded.data)
+        let backlog = videoBacklog
+        backlog?.sent()
+        channel.send(.stillFrame(still)) { _ in backlog?.taken() }
+        log.debug("still \(encoded.format == .png ? "PNG" : "JPEG", privacy: .public) \(encoded.data.count) bytes over frame \(sequence) (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
+    }
+
+    /// Nothing has made the still being taken stale since it began: same capture, no change or
+    /// input since, still wanted, the link clear, and the device's newest frame the one it covers.
+    private func stillIsCurrent(epoch: UInt64, generation: UInt64, sequence: UInt64) -> Bool {
+        epoch == captureEpoch && generation == stillGeneration && stillWanted() && linkIsClear && pacer?.lastSentVideoSequence == sequence
+    }
+
+    /// PNG or 4:4:4 JPEG, on a background thread: a 5K PNG takes a third of a second.
+    @concurrent
+    private nonisolated static func compressStill(_ image: CGImage, maxBytes: Int) async -> StillFrameEncoder.Encoded? {
+        StillFrameEncoder.encode(image, maxBytes: maxBytes)
     }
 
     /// Keeps one timer on the still screen's sharper re-encode (`VideoPacer.sharpenDeadline`).
@@ -732,6 +888,7 @@ actor HostSession {
             pacer?.pause()
             sharpenWatch?.cancel()
             sharpenWatch = nil
+            interruptStill()
             audioResumes = audioSource != nil
             await stopAudio()
             log.info("stream paused: the device is away")
@@ -960,6 +1117,8 @@ actor HostSession {
                 reportBitrate(since: before)
                 streamFacts?.quality = preset
                 watchSharpen()
+                stillTakenOver = nil
+                interruptStill()
                 log.info("quality \(preset.rawValue, privacy: .public)")
             case .note(let text):
                 log.info("\(text, privacy: .public)")
@@ -1078,6 +1237,11 @@ actor HostSession {
         stallWatch = nil
         sharpenWatch?.cancel()
         sharpenWatch = nil
+        stillWatch?.cancel()
+        stillWatch = nil
+        stillDueAt = nil
+        stillTakenOver = nil
+        stillGeneration &+= 1
         encoder?.stop()
         await capture?.stop()
     }
@@ -1220,6 +1384,9 @@ nonisolated final class SendBacklog: Sendable {
     static let fullAt = 3
 
     private let counts = Mutex((waiting: 0, peak: 0))
+
+    /// Frames handed to the network that it hasn't taken yet.
+    var waiting: Int { counts.withLock { $0.waiting } }
 
     func sent() {
         counts.withLock { $0.waiting += 1; $0.peak = max($0.peak, $0.waiting) }

@@ -20,9 +20,9 @@ public readonly record struct QualityProfile(int TextFps, int MotionFps, int Tex
     public static QualityProfile For(QualityPreset preset) => preset switch
     {
         QualityPreset.Motion => new(TextFps: 60, MotionFps: 120, TextMaxQP: 36, MotionMaxQP: 44, IdleMaxQP: null, MinBitrateKbps: 2_000),
-        QualityPreset.Text => new(TextFps: 30, MotionFps: 60, TextMaxQP: 28, MotionMaxQP: 38, IdleMaxQP: 20, MinBitrateKbps: 6_000),
+        QualityPreset.Text => new(TextFps: 30, MotionFps: 60, TextMaxQP: 24, MotionMaxQP: 36, IdleMaxQP: 14, MinBitrateKbps: 8_000),
         QualityPreset.Maximum => new(TextFps: 30, MotionFps: 60, TextMaxQP: 24, MotionMaxQP: 34, IdleMaxQP: 18, MinBitrateKbps: 10_000),
-        _ => new(TextFps: 30, MotionFps: 120, TextMaxQP: 32, MotionMaxQP: 44, IdleMaxQP: 24, MinBitrateKbps: 2_000),
+        _ => new(TextFps: 30, MotionFps: 120, TextMaxQP: 32, MotionMaxQP: 44, IdleMaxQP: 20, MinBitrateKbps: 2_000),
     };
 }
 

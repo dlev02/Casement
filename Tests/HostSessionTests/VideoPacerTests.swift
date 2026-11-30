@@ -165,16 +165,58 @@ struct VideoPacerTests {
         #expect(encoder.encodes.count == 20)
         pacer.sharpenIfDue(now: last + VideoPacer.sharpenDelay)
         let sharp = try #require(encoder.encode(at: 20))
-        #expect(!sharp.forceKeyframe && encoder.maxQPs.map(\.qp) == [24] && encoder.maxQPs[0].beforeEncode == 20)
+        #expect(!sharp.forceKeyframe && encoder.maxQPs.map(\.qp) == [20] && encoder.maxQPs[0].beforeEncode == 20)
         pacer.encoderReported(encoded(sequence: 20, keyframe: false), now: last + .milliseconds(320))
         #expect(pacer.sharpenDeadline == nil) // once per still picture
         // The next change goes out under the mode's ceiling again.
         _ = pacer.ingest(frame(at: 100), now: last + .seconds(2))
-        #expect(encoder.encodes.count == 22 && encoder.maxQPs.map(\.qp) == [24, 44] && encoder.maxQPs[1].beforeEncode == 21)
+        #expect(encoder.encodes.count == 22 && encoder.maxQPs.map(\.qp) == [20, 44] && encoder.maxQPs[1].beforeEncode == 21)
         // Fluid never spends a burst on a still screen.
         _ = pacer.setQuality(.motion, now: last + .seconds(2))
         pacer.encoderReported(encoded(sequence: 21, keyframe: false), now: last + .seconds(2))
         #expect(pacer.sharpenDeadline == nil)
+    }
+
+    /// Rate control often leaves out the sharper pass right after scrolling (a detailed frame under
+    /// a tight ceiling). It is tried again a few times, not given up on, or the text stays soft.
+    @Test func aSkippedSharperReencodeIsTriedAgainAFewTimes() throws {
+        let encoder = FakeEncoder(), wire = Wire()
+        var pacer = pacer(encoder, wire)
+        _ = pacer.ingest(frame(at: 1), now: t0)
+        pacer.encoderReported(encoded(sequence: 0, keyframe: true), now: t0)
+        var now = t0 + VideoPacer.sharpenDelay
+        pacer.sharpenIfDue(now: now)
+        var sharp = try #require(encoder.encode(at: 1))
+        #expect(!pacer.isSettled)
+        // Skipped up to the limit: each time the pass is due again after the retry delay.
+        for retry in 1...VideoPacer.sharpenRetryLimit {
+            pacer.encoderReported(.skipped(encodeID: sharp.id), now: now)
+            #expect(pacer.sharpenDeadline == now + VideoPacer.sharpenRetryDelay)
+            now = now + VideoPacer.sharpenRetryDelay
+            pacer.sharpenIfDue(now: now)
+            sharp = try #require(encoder.encode(at: 1 + retry))
+            #expect(!sharp.forceKeyframe)
+        }
+        #expect(encoder.maxQPs.map(\.qp) == [20]) // every try under the idle ceiling
+        // Past the limit it stops: the screen keeps the picture it has.
+        pacer.encoderReported(.skipped(encodeID: sharp.id), now: now)
+        #expect(pacer.sharpenDeadline == nil && pacer.isSettled)
+        #expect(encoder.encodes.count == 2 + VideoPacer.sharpenRetryLimit)
+
+        // A change starts the count over; a retry that gets through settles the picture.
+        _ = pacer.ingest(frame(at: 50), now: now + .seconds(1))
+        let change = try #require(encoder.encode(at: encoder.encodes.count - 1))
+        pacer.encoderReported(encoded(sequence: 1, keyframe: false, index: Int(change.id) - 1), now: now + .seconds(1))
+        now = now + .seconds(1) + VideoPacer.sharpenDelay
+        pacer.sharpenIfDue(now: now)
+        let first = try #require(encoder.encode(at: encoder.encodes.count - 1))
+        pacer.encoderReported(.skipped(encodeID: first.id), now: now)
+        now = now + VideoPacer.sharpenRetryDelay
+        pacer.sharpenIfDue(now: now)
+        let retried = try #require(encoder.encode(at: encoder.encodes.count - 1))
+        #expect(retried.id == first.id + 1)
+        pacer.encoderReported(encoded(sequence: 2, keyframe: false, index: Int(retried.id) - 1), now: now)
+        #expect(pacer.sharpenDeadline == nil && pacer.isSettled && pacer.lastSentVideoSequence == 2)
     }
 
     @Test func aRateControlSkipResendsTheChangeWithoutAKeyframe() throws {

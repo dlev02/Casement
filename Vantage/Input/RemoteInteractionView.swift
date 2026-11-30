@@ -45,6 +45,8 @@ final class RemoteInteractionView: UIView {
     /// A Pencil that can't hover leaves no word when it's lifted away, so the host is told it left
     /// a moment after the last stroke unless something else arrives first.
     private var stylusLeave: DispatchWorkItem?
+    /// Ends the Pencil's hover a moment after it leaves (`handlePencilHover`).
+    private var pencilHoverEnd: DispatchWorkItem?
 
     /// The Pencil canvas: the host takes Pencil samples with pressure and tilt
     /// (`HostCapabilities.stylus`), so strokes skip the tap, pan and long-press recognizers and go
@@ -314,7 +316,7 @@ final class RemoteInteractionView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let cursor = input.localCursor, input.localCursorVisible else {
+        guard let cursor = input.localCursor, input.localCursorVisible, !input.hidesLocalCursor || input.isPencilHovering else {
             cursorLayer.isHidden = true
             return
         }
@@ -529,7 +531,7 @@ final class RemoteInteractionView: UIView {
                 let translation = recognizer.translation(in: self)
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
                 input.touchScroll(translation: CGSize(width: translation.x, height: translation.y),
-                                  phase: .began, modifiers: heldModifiers)
+                                  phase: .began, directManipulation: true, modifiers: heldModifiers)
             } else if pointsAbsolutely {
                 panAction = .directDrag
                 if startsAtSystemEdge(location) {
@@ -546,7 +548,7 @@ final class RemoteInteractionView: UIView {
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
                 lastPanPoint = location
                 guard translation != .zero else { return }
-                input.touchScroll(translation: translation, phase: .changed, modifiers: heldModifiers)
+                input.touchScroll(translation: translation, phase: .changed, directManipulation: true, modifiers: heldModifiers)
             case .directDrag:
                 guard pressPendingEdgeDrag(force: false) else { return }
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
@@ -560,7 +562,7 @@ final class RemoteInteractionView: UIView {
             case .directScroll:
                 let velocity = recognizer.velocity(in: self)
                 input.touchScroll(translation: .zero, velocity: CGSize(width: velocity.x, height: velocity.y),
-                                  phase: .ended, momentum: .began, modifiers: heldModifiers)
+                                  phase: .ended, momentum: .began, directManipulation: true, modifiers: heldModifiers)
             case .directDrag:
                 _ = pressPendingEdgeDrag(force: true) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: heldModifiers)
@@ -570,7 +572,7 @@ final class RemoteInteractionView: UIView {
         case .cancelled:
             switch panAction {
             case .directScroll:
-                input.touchScroll(translation: .zero, phase: .cancelled, modifiers: heldModifiers)
+                input.touchScroll(translation: .zero, phase: .cancelled, directManipulation: true, modifiers: heldModifiers)
             case .directDrag:
                 // A system gesture took the touch. Nothing pressed yet: nothing to send, so no click.
                 // Otherwise let go where the pointer is rather than trusting a touch that's gone.
@@ -717,6 +719,20 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handlePencilHover(_ recognizer: UIHoverGestureRecognizer) {
+        // The pointer shows while the Pencil hovers, and for a moment after, so it doesn't blink
+        // out at every stroke's touch-down.
+        switch recognizer.state {
+        case .began, .changed:
+            pencilHoverEnd?.cancel()
+            input.isPencilHovering = true
+        case .ended, .cancelled, .failed:
+            pencilHoverEnd?.cancel()
+            let end = DispatchWorkItem { [weak self] in self?.input.isPencilHovering = false }
+            pencilHoverEnd = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: end)
+        default:
+            break
+        }
         if stylusEnabled {
             switch recognizer.state {
             case .began, .changed:
