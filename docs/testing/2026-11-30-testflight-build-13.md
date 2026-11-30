@@ -26,11 +26,12 @@ are in `~/Developer/Casement-Releases/1.3-13/`.
 - **Internal** group: `IN_BETA_TESTING` on all three platforms. The group takes every build
   automatically, so adding it by hand is refused ("Cannot add internal group to a build").
 - **Testers** (external) group: attached on all three platforms.
-  - iPhone / iPad: submitted and approved at once; `IN_BETA_TESTING` for external testers.
-  - macOS: submitted; `WAITING_FOR_BETA_REVIEW`.
-  - visionOS: not submitted (`READY_FOR_BETA_SUBMISSION`). visionOS build 12 was still
-    `IN_BETA_REVIEW`, and a second build in the same train is refused while one waits. Submit it
-    once build 12's review finishes: `asc testflight review submit --build-id a0407794-71d9-43b5-9415-612b1d22eaf5 --confirm`.
+  - iPhone / iPad: submitted and approved at once.
+  - macOS: submitted, then approved later the same day.
+  - visionOS: held back at first because visionOS build 12 was still `IN_BETA_REVIEW` (a second
+    build in the same train is refused while one waits). Once 12 was approved it was submitted
+    with the new `scripts/submit-testflight.sh 1.3 13 …`, which checks for that, and approved.
+  - All three are `IN_BETA_TESTING` for external testers.
 
 Nothing was submitted to App Review.
 

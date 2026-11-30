@@ -22,7 +22,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   App Store Connect (one universal record for iOS, macOS and visionOS; TestFlight first): the
   listing, review notes, privacy answers, screenshot sets and the `asc` metadata files are in
   `docs/app-store/` (`README.md` is the index; `python3 -I docs/app-store/check-lengths.py`
-  counts every limited field). Casement Host ships on GitHub Releases tagged `host-x.y`
+  counts every limited field). Once the builds are processed, `scripts/submit-testflight.sh
+  <version> <build> docs/app-store/testflight-<version>-build-<build>.txt` attaches What to Test
+  and the external Testers group on all three platforms and submits each for Beta App Review,
+  skipping (and printing the command for) any platform where an earlier build of the same version
+  is still in beta review, which App Store Connect would refuse and can't withdraw; `--dry-run`
+  only reports. Casement Host ships on GitHub Releases tagged `host-x.y`
   (notarized Mac DMG and zip plus the Windows Setup files and zips, with SHA-256 checksums; `v1.0` was the first). From
   1.4 a Windows release also needs its signed `windows-update.json` and `.sig` (see Updates in [windows-host.md](windows-host.md))
   and a Mac release its signed `appcast.xml`, which `scripts/make-mac-release.sh <version>` makes along with
