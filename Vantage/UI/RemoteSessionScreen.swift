@@ -123,9 +123,10 @@ struct RemoteSessionLayout: View {
     #endif
     /// "Mac" or "PC", for everything the session says about the computer.
     var host: HostNoun { model.host }
-    /// What the host fits its picture to: the screen, or the half above the fold in tabletop (so a
+    /// What the host fits its picture to: the screen, the half above the fold in tabletop, or on
+    /// an iPhone the part clear of the camera, the home indicator and the rounded corners (so a
     /// virtual display takes that shape and fills it).
-    private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? uprightPictureArea?.size ?? screenSize }
+    private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? phonePictureArea?.size ?? screenSize }
     private var measuredViewport: Viewport? {
         #if os(iOS)
         let scale = externalScreen?.scale ?? displayScale
@@ -689,7 +690,7 @@ struct RemoteSessionLayout: View {
 
     /// The strip's margins from the safe area. An iPhone held upright has no window gestures to
     /// keep clear of, so a strip at the top sits as close under the camera as one at the bottom
-    /// sits above the home indicator, and the picture gets the same height below it.
+    /// sits above the home indicator.
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
         if isPhone && verticalSizeClass == .regular {
@@ -733,40 +734,51 @@ struct RemoteSessionLayout: View {
     #if os(iOS)
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
-    /// An iPhone held upright: the picture gets the screen between the camera and the strip,
-    /// never under it. The area leaves a band for two rows of the strip on the strip's side (the
-    /// bottom, or the top when the strip is moved there) and is the same size either way, and it
-    /// never depends on the keyboard, so the computer isn't asked to refit as the keyboard comes
+    /// Where an iPhone's picture goes, held upright or sideways; nil elsewhere (the picture then
+    /// fills the screen).
+    private var phonePictureArea: CGRect? { uprightPictureArea ?? landscapePictureArea }
+
+    /// An iPhone held upright: the picture gets the screen between the camera and the home
+    /// indicator, and the strip floats over its corner as it does sideways. The area never depends
+    /// on the keyboard or the strip, so the computer isn't asked to refit as the keyboard comes
     /// and goes or the strip changes corner.
     private var uprightPictureArea: CGRect? {
         guard isPhone, verticalSizeClass == .regular, horizontalSizeClass == .compact, tabletop == nil,
               externalScreen == nil, !model.isInputOnly, let screen = screenSize else { return nil }
         let homeIndicator = min(screenInsets.bottom, 34)
-        let band = Self.phoneControlBand + homeIndicator
-        let height = screen.height - screenInsets.top - band
+        let top = screenInsets.top
+        let height = screen.height - top - homeIndicator
         guard height > 100 else { return nil }
-        let stripAbove = toolbarDock.isTop && !model.areControlsHidden
-        let top = stripAbove ? screenInsets.top + Self.phoneControlBand : screenInsets.top
         return CGRect(x: 0, y: top, width: screen.width, height: height)
     }
 
-    /// Two rows of the strip and its margin.
-    private static let phoneControlBand: CGFloat = 2 * 44 + 8 + 12
+    /// An iPhone held sideways: the picture stops at the Dynamic Island on the camera's side and
+    /// keeps every corner inside the screen's rounded ones (`CameraSide.pictureInsets`). A half
+    /// turn moves it across without changing its size, so the computer isn't asked to refit.
+    private var landscapePictureArea: CGRect? {
+        guard isPhone, verticalSizeClass == .compact, tabletop == nil, externalScreen == nil, !model.isInputOnly,
+              let screen = screenSize else { return nil }
+        let insets = CameraSide.pictureInsets(screenInsets, camera: CameraSide(interfaceOrientation, layoutDirection: layoutDirection))
+        let left = layoutDirection == .leftToRight ? insets.leading : insets.trailing
+        let width = screen.width - insets.leading - insets.trailing
+        let height = screen.height - insets.top - insets.bottom
+        guard width > 100, height > 100 else { return nil }
+        return CGRect(x: left, y: insets.top, width: width, height: height)
+    }
 
     /// Where the picture goes, and what the keyboard (and, upright, the strip above it) leaves in
     /// sight: the picture slides up to keep the pointer there if it can't all fit (`PicturePan`).
-    /// Upright it sits in the middle of its area, the way a video does, so the empty space (a
+    /// On an iPhone it sits in the middle of its area, the way a video does, so the empty space (a
     /// computer's wide screen on a tall phone) is shared above and below rather than all piled
-    /// under it; with the keyboard up it moves to just under the camera, where the keyboard and
-    /// the row above it leave the most of it in sight (the strip steps aside meanwhile), and the
-    /// same while the session panel's sheet is up.
+    /// under it; with the keyboard up it moves to the top of its area, under the camera when
+    /// upright, where the keyboard and the row above it leave the most of it in sight (the strip
+    /// steps aside meanwhile), and the same while the session panel's sheet is up.
     private var pictureLayout: PictureLayout {
         var layout = PictureLayout()
-        if var area = uprightPictureArea {
+        if var area = phonePictureArea {
             // The keyboard, the panel's sheet or the dictation panel covers the lower half: up
-            // under the camera.
+            // to the top of the area.
             let lowerHalfCovered = showKeyboard || showsSessionSheet || model.dictation.isActive
-            if lowerHalfCovered { area.origin.y = screenInsets.top }
             layout.alignsTop = lowerHalfCovered
             // An agent's banner and approval card at the top: the picture moves (and shrinks if
             // it must) to just under them, so what the agent asks to touch stays in sight. Only
@@ -855,7 +867,7 @@ struct RemoteSessionLayout: View {
         return AnyView(AppKeysRow(model: model, style: .keyboard, onHideKeyboard: { showKeyboard = false }))
     }
     #else
-    private var uprightPictureArea: CGRect? { nil }
+    private var phonePictureArea: CGRect? { nil }
     private var stripStepsAsideForKeyboard: Bool { false }
     private var showsFloatingAppKeys: Bool { false }
     @ViewBuilder private var appKeysRow: some View { EmptyView() }

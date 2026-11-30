@@ -36,6 +36,29 @@ enum CameraSide: Equatable {
         }
         return trimmed
     }
+
+    /// What the picture keeps from the side away from the camera: more than the controls'
+    /// `openSideMargin`, since a corner of the picture reaches further into the screen's rounded
+    /// corner than a control's rounded glass does.
+    static let pictureOpenSideMargin: CGFloat = 24
+
+    /// The picture's margins on an iPhone held sideways, so none of it runs under the camera or
+    /// into the screen's rounded corners: the camera's side keeps its inset (the picture stops at
+    /// the Dynamic Island) and the open side `pictureOpenSideMargin`, under the same rule as
+    /// `insets(_:camera:)` (uneven insets stay, an unknown camera keeps both); at least 10 pt at
+    /// the top, and the home indicator's inset at the bottom, between 12 and 21 pt.
+    static func pictureInsets(_ insets: EdgeInsets, camera: CameraSide?) -> EdgeInsets {
+        var picture = insets
+        if let camera, insets.leading == insets.trailing, insets.leading > pictureOpenSideMargin {
+            switch camera {
+            case .leading: picture.trailing = pictureOpenSideMargin
+            case .trailing: picture.leading = pictureOpenSideMargin
+            }
+        }
+        picture.top = max(insets.top, 10)
+        picture.bottom = max(min(insets.bottom, 21), 12)
+        return picture
+    }
 }
 
 /// Reports the window's interface orientation now and whenever it changes. A half turn from one

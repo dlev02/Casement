@@ -210,7 +210,9 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
 
 /// Display Size: the computer's display, fitted to this device, with fewer points (everything
 /// larger) or more (more room). The device asks for its own size in points scaled by `factor` and
-/// the pixels it shows divided by it, so the picture keeps every pixel of the screen.
+/// the pixels it shows divided by it, so the picture keeps every pixel of the screen. A phone's
+/// own points are under a Mac's 2× floor (560 on the short side), where every factor would land
+/// on the floor and look the same, so a phone asks for a short side of its own per size instead.
 nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Sendable {
     case larger
     case standard
@@ -235,9 +237,33 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    /// The short side below which a device is a phone here: a Mac's virtual display refuses 2×
+    /// under about 526 points and raises anything smaller to 560 (`VirtualDisplayGeometry`).
+    static let phoneFloor: Double = 560
+
+    /// A phone's short side in points for each size: Larger Text on the floor itself, Default with
+    /// room for a portrait menu bar (1280 pixels at 2×, about a 3× phone's own width), More Space
+    /// about a fifth more again.
+    var phoneShortSide: Double {
+        switch self {
+        case .larger: Self.phoneFloor
+        case .standard: 640
+        case .moreSpace: 780
+        }
+    }
+
     /// `viewport` as the computer is asked to fit it: points times `factor`, scale divided by it,
-    /// so the pixels stay the same.
+    /// so the pixels stay the same. A phone (short side under `phoneFloor`) is scaled to
+    /// `phoneShortSide` in its own shape instead, in even points, with the scale brought down to
+    /// keep the pixels.
     func applied(to viewport: Viewport) -> Viewport {
+        let short = min(viewport.widthPoints, viewport.heightPoints)
+        if short > 0, short < Self.phoneFloor {
+            let ratio = phoneShortSide / short
+            func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
+            return Viewport(widthPoints: even(viewport.widthPoints * ratio), heightPoints: even(viewport.heightPoints * ratio),
+                            scale: viewport.scale / ratio)
+        }
         guard self != .standard else { return viewport }
         return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
                         scale: viewport.scale / factor)
