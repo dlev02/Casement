@@ -1,6 +1,6 @@
 # Coding standards
 
-The standard a diff is reviewed against, by `/code-review` or anyone reading a pull request.
+The standard a diff is reviewed against, by anyone (person or tool) reading a pull request.
 Implementation details live in the project guide; this file holds the judgement calls a reviewer makes.
 
 ## How to review a diff
@@ -36,7 +36,8 @@ Implementation details live in the project guide; this file holds the judgement 
 
 - **Native first.** SwiftUI and system components, following the HIG. UIKit and AppKit only where
   SwiftUI can't (the input views, the display layer), bridged the way the existing code bridges them.
-  For design questions reach for Axiom (`axiom-design` for the HIG, Liquid Glass and SF Symbols).
+  For design questions, Apple's Human Interface Guidelines and its Liquid Glass and SF Symbols
+  documentation are the reference.
 - **Nothing that must happen during a session hangs off a view.** While the session's UIKit cover
   is up (`SessionCover`), the SwiftUI views beneath it are out of the window and stop updating:
   their `onChange`, `task` and state changes don't run. Leaving, returning, locking, links and
@@ -97,11 +98,12 @@ Implementation details live in the project guide; this file holds the judgement 
 
 ## Shape of the code
 
-- **Deep modules.** Speak `codebase-design`'s vocabulary. New behaviour goes into the module that
-  owns it: a screen session's rules into the session model, capture into the capture lifecycle
+- **Deep modules.** A module hides a lot behind a small interface, so its callers don't need to
+  know how it works. New behaviour goes into the module that owns it: a screen session's rules into the session model, capture into the capture lifecycle
   module, the handshake into admission. It doesn't go into a SwiftUI view or a session actor. A
-  pass-through layer that fails the deletion test is a finding.
-- **Concurrency** (Swift 6, default MainActor; `axiom-concurrency`):
+  pass-through layer that adds nothing (deleting it would only move its callers one step) is a
+  finding.
+- **Concurrency** (Swift 6, default MainActor):
   - work is off the main actor only where it says so (`nonisolated`, `@concurrent`, its own queue);
   - nothing blocking runs on an actor or the main thread (subprocesses, DNS, `DispatchQueue.main.sync`);
   - every `Task` has an owner that cancels it at teardown;

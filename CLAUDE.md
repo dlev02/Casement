@@ -124,9 +124,9 @@ The five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`,
 Single-context: `GLOSSARY.md` (the product's terms; use them in UI text, issues and names) and
 `docs/adr/` (decisions to keep unless Drew reopens them) at the repo root. See `docs/agents/domain.md`.
 
-The shared guide's test rule (prove a change by running it; add a test only for what is
-mission-critical or easy to break silently) overrides `tdd` and the regression-test phase of
-`diagnosing-bugs`.
+Prove a change by running it, and add a test only for what is mission-critical or easy to break
+silently (Tests in `CODING_STANDARDS.md`). That holds over any workflow or tool that asks for
+test-first work or a regression test for every fix.
 
 ## Distribution, policies, and the public repo
 
