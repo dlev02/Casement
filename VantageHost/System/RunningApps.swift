@@ -216,7 +216,7 @@ import os
         configuration.activates = true
         configuration.addsToRecentItems = false
         let started = Date()
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [log] opened, error in
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self, log] opened, error in
             let millis = Int(Date().timeIntervalSince(started) * 1000)
             if let error {
                 log.error("activating \(name, privacy: .public) failed after \(millis) ms: \(error.localizedDescription, privacy: .public); trying activate")
