@@ -32,6 +32,10 @@ nonisolated struct HostShortcut: Identifiable, Hashable, Sendable {
                                                  keyCode: 0x7D, modifiers: [.control, .function], chord: "⌃ ↓")
     static let showDesktop = HostShortcut(id: "showDesktop", label: "Show Desktop", symbol: "menubar.dock.rectangle",
                                           keyCode: 0x67, modifiers: .function, chord: "F11")
+    static let undo = HostShortcut(id: "undo", label: "Undo", symbol: "arrow.uturn.backward",
+                                   keyCode: 0x06, modifiers: .command, chord: "⌘ Z")
+    static let redo = HostShortcut(id: "redo", label: "Redo", symbol: "arrow.uturn.forward",
+                                   keyCode: 0x06, modifiers: [.command, .shift], chord: "⇧⌘ Z")
 
     /// ⌘Tab tapped: back to the app used before. The Mac client offers it because its own ⌘Tab
     /// never reaches a session (macOS keeps it), unless a full-screen session is capturing keys.
@@ -55,6 +59,10 @@ nonisolated struct HostShortcut: Identifiable, Hashable, Sendable {
                                             keyCode: 0x02, modifiers: .command, chord: "Win D")
     static let taskManager = HostShortcut(id: "taskManager", label: "Task Manager", symbol: "chart.xyaxis.line",
                                           keyCode: 0x35, modifiers: [.control, .shift], chord: "Ctrl Shift Esc")
+    static let pcUndo = HostShortcut(id: "undo", label: "Undo", symbol: "arrow.uturn.backward",
+                                     keyCode: 0x06, modifiers: .control, chord: "Ctrl Z")
+    static let pcRedo = HostShortcut(id: "redo", label: "Redo", symbol: "arrow.uturn.forward",
+                                     keyCode: 0x10, modifiers: .control, chord: "Ctrl Y")
 
     static let pcMenuOrder: [HostShortcut] = [start, search, taskView, switchApps, pcShowDesktop, taskManager]
 
@@ -102,6 +110,8 @@ nonisolated struct HostShortcut: Identifiable, Hashable, Sendable {
         case .showDesktop: return pc ? pcShowDesktop : showDesktop
         case .startMenu: return pc ? start : nil
         case .taskManager: return pc ? taskManager : nil
+        case .undo: return pc ? pcUndo : undo
+        case .redo: return pc ? pcRedo : redo
         default: return nil
         }
     }

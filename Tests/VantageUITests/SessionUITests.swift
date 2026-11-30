@@ -56,8 +56,8 @@ nonisolated final class SessionUITests: XCTestCase {
                                "-vantage.requireBiometrics", "YES", "-vantage.appLockDelay", "0",
                                "-VantageLockPreview", "session", "-vantage.externalDisplay", "NO"]
         app.launch()
-        let disconnect = app.buttons["session.toolbar.disconnect"]
-        XCTAssertTrue(disconnect.waitForExistence(timeout: 20), app.debugDescription)
+        let collapse = app.buttons["session.toolbar.collapse"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["appLock"].exists)
         XCUIDevice.shared.press(.home)
         let left = NSPredicate(format: "state != %@", NSNumber(value: XCUIApplication.State.runningForeground.rawValue))
@@ -65,7 +65,7 @@ nonisolated final class SessionUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["appLock"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(disconnect.isHittable, "the session must be covered")
+        XCTAssertFalse(collapse.isHittable, "the session must be covered")
         screenshot("Locked on return", app)
     }
 
@@ -121,6 +121,7 @@ nonisolated final class SessionUITests: XCTestCase {
     @MainActor func testDisconnectButtonReturnsToDeviceList() {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810",
+                               "-vantage.controlStrip", #"["command","dictate","keyboard","disconnect"]"#,
                                "-vantage.toolbarCollapsed", "NO", "-vantage.toolbarDock", "bottomLeft", "-vantage.requireBiometrics", "NO"]
         app.launch()
         let disconnect = app.buttons["session.toolbar.disconnect"]
@@ -138,6 +139,7 @@ nonisolated final class SessionUITests: XCTestCase {
     @MainActor func testMacAudioToggleStreamsTheMacsSound() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810", "-VantageMacAudio", "0",
+                               "-vantage.controlStrip", #"["macAudio","dictate","keyboard"]"#,
                                "-vantage.toolbarCollapsed", "NO", "-vantage.toolbarDock", "bottomLeft", "-vantage.requireBiometrics", "NO"]
         app.launch()
         let toggle = app.buttons["session.toolbar.macAudio"]
@@ -193,6 +195,7 @@ nonisolated final class SessionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810",
                                "-VantageSendTestFile", "3145728", "-VantageForceHaptics", "1", "-VantageHapticProbe", "1",
+                               "-vantage.controlStrip", #"["sendFile","dictate","keyboard"]"#,
                                "-vantage.toolbarCollapsed", "NO", "-vantage.toolbarDock", "bottomLeft", "-vantage.requireBiometrics", "NO"]
         app.launch()
         let send = app.buttons["session.toolbar.sendFile"]
@@ -246,6 +249,7 @@ nonisolated final class SessionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810",
                                "-VantageSendTestFile", "3145728", "-VantageSlowFiles", "3000",
+                               "-vantage.controlStrip", #"["sendFile","dictate","keyboard","disconnect"]"#,
                                "-vantage.toolbarCollapsed", "NO", "-vantage.toolbarDock", "bottomLeft", "-vantage.requireBiometrics", "NO"]
         app.launch()
         let send = app.buttons["session.toolbar.sendFile"]

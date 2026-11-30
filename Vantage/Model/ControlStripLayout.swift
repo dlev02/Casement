@@ -16,20 +16,20 @@ import UIKit
 nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendable {
     case control, option, command, shift
     case escape, tab, leftArrow, upArrow, downArrow, rightArrow
-    case startMenu, spotlight, missionControl, applicationWindows, showDesktop, taskManager, typePassword, sendClipboard
+    case startMenu, spotlight, missionControl, applicationWindows, showDesktop, taskManager, undo, redo, typePassword, sendClipboard
     case sendFile, macAudio, curtain, dictate, keyboard, disconnect
     case apps
     /// The front app's own keys and your shortcuts for it (`AppKeys`), in a row by the strip.
     case appKeys
     /// Starts Siri on a Mac (`HostCommand.openSiri`); in the editor's list, not the standard strip.
     case siri
-    /// Switches between Trackpad and Direct Touch in one tap; in the editor's list, not the
-    /// standard strip (the session panel has the same switch).
+    /// Switches between Trackpad and Direct Touch in one tap; on the iPad's standard strip and
+    /// available in the editor (the session panel has the same switch).
     case touchMode
 
-    /// Groups the strip separates with a thin divider, and the editor tints alike.
+    /// Groups the strip separates into their own floating glass pills, and the editor tints alike.
     enum Category: String, CaseIterable, Sendable {
-        case modifiers, keys, shortcuts, actions
+        case modifiers, keys, navigation, shortcuts, actions
     }
 
     var id: String { rawValue }
@@ -70,6 +70,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .missionControl: "Mission Control"
         case .applicationWindows: "Application Windows"
         case .showDesktop: "Show Desktop"
+        case .undo: "Undo"
+        case .redo: "Redo"
         case .typePassword: "Type Password"
         case .sendClipboard: "Send Clipboard"
         case .sendFile: "Send Files"
@@ -107,6 +109,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .missionControl: "rectangle.3.group"
         case .applicationWindows: "rectangle.on.rectangle"
         case .showDesktop: "menubar.dock.rectangle"
+        case .undo: "arrow.uturn.backward"
+        case .redo: "arrow.uturn.forward"
         case .typePassword: "key.radiowaves.forward"
         case .sendClipboard: "doc.on.clipboard"
         case .sendFile: "arrow.up.doc"
@@ -149,12 +153,15 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case (.command, nil): return "Holds ⌘ for the next key (the Windows key on a PC)"
         case (.startMenu, _): return platform == nil ? "Windows key: opens Start. PCs only" : "Windows key: opens Start"
         case (.taskManager, _): return platform == nil ? "Ctrl Shift Esc. PCs only" : "Ctrl Shift Esc"
-        case (.spotlight, .windows?), (.missionControl, .windows?), (.applicationWindows, .windows?), (.showDesktop, .windows?):
+        case (.spotlight, .windows?), (.missionControl, .windows?), (.applicationWindows, .windows?), (.showDesktop, .windows?),
+             (.undo, .windows?), (.redo, .windows?):
             return HostShortcut.forItem(self, on: .windows)?.chord ?? ""
         case (.spotlight, nil): return "⌘ Space: Spotlight, or whatever you've set there, like Raycast. Search (Win S) on a PC"
         case (.missionControl, nil): return "⌃ ↑. Task View (Win Tab) on a PC"
         case (.applicationWindows, nil): return "⌃ ↓. Switch Apps (Alt Tab) on a PC"
         case (.showDesktop, nil): return "F11. Win D on a PC"
+        case (.undo, nil): return "⌘ Z. Ctrl Z on a PC"
+        case (.redo, nil): return "⇧⌘ Z. Ctrl Y on a PC"
         case (.typePassword, nil): return "Types the Mac's saved password. Macs only"
         case (.apps, nil): return "The apps open on the Mac, to bring one forward. Macs only"
         case (.appKeys, nil): return "Shortcuts for the app in front, and your own"
@@ -189,6 +196,8 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .missionControl: "⌃ ↑"
         case .applicationWindows: "⌃ ↓"
         case .showDesktop: "F11"
+        case .undo: "⌘ Z"
+        case .redo: "⇧⌘ Z"
         case .typePassword: "Types the saved password"
         case .sendClipboard: "Sends your clipboard to the Mac"
         case .sendFile: "Sends files from \(LocalDevice.this) to the Mac"
@@ -208,8 +217,9 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         switch self {
         case .control, .option, .command, .shift: .modifiers
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
-        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard, .appKeys: .shortcuts
-        case .apps, .siri, .touchMode, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
+        case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .apps, .siri: .navigation
+        case .undo, .redo, .appKeys, .typePassword: .shortcuts
+        case .dictate, .touchMode, .keyboard, .sendClipboard, .sendFile, .macAudio, .curtain, .disconnect: .actions
         }
     }
 
@@ -311,13 +321,15 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
     /// Where `@AppStorage` keeps the default layout (Settings → Controls).
     static let defaultsKey = "vantage.controlStrip"
 
-    /// What the strip shows on an iPad until someone customizes it.
-    /// Start and Task Manager only show for a PC, Type Password only for a Mac.
+    /// What the strip shows on an iPad until someone customizes it: four compact floating pills —
+    /// navigation, Undo/Redo + App Keys, ⌘, and input/session controls. Less frequent keys and
+    /// actions (arrows, Type Password, Send Files, Mac Audio, Disconnect) stay in the session
+    /// panel and Customize Control Strip. Start shows only for a PC, Apps only for a Mac.
     static let standard = ControlStripLayout(items: [
-        .control, .option, .command, .shift,
-        .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
-        .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
-        .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+        .startMenu, .spotlight, .missionControl, .apps,
+        .undo, .redo, .appKeys,
+        .command,
+        .dictate, .touchMode, .keyboard, .sendClipboard,
     ])
 
     /// What the strip shows on an iPhone until someone customizes it: two rows held upright,
@@ -327,9 +339,20 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
     static let phoneStandard = ControlStripLayout(items: [
         .control, .option, .command, .shift,
         .escape, .tab,
-        .spotlight, .appKeys,
-        .apps, .dictate, .keyboard,
+        .spotlight, .apps,
+        .appKeys,
+        .dictate, .keyboard,
     ])
+
+    /// Earlier iPhone standard layouts that move forward to `phoneStandard` on upgrade.
+    static let earlierPhoneStandards: [ControlStripLayout] = [
+        ControlStripLayout(items: [
+            .control, .option, .command, .shift,
+            .escape, .tab,
+            .spotlight, .appKeys,
+            .apps, .dictate, .keyboard,
+        ]),
+    ]
 
     /// What the strip shows on a Mac until someone customizes it. The Mac has a keyboard (and
     /// the menu bar and ⌃⌥⌘ shortcuts), so it starts with only what a keyboard can't easily do.
@@ -403,7 +426,13 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
             .startMenu, .spotlight, .missionControl, .taskManager, .typePassword,
             .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ]),
-        standard, // + App Keys; iPhones move to `phoneStandard`
+        ControlStripLayout(items: [ // + App Keys
+            .control, .option, .command, .shift,
+            .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
+            .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
+            .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
+        ]),
+        standard, // leaner grouped-pill iPad default; iPhones move to `phoneStandard`
     ]
 
     /// Where `upgradeSavedLayouts` records the standard it last brought layouts up to.
@@ -416,6 +445,7 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
     func upgraded(fromStandardVersion version: Int, to current: ControlStripLayout = standard) -> ControlStripLayout {
         let earlier = Self.standardHistory.prefix(Self.standardHistory.count - 1).dropFirst(max(0, version))
         if earlier.contains(self) { return current }
+        if current == Self.phoneStandard, Self.earlierPhoneStandards.contains(self) { return current }
         if current != Self.standard, self == Self.standard { return current }
         if Self.macStandardHistory.dropLast().contains(self) { return Self.macStandard }
         return self

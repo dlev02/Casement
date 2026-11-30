@@ -389,9 +389,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   The model compiles in the root package (`xcrun swift test`), so a collaborator it gains must be
   added to `Package.swift`'s client sources. Tests: `ScreenSessionModelTests` (its own loopback
   mock host: the Type Password table, the Disconnect guard, a refused Curtain, a reconnect).
-- **Control strip motion** (`ControlStrip`, `ToolbarPlacement` in `SessionPreferences.swift`): the
-  pill and the full strip share one glass surface that resizes; don't go back to two
-  `glassEffectID` shapes, which swapped in a single frame instead of morphing. Dragging uses
+- **Control strip motion** (`ControlStrip`, `ToolbarPlacement` in `SessionPreferences.swift`): when
+  expanded, each contiguous category group sits in its own Liquid Glass pill (`GlassEffectContainer`
+  with 8 pt spacing; visionOS uses per-pill `.glassBackgroundEffect(in: .capsule)`), collapsing into
+  one compact pill anchored at the docked corner. Dragging uses
   plain `@State` offset settled in the same spring as the corner change; the corner is the
   quadrant the strip's centre is thrown into, with a mostly-horizontal (or vertical) throw
   moving only along that axis. The strip moves with the finger, so a drag started on a button
@@ -400,7 +401,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `SessionUITests.testToolbarThrowsLandInTheIntendedCorner`.
 - **Control strip layout** (`ControlStripLayout.swift`, `ControlStripEditor.swift`): the strip
   renders a `ControlStripLayout` (ordered `StripItem`s; each case carries label, symbol, detail,
-  category) followed by the always-present session menu and collapse button. Separators go
+  category: `modifiers`, `keys`, `navigation`, `shortcuts`, `actions`) followed by the always-present session menu and collapse button. Pill breaks go
   wherever the category changes; narrow widths wrap via `ViewThatFits` into 2–5 rows cut at those
   boundaries (`ControlStripLayout.rows`, most even split). The pill shows Dictate/Keyboard only if
   the layout has them. Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
@@ -410,23 +411,24 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `ControlStrip.itemView`. The editor (live scaled preview, reorder, add/remove, reset) opens from
   Settings → Controls → Customize Control Strip (default), the Edit Computer sheet's Controls row (saved
   with the sheet), and the session menu's Customize Control Strip… (writes the store live; the strip
-  behind follows). Disconnect (`session.toolbar.disconnect`) is a standard item: immediate, no
-  confirmation. VoiceOver reads an editor row as the control's name (label) and what it sends
+  behind follows). **Undo & Redo** (`StripItem.undo`/`redo`, `HostShortcut.undo`/`redo` = ⌘Z/⇧⌘Z on
+  a Mac, Ctrl Z/Ctrl Y on a PC) and **Touch Mode** (`StripItem.touchMode`, `session.toolbar.touchMode`,
+  flips Trackpad ↔ Direct Touch in one tap; unavailable on the Mac client, visionOS and Trackpad &
+  Keyboard) sit on the lean iPad `standard` (`standardHistory`'s 7th entry: `[Start/Spotlight, Mission
+  Control, Apps]`, `[Undo, Redo, App Keys]`, `[⌘]`, `[Dictate, Touch Mode, Keyboard, Send Clipboard,
+  ⋯, ‹]` — four pills on one row in portrait or landscape; less frequent keys and actions stay in the
+  session panel and Customize Control Strip). Disconnect (`session.toolbar.disconnect`, immediate, no
+  confirmation) and **Siri** (`StripItem.siri`, hidden for a PC and hosts without `HostCapabilities.siri`)
+  are available in the editor and session panel. VoiceOver reads an editor row as the control's name (label) and what it sends
   (value): the system reorder handle is named after the row's label ("Reorder Escape"), so a
   description folded into the label made it "Reorder Escape, Esc key" on iOS 27. Tests:
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
-  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
-  editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
-  `HostCommand.openSiri`; the session panel's Mac group has it too. **Touch Mode** (`StripItem.touchMode`,
-  `session.toolbar.touchMode`, 2026-11-29; in the editor's list, not either standard) flips Trackpad ↔
-  Direct Touch in one tap, its glyph the mode in use, like the panel's Touch tile; unavailable on the
-  Mac client and visionOS (`unavailableHere`: their pointer always points straight at the picture) and
-  left off the strip in Trackpad & Keyboard (`ScreenSessionModel.stripUnavailable`).
+  `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`.
 - **Phone strip, shortcuts and App Keys** (2026-11-29): **Standards**: `ControlStripLayout.phoneStandard`
-  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, App Keys | Apps, Dictate, Keyboard; two rows upright, one sideways) is
-  `platformStandard` on an iPhone; `standard` (iPad) gained App Keys and is `standardHistory`'s sixth
-  entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
-  earlier iPad standard (or, on an iPhone, the current iPad one) to this device's standard, once; a
+  (⌃⌥⌘⇧ | esc ⇥ | Spotlight, Apps | App Keys | Dictate, Keyboard; two rows upright, one sideways) is
+  `platformStandard` on an iPhone; `standard` (iPad) is the leaner grouped layout and `standardHistory`'s
+  seventh entry. `upgradeSavedLayouts(current: upgradeTarget)` moves a saved layout that is exactly any
+  earlier iPad standard (or, on an iPhone, the current iPad one or an earlier `phoneStandard`) to this device's standard, once; a
   computer's own untouched strip becomes nil so each device shows its own; anything customised stays
   (`CustomShortcutTests.savedStripsMoveToThePhoneStandardOnce`). Disconnect is off the phone's strip
   (the panel has it) and keeps 12 pt of space when added. Escape is an "esc" keycap everywhere
