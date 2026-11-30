@@ -89,6 +89,9 @@ struct RemoteSessionLayout: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// Which way the window is turned, for which side of a sideways iPhone has the camera.
+    @State private var interfaceOrientation = UIInterfaceOrientation.unknown
     #endif
     /// Where the finger has dragged the strip from its corner. Plain state rather than
     /// `@GestureState`, so the release can animate it back in the same transaction that moves
@@ -321,7 +324,7 @@ struct RemoteSessionLayout: View {
             #endif
             #if os(iOS)
             if railPresented { appsRail }
-            if showsFloatingSessionPanel { floatingSessionPanel }
+            floatingSessionPanel
             #endif
 
             #if !os(iOS) // on iPhone and iPad the session panel holds the connection's figures
@@ -562,6 +565,9 @@ struct RemoteSessionLayout: View {
                 guard size.width > 0, size.height > 0 else { return }
                 screenSize = size
             }
+            #if os(iOS)
+            .background { InterfaceOrientationReader { interfaceOrientation = $0 } }
+            #endif
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -823,7 +829,7 @@ struct RemoteSessionLayout: View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             let placement = AppsRailPlacement.make(
-                screen: proxy.size, insets: screenInsets,
+                screen: proxy.size, insets: phoneLandscapeInsets,
                 strip: stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) },
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
                 isPhoneLandscape: verticalSizeClass == .compact && tabletop == nil,
@@ -912,35 +918,40 @@ struct RemoteSessionLayout: View {
     }
 
     /// The panel beside the strip (above it, or below a strip at the top; a full-height column on
-    /// a phone held sideways), growing out of the session button.
+    /// a phone held sideways), growing out of its own corner nearest the session button. The
+    /// frame it sits in stays put and only the panel comes and goes: scaled as part of a
+    /// full-screen layer round the button, the panel had opened 40–60 pt to the side and slid
+    /// back into place.
     private var floatingSessionPanel: some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             let strip = stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
             let placement = SessionPanelPlacement.make(
-                screen: proxy.size, insets: screenInsets, strip: model.areControlsHidden ? nil : strip,
+                screen: proxy.size, insets: phoneLandscapeInsets, strip: model.areControlsHidden ? nil : strip,
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop,
                 isPhoneLandscape: verticalSizeClass == .compact, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
             // Against the strip: down from a strip at the top (and from the top of a sideways
             // phone's column), up from one at the bottom.
             let edge: Alignment = toolbarDock.isTop || verticalSizeClass == .compact ? .top : .bottom
-            sessionPanel(floats: true)
-                .frame(width: placement.frame.width)
-                .frame(maxHeight: placement.frame.height, alignment: edge)
-                .frame(width: placement.frame.width, height: placement.frame.height, alignment: edge)
-                .offset(x: placement.frame.minX, y: placement.frame.minY)
+            ZStack(alignment: edge) {
+                if showsFloatingSessionPanel {
+                    // The transition sits on the panel itself, so its corner is the panel's own.
+                    sessionPanel(floats: true)
+                        .frame(width: placement.frame.width)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: placement.anchor)))
+                }
+            }
+            .frame(width: placement.frame.width, height: placement.frame.height, alignment: edge)
+            .offset(x: placement.frame.minX, y: placement.frame.minY)
         }
         .ignoresSafeArea()
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86, anchor: sessionButtonAnchor)))
     }
 
-    /// Where the session button sits on screen, for the panel to grow from: the strip's last row,
-    /// just before the collapse button.
-    private var sessionButtonAnchor: UnitPoint {
-        guard let strip = stripScreenFrame, let screen = screenSize, screen.width > 0, screen.height > 0 else {
-            return toolbarDock.anchor
-        }
-        return UnitPoint(x: (strip.maxX - 66) / screen.width, y: (strip.maxY - 26) / screen.height)
+    /// The safe area the session panel and the Apps rail keep to. On an iPhone held sideways the
+    /// camera's side keeps its inset and the other side only clears the corner (`CameraSide`).
+    private var phoneLandscapeInsets: EdgeInsets {
+        guard isPhone, verticalSizeClass == .compact else { return screenInsets }
+        return CameraSide.insets(screenInsets, camera: CameraSide(interfaceOrientation, layoutDirection: layoutDirection))
     }
 
     /// While the panel floats, a tap on the picture closes it rather than clicking the computer.
