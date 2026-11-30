@@ -26,6 +26,13 @@ nonisolated struct TextFocusKeyboard: Equatable, Sendable {
         lastPress = now
     }
 
+    /// The person used a session control (the Apps rail, App Keys, the session panel): any focus
+    /// change that follows (such as switching to an app whose text field is already focused) isn't
+    /// an answer to an earlier tap on the picture.
+    mutating func clearPress() {
+        lastPress = nil
+    }
+
     /// The keyboard went away some other way (the person closed it, the app left the screen).
     mutating func keyboardClosed() {
         opened = false

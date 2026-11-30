@@ -135,7 +135,10 @@ final class ScreenSessionModel {
         didSet {
             guard isShowingSessionPanel != oldValue else { return }
             if !isShowingSessionPanel { isShowingConnection = false }
-            if isShowingSessionPanel { isShowingAppKeys = false } // both sit by the strip
+            if isShowingSessionPanel {
+                isShowingAppKeys = false // both sit by the strip
+                textFocusKeyboard.clearPress()
+            }
             measuringChanged()
         }
     }
@@ -1043,6 +1046,7 @@ final class ScreenSessionModel {
     /// Opens or closes the row by the strip; it shares that place with the Apps rail and the
     /// session panel, so opening it closes them.
     func toggleAppKeys() {
+        textFocusKeyboard.clearPress()
         isShowingAppKeys.toggle()
         if isShowingAppKeys {
             apps.isRailOpen = false
@@ -1079,6 +1083,7 @@ final class ScreenSessionModel {
     /// Opens or closes the rail.
     func toggleAppsRail() {
         guard isAppsAvailable || apps.isRailOpen else { return }
+        textFocusKeyboard.clearPress()
         apps.isRailOpen.toggle()
         if apps.isRailOpen { isShowingAppKeys = false }
     }
@@ -1086,6 +1091,7 @@ final class ScreenSessionModel {
     /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
     /// is what the person wanted to get back to.
     func bringForward(_ app: RunningApp) {
+        textFocusKeyboard.clearPress()
         apps.activate(app)
         apps.isRailOpen = false
     }

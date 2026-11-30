@@ -154,7 +154,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   computer. `SessionHostingController.present` posts `somethingCameInFront`, and the picture lets go
   on the computer of every key it sent down (a ⌘ held as a sheet arrives used to stay down until its
   key-up). UIKit hands first responder back when the sheet closes, so the keyboard returns only if it
-  was up. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
+  was up. When the person hides the keyboard directly while the session is in front (iPadOS's
+  hide-keyboard key or swipe down), `RemoteKeyboardView.resignFirstResponder()` syncs `isPresented`
+  back to false (holding `hasPendingDismiss` until the async callback clears it), so the next
+  SwiftUI update — tapping Apps or any control on the strip — doesn't call `becomeFirstResponder()`
+  and raise the keyboard again; opening the Apps rail, switching apps there, opening App Keys or
+  opening the session panel also clears `TextFocusKeyboard`'s pending tap window. Checked on the iPhone simulator against synthetic hosts: the link over the strip's
   keyboard and over one raised by `--synthetic-text-focus` (the Name field edits, the host logs no
   key, Cancel brings the keyboard and key row back, Pair and Connect opens the PC); with a hardware
   keyboard (`xcui key 227 --duration 6` held through the link: ⌘ up logged as the sheet arrived;

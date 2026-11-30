@@ -72,6 +72,16 @@ import Testing
                                   hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
     }
 
+    @Test func clearingPressStopsASessionControlFromRaisingTheKeyboard() {
+        var rule = TextFocusKeyboard()
+        rule.notePress(at: start)
+        // Switching apps from the Apps rail right after a tap on the picture must not raise the
+        // keyboard when the newly activated app already has focus in a text field.
+        rule.clearPress()
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(150), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
+    }
+
     @MainActor @Test func iconCacheKeepsTheMostRecentlyUsed() throws {
         let cache = AppIconCache(limit: 3)
         let image = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
