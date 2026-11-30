@@ -234,8 +234,10 @@ public class DisplayFittingTests
         b.Close();
         await Task.Delay(300);
         Assert.True(fitter.IsHeld); // still the first device's
+        // Close only once the goodbye has landed: a close that reaches the host first reads as a
+        // dropped connection, which keeps the mode for DisplayHolds.ReconnectGrace (10 s).
         await a.SendAsync(new DisconnectMessage { Reason = "closed" });
-        a.Close();
         await WaitUntil(() => !fitter.IsHeld, "restored when its owner left");
+        a.Close();
     }
 }
