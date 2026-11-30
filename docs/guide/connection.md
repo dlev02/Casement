@@ -10,7 +10,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   that key must be the one remembered for the saved device from its first connection
   (`SavedDevice.hostPublicKey`, recorded by the session screen and files-only sessions through
   `DeviceStore.recordHostKey`; Edit Computer shows the fingerprint and offers Forget Identity after a
-  reinstall, and the list shows "Identity changed"). The client then signs
+  reinstall, and the list shows "Identity changed"). A computer with no key on record that proves a
+  key already saved for another computer gets no signature (`SavedIdentities`, kept by `DeviceStore`;
+  checked by the screen, input-only and files-only handshakes): inside Tailscale nothing ties a
+  sign-in to its connection, so a computer added at one address could pass the handshake on to one
+  this device is paired with and be admitted there as it. The person reads "<new> answered as
+  <saved>…"; the same computer saved twice meets it too, and opens the first. The client then signs
   `AuthTranscript.clientBytes`, which also binds the connection's purpose (screen, probe, files), so
   a signature made for an availability check can't open a screen and one made for one host is
   useless at another; the host derives the purpose from the hello (`AuthPurpose`). A client without

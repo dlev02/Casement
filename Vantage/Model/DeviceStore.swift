@@ -22,7 +22,10 @@ final class DeviceStore {
 
     var devices: [SavedDevice] = [] {
         // The log file writes these names as <name> whatever a line says (`LogFile.keepOut`).
-        didSet { if devices.map(\.name) != oldValue.map(\.name) { LogFile.shared.keepOut(devices.map(\.name), from: "computers") } }
+        didSet {
+            if devices.map(\.name) != oldValue.map(\.name) { LogFile.shared.keepOut(devices.map(\.name), from: "computers") }
+            SavedIdentities.shared.update(devices)
+        }
     }
     var sort: DeviceSort = .lastConnected {
         didSet { defaults.set(sort.rawValue, forKey: "vantage.sort") }

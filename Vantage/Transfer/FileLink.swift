@@ -361,6 +361,11 @@ enum FilesOnlySession {
             } catch let failure as HostIdentityCheck.Failure {
                 throw Failure.refused(failure.message(deviceName: device.name, host: device.hostNoun))
             }
+            // As a screen session does: no signature for a never-seen computer that proves another
+            // saved computer's identity.
+            if device.hostPublicKey == nil, let owner = SavedIdentities.shared.owner(of: hostKey, otherThan: device.id) {
+                throw Failure.refused(SavedIdentities.refusal(name: device.name, owner: owner))
+            }
             let signature = try identity.sign(exchange.transcript(for: challenge, purpose: .files))
             let keys = try exchange.sessionKeys(for: challenge)
             if let keys { await channel.encrypt(with: keys) }

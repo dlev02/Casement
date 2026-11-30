@@ -288,3 +288,30 @@ enum DeviceSort: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// The identities of the saved computers, as `DeviceStore` last had them. A connection about to
+/// learn a new computer's identity asks here whether another saved computer already has it.
+/// Inside Tailscale nothing ties a sign-in to the connection it travels on, so a computer added
+/// at one address could pass this device's handshake along to a computer it is already paired
+/// with and be let in there as this device; the giveaway is that the "new" computer proves a key
+/// already on record. The same computer saved twice meets the same refusal, and is told which
+/// one to open.
+@MainActor
+final class SavedIdentities {
+    static let shared = SavedIdentities()
+    private var computers: [(id: UUID, name: String, key: Data)] = []
+
+    func update(_ devices: [SavedDevice]) {
+        computers = devices.compactMap { device in device.hostPublicKey.map { (device.id, device.name, $0) } }
+    }
+
+    /// The name of a saved computer other than `id` that has this identity.
+    func owner(of key: Data, otherThan id: UUID?) -> String? {
+        computers.first { $0.key == key && $0.id != id }?.name
+    }
+
+    /// What the person is told when `name`, never connected to before, proves `owner`'s identity.
+    static func refusal(name: String, owner: String) -> String {
+        "\(name) answered as \(owner), a computer you've already saved. If they're the same computer, open \(owner) instead. If not, don't connect to \(name)."
+    }
+}

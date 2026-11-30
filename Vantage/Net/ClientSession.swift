@@ -835,7 +835,16 @@ final class ClientSession {
         // The host proves it holds the key it names, and that key must be the one this device was
         // first connected to. Only then is anything signed or a pairing code sent.
         do {
-            hostPublicKey = try exchange.verify(challenge, expected: replacing ? link?.hostPublicKey : device?.hostPublicKey)
+            let expected = replacing ? link?.hostPublicKey : device?.hostPublicKey
+            let proved = try exchange.verify(challenge, expected: expected)
+            // A computer never connected to before that proves another saved computer's identity
+            // is that computer, reached through this address: nothing is signed for it
+            // (`SavedIdentities`).
+            if expected == nil, let owner = SavedIdentities.shared.owner(of: proved, otherThan: device?.id) {
+                log.error("the computer proved an identity already saved for another computer; not signing in")
+                throw ProtocolErrorMessage(code: "hostIdentity", message: SavedIdentities.refusal(name: device?.name ?? challenge.hostName, owner: owner))
+            }
+            hostPublicKey = proved
             // A key learned on this first connection holds for the rest of the session too: a
             // reconnection used to compare against the copy taken before it was learned (none) and
             // accepted whatever key answered next.
