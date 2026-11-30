@@ -199,14 +199,35 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   minute. The picture is `AVSampleBufferVideoRenderer.displayedPixelBuffer()` (iOS 17.4+; the
   Swift name of `copyDisplayedPixelBuffer`), copied on the decode queue and encoded off it
   (`VideoStreamController.captureDisplayedPicture`, Core Image Lanczos then ImageIO), so there is
-  no second decoder. Once any computer has a picture every card and row makes room for one (the
-  glyph on a quiet `.fill.tertiary` frame stands in for the rest), and the grid goes two across on a
-  phone (`minimum: 160`). The frame is 16:10; a picture more than 20 % off that (a display fitted
+  no second decoder. Once any computer has a picture (a last screen or a cover, `DevicePicture.isShown`) every card and row makes room for one (the
+  glyph on a quiet `.fill.tertiary` frame stands in for the rest). The frame is 16:10; a picture more than 20 % off that (a display fitted
   to an upright phone) shows whole over a blur of itself instead of cropped. Nothing is drawn over
   a picture but the status dot. `LastScreenThumbnail` shows the glyph whenever `scenePhase` isn't active, so the
   app switcher never shows a computer's screen even with App Lock off (checked in the simulator's
   switcher). The Mac client shows it in the selected computer's header. Test:
   `LastScreenStoreTests` (off deletes all and writes nothing more; remove deletes one).
+- **Covers** (`ComputerCover`, `CoverPreset`, `ComputerCoverStore` in `Model/ComputerCover.swift`;
+  `CoverArtwork`, `ComputerCoverPicker`; 2026-11-29): a computer's menu → Choose Cover…, or Edit
+  Computer → Appearance → Cover, picks what its card, row and Info show instead of the last screen:
+  Last Screen (the default, saved as nil), a photo, or one of six drawn covers (Aurora, Dusk, Atelier,
+  Contours, Prism, Minimal), each in its own palette or, with Tint with Accent Color, built from
+  `Color.accentColor`. They're drawn in code (`MeshGradient`, gradients, `Canvas` paths at the
+  frame's size): no image files, no downloads; the platform glyph sits on them, dark only on
+  Minimal in light mode. `SavedDevice.cover` syncs; its Codable never throws (an unknown kind from
+  a later build reads as the last screen, a preset this build lacks shows the last screen), so a
+  cover can't cost the device list (`ComputerCoverTests`). A photo comes from `PhotosPicker` or
+  `fileImporter` (`.image`), is scaled by ImageIO to 800 px with its orientation applied and
+  re-encoded by `LastScreenEncoder` (HEIC, JPEG fallback), which drops its metadata (location
+  included), off the main actor; it's kept in `Application Support/Vantage/covers/<device id>`
+  with the last screen's protections (complete file protection, excluded from backups, never
+  synced). Nothing changes until Done. A photo is kept only while it's the cover: Done with another
+  cover deletes it, so does removing the computer, and `DeviceStore.pruneCoverPhotos` (at launch and
+  after an iCloud merge) deletes any whose computer is gone or now has another cover; a merge
+  that moves an entry to another id moves its photo. Another device that hears `.customPhoto`
+  without the file shows the last screen. A photo, like a last screen, shows as the glyph while
+  the scene isn't active. The picker's photos can't be checked on a slim simulator (its Photos
+  service is off, so the system picker says "Unable to Load Photos"); a real device or a stock
+  simulator can.
 - **Computer cards and rows** (`DeviceRow`, `DeviceCard`, the pieces in `DeviceCardParts.swift`;
   design audit #3, #4, #12, #14, #15, #17, 2026-11-29): the picture or glyph tile with the status as
   a 10 pt dot on its bottom-trailing corner (a 2 pt ring of the card's colour; green ready or online,
@@ -218,19 +239,28 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   shortened to "MacBook Pro (14-inch)" by `shortModel`, else "Mac" or "PC") with words in the status
   colour only when something needs doing (`HostAvailability.actionWords`: Needs pairing, Needs
   permission, Update Casement Host, Identity changed). No address, last-connected time or chevron:
-  they're in Info. A narrow card's second line drops the size, then the model, so the words always
+  they're in Info. A card's name takes up to two lines (`DeviceNameLine(maxLines: 2)`), wrapping
+  between words ("Studio MacBook Pro" read "Studio MacB…" on a phone), and every card in a grid
+  row is as tall as its tallest; a row keeps one line. A narrow card's second line drops the size, then the model, so the words always
   fit (`DeviceKindLine`, `ViewThatFits`). While a new round of checks runs, the last status stays,
   its dot at 50 % (`HostAvailabilityStore.stale`), instead of a spinner per row. At accessibility
   sizes a row stacks (picture full width on top, then name and model wrapping at word boundaries).
   VoiceOver reads one element per computer: "My Mac, MacBook Pro (14-inch), Available, over
   Tailscale" (`DeviceAccessibility.label`); never the address or "Host status". Grid cards sit on
   `secondarySystemGroupedBackground` (glass only on visionOS), with a dashed Add Computer tile last
-  (the same menu as +, hidden while searching). An iPad starts on the grid
-  (`DeviceStore.gridByDefault`, until the person picks a layout), whose columns grow from 280 to
-  380 pt; the list keeps rows to about 760 pt wide (`contentMargins`). With no computers the bar has
+  (the same two choices as +, hidden while searching): a button with a popover, a confirmation
+  dialog on a compact width, never a `Menu`, whose Liquid Glass morph on iPadOS 26 turned the
+  tile into a dark circle under its items; a popover row closes it and opens its sheet 0.35 s
+  later. Columns (`DeviceListScreen.gridColumn`): an upright phone one full-width card when
+  pictures show (two of at least 160 pt without), a sideways phone 220–320 pt, an iPad 340–520 pt
+  with one or two computers (as searched) and 280–400 pt with more, visionOS and the Mac
+  240–360 pt. An iPad starts on the grid (`DeviceStore.gridByDefault`, until the person picks a
+  layout). On an iPad with one or two computers the bar drops the Grid/List button while on the
+  grid (it comes back with a third, and always shows in the list); Settings → Appearance →
+  Computer List still switches. The list keeps rows to about 920 pt wide (`contentMargins`). With no computers the bar has
   only Settings and +: no layout, sort or search (`SearchableWhen`). The menu reads Connect,
-  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Log In |
-  Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
+  Trackpad & Keyboard, Send Files… | Info, Check Connection (opens Info running it), Edit, Choose
+  Cover…, Log In | Remove (`DeviceMenu`; Connect goes through `DeviceActions.connectDevice`, which the list observes).
 - **Info** (`DeviceInfoSheet`, a computer's menu → Info; Get Info on the Mac), the computer's page:
   the last screen or glyph, the name, what it is (the whole model), a live availability check, then
   a row of 56 pt round actions (`RoundActionButton`: Connect, Trackpad & Keyboard on a Mac on iOS,

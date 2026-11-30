@@ -112,6 +112,8 @@ public extension LogCategory {
     static let login: Self = "login"
     static let sync: Self = "sync"
     static let lastScreen: Self = "lastScreen"
+    /// Cover photos people choose for their computers (`ComputerCoverStore`).
+    static let covers: Self = "covers"
     static let secrets: Self = "secrets"
     static let window: Self = "window"
     static let tailscaleAPI: Self = "tailscaleAPI"

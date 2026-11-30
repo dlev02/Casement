@@ -115,18 +115,21 @@ struct DeviceThumbnail: View {
     }
 }
 
-/// The name, then how it was last reached as a small secondary glyph.
+/// The name, then how it was last reached as a small secondary glyph. Cards give it two lines, so
+/// a long name wraps between words; rows keep one.
 struct DeviceNameLine: View {
     let device: SavedDevice
     var font: Font = .body.weight(.semibold)
+    var maxLines = 1
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let wraps = dynamicTypeSize.isAccessibilitySize || maxLines > 1
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(device.name)
                 .font(font)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : maxLines)
+                .fixedSize(horizontal: false, vertical: wraps)
             if let route = ConnectionHistory.lastRoute(for: device.id) {
                 Image(systemName: route.symbol)
                     .font(.footnote.weight(.medium))
@@ -213,15 +216,19 @@ enum DeviceAccessibility {
     }
 }
 
-/// The grid's last tile: the same Add Computer menu as the toolbar's +.
+/// The grid's last tile: the same two choices as the toolbar's +. A button with a popover (a
+/// dialog on a compact width), not a `Menu`: on iPadOS 26 a menu's Liquid Glass morph turned the
+/// big dashed tile into a dark circle floating under its items.
 struct AddComputerTile: View {
     let actions: DeviceActions
     let showsPicture: Bool
+    @State private var showsOptions = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
-        Menu {
-            AddDeviceMenuItems(actions: actions)
-        } label: {
+        Button { showsOptions = true } label: {
             VStack(spacing: 10) {
                 Image(systemName: "plus")
                     .font(.title2.weight(.semibold))
@@ -239,6 +246,65 @@ struct AddComputerTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("deviceList.addTile")
+        .modifier(AddComputerOptions(isPresented: $showsOptions, asDialog: usesDialog, actions: actions))
+    }
+
+    private var usesDialog: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+}
+
+/// Add from Tailscale… and Add Manually…, as a popover from the tile or a dialog on a phone.
+private struct AddComputerOptions: ViewModifier {
+    @Binding var isPresented: Bool
+    let asDialog: Bool
+    let actions: DeviceActions
+
+    func body(content: Content) -> some View {
+        if asDialog {
+            content.confirmationDialog("Add Computer", isPresented: $isPresented) {
+                Button("Add from Tailscale…") { actions.showTailscaleDevices = true }
+                Button("Add Manually…") { actions.showAddDevice = true }
+                Button("Cancel", role: .cancel) {}
+            }
+        } else {
+            content.popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
+                    row("Add from Tailscale…", symbol: "network") { actions.showTailscaleDevices = true }
+                    Divider().padding(.leading, 48)
+                    row("Add Manually…", symbol: "keyboard") { actions.showAddDevice = true }
+                }
+                .padding(.vertical, 6)
+                .frame(minWidth: 260)
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    /// A menu-like row: the popover closes first, then the sheet opens.
+    private func row(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            isPresented = false
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350)) // a sheet can't open while the popover is leaving
+                action()
+            }
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(.tint).frame(width: 24)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 

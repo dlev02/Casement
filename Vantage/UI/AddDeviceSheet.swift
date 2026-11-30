@@ -62,6 +62,8 @@ struct AddDeviceSheet: View {
     /// left alone follows a change made elsewhere meanwhile (`follow(_:)`), so a session opening
     /// over the sheet never puts back what was typed.
     @State private var filledFrom: SavedDevice?
+    /// The cover picker over this sheet (an existing computer only; it saves on its own Done).
+    @State private var choosingCover = false
 
     var body: some View {
         NavigationStack {
@@ -94,6 +96,9 @@ struct AddDeviceSheet: View {
                 if let pairingLink, link == nil { use(pairingLink, animated: false) }
             }
             .onChange(of: savedNow) { _, fresh in if let fresh { follow(fresh) } }
+            .sheet(isPresented: $choosingCover) {
+                if let device = savedNow ?? existing { ComputerCoverPicker(device: device) }
+            }
             .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -282,6 +287,18 @@ struct AddDeviceSheet: View {
                 }
                 Toggle("Connect When Casement Opens", isOn: $connectsAtLaunch)
                     .accessibilityIdentifier("editComputer.connectAtLaunch")
+            }
+
+            if let device = savedNow ?? existing {
+                // How the computer looks in the list.
+                Section("Appearance") {
+                    Button { choosingCover = true } label: {
+                        LabeledContent("Cover", value: (device.cover ?? .lastScreen).label)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editComputer.cover")
+                }
             }
 
             // What Casement shows of the computer, and how.
