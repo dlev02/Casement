@@ -258,6 +258,7 @@ private struct MacDeviceDetail: View {
                     qualityPicker(for: device)
                     LabeledContent("⌘ Acts as Ctrl", value: device.keyRemap.swapsCommandAndControl ? "On" : "Off")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
+                    LabeledContent("PC Sign-In", value: DeviceSecrets.password(for: device) == nil ? "Not Saved" : "Saved")
                 } header: {
                     Text("Session")
                 }

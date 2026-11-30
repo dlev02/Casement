@@ -308,7 +308,28 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   for another try. What's saved is read when the session starts, when the host
   status changes and after saving, not on every redraw. `-VantageHostStatus locked|secure` (DEBUG)
   shows a synthetic host's status as locked or secure, and `-VantageSkipPasswordConfirmation 1`
-  skips the prompt (simulators). The Unlock path with a real Mac still needs a device check. When
+  skips the prompt (simulators). The Unlock path with a real Mac still needs a device check.
+  **Unlocking by itself** (`AutoUnlock` in `Model/TypePassword.swift`, 2026-11-30; Settings →
+  Privacy & Security → Unlock Computers Automatically, `vantage.unlockAutomatically`, default on): a
+  session that finds its computer locked, with what it needs saved (a Mac: password and account
+  name; a PC: its PIN or password, and a lock screen Casement Host reaches), does what the button
+  does without the tap, Face ID first where it's required. Found means the first status of a
+  connection says locked, or the lock came while the session was held in the background; a lock
+  that begins with the session in front (Lock in the session menu, a hot corner) is the person's
+  own and only gets the banner. Once per lock: after a try that doesn't unlock (Face ID cancelled,
+  a wrong password, still locked 3.5 s after "Password sent") the banner and its button are back,
+  and nothing fires again until the Mac has been seen unlocked, reconnects included. The try waits
+  until the lock has held 1.2 s with the display awake, the session in front and App Lock cleared
+  (`ScreenSessionModel.isAutoUnlockReady`; `AutoUnlock.isAppLocked` is set by `AppLock`), because
+  display sleep can post a lock that the host's next poll takes back, and after Face ID it types
+  only if the Mac still says locked: the automatic path never falls through to ordinary typing,
+  which would put the password into whatever has the keyboard. While it runs the banner steps
+  aside for a slim "Unlocking…" (`ScreenSharingTypingBadge(isUnlocking:)`, `session.unlock.automatic`).
+  A PC's lock is typed through Casement Host, not Screen Sharing (Unlocking in
+  [pc-on-the-client.md](pc-on-the-client.md)). Test:
+  `ScreenSessionModelTests.automaticUnlockFiresOncePerFoundLock`. Checked in the iPhone simulator
+  with `-VantageHostStatus locked` (Mac) and `lockscreen` (PC); a real locked Mac or PC still needs
+  a device check. When
   `HostStatus` reports Secure Event Input or a locked screen, it instead signs in to the Mac's own
   Screen Sharing (`ScreenSharingTyper` in VantageCore: RFB 3.889, ARD auth type 30 — DH with a
   256-bit exponent over the server's 4096-bit prime, MD5, AES-128-ECB — then KeyEvents only, no

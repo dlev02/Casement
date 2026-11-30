@@ -128,7 +128,8 @@ enum ClientOptions {
     /// `-VantageSkipPasswordConfirmation 1` types saved passwords without asking for Face ID
     /// (simulators and UI tests, which can't answer the prompt).
     /// `-VantageHostStatus locked` (or `secure`) shows every status the host sends as a lock screen
-    /// (or a secure field), for the status banner's Unlock and Approve with a synthetic host.
+    /// (or a secure field), for the status banner's Unlock and Approve with a synthetic host;
+    /// `lockscreen` as a lock screen Casement Host can type at (a PC with its service).
     static var hostStatusFixture: String? { value(for: "-VantageHostStatus") }
     static var skipsPasswordConfirmation: Bool { value(for: "-VantageSkipPasswordConfirmation") == "1" }
     /// `-VantageLogInFixture 1`: Screen Sharing answers on every computer (port 5900 isn't

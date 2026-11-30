@@ -370,6 +370,7 @@ extension SettingsSearchItem {
         items += [
             .init("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", .privacy,
                   keywords: "type password confirm"),
+            .init("Unlock Computers Automatically", .privacy, keywords: "unlock locked lock screen password automatic connect"),
             .init("Show Last Screen", .privacy, keywords: "last screen pictures thumbnails previews list"),
             .init("Sync with iCloud", .privacy, section: "iCloud", keywords: "icloud sync keychain devices"),
             .init("Clear Logs", .privacy, section: "Logs", keywords: "logs diagnostics delete"),

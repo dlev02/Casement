@@ -219,6 +219,15 @@ decode, input, or Tailscale code.
   Windows-L, the guard's lock path, click-through on Windows, and what the PC's panel shows. No real
   iPad has connected with it yet.
 
+- Unlocking (2026-11-30): a session unlocks a computer it finds locked by itself (`AutoUnlock`,
+  `input.md`): a Mac through Screen Sharing, a PC by typing its saved PIN at the lock screen through
+  Casement Host Service, which now also brings a session Remote Desktop parked back to the PC's
+  screen, locked (`windows-host.md`, `pc-on-the-client.md`, ADR 0006). Checked in the iPhone
+  simulator against pretend locks and the synthetic hosts only: never on a real locked Mac, and
+  nothing of the PC side (the return to the console, the lock on landing, the lock screen taking
+  the typed PIN) has run on a PC. An installed service is updated only by turning Control
+  administrator prompts and apps off and on.
+
 - Virtual display (2026-11-29): Casement Host makes its own through `CGVirtualDisplay` in a helper
   process (BetterDisplay only as a fallback); the helper, its 2× modes and its teardown were checked
   on this Mac, but making it main, the mirror guard, a rotation and the 60 s release still need a

@@ -139,7 +139,7 @@ private struct SessionMenuItems: View {
             .disabled(!canType)
         Button("Type Password") { session?.typePassword() }
             .keyboardShortcut("p", modifiers: MacCommands.vantageChord)
-            .disabled(!canType || session?.host.isWindows != false) // a PC has no saved password to type
+            .disabled(!canType)
         Menu(hostName) {
             ForEach(session.map { HostShortcut.sessionMenu(for: $0.hostPlatform) } ?? HostShortcut.sessionMenu) { shortcut in
                 Button(shortcut.label) { session?.sendShortcut(shortcut) }

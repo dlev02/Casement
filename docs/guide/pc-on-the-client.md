@@ -8,8 +8,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   host = Mac), so the list shows the `pc` symbol and a PC's settings before it is next opened;
   `TailscaleDevicesSheet` adds PCs as "Windows" (`TailscaleDevice.Platform.isSupported` = Mac or
   Windows). **Names**: every user-facing string naming the host goes through `HostNoun`
-  ("Mac"/"PC", `the`, `thePossessive`, …): pairing prompt, `MacScreenNote`, lock banner (a locked PC
-  says "Unlock it at the PC, or sign in with Remote Desktop"; no password button), session menu,
+  ("Mac"/"PC", `the`, `thePossessive`, …): pairing prompt, `MacScreenNote`, lock banner (Unlocking, below), session menu,
   Transfers, `FileLink` failures, device list and Mac detail, the Mac app's Session ▸ PC submenu
   and toolbar. App Intents still say Mac; widgets and the control say "Mac or PC". **Shortcuts**: the strip's shortcut items are
   slots (`HostShortcut.forItem`): spotlight = ⌘Space / Search (Win S, kVK 0x01 + ⌘), missionControl
@@ -22,9 +21,30 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `HostStatusBanner` shows `hostStatus.blockedAdminApp` ("Task Manager runs as administrator, so
   clicks and typing don't reach it…", `AdminAppText`) until a press reaches an ordinary window. A PC
   whose Casement Host Service is connected sends `hostStatus.controlsSecureDesktop: true`: its lock
-  screen and UAC prompts are in the picture and take input, so `HostStatusBanner.isShown` drops the
-  "unlock it at the PC" banner (and no secure-desktop banner comes, since `isSecureInputActive` stays
-  false). The Windows host maps ⌘ to the
+  screen and UAC prompts are in the picture and take input (no secure-desktop banner comes, since
+  `isSecureInputActive` stays false). **Unlocking** (2026-11-30): a PC's sign-in is a PIN or
+  password alone, kept like a Mac's password (`DeviceSecrets.password`, no account name; Edit
+  Computer's PC Sign-In, or Save Password… on the banner, whose sheet shows one field for a PC).
+  The lock banner reads "The PC is locked" with `HostUnlockOffer`'s button when
+  `controlsSecureDesktop` is true, and "The PC is locked. Unlock it at the PC." with no button
+  otherwise (no service, or a session Remote Desktop parked that the host is still bringing back:
+  Casement Host Service in [windows-host.md](windows-host.md); never a word of Remote Desktop, which
+  is what parks it). `TypePasswordDecision` for a PC: `.lockScreen` at a reachable lock screen,
+  `.type` (keys and Return) when unlocked, `.nothing` at an unreachable lock or a security prompt.
+  `ScreenSessionModel.typeAtLockScreen` sends the keys through Casement Host as `LockScreenTyping`
+  says: Backspace to raise the field (any key slides the picture away, and this one only deletes
+  in a field already up), 900 ms, Ctrl A and Backspace to clear, 80 ms, one character every 30 ms,
+  then Return only while the PC still says locked: after 150 ms, or for a PIN of digits after up to
+  2.5 s, since Windows signs in at a PIN's last digit and a Return sent after that would land on the
+  desktop. It stops at once when the PC reports unlocked or the connection goes. The banner shows
+  it like Screen Sharing's typing ("Unlocking…", "Password sent"), and Unlock Computers
+  Automatically covers a PC too (`AutoUnlock.Lock.unreachable` keeps a parked PC's first "locked"
+  from counting as the status that tells a found lock from a watched one; see
+  [input.md](input.md)). `-VantageHostStatus lockscreen` (DEBUG) shows a synthetic PC as locked and
+  reachable. Checked on the iPhone simulator against the C# synthetic host, whose input log showed
+  the scan codes in that order and timing; **never against a real PC's lock screen**: whether
+  Backspace raises the field, the 900 ms, a PIN's sign-in at its last digit and Ctrl A in the PIN
+  box all need the test PC. The Windows host maps ⌘ to the
   Windows key literally, so shortcuts are sent as written. `StripItem.label(for:)`/`detail(for:)`/
   `symbol(for:)` name an item per host (nil = any host, for the default editor);
   `keycapText(for:)` draws a PC's modifiers as "ctrl"/"alt"/"win" (and Escape as "esc" for every host); **your own shortcuts** on a PC go out as written, ⌘ being the Windows key, and read
@@ -51,7 +71,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   turning it on sends `SelectDisplay.useVirtualDisplay = true` + `fitViewport`, and turning it off
   sends `selectDisplay(useVirtualDisplay: false)` (a PC restores mode and scale on that alone,
   without an extra `restoreDisplays`), gated on `canManageVirtualDisplay`. **Mac-only features** a PC
-  hides: Type Password and saved passwords, Log In with Screen Sharing
+  hides: Log In with Screen Sharing
   (`ScreenSharingPassword.canLogIn`), home address, codec choice; dictation on the PC falls back to
   this device since a PC advertises no `dictationEngines`. Sleep Display and Lock stay. **⌘ acts as Ctrl** (`SavedDevice.commandSendsControl`, nil = on; Edit sheet toggle
   for a PC): `KeyRemap` swaps 0x37↔0x3B, 0x36↔0x3E and the ⌘/⌃ bits for keyboard keys only (the

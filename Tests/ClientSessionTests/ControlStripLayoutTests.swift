@@ -72,12 +72,13 @@ import VantageCore
     }
 
     /// A PC sends its sound too, so its strip keeps the audio toggle (named for the PC); a host
-    /// without audio dims it from `HostCapabilities.audio` instead. Type Password stays Mac-only.
+    /// without audio dims it from `HostCapabilities.audio` instead. The apps list stays Mac-only;
+    /// Type Password is on a PC's strip too (its saved PIN or password).
     @Test func audioIsOfferedForEveryHost() {
         #expect(!StripItem.unavailable(on: .windows).contains(.macAudio))
         #expect(!StripItem.unavailable(on: .macOS).contains(.macAudio))
-        #expect(StripItem.unavailable(on: .windows).contains(.typePassword))
-        #expect(ControlStripLayout(items: [.macAudio, .typePassword]).visibleItems(excluding: StripItem.unavailable(on: .windows)) == [.macAudio])
+        #expect(StripItem.unavailable(on: .windows).contains(.apps))
+        #expect(ControlStripLayout(items: [.macAudio, .typePassword, .apps]).visibleItems(excluding: StripItem.unavailable(on: .windows)) == [.macAudio, .typePassword])
         #expect(StripItem.macAudio.label(for: .windows) == "PC Audio")
         #expect(StripItem.macAudio.label(for: .macOS) == "Mac Audio")
         #expect(StripItem.macAudio.detail(for: .windows).hasPrefix("Hear the PC's sound on "))
