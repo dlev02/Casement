@@ -16,6 +16,7 @@ public sealed class HelperPipeTests
             new HelperWelcome(HelperPipe.Version, "1.8", Enumerable.Range(0, 64).Select(i => (byte)i).ToArray()),
             new HelperStartCapture(@"\\.\DISPLAY1", 30),
             new HelperStopCapture(),
+            new HelperBringToConsole(),
             new HelperInput([
                 InputAction.MoveTo(-1920, 1079),
                 InputAction.MouseButtonAt(MouseButton.Forward, true, 5, 6),

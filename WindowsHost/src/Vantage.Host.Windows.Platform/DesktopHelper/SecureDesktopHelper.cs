@@ -17,11 +17,13 @@ using Windows.Win32.UI.HiDpi;
 namespace Vantage.Host.Windows.DesktopHelper;
 
 /// <summary>
-/// The desktop helper: Casement Host Service starts it as SYSTEM in the signed-in console session.
+/// The desktop helper: Casement Host Service starts it as SYSTEM in the signed-in console session,
+/// or in a parked session Casement Host is running in (<see cref="SessionPlacements.SessionToServe"/>).
 /// It serves one pipe (<see cref="HelperPipe.PipeName"/>) that only that session's user (and SYSTEM)
 /// may open, proves itself with the key the install made, reports the input desktop, injects the
 /// host's input on whichever desktop has it (so it reaches the lock screen, administrator prompts
-/// and administrator apps), and captures the secure desktop when asked.
+/// and administrator apps), captures the secure desktop when asked, and puts a parked session
+/// back on the PC's screen, locked, when the host asks (<see cref="SessionPlacements.BringToConsole"/>).
 /// </summary>
 public sealed class SecureDesktopHelper
 {
@@ -37,6 +39,8 @@ public sealed class SecureDesktopHelper
     private HelperDesktopKind _desktop = HelperDesktopKind.Other;
     private Action<HelperDesktopKind>? _desktopChanged;
     private CaptureLoop? _capture;
+    private int _returning;
+    private string? _lastReturnRefusal;
 
     private SecureDesktopHelper(ILogger log, uint session, byte[] seed, SecurityIdentifier user)
     {
@@ -193,13 +197,14 @@ public sealed class SecureDesktopHelper
         if (await channel.ReadAsync(cancellationToken).ConfigureAwait(false) is not HelperHello hello)
             throw new InvalidDataException("the host didn't say hello");
         var signature = _ed25519.Sign(_seed, HelperProof.Transcript(_session, hello.Nonce));
-        await channel.SendAsync(new HelperWelcome(HelperPipe.Version, BuildName(), signature), cancellationToken).ConfigureAwait(false);
-        if (hello.Version != HelperPipe.Version)
+        var version = HelperPipe.Agreed(hello.Version);
+        await channel.SendAsync(new HelperWelcome(version, BuildName(), signature), cancellationToken).ConfigureAwait(false);
+        if (version < HelperPipe.MinVersion)
         {
-            _log.LogWarning("the host speaks version {Theirs}, this helper {Ours}", hello.Version, HelperPipe.Version);
+            _log.LogWarning("the host speaks version {Theirs}, this helper {Oldest} to {Ours}", hello.Version, HelperPipe.MinVersion, HelperPipe.Version);
             return;
         }
-        _log.LogInformation("host connected");
+        _log.LogInformation("host connected (version {Version})", version);
 
         // Desktop changes go out in order on one writer, behind any frame being sent.
         var outgoing = new BlockingCollection<HelperMessage>(boundedCapacity: 64);
@@ -241,6 +246,9 @@ public sealed class SecureDesktopHelper
                             _capture = null;
                         }
                         break;
+                    case HelperBringToConsole:
+                        BringToConsole();
+                        break;
                     default:
                         throw new InvalidDataException($"unexpected {message.Kind} from the host");
                 }
@@ -252,6 +260,26 @@ public sealed class SecureDesktopHelper
             try { await writer.ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
+    }
+
+    /// <summary>Off the pipe's thread (the reconnect waits for Windows), one at a time; a refusal is logged once per reason.</summary>
+    private void BringToConsole()
+    {
+        if (Interlocked.Exchange(ref _returning, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var refusal = SessionPlacements.BringToConsole(_session, _log);
+                if (refusal is null) _log.LogInformation("session {Session} is back on the PC's screen, locked", _session);
+                else if (refusal != _lastReturnRefusal) _log.LogInformation("left session {Session} where it is: {Reason}", _session, refusal);
+                _lastReturnRefusal = refusal;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _returning, 0);
+            }
+        });
     }
 
     private static string BuildName() =>

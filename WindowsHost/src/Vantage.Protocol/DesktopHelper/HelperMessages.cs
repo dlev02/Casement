@@ -26,12 +26,27 @@ namespace Vantage.Protocol.DesktopHelper;
 /// and <see cref="HelperStartCapture"/>/<see cref="HelperStopCapture"/> while the secure desktop is
 /// up; the helper answers with <see cref="HelperFrame"/>s (only the changed areas after the first)
 /// until it stops or <see cref="HelperCaptureStopped"/>.</item>
+/// <item>From version 2, the host sends <see cref="HelperBringToConsole"/> when a device is connected
+/// and the session is parked (Remote Desktop took it off the PC's screen and left); the helper puts
+/// it back on the console, locked. There is no answer: the host sees where its session is.</item>
 /// </list>
+/// Versions: the host says the newest it speaks, the helper answers with the lower of that and its
+/// own, and each side keeps to the version agreed. A version 1 helper hangs up on any other hello,
+/// so a host that hears version 1 back connects again saying 1.
 /// </remarks>
 public static class HelperPipe
 {
-    /// <summary>Bumped on any incompatible change; the two sides refuse each other's other versions.</summary>
-    public const uint Version = 1;
+    /// <summary>The newest version this build speaks. 2 added <see cref="HelperBringToConsole"/>.</summary>
+    public const uint Version = 2;
+
+    /// <summary>The oldest version this build still speaks (Host 1.8's helper).</summary>
+    public const uint MinVersion = 1;
+
+    /// <summary>The first version whose helper takes <see cref="HelperBringToConsole"/>.</summary>
+    public const uint ConsoleReturnVersion = 2;
+
+    /// <summary>The version a helper speaks with a host that said <paramref name="hostVersion"/>.</summary>
+    public static uint Agreed(uint hostVersion) => Math.Min(hostVersion, Version);
 
     /// <summary>The pipe for a Windows session (one helper per signed-in console session).</summary>
     public static string PipeName(uint sessionId) => $"CasementHostDesktop-{sessionId}";
@@ -50,6 +65,7 @@ public enum HelperMessageKind : byte
     StartCapture = 2,
     StopCapture = 3,
     Input = 4,
+    BringToConsole = 5,
     Welcome = 101,
     Desktop = 102,
     Frame = 103,
@@ -101,6 +117,15 @@ public sealed record HelperStopCapture : HelperMessage
 public sealed record HelperInput(InputAction[] Actions) : HelperMessage
 {
     public override HelperMessageKind Kind => HelperMessageKind.Input;
+}
+
+/// <summary>
+/// Host → helper (version 2): this session is parked and a device wants its screen; put it back on
+/// the PC's screen, locked. Ignored when the session isn't parked or someone else is at the PC.
+/// </summary>
+public sealed record HelperBringToConsole : HelperMessage
+{
+    public override HelperMessageKind Kind => HelperMessageKind.BringToConsole;
 }
 
 /// <summary>Helper → host: the input desktop now.</summary>
@@ -175,6 +200,7 @@ public static class HelperCodec
                     writer.Write(start.MaxFps);
                     break;
                 case HelperStopCapture:
+                case HelperBringToConsole:
                     break;
                 case HelperInput input:
                     writer.Write((ushort)input.Actions.Length);
@@ -241,6 +267,7 @@ public static class HelperCodec
                 HelperMessageKind.StartCapture => new HelperStartCapture(ReadString(reader), reader.ReadUInt32()),
                 HelperMessageKind.StopCapture => new HelperStopCapture(),
                 HelperMessageKind.Input => ReadInput(reader),
+                HelperMessageKind.BringToConsole => new HelperBringToConsole(),
                 HelperMessageKind.Desktop => new HelperDesktop((HelperDesktopKind)reader.ReadByte()),
                 HelperMessageKind.Frame => ReadFrame(reader),
                 HelperMessageKind.CaptureStopped => new HelperCaptureStopped(ReadString(reader)),
