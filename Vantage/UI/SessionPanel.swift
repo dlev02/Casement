@@ -92,38 +92,46 @@ struct SessionPanel: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(model.device.name)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 30, height: 30)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(model.device.name)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.onCard)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("session.panel.close")
                 }
-                .buttonStyle(.onCard)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("session.panel.close")
+                statusLine
+                if model.isPictureHeldBack {
+                    Label("Picture quality is lower until the connection improves", systemImage: "wifi.exclamationmark")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("session.panel.heldBack")
+                }
             }
-            statusLine
-            if model.isPictureHeldBack {
-                Label("Picture quality is lower until the connection improves", systemImage: "wifi.exclamationmark")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("session.panel.heldBack")
+            // The Connection figures fold out of their own clipped box under the status line, so
+            // while they slide in nothing draws over the name or the lines above. Closed, the box
+            // takes no room (this stack has no spacing); open, 14 pt is the old 6 pt gap plus 8.
+            VStack(alignment: .leading, spacing: 0) {
+                if model.isShowingConnection && !model.isInputOnly {
+                    ConnectionFactRows(facts: connectionFacts)
+                        .padding(.top, 14)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                        .accessibilityIdentifier("session.connection")
+                }
             }
-            if model.isShowingConnection && !model.isInputOnly {
-                ConnectionFactRows(facts: connectionFacts)
-                    .padding(.top, 8)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                    .accessibilityIdentifier("session.connection")
-            }
+            .clipped()
         }
         .animation(motion, value: model.isPictureHeldBack)
         .animation(motion, value: model.isShowingConnection)
@@ -249,7 +257,7 @@ struct SessionPanel: View {
             close()
         }
 
-        PanelToggle(title: "Disconnect", symbol: "xmark", isOn: false, unavailableReason: nil, showsState: false, tint: .red,
+        PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
                     identifier: "session.panel.disconnect") {
             close()
             model.disconnect()
@@ -538,7 +546,6 @@ private struct PanelToggle: View {
     /// False for a choice between two modes (Touch), whose name says which, and for an action
     /// (Disconnect), which VoiceOver read as a switch that was Off.
     var showsState = true
-    var tint: Color?
     let identifier: String
     let action: () -> Void
 
@@ -573,7 +580,7 @@ private struct PanelToggle: View {
         Image(systemName: symbol)
             .font(.title3.weight(.medium))
             .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(lit ? Color.white : (tint ?? Color.primary))
+            .foregroundStyle(lit ? Color.white : Color.primary)
     }
 
     private var tile: some View {

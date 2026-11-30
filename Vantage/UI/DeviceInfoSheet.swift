@@ -70,11 +70,7 @@ struct DeviceInfoSheet: View {
                         Text(device.name)
                             .font(.title2.weight(.bold))
                             .multilineTextAlignment(.center)
-                        Text(device.kindName)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        AvailabilityLabel(status: status)
+                        heroSubtitle(device)
                     }
                     .accessibilityElement(children: .combine)
                     if actions != nil {
@@ -131,6 +127,34 @@ struct DeviceInfoSheet: View {
             }
         }
         .macGroupedForm()
+    }
+
+    /// What the computer is and whether it's there, on one line ("PC · Available"). At
+    /// accessibility sizes, or when one line can't hold both, they stack.
+    @ViewBuilder private func heroSubtitle(_ device: SavedDevice) -> some View {
+        let kind = Text(device.kindName)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        let stacked = VStack(spacing: 4) {
+            kind
+            AvailabilityLabel(status: status)
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    kind.lineLimit(1)
+                    Text("·")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    AvailabilityLabel(status: status)
+                }
+                stacked
+            }
+        }
     }
 
     // MARK: Actions
