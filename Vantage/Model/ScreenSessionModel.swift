@@ -318,22 +318,24 @@ final class ScreenSessionModel {
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
-        var unavailable = StripItem.unavailable(on: hostPlatform)
-        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
-        if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
-        if appKeysHaveNothing { unavailable.insert(.appKeys) }
-        return (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: unavailable)
+        (savedDevice.controlStrip ?? defaultStripLayout).visibleItems(excluding: stripUnavailable)
     }
 
     /// `stripItems` with your own shortcuts in their places: those this device knows
     /// (`ShortcutLibrary`); one it doesn't is skipped, never removed.
     var stripEntries: [StripEntry] {
-        var unavailable = StripItem.unavailable(on: hostPlatform)
-        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) }
-        if !isSiriAvailable { unavailable.insert(.siri) }
-        if appKeysHaveNothing { unavailable.insert(.appKeys) }
         let known = Set(shortcutLibrary.shortcuts.map(\.id))
-        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: unavailable, known: known)
+        return (savedDevice.controlStrip ?? defaultStripLayout).visibleEntries(excluding: stripUnavailable, known: known)
+    }
+
+    /// What this session's strip leaves out, beyond what the device and host can't use.
+    private var stripUnavailable: Set<StripItem> {
+        var unavailable = StripItem.unavailable(on: hostPlatform)
+        if !(isConnected && session.hostOffersApps) { unavailable.insert(.apps) } // a PC, an older host
+        if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
+        if appKeysHaveNothing { unavailable.insert(.appKeys) }
+        if isInputOnly { unavailable.insert(.touchMode) } // the whole screen is the trackpad
+        return unavailable
     }
 
     /// Trackpad & Keyboard on a Mac knows no front app, so App Keys could hold only your shortcuts

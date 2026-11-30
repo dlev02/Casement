@@ -23,6 +23,9 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     case appKeys
     /// Starts Siri on a Mac (`HostCommand.openSiri`); in the editor's list, not the standard strip.
     case siri
+    /// Switches between Trackpad and Direct Touch in one tap; in the editor's list, not the
+    /// standard strip (the session panel has the same switch).
+    case touchMode
 
     /// Groups the strip separates with a thin divider, and the editor tints alike.
     enum Category: String, CaseIterable, Sendable {
@@ -78,6 +81,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .apps: "Apps"
         case .appKeys: "App Keys"
         case .siri: "Siri"
+        case .touchMode: "Touch Mode"
         }
     }
 
@@ -115,6 +119,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         // The strip draws the front app's icon with ⌘ on it; a PC has no ⌘ key.
         case .appKeys: platform == .windows ? "star.square" : "command.square"
         case .siri: "siri"
+        case .touchMode: "rectangle.and.hand.point.up.left" // the current mode's symbol on the strip
         }
     }
 
@@ -195,6 +200,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .apps: "The apps open on the Mac, to bring one forward"
         case .appKeys: "Shortcuts for the app in front, and your own"
         case .siri: "Starts Siri on the Mac"
+        case .touchMode: "Switches between Trackpad and Direct Touch"
         }
     }
 
@@ -203,18 +209,20 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .control, .option, .command, .shift: .modifiers
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
         case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .typePassword, .sendClipboard, .appKeys: .shortcuts
-        case .apps, .siri, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
+        case .apps, .siri, .touchMode, .sendFile, .macAudio, .curtain, .dictate, .keyboard, .disconnect: .actions
         }
     }
 
     /// Controls this device can't use, so neither the strip nor the editor shows them: a Mac
     /// types on its own keyboard, so it has no on-screen one to show. The Apps rail is for a
-    /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock.
+    /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock. A
+    /// Mac's pointer and a Vision Pro's look and pinch always point straight at the picture, so
+    /// there's no touch mode to switch.
     static var unavailableHere: Set<StripItem> {
         #if os(macOS)
-        [.keyboard, .apps, .appKeys]
+        [.keyboard, .apps, .appKeys, .touchMode]
         #elseif os(visionOS)
-        [.apps, .appKeys]
+        [.apps, .appKeys, .touchMode]
         #else
         []
         #endif

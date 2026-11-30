@@ -384,7 +384,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `ControlStripLayoutTests`, `SessionUITests.testDisconnectButtonReturnsToDeviceList`,
   `testCustomizeControlsFromTheSession`, `testControlStripEditorScreens`. **Siri** (`StripItem.siri`, in the
   editor's list, not the standard strip; hidden for a PC and a host without `HostCapabilities.siri`) sends
-  `HostCommand.openSiri`; the session panel's Mac group has it too.
+  `HostCommand.openSiri`; the session panel's Mac group has it too. **Touch Mode** (`StripItem.touchMode`,
+  `session.toolbar.touchMode`, 2026-11-29; in the editor's list, not either standard) flips Trackpad ↔
+  Direct Touch in one tap, its glyph the mode in use, like the panel's Touch tile; unavailable on the
+  Mac client and visionOS (`unavailableHere`: their pointer always points straight at the picture) and
+  left off the strip in Trackpad & Keyboard (`ScreenSessionModel.stripUnavailable`).
 - **Phone strip, shortcuts and App Keys** (2026-11-29): **Standards**: `ControlStripLayout.phoneStandard`
   (⌃⌥⌘⇧ | esc ⇥ | Spotlight, App Keys | Apps, Dictate, Keyboard; two rows upright, one sideways) is
   `platformStandard` on an iPhone; `standard` (iPad) gained App Keys and is `standardHistory`'s sixth

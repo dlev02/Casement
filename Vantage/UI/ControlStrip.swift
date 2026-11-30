@@ -293,7 +293,27 @@ struct ControlStrip: View {
         case .apps: appsButton
         case .appKeys: appKeysButton
         case .siri: siriButton
+        case .touchMode: touchModeButton
         }
+    }
+
+    /// Trackpad or Direct Touch, one tap to switch: the glyph is the mode in use, as in the
+    /// session panel. Left off a Mac and Vision Pro (`StripItem.unavailableHere`).
+    private var touchModeButton: some View {
+        Button {
+            guarded {
+                withAnimation(.snappy(duration: 0.2)) { touchMode = touchMode == .direct ? .trackpad : .direct }
+            }
+        } label: {
+            Image(systemName: touchMode.symbol)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(StripButtonStyle())
+        .help(StripItem.touchMode.label)
+        .accessibilityLabel(StripItem.touchMode.label)
+        .accessibilityValue(touchMode.label)
+        .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+        .accessibilityIdentifier("session.toolbar.touchMode")
     }
 
     /// The front app's icon with ⌘ on its corner: opens the row of keys for that app. A PC (no

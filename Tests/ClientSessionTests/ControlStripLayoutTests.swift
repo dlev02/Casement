@@ -11,7 +11,7 @@ import VantageCore
             .startMenu, .spotlight, .missionControl, .taskManager, .typePassword, .appKeys,
             .apps, .sendFile, .macAudio, .dictate, .keyboard, .disconnect,
         ])
-        #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain, .siri])
+        #expect(ControlStripLayout.standard.hidden == [.applicationWindows, .showDesktop, .sendClipboard, .curtain, .siri, .touchMode])
     }
 
     /// The phone's strip fits two rows upright; the panel, the Apps rail and App Keys carry the rest.
