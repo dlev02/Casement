@@ -1,0 +1,21 @@
+Casement 1.3 (13): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.11 on Mac: https://github.com/dlev02/Casement/releases/tag/host-1.11
+
+NEW IN THIS BUILD
+- Hidden cursor in Direct Touch mode: hides the Mac pointer live (with Host 1.11) and the Windows local cursor while using Direct Touch with no mouse or trackpad connected, and brings it back automatically in Trackpad mode, on pointer connect, or on Apple Pencil hover.
+- Sharper text and icons (with Host 1.11): pinned BT.709 capture matrix, retry for skipped sharpen passes, tighter Sharp Text & Balanced quality ceilings, and guarded 4:4:4 full-RGB still-frame refinement once a screen settles (cleared immediately on the next video frame).
+- Better iPhone display framing & Display Size: landscape iPhone now stops cleanly before the Dynamic Island and rounded corners; portrait iPhone reclaims the bottom black gap down to the home indicator with the strip floating in its corner; and Display Size (Larger Text / Default / More Space) now gives three distinct Mac display sizes on iPhone (560 / 640 / 780 pt short side).
+- Direct Touch one-finger scrolling now always follows your finger regardless of the per-computer Natural Scrolling toggle (two-finger, trackpad, and mouse wheel still honor Natural Scrolling).
+- Faster default Trackpad sensitivity (1.8x) with smooth velocity acceleration on screen so slow moves stay precise while quick flicks cross the display effortlessly.
+- Session Panel & Info polish: neutral monochrome display-slash Disconnect tile, cleanly clipped connection-details foldout directly below the Tailscale line, and a tighter single-line computer type + availability subtitle on Info.
+
+WHAT TO TEST
+1. Direct Touch cursor hiding (with Host 1.11): switch to Direct Touch on iPhone/iPad — the cursor should disappear cleanly and return immediately when switching to Trackpad, connecting a mouse/trackpad, or hovering Apple Pencil.
+2. Sharp Text & 4:4:4 clarity (with Host 1.11): open a browser with small icons and fine text in Sharp Text or Balanced, stop scrolling for ~0.5 s, and compare icon/text crispness; verify scrolling resumes smoothly with zero flicker.
+3. iPhone landscape & portrait fit: check landscape stops cleanly at the Dynamic Island with zero clipped corners, portrait fills down to the home indicator, and tapping Larger Text / Default / More Space in the Session Panel visibly changes the Mac display size.
+4. Direct Touch one-finger scroll with Natural Scrolling off: turn Natural Scrolling off for your Mac and swipe with one finger in Direct Touch — content should still follow your finger naturally.
+5. Trackpad acceleration: switch to Trackpad mode and check both small precision moves and fast swipes across the screen.
+6. Session Panel & Info: check the new Disconnect icon, expand the Tailscale connection details (no overlapping text), and check the Info sheet header.
+
+Report anything broken from Settings > Report a Problem.
