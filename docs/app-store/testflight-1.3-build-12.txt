@@ -1,0 +1,26 @@
+Casement 1.3 (12): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.10 on Mac: https://github.com/dlev02/Casement/releases/tag/host-1.10
+
+NEW IN THIS BUILD
+- Native macOS virtual display (no BetterDisplay needed), matched to your iPad or iPhone (including portrait iPhones), with automatic window refitting and reliable Apps rail window activation.
+- Grouped floating glass pills for the Control Strip, a leaner iPad default (Spotlight, Mission Control, Apps | Undo, Redo, App Keys | Command | Dictate, Touch Mode, Keyboard, Send Clipboard), and optional Touch Mode on the strip.
+- One-finger scrolling in Direct Touch mode (with a live toggle in Settings > Controls).
+- Interactive keyboard viewport minimap scrubber above the iPad keyboard and in the iPhone key row.
+- Fixed the iPad keyboard popping up on non-text Mac clicks and after hiding the keyboard with iPadOS's dismiss key when tapping Apps or strip controls.
+- More consistent Face ID / Screen Sharing unlock on the first tap and one unified lock-screen banner.
+- Custom per-computer covers (six presets with optional accent tint, or a local photo), two-line card names on iPhone, roomier iPad cards, and fixed iPad Add Computer tile popover.
+- Clearer messaging when another VPN on your iPhone/iPad disconnects Tailscale.
+- Fixed iCloud computer-list sync on TestFlight/App Store builds, added Reset Speeds under Trackpad settings, and added live on-device Parakeet dictation preview.
+
+WHAT TO TEST
+1. Virtual display & fit (with Host 1.10): connect on iPad and portrait iPhone with Virtual Display on — no top/bottom black bars on iPad and clean portrait fit on iPhone. Rotate and check Fill Windows refits cleanly.
+2. iPad keyboard behavior: click Copy/toolbar buttons on the Mac, hide the iPad keyboard with iPadOS's dismiss key, then tap Apps and strip buttons — the keyboard should stay closed.
+3. Direct Touch one-finger scroll: swipe up/down with one finger in Finder or a browser in Direct Touch mode; it should scroll smoothly instead of highlighting items.
+4. Grouped Control Strip: check the four floating glass pills on iPad (and Undo/Redo, Touch Mode, Collapse/Expand) and Customize Control Strip preview.
+5. Keyboard minimap: raise the keyboard and drag the viewport minimap to inspect the rest of the Mac screen without dismissing the keyboard.
+6. Face ID unlock: unlock a locked Mac from the banner on the first tap.
+7. Custom covers & iCloud sync: pick a preset or photo cover on a computer card, and verify iCloud computer-list sync toggle works in Settings > Privacy & Security.
+8. Other VPN + Tailscale: enable another VPN on iPad/iPhone and open Check Connection or Connecting card — it should report that another VPN on this device disconnected Tailscale.
+
+Report anything broken from Settings > Report a Problem.
