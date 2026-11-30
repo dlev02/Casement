@@ -17,6 +17,7 @@ struct SessionAdmissionTests {
         func isTrusted(_ publicKey: Data) -> Bool { lock.withLock { trusted.contains(DeviceIdentity.fingerprint(of: publicKey)) } }
         func consumePairingCode(_ code: String) -> PairingCheck { lock.withLock { codes.check(code, now: now).result } }
         func trust(_ publicKey: Data, name: String, model: String?) { lock.withLock { _ = trusted.insert(DeviceIdentity.fingerprint(of: publicKey)) } }
+        func remove(_ publicKey: Data) { lock.withLock { _ = trusted.remove(DeviceIdentity.fingerprint(of: publicKey)) } }
     }
 
     private let host = DeviceIdentity()
@@ -50,6 +51,22 @@ struct SessionAdmissionTests {
     }
 
     private enum Failure: Error { case refusedEarly }
+
+    /// Trust is read when the device says hello and again when it answers: a device removed in
+    /// between (it kept a challenge waiting for that moment) doesn't get in on the earlier look.
+    @Test func aDeviceRemovedWhileItsChallengeIsOutIsRefused() throws {
+        let trust = Trust()
+        trust.trust(device.publicKeyData, name: "iPad", model: nil)
+        let hello = hello()
+        let (challenge, pending) = try challenged(hello, trust: trust)
+        #expect(challenge.isPaired)
+        trust.remove(device.publicKeyData)
+        guard case .refused(let result, _) = pending.finish(try answer(challenge, hello: hello), pairing: trust) else {
+            Issue.record("a removed device was admitted")
+            return
+        }
+        #expect(result.status == .denied && result.message?.contains("removed") == true)
+    }
 
     @Test func pairingRequiredThenTheCodePairsThenTheDeviceIsRemembered() throws {
         let trust = Trust()

@@ -68,7 +68,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   20 sockets at once leave 16 open, all closed after 5 s, a 1 MB header closes the connection.
   Revoking a device (`HostController.revoke`) also ends whatever it has open: each of its sessions
   sends `disconnect` ("This device was removed from the Mac.") and tears down
-  (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. Teardown closes the
+  (`HostSession.endIfClient`), as the Windows host's `RevokeAsync` does. That includes a session
+  still signing in: the session knows the device from its hello (`helloKey`, set before the trust
+  list is read, so a removal either finds it or came first), and `Pending.finish` (C# `Judge`) reads
+  the trust list again when the device answers, refusing one paired at the hello and removed since
+  (`denied`, "This device was removed…"). Before 2026-11-30 a device that kept a challenge waiting
+  could answer it after being removed and get a full session. A file channel still being attached
+  closes with it. Teardown closes the
   connection first, and everything the receive loop awaits (a curtain request, a display change, a
   capture start) checks the session is still streaming afterwards, so a request in flight when the
   device was removed can't leave a curtain holder or a capture behind for a dead session (a start

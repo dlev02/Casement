@@ -113,6 +113,9 @@ actor HostSession {
     private var clientModel = ""
     /// The client's key fingerprint: which iPad this is across connections.
     private var clientKey = ""
+    /// The same fingerprint from the moment the device says hello, before it has signed in, so a
+    /// device removed mid-handshake is found too.
+    private var helloKey = ""
     /// Tells the controller a file channel is up (for the menu, notifications, and sending).
     private let onFileChannel: @Sendable (HostFileChannel) -> Void
     /// Tells the controller who is watching once a screen session is authenticated (for the menu).
@@ -188,6 +191,9 @@ actor HostSession {
     /// `SessionAdmission` judges the hello and the device's answer; this sends what it says and
     /// sets up the kind of session it admitted.
     private func handshake(_ hello: Hello) async throws -> Bool {
+        // Known from the first moment, with nothing awaited before the trust store is asked: a
+        // removal either finds this session by it (`endIfClient`) or has already happened.
+        helloKey = DeviceIdentity.fingerprint(of: hello.clientPublicKey)
         let begin = try SessionAdmission.begin(hello: hello, identity: identity, hostName: env.hostName, platform: env.platform,
                                                isPaired: trust.isTrusted(hello.clientPublicKey), peer: reach,
                                                linkStatus: hello.pairingLink.map { trust.pairingLinkStatus(id: $0) } ?? .unavailable,
@@ -248,6 +254,8 @@ actor HostSession {
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token,
                                                           capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities),
                                                           hostModel: env.model)))
+            // Removed from this Mac while the answer was going out: the channel is closing.
+            guard state == .handshaking else { return false }
             state = .filesOnly
             log.info("files-only session for \(hello.clientName)")
             return true
@@ -272,6 +280,8 @@ actor HostSession {
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
                                                           capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities),
                                                           hostModel: env.model)))
+            // Removed from this Mac while the answer was going out: the channel is closing.
+            guard state == .handshaking else { return false }
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("client authenticated: \(hello.clientName)")
@@ -314,6 +324,8 @@ actor HostSession {
             try await channel.send(.authResult(AuthResult(status: .ok,
                                                           capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities),
                                                           hostModel: env.model)))
+            // Removed from this Mac while the answer was going out: the channel is closing.
+            guard state == .handshaking else { return false }
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("input-only session for \(hello.clientName)")
@@ -1264,7 +1276,10 @@ actor HostSession {
 
     /// The device was just revoked: tell it why and end the session, screen or files-only.
     func endIfClient(_ key: String) async {
-        guard clientKey == key, state != .closed else { return }
+        guard clientKey == key || helloKey == key else { return }
+        // A file channel still being attached isn't on the controller's list yet.
+        await fileEngine?.close()
+        guard state != .closed else { return }
         try? await channel.send(.disconnect(DisconnectMessage(reason: "This device was removed from the Mac.")))
         await teardown()
     }
