@@ -489,7 +489,9 @@ nonisolated final class InputInjector: @unchecked Sendable {
             touchModifiers = 0
             hid?.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
         }
-        if logsPaths || event.contacts.contains(where: { $0.phase != .move }) {
+        // Only for DEBUG `--log-input-events`: where someone touches stays out of the log file, as
+        // clicks and keys do.
+        if logsPaths {
             let summary = event.contacts.map { "\($0.id):\($0.phase)@\(Int($0.x)),\(Int($0.y))" }.joined(separator: " ")
             log.info("touch \(summary, privacy: .public) path touchscreen")
         }
