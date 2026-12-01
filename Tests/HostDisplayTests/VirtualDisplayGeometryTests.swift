@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import VantageHostDisplays
 
@@ -52,5 +53,28 @@ import Testing
         #expect(a != VirtualDisplayGeometry.productID(pixels: Size(width: 2420, height: 1668), refreshHz: 120))
         #expect(a > 0 && a <= 0xFFFF)
         #expect(VirtualDisplayGeometry.aspect(of: Size(width: 1210, height: 834)) == Size(width: 605, height: 417))
+    }
+
+    @Test func betterDisplayIdentifiersParseUnwrappedObjects() {
+        let raw = """
+        {
+          "deviceType" : "Display",
+          "displayID" : "1",
+          "name" : "Built-in Display",
+          "tagID" : "2"
+        },{
+          "deviceType" : "VirtualScreen",
+          "displayID" : "30",
+          "name" : "Casement Virtual",
+          "tagID" : "153"
+        }
+        """
+        let devices = BetterDisplayIdentifiers.parse(Data(raw.utf8))
+        #expect(devices.count == 2)
+        #expect(devices[1].deviceType == "VirtualScreen")
+        #expect(devices[1].tagID == "153")
+        #expect(devices[1].directDisplayID == 30)
+        #expect(BetterDisplayIdentifiers.parse(Data("Failed.".utf8)).isEmpty)
+        #expect(BetterDisplayIdentifiers.parse(Data()).isEmpty)
     }
 }

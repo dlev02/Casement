@@ -97,10 +97,19 @@ actor VirtualDisplayManager {
         releaseTask?.cancel()
         releaseTask = nil
         users.insert(holder)
-        return try await serially { try await self.provisionNow(points, refreshHz: refreshHz) }
+        return try await serially { try await self.provisionNow(points, refreshHz: refreshHz, for: holder) }
     }
 
-    private func provisionNow(_ points: VirtualDisplayGeometry.Size, refreshHz: Int) async throws -> CGDirectDisplayID {
+    /// Keeps the virtual display held for `holder` (for example, when capture restarts by display
+    /// id on Casement's own display) and cancels any pending grace-period removal.
+    func retain(_ holder: ObjectIdentifier) {
+        releaseTask?.cancel()
+        releaseTask = nil
+        users.insert(holder)
+    }
+
+    private func provisionNow(_ points: VirtualDisplayGeometry.Size, refreshHz: Int, for holder: ObjectIdentifier) async throws -> CGDirectDisplayID {
+        guard users.contains(holder) else { throw CancellationError() }
         let started = ContinuousClock.now
         if NativeVirtualDisplay.isSupported {
             do {
@@ -109,12 +118,10 @@ actor VirtualDisplayManager {
                 return id
             } catch {
                 log.error("native virtual display at \(points.description, privacy: .public) failed after \(ContinuousClock.now - started, privacy: .public): \(error)")
-                guard Self.hasBetterDisplay else { throw error }
-                log.info("trying BetterDisplay instead")
+                throw error
             }
-        } else {
-            log.info("no native virtual display on this macOS (\(NativeVirtualDisplay.missing ?? "?", privacy: .public)); using BetterDisplay")
         }
+        log.info("no native virtual display on this macOS (\(NativeVirtualDisplay.missing ?? "?", privacy: .public)); using BetterDisplay")
         guard Self.hasBetterDisplay else { throw VirtualDisplayError.unavailable }
         betterDisplayInUse = true
         return try await provisionBetterDisplay(points)
@@ -172,22 +179,55 @@ actor VirtualDisplayManager {
     private func provisionNative(_ points: VirtualDisplayGeometry.Size, refreshHz: Int) async throws -> CGDirectDisplayID {
         if let helper, helper.process.isRunning, Self.isOnline(helper.displayID) {
             if Self.shows(helper.displayID, points) {
-                ensureMainAndUnmirrored(helper.displayID)
+                if ensureMainAndUnmirrored(helper.displayID) {
+                    try await waitForListing(helper.displayID)
+                }
                 return helper.displayID
             }
             if let mode = Self.hiDPIMode(of: helper.displayID, points) {
                 // A smaller size of the same shape (Display Size): switched in place, so windows stay.
-                try configure { CGConfigureDisplayWithDisplayMode($0, helper.displayID, mode, nil) }
-                try await waitForMode(helper.displayID, points)
-                ensureMainAndUnmirrored(helper.displayID)
-                try await Task.sleep(for: Self.layoutSettle)
-                return helper.displayID
+                do {
+                    try configure { CGConfigureDisplayWithDisplayMode($0, helper.displayID, mode, nil) }
+                    try await waitForMode(helper.displayID, points)
+                    ensureMainAndUnmirrored(helper.displayID)
+                    try await Task.sleep(for: Self.layoutSettle)
+                    return helper.displayID
+                } catch {
+                    log.error("couldn't switch virtual display \(helper.displayID) to \(points.description, privacy: .public) in place: \(error); replacing it")
+                }
             }
         }
 
+        if helper == nil { previousMain = CGMainDisplayID() }
+        // CoreGraphics refuses a second virtual display with the same vendor/product/serial as a
+        // live one (helper exit 70), which happens when an existing display drops its 2× mode or
+        // stops being shareable and is replaced at the same shape and rate. Tear down a dead or
+        // same-identity helper before starting its replacement.
+        if let current = helper,
+           !current.process.isRunning || !Self.isOnline(current.displayID)
+               || (current.points == points && current.refreshHz == refreshHz) {
+            await tearDownHelper(current)
+        }
+
         let old = helper
-        if old == nil { previousMain = CGMainDisplayID() }
-        let made = try await startHelper(points, refreshHz: refreshHz)
+        let made: Helper
+        do {
+            made = try await startHelper(points, refreshHz: refreshHz)
+        } catch {
+            // Make-before-break failed while the old helper was still up: tear it down and try once more.
+            guard let old else {
+                restorePreviousMain()
+                throw error
+            }
+            log.info("retrying virtual display at \(points.description, privacy: .public) after removing display \(old.displayID)")
+            await tearDownHelper(old)
+            do {
+                made = try await startHelper(points, refreshHz: refreshHz)
+            } catch {
+                restorePreviousMain()
+                throw error
+            }
+        }
         helper = made
         Self.owned.store(made.displayID, ordering: .relaxed)
         watchReconfiguration()
@@ -205,8 +245,9 @@ actor VirtualDisplayManager {
             try await Task.sleep(for: Self.layoutSettle)
             return made.displayID
         } catch {
-            if let old { stop(old) }
-            await removeNative()
+            if let old { await tearDownHelper(old) }
+            await tearDownHelper(made)
+            restorePreviousMain()
             throw error
         }
     }
@@ -216,16 +257,18 @@ actor VirtualDisplayManager {
         let process = Process()
         process.executableURL = executable
         process.arguments = [VirtualDisplayHelper.flag, String(points.width), String(points.height), String(refreshHz)]
-        let input = Pipe(), output = Pipe()
+        let input = Pipe(), output = Pipe(), errorPipe = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errorPipe
         try process.run()
-        let line = await Self.firstLine(of: output.fileHandleForReading, within: Self.helperLimit)
-        guard let line, let id = CGDirectDisplayID(line.trimmingCharacters(in: .whitespacesAndNewlines)), id != 0 else {
-            process.terminate()
-            let status = process.isRunning ? -1 : process.terminationStatus
-            log.error("virtual display helper gave no display (status \(status))")
+        let result = await Self.readHelperLine(process: process, stdout: output.fileHandleForReading,
+                                               stderr: errorPipe.fileHandleForReading, within: Self.helperLimit)
+        guard let line = result.line, let id = CGDirectDisplayID(line.trimmingCharacters(in: .whitespacesAndNewlines)), id != 0 else {
+            if process.isRunning { process.terminate() }
+            try? input.fileHandleForWriting.close()
+            let detail = result.errorText.isEmpty ? "" : ": \(result.errorText)"
+            log.error("virtual display helper gave no display (status \(result.status)\(detail, privacy: .public))")
             throw VirtualDisplayError.didNotAppear
         }
         return Helper(process: process, input: input, displayID: id, points: points, refreshHz: refreshHz)
@@ -236,33 +279,51 @@ actor VirtualDisplayManager {
         try? helper.input.fileHandleForWriting.close()
     }
 
-    private func removeNative() async {
-        guard let current = helper else { return }
-        helper = nil
-        users.removeAll()
-        Self.owned.store(0, ordering: .relaxed)
+    private func tearDownHelper(_ current: Helper) async {
+        if helper?.displayID == current.displayID {
+            helper = nil
+            Self.owned.store(0, ordering: .relaxed)
+        }
         stop(current)
         let started = ContinuousClock.now
         while Self.isOnline(current.displayID), ContinuousClock.now - started < .seconds(2) {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        log.info("virtual display \(current.displayID) removed")
+    }
+
+    private func restorePreviousMain() {
         if let previousMain, Self.isOnline(previousMain), CGMainDisplayID() != previousMain {
             makeMain(previousMain)
         }
         previousMain = nil
-        log.info("virtual display \(current.displayID) removed")
+    }
+
+    private func removeNative() async {
+        guard let current = helper else { return }
+        users.removeAll()
+        await tearDownHelper(current)
+        restorePreviousMain()
     }
 
     // MARK: Arrangement
 
     /// Main, and not a mirror's secondary (ScreenCaptureKit leaves secondaries out entirely, and
     /// macOS sometimes mirrors a new display onto the built-in one a few seconds after it appears).
-    private func ensureMainAndUnmirrored(_ id: CGDirectDisplayID) {
+    /// Returns true if mirror or main arrangement changed.
+    @discardableResult
+    private func ensureMainAndUnmirrored(_ id: CGDirectDisplayID) -> Bool {
+        var changed = false
         if CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay {
             log.info("virtual display \(id) was mirroring \(CGDisplayMirrorsDisplay(id)); unmirroring it")
             try? configure { CGConfigureDisplayMirrorOfDisplay($0, id, kCGNullDirectDisplay) }
+            changed = true
         }
-        if CGMainDisplayID() != id { makeMain(id) }
+        if CGMainDisplayID() != id {
+            makeMain(id)
+            changed = true
+        }
+        return changed
     }
 
     /// Moves every display so this one's origin is (0, 0), which is what makes it main.
@@ -344,28 +405,36 @@ actor VirtualDisplayManager {
     // MARK: BetterDisplay
 
     /// BetterDisplay's virtual screen at this size in points with its 2× twin, shaped exactly like
-    /// the viewport (`aspectWidth`/`aspectHeight` and a resolution list, both in points).
+    /// the viewport (`aspectWidth`/`aspectHeight` and a resolution list, both in points). Queries
+    /// BetterDisplay's own identifiers instead of guessing from CoreGraphics vendor/serial numbers,
+    /// so it reuses the existing virtual screen instead of creating duplicates.
     private func provisionBetterDisplay(_ points: VirtualDisplayGeometry.Size) async throws -> CGDirectDisplayID {
-        if let id = Self.betterDisplayID(), Self.shows(id, points) { return id }
+        let name = Self.betterDisplayName
+        let existing = try await Self.betterDisplayScreen(named: name)
+        if let id = existing?.directDisplayID, Self.isOnline(id), Self.shows(id, points) { return id }
+
         let aspect = VirtualDisplayGeometry.aspect(of: points)
         let shape = ["-aspectWidth=\(aspect.width)", "-aspectHeight=\(aspect.height)", "-useResolutionList=on",
                      "-resolutionList=\(points.width)x\(points.height)", "-virtualScreenHiDPI=on"]
-        let name = Self.betterDisplayName
-        if Self.betterDisplayID() == nil {
-            _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(name)"] + shape + ["-connected=on"])
-            if Self.betterDisplayID() == nil {
-                _ = try? await Self.runCLI(["create", "-type=VirtualScreen", "-virtualScreenName=\(name)"] + shape)
-                _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(name)", "-connected=on"])
-            }
+        let tagID: String
+        if let existingTag = existing?.tagID {
+            tagID = existingTag
+            _ = try await Self.runCLI(["set", "-type=VirtualScreen", "-tagID=\(tagID)"] + shape + ["-connected=on"])
         } else {
-            _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(name)"] + shape)
+            _ = try await Self.runCLI(["create", "-type=VirtualScreen", "-virtualScreenName=\(name)"] + shape)
+            guard let created = try await Self.betterDisplayScreen(named: name), let createdTag = created.tagID else {
+                throw VirtualDisplayError.didNotAppear
+            }
+            tagID = createdTag
+            _ = try await Self.runCLI(["set", "-type=VirtualScreen", "-tagID=\(tagID)", "-connected=on"])
         }
         _ = try? await Self.runCLI(["set", "-type=Display", "-nameLike=\(name)", "-resolution=\(points.width)x\(points.height)", "-hiDPI=on"])
 
         let started = ContinuousClock.now
         var appeared: CGDirectDisplayID?
         while ContinuousClock.now - started < Self.modeLimit {
-            if let id = Self.betterDisplayID() {
+            if let screen = try? await Self.betterDisplayScreen(named: name),
+               let id = screen.directDisplayID, Self.isOnline(id) {
                 appeared = id
                 if Self.shows(id, points) {
                     try await Task.sleep(for: Self.layoutSettle)
@@ -373,16 +442,17 @@ actor VirtualDisplayManager {
                     return id
                 }
             }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(250))
         }
         guard let appeared else { throw VirtualDisplayError.didNotAppear }
         log.error("BetterDisplay display \(appeared) never showed \(points.description, privacy: .public); streaming it as it is")
         return appeared
     }
 
-    /// BetterDisplay's display: virtual, not built in, and not Casement's own.
-    private static func betterDisplayID() -> CGDirectDisplayID? {
-        onlineDisplays().first { !owns($0) && DisplayEnumerator.isVirtual($0) }
+    /// The first BetterDisplay virtual screen matching `name`, whether connected or not.
+    private static func betterDisplayScreen(named name: String) async throws -> BetterDisplayIdentifiers.Device? {
+        let output = try await runCLI(["get", "-type=VirtualScreen", "-nameLike=\(name)", "-identifiers"])
+        return BetterDisplayIdentifiers.parse(output).first { $0.deviceType == "VirtualScreen" }
     }
 
     /// The CLI hangs on arguments it doesn't like, so every call has a limit.
@@ -433,24 +503,32 @@ actor VirtualDisplayManager {
         return Array(ids.prefix(Int(count)))
     }
 
-    /// The first line the helper writes, or nil if it writes none in time (or quits). The read
-    /// runs on its own thread; whichever of it and the limit finishes first answers.
-    private static func firstLine(of handle: FileHandle, within limit: Duration) async -> String? {
+    /// The first line the helper writes, or its exit status and stderr if it exits without writing
+    /// one (or times out). The read and exit wait run on a detached thread, never on the actor.
+    private static func readHelperLine(process: Process, stdout: FileHandle, stderr: FileHandle,
+                                       within limit: Duration) async -> (line: String?, status: Int32, errorText: String) {
         let answered = Once()
-        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-            let answer: @Sendable (String?) -> Void = { line in
-                if answered.claim() { continuation.resume(returning: line) }
+        return await withCheckedContinuation { continuation in
+            let answer: @Sendable ((String?, Int32, String)) -> Void = { value in
+                if answered.claim() { continuation.resume(returning: value) }
             }
             Thread.detachNewThread {
                 var data = Data()
-                while let chunk = try? handle.read(upToCount: 1), let byte = chunk.first, byte != UInt8(ascii: "\n") {
+                while let chunk = try? stdout.read(upToCount: 1), let byte = chunk.first, byte != UInt8(ascii: "\n") {
                     data.append(byte)
                 }
-                answer(data.isEmpty ? nil : String(data: data, encoding: .utf8))
+                if !data.isEmpty, let line = String(data: data, encoding: .utf8) {
+                    answer((line, 0, ""))
+                    return
+                }
+                process.waitUntilExit()
+                let errData = (try? stderr.readToEnd()) ?? Data()
+                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                answer((nil, process.terminationStatus, errText))
             }
             Task.detached {
                 try? await Task.sleep(for: limit)
-                answer(nil)
+                answer((nil, -1, "timed out"))
             }
         }
     }

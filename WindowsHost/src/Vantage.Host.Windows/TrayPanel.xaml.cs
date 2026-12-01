@@ -208,15 +208,19 @@ public sealed partial class TrayPanel : Window
         var screens = _controller.Sessions.Where(s => !s.IsFilesOnly).ToList();
         // Files moving say so here, as the tooltip does ("Receiving Report.pdf, 45%").
         var moving = _controller.Problem is null ? _controller.Transfers.Summary : null;
+        var headerSaysConnected = _controller.Problem is null && moving is null && _controller.IsListening && screens.Count > 0;
         StatusText.Text = _controller.Problem
             ?? moving
             ?? screens.Count switch
             {
                 _ when !_controller.IsListening => "Starting…",
-                0 => $"Ready on {hostName}",
-                1 => $"Connected to {screens[0].ClientName}",
-                _ => $"{screens.Count} devices connected",
+                0 => string.IsNullOrWhiteSpace(hostName) ? "Ready" : $"Ready on {hostName}",
+                // The connected device row sits directly beneath the header, so the header names
+                // the PC's state rather than repeating the device's name half an inch above it.
+                1 => string.IsNullOrWhiteSpace(hostName) ? "Connected" : $"Connected on {hostName}",
+                _ => string.IsNullOrWhiteSpace(hostName) ? $"{screens.Count} devices connected" : $"{screens.Count} devices connected on {hostName}",
             };
+        ConnectedHeading.Visibility = headerSaysConnected ? Visibility.Collapsed : Visibility.Visible;
         StatusDot.Fill = UiHelpers.StatusBrush(_controller.Status);
         UpdateTransfers();
 

@@ -251,11 +251,19 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `vantage.keyboardForTextFields`, on by default; iPhone and iPad): the session asks a host with
   `textFocus` for focus reports (`WindowOptions.reportTextFocus`), and `TextFocusKeyboard` (pure,
   `TextFocusKeyboardTests`) decides: a focus change counts only within 1 s of the person's own press
-  on the picture (a `pointerEvent` down passing through `InputController.send`), never with a
+  on the picture (a `pointerEvent` or `touchEvent` down passing through `InputController.send`),
+  a shortcut/app key (`noteShortcut`), or a modified chord / Escape / Return, never with a
   hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
-  closes only a keyboard it opened when focus leaves after the next press. One press opens it at
-  most once, so a keyboard the person closes stays closed until their next tap. On the Mac host
-  (`TextFocusRule`, `WindowRulesTests`) a text field counts only when it can take typing: its
+  closes only a keyboard it opened when focus leaves after the next press or key. Launchers that
+  immediately expect typing (`HostShortcut.expectsTextInput`: Spotlight/Raycast, PC Search, Windows
+  Start) open the keyboard at once through `noteShortcut` without waiting for an Accessibility
+  report (and ignore a `textFocus(false)` for that same launcher press, so launching Raycast from an
+  already-focused text field doesn't close the keyboard 150 ms later), while modified chords
+  (`KeyEvent.mayMoveFocus`: `⌘`/`⌃`/`⌥` chords, Escape, Return) open the focus window and let the
+  host's report decide (desktop-switch shortcuts like Mission Control clear the press so they never
+  raise the keyboard over what opens). One press or
+  shortcut opens it at most once, so a keyboard the person closes stays closed until their next tap
+  or shortcut. On the Mac host (`TextFocusRule`, `WindowRulesTests`) a text field counts only when it can take typing: its
   `AXValue` is settable and it isn't disabled, so a read-only text view (a transcript, a log, a
   `readonly` textarea) doesn't; terminals (`TextFocusRule.terminals`) are the exception, since
   Terminal's text area reports its value as unsettable exactly like a read-only one. Within 1.2 s of
@@ -263,7 +271,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   which is Accessibility's space) a field counts only if the press landed inside its frame, give or
   take 12 pt (a web group's editable ancestor's frame; with no frame, `AXUIElementCopyElementAtPosition`
   decides), so a Copy or toolbar button that hands focus back to a chat's composer doesn't bring the
-  keyboard up. Each press also looks at focus again 150 ms later and sends `true` once even when
+  keyboard up. An admitted focus-moving key (`KeyEvent.mayMoveFocus` → `HostWindowAssist.keyPressed`)
+  clears any earlier click's hit-rect filter (so clicking the desktop and immediately pressing `⌘L`
+  or `⌘F` isn't rejected) and re-checks focus 150 ms later, emitting only when `textFocus` actually
+  changes (so `⌘S`, `⌘Z`, Return or Mission Control never reopen a keyboard the person closed). Each press also looks at focus again 150 ms later and sends `true` once even when
   nothing changed, so tapping the field that already has focus reopens a keyboard the person closed.
   Checked against real Accessibility reads on macOS 27.2 (TextEdit, Terminal, a WebKit page with a
   composer, a `readonly` textarea and a Copy button that refocuses the composer); not yet from a
@@ -392,8 +403,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   256-bit exponent over the server's 4096-bit prime, MD5, AES-128-ECB — then KeyEvents only, no
   framebuffer) directly at `<device.host>:5900` and types there; screensharingd is exempt from
   Secure Input. Shifted characters get an explicit Shift_L. **Pacing** (`ScreenSharingTyper.plan`,
-  `Pace`): keys sent the instant ServerInit arrived were dropped and a lock screen swallowed the
-  first key waking its field, so an unlock took two or three taps. Now the run waits 200 ms after
+  `Pace`): on a cold launch `screensharingd`'s agent reports the cursor position ~20 ms after
+  ServerInit (`SSDaemon_CursorPosition_rpc`), which starts a hardcoded 2.0 s local-user priority
+  window in `screensharingd` (`HandleKeyEventMessage`) that drops every key-down (`ignore key
+  event`), and a lock screen loses keys sent faster than it takes them, so an unlock used to fail
+  its first try whenever `screensharingd` cold-started. Now the run waits 2200 ms after
   ServerInit, sends one character per write 20 ms apart, waits 40 ms before Return and 350 ms
   before closing. At the lock screen and the login window (`wakeLockScreen`: the Mac reports
   `isScreenLocked`, and every Log In) it first taps Shift and waits 250 ms for the password field,

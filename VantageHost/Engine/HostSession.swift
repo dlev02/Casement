@@ -58,8 +58,8 @@ actor HostSession {
     /// The bitrate this stream started at (its `streamConfig`), what `streamStats` is measured against.
     private var streamStartBitrateKbps = 0
     private var statsSample: (frames: UInt64, bytes: UInt64, at: ContinuousClock.Instant)?
-    /// Video the pacer sent that the network stack hasn't taken yet, for the current capture.
-    private var videoBacklog: SendBacklog?
+    /// Video frames handed to the network stack that it hasn't taken yet, across the session.
+    private let videoBacklog = SendBacklog()
     /// Wakes the pacer when the encode in flight reaches its deadline (`VideoPacer.outstanding`),
     /// so a lost encoder answer is written off even while the screen is still. One task per
     /// capture, alive only while the encoder owes an answer (`watchStall`).
@@ -383,7 +383,12 @@ actor HostSession {
                 pacer?.noteInput()
                 interruptStill()
                 env.agents?.humanInput()
-                if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
+                if admitsInput(isRelease: !event.isDown) {
+                    injector?.handle(event)
+                    if event.mayMoveFocus, usesWindowAssist {
+                        env.windows?.keyPressed(ObjectIdentifier(self), checkFocus: true)
+                    }
+                }
                 #if DEBUG
                 // A synthetic host has no injector: say what arrived, so a test can check the keys
                 // a device sent (its shortcuts and app keys).
@@ -429,7 +434,7 @@ actor HostSession {
                 // Awaited, so a ⌘V the client sends right behind its clipboard pastes this one.
                 if let clipboard { await clipboard.apply(payload) }
             case .qualityFeedback(let feedback):
-                let waiting = videoBacklog?.takePeak() ?? 0
+                let waiting = videoBacklog.takePeak()
                 let backlogged = waiting >= SendBacklog.fullAt
                 if backlogged { log.info("send backlog: \(waiting) video frames waiting for the network") }
                 let before = pacer?.bitrateKbps
@@ -622,12 +627,16 @@ actor HostSession {
             Task { await self.emit(outcome, epoch: epoch) }
         }
         self.encoder = encoder
-        let backlog = SendBacklog()
-        videoBacklog = backlog
-        pacer = VideoPacer(encoder: encoder, adaptive: adaptive, fps: startFPS, maxInFlight: 2) { [channel] message in
+        let backlog = videoBacklog
+        pacer = VideoPacer(encoder: encoder, adaptive: adaptive, fps: startFPS, maxInFlight: 2,
+                           isLinkFull: { backlog.isCapped }) { [weak self, channel] message in
             guard case .videoFrame = message else { channel.sendDetached(message); return }
             backlog.sent()
-            channel.send(message) { _ in backlog.taken() }
+            channel.send(message) { [weak self] _ in
+                if backlog.taken(), let self {
+                    Task { await self.linkDrained() }
+                }
+            }
         }
         // A stream (re)started while the device is away stays quiet until it's back.
         if isPaused { pacer?.pause() }
@@ -719,6 +728,12 @@ actor HostSession {
         armStill()
     }
 
+    private func linkDrained() {
+        pacer?.linkDrained(now: now)
+        watchStall()
+        watchSharpen()
+    }
+
     /// Tells the device the stream's bitrate whenever it moves (the connection lost frames, or a
     /// quality change moved its floor), measured against what the stream started at, so the
     /// device can say honestly when the picture is held back for the connection. Devices before
@@ -761,7 +776,7 @@ actor HostSession {
     }
 
     /// Nothing sent is still waiting for the network.
-    private var linkIsClear: Bool { (videoBacklog?.waiting ?? 0) == 0 }
+    private var linkIsClear: Bool { videoBacklog.waiting == 0 }
     /// A still that finds the link busy waits this long, at most `stillLinkWaits` times.
     private static let stillLinkWait: Duration = .milliseconds(100)
     private static let stillLinkWaits = 10
@@ -841,8 +856,12 @@ actor HostSession {
         }
         let still = StillFrame(sequence: sequence, width: UInt32(image.width), height: UInt32(image.height), format: encoded.format, data: encoded.data)
         let backlog = videoBacklog
-        backlog?.sent()
-        channel.send(.stillFrame(still)) { _ in backlog?.taken() }
+        backlog.sent()
+        channel.send(.stillFrame(still)) { [weak self] _ in
+            if backlog.taken(), let self {
+                Task { await self.linkDrained() }
+            }
+        }
         log.debug("still \(encoded.format == .png ? "PNG" : "JPEG", privacy: .public) \(encoded.data.count) bytes over frame \(sequence) (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
     }
 
@@ -1284,7 +1303,6 @@ actor HostSession {
         self.capture = nil
         self.encoder = nil
         pacer = nil
-        videoBacklog = nil
         stallWatch?.cancel()
         stallWatch = nil
         sharpenWatch?.cancel()
@@ -1447,18 +1465,32 @@ nonisolated final class SendBacklog: Sendable {
     /// This many frames waiting at once means the link is full: one is normal, two can be a
     /// keyframe's burst, three is a queue (25 ms at 120 fps).
     static let fullAt = 3
+    /// Hard ceiling on frames waiting on the network at once. Above this the pacer holds new
+    /// encodes (coalescing to the newest frame) until a frame drains: high enough that
+    /// `AdaptiveController` still sees `fullAt` and lowers bitrate, low enough that video never
+    /// head-of-line blocks control messages (`hostStatus`, `streamConfig`) for seconds.
+    static let maxWaiting = 6
 
     private let counts = Mutex((waiting: 0, peak: 0))
 
     /// Frames handed to the network that it hasn't taken yet.
     var waiting: Int { counts.withLock { $0.waiting } }
+    /// Whether the send queue has reached its ceiling and new encodes should wait.
+    var isCapped: Bool { counts.withLock { $0.waiting >= Self.maxWaiting } }
 
     func sent() {
         counts.withLock { $0.waiting += 1; $0.peak = max($0.peak, $0.waiting) }
     }
 
-    func taken() {
-        counts.withLock { $0.waiting = max(0, $0.waiting - 1) }
+    /// Records that one frame was taken by the network stack; returns true when the queue just
+    /// dropped below `maxWaiting`, so the session can wake the pacer to encode whatever waited.
+    @discardableResult
+    func taken() -> Bool {
+        counts.withLock { counts in
+            let wasCapped = counts.waiting >= Self.maxWaiting
+            counts.waiting = max(0, counts.waiting - 1)
+            return wasCapped && counts.waiting < Self.maxWaiting
+        }
     }
 
     /// The most frames that waited at once since the last call; starts the next window from now.

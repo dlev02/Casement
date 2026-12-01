@@ -130,11 +130,13 @@ public enum ScreenSharingTyper {
         case pause(Duration)
     }
 
-    /// screensharingd drops keys that arrive the moment ServerInit is out, before its input sink
-    /// is attached, and a lock screen loses keys sent faster than it takes them; so the run waits
-    /// first, sends one character per write, and waits before Return and before disconnecting.
+    /// On a cold launch screensharingd's agent reports the cursor position ~20 ms after ServerInit,
+    /// which starts a hardcoded 2.0 s local-user priority window in screensharingd where every
+    /// key-down event is dropped ("ignore key event"). Waiting past that window lets the first try
+    /// land instead of losing every key; a lock screen also drops keys sent faster than it takes
+    /// them, so the run sends one character per write and waits before Return and before closing.
     enum Pace {
-        static let afterSignIn: Duration = .milliseconds(200)
+        static let afterSignIn: Duration = .milliseconds(2200)
         static let afterWake: Duration = .milliseconds(250)
         static let afterClear: Duration = .milliseconds(80)
         static let betweenCharacters: Duration = .milliseconds(20)

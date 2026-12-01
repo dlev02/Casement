@@ -84,3 +84,25 @@ nonisolated enum VirtualDisplayGeometry {
     /// The refresh rate to declare: 120 Hz for a device that streams faster than 60, else 60.
     static func refreshHz(forTargetFPS fps: Int) -> Int { fps > 60 ? 120 : 60 }
 }
+
+/// Parses `betterdisplaycli get … -identifiers` output, which is comma-separated JSON objects
+/// without an enclosing array (`docs/research/virtual-display.md` §1.1).
+nonisolated enum BetterDisplayIdentifiers {
+    struct Device: Equatable, Decodable, Sendable {
+        var tagID: String?
+        var displayID: String?
+        var deviceType: String?
+        var name: String?
+
+        var directDisplayID: CGDirectDisplayID? {
+            displayID.flatMap(CGDirectDisplayID.init).flatMap { $0 == 0 ? nil : $0 }
+        }
+    }
+
+    static func parse(_ data: Data) -> [Device] {
+        guard let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty, raw.hasPrefix("{") else { return [] }
+        let wrapped = "[\(raw)]"
+        return (try? JSONDecoder().decode([Device].self, from: Data(wrapped.utf8))) ?? []
+    }
+}

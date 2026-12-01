@@ -216,6 +216,16 @@ import os
         checkFocus(after: .milliseconds(150))
     }
 
+    /// A device pressed a key that may move focus (a modified chord, Escape or Return). Clears
+    /// any earlier click's hit-rect filter so a shortcut right after a click isn't rejected for
+    /// landing outside the new field, and re-reads focus once the app handles the key without
+    /// re-sending unchanged focus (so ⌘S, ⌘Z or Mission Control never reopen a closed keyboard).
+    func keyPressed(when instant: ContinuousClock.Instant, shouldCheckFocus: Bool) {
+        guard wantsFocus else { return }
+        lastClick = nil
+        if shouldCheckFocus { checkFocus(after: .milliseconds(150)) }
+    }
+
     private func checkFocus(after delay: Duration) {
         focusSettle?.cancel()
         focusSettle = Task { [weak self] in
@@ -374,6 +384,11 @@ nonisolated struct MacWindowAssist: HostWindowAssist {
         guard let point else { return }
         let instant = ContinuousClock.now
         Task { @MainActor in WindowAssist.shared.clicked(at: point, when: instant) }
+    }
+
+    func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {
+        let instant = ContinuousClock.now
+        Task { @MainActor in WindowAssist.shared.keyPressed(when: instant, shouldCheckFocus: checkFocus) }
     }
 
     func sessionEnded(_ holder: ObjectIdentifier) async {

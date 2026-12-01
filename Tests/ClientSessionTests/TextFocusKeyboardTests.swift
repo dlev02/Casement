@@ -82,6 +82,53 @@ import Testing
                                   hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
     }
 
+    @Test func launcherShortcutOpensKeyboardAtOnceAndDismissesWhenFocusLeaves() {
+        var rule = TextFocusKeyboard()
+        // Spotlight / Raycast / Start opens the keyboard immediately without waiting for AX focus.
+        #expect(rule.noteShortcut(at: start, expectsTextInput: true, isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
+        #expect(rule.opened)
+        // A late AX text-focus report for the same launcher doesn't reopen if the user closed it.
+        rule.keyboardClosed()
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(250), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
+        // Re-triggered with a hardware keyboard or turned off: stays closed.
+        #expect(rule.noteShortcut(at: start + .seconds(2), expectsTextInput: true, isEnabled: true,
+                                  hasHardwareKeyboard: true, isKeyboardShown: false) == nil)
+        #expect(rule.noteShortcut(at: start + .seconds(3), expectsTextInput: true, isEnabled: false,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
+        // Opened by launcher while the previous app had a text field focused: a host textFocus(false)
+        // answering that same launcher press (because Raycast doesn't report AX text focus) must
+        // NOT immediately slam the keyboard shut.
+        #expect(rule.noteShortcut(at: start + .seconds(5), expectsTextInput: true, isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
+        #expect(rule.focusChanged(isTextField: false, at: start + .milliseconds(5150), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: true) == nil)
+        // Once the person presses Escape/Return or taps outside, focus loss dismisses it cleanly.
+        rule.notePress(at: start + .seconds(8))
+        #expect(rule.focusChanged(isTextField: false, at: start + .milliseconds(8200), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: true) == .hide)
+    }
+
+    @Test func nonLauncherShortcutOpensOnlyWhenHostReportsTextFocus() {
+        var rule = TextFocusKeyboard()
+        // A general shortcut (⌘L, ⌘F, ⌘K) doesn't force the keyboard open by itself...
+        #expect(rule.noteShortcut(at: start, expectsTextInput: false, isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == nil)
+        // ...but opens the focus window so a resulting text-field focus brings the keyboard up.
+        #expect(rule.focusChanged(isTextField: true, at: start + .milliseconds(200), isEnabled: true,
+                                  hasHardwareKeyboard: false, isKeyboardShown: false) == .show)
+    }
+
+    @Test func hostShortcutExpectsTextInputOnlyForLaunchers() {
+        #expect(HostShortcut.spotlight.expectsTextInput)
+        #expect(HostShortcut.search.expectsTextInput)
+        #expect(HostShortcut.start.expectsTextInput)
+        #expect(!HostShortcut.missionControl.expectsTextInput)
+        #expect(!HostShortcut.undo.expectsTextInput)
+        #expect(!HostShortcut.taskManager.expectsTextInput)
+    }
+
     @MainActor @Test func iconCacheKeepsTheMostRecentlyUsed() throws {
         let cache = AppIconCache(limit: 3)
         let image = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,

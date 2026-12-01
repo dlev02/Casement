@@ -69,7 +69,7 @@
 
                 <!-- Who is connected now; hidden while nobody is (the status line says so). -->
                 <StackPanel x:Name="ConnectedSection" Spacing="8" Visibility="Collapsed">
-                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Connected" />
+                    <TextBlock x:Name="ConnectedHeading" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Connected" />
                     <StackPanel x:Name="ConnectedList" Spacing="8" />
                 </StackPanel>
 

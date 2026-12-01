@@ -185,8 +185,16 @@ nonisolated protocol HostWindowAssist: Sendable {
     /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
     /// after counts only if the press landed on that field.
     func clicked(_ holder: ObjectIdentifier, at point: CGPoint?)
+    /// The session pressed a key. Clears any earlier click's hit-rect filter so a shortcut right
+    /// after a click isn't rejected for landing outside the new field; when `checkFocus` is true
+    /// (a modified chord, Escape or Return), re-reads focus once the app handles the key.
+    func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool)
     /// The session ended: windows it filled go back where they were if nobody else wants them filled.
     func sessionEnded(_ holder: ObjectIdentifier) async
+}
+
+extension HostWindowAssist {
+    nonisolated func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {}
 }
 
 /// Agents using this computer, as a session sees them: input from the device pauses them, the

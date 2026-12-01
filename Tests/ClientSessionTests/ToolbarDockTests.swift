@@ -48,4 +48,41 @@ import Testing
         #expect(past > 486 && past < 486 + 120)
         #expect(bottomLeft.constrained(CGSize(width: 0, height: 200)).height < 60)
     }
+
+    @Test func topBannerClearsCollidingTopDockedStripOnlyWhenTheyOverlap() {
+        // Upright iPhone: top-left collapsed strip overlaps the wide centered lock banner.
+        let phoneStrip = CGRect(x: 12, y: 12, width: 140, height: 52)
+        let phoneClearance = SessionChromeLayout.topBannerClearance(
+            safeWidth: 393, bannerWidth: 369, stripFrame: phoneStrip, dockIsTop: true)
+        #expect(phoneClearance == 64) // strip.maxY (64) + 8 - 8
+
+        // Full-width iPad: collapsed top-left strip sits clear of the 560 pt centered banner.
+        let iPadCollapsed = CGRect(x: 12, y: 44, width: 140, height: 52)
+        #expect(SessionChromeLayout.topBannerClearance(
+            safeWidth: 1024, bannerWidth: 560, stripFrame: iPadCollapsed, dockIsTop: true) == 0)
+
+        // Full-width iPad with expanded strip reaching into the banner's span: clears cleanly.
+        let iPadExpanded = CGRect(x: 12, y: 44, width: 420, height: 52)
+        #expect(SessionChromeLayout.topBannerClearance(
+            safeWidth: 1024, bannerWidth: 560, stripFrame: iPadExpanded, dockIsTop: true) == 96)
+
+        // Bottom-docked or hidden strip: never shifts top banners.
+        #expect(SessionChromeLayout.topBannerClearance(
+            safeWidth: 393, bannerWidth: 369, stripFrame: phoneStrip, dockIsTop: false) == 0)
+        #expect(SessionChromeLayout.topBannerClearance(
+            safeWidth: 393, bannerWidth: 369, stripFrame: nil, dockIsTop: true) == 0)
+    }
+
+    @Test func oneShotStripItemsAutoCollapseWhileRepeatableControlsStayOpen() {
+        #expect(StripItem.spotlight.collapsesStrip)
+        #expect(StripItem.startMenu.collapsesStrip)
+        #expect(StripItem.missionControl.collapsesStrip)
+        #expect(StripItem.sendClipboard.collapsesStrip)
+        #expect(StripItem.sendFile.collapsesStrip)
+        #expect(!StripItem.command.collapsesStrip)
+        #expect(!StripItem.leftArrow.collapsesStrip)
+        #expect(!StripItem.escape.collapsesStrip)
+        #expect(!StripItem.undo.collapsesStrip)
+        #expect(!StripItem.keyboard.collapsesStrip)
+    }
 }
