@@ -278,7 +278,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
   key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
   Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
-  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. CGEvent keys stay on
+  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast.
+  The URL only ever shows Raycast, so a second ⌘Space while Raycast is the front app closes it
+  (`RaycastToggle`): the host makes the app that was in front before active again, and Raycast
+  hides its window when it loses focus, as with a click elsewhere (checked against Raycast on this
+  Mac, 2026-11-30: open, close, open, close, focus back each time). CGEvent keys stay on
   `.cgSessionEventTap`: a HID-tap post buys nothing and runs through every other app's HID tap.
   `--log-input-events` (DEBUG host) logs each key and click reaching the HID level (`hidtap`) and
   the session (`tap`) with its flags, source state and origin (`casement-hid`, `hardware`, or the

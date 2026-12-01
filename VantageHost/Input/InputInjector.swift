@@ -354,13 +354,13 @@ nonisolated final class InputInjector: @unchecked Sendable {
     }
 
     /// Keys go out the way a Mac keyboard sends them (`KeyboardSequencer`): modifiers as their own
-    /// flagsChanged presses, Fn on arrows and function keys. ⌘Space opens Raycast directly when
-    /// Raycast has taken it over, since Raycast ignores anything but a physical keyboard.
+    /// flagsChanged presses, Fn on arrows and function keys. ⌘Space opens (or closes) Raycast
+    /// directly when Raycast has taken it over, since Raycast ignores anything but a physical keyboard.
     private func injectKey(_ event: KeyEvent) {
         if SearchShortcut.isCommandSpace(event, heldFlags: keyboard.modifierFlags), let url = SearchShortcut.launcherURL() {
             keyboard.consume(event)
-            log.info("⌘Space: opening \(url.absoluteString, privacy: .public)")
-            DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+            log.info("⌘Space: \(url.absoluteString, privacy: .public)")
+            DispatchQueue.main.async { RaycastToggle.press(opening: url) }
             return
         }
         let strokes = keyboard.strokes(for: event)
