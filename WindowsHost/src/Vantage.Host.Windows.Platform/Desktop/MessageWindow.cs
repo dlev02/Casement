@@ -49,7 +49,7 @@ public sealed unsafe class MessageWindow : IDisposable
     }
 
     /// <summary>Creates the window and starts its thread.</summary>
-    public static MessageWindow Start(string title = "Vantage Host") => new(title);
+    public static MessageWindow Start(string title = "Casement Host") => new(title);
 
     /// <summary>The window handle.</summary>
     public nint Handle => (nint)_hwnd.Value;
