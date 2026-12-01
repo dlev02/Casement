@@ -345,8 +345,12 @@ struct RemoteSessionLayout: View {
         }
         #if os(iOS)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.38, bounce: 0.12), value: showsFloatingSessionPanel)
-        #endif
+        #else
+        // The Connection card's own coming and going. On iPhone and iPad the details fold inside
+        // the session panel, which animates them itself: this over the whole screen moved the
+        // panel's placement as well, and its contents flew up as the details closed.
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.isShowingConnection)
+        #endif
         .animation(.smooth(duration: 0.35), value: model.isLive)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: ScreenSharingLogIn.shared.progress(for: device.id))

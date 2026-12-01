@@ -29,13 +29,9 @@ struct SessionPanel: View {
     var body: some View {
         Group {
             if floats {
-                // As tall as it needs, scrolling only when the room runs out.
-                ViewThatFits(in: .vertical) {
-                    content
-                    ScrollView { content }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollIndicators(.hidden)
-                }
+                // As tall as it needs, scrolling only when the room runs out, and always the same
+                // scroll view, so the Connection details fold open and shut in place.
+                HuggingScrollView { content }
             } else if dynamicTypeSize.isAccessibilitySize {
                 // At accessibility sizes the header alone would take most of the sheet, so it
                 // scrolls with the rest.
@@ -140,7 +136,10 @@ struct SessionPanel: View {
     /// The route, the round trip and that it's encrypted, in one line; a tap shows every figure.
     private var statusLine: some View {
         Button {
-            model.isShowingConnection.toggle()
+            // One transaction for the details and the panel's height around them, so the panel
+            // grows and shrinks with its contents (only the header animated before, and the
+            // panel's height jumped).
+            withAnimation(motion) { model.isShowingConnection.toggle() }
         } label: {
             // At accessibility sizes the route and Encrypted take a line each: side by side they
             // broke inside words ("Lo-cal Ne…").
