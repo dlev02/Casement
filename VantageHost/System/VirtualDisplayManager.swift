@@ -67,6 +67,9 @@ actor VirtualDisplayManager {
     /// The main display before Casement's became main, made main again when it goes.
     private var previousMain: CGDirectDisplayID?
     private var users: Set<ObjectIdentifier> = []
+    /// A BetterDisplay screen was turned on for a session (the fallback), so it goes with the
+    /// native display when the last session is done.
+    private var betterDisplayInUse = false
     private var releaseTask: Task<Void, Never>?
     private var watchingReconfiguration = false
     /// The last display change queued: changes run one at a time, each after the one before, so
@@ -113,13 +116,15 @@ actor VirtualDisplayManager {
             log.info("no native virtual display on this macOS (\(NativeVirtualDisplay.missing ?? "?", privacy: .public)); using BetterDisplay")
         }
         guard Self.hasBetterDisplay else { throw VirtualDisplayError.unavailable }
+        betterDisplayInUse = true
         return try await provisionBetterDisplay(points)
     }
 
     /// The session no longer streams the virtual display (it ended, or chose another display).
     /// The last one out starts `releaseGrace`.
     func release(_ holder: ObjectIdentifier) {
-        guard users.remove(holder) != nil, users.isEmpty, helper != nil else { return }
+        // Not only when a helper is up: a display still being made (or BetterDisplay's) has none yet.
+        guard users.remove(holder) != nil, users.isEmpty else { return }
         releaseTask?.cancel()
         releaseTask = Task { [weak self] in
             do { try await Task.sleep(for: Self.releaseGrace) } catch { return }
@@ -138,11 +143,18 @@ actor VirtualDisplayManager {
     func disconnect() async {
         releaseTask?.cancel()
         releaseTask = nil
-        if helper != nil {
+        if helper != nil || betterDisplayInUse {
             _ = try? await serially { await self.removeIfUnused() }
         } else if Self.hasBetterDisplay {
-            _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(Self.betterDisplayName)", "-connected=off"])
+            await disconnectBetterDisplay()
         }
+    }
+
+    /// Turns Casement's BetterDisplay screens off.
+    private func disconnectBetterDisplay() async {
+        betterDisplayInUse = false
+        _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(Self.betterDisplayName)", "-connected=off"])
+        log.info("BetterDisplay's Casement screens turned off")
     }
 
     // MARK: Native
@@ -154,6 +166,7 @@ actor VirtualDisplayManager {
             return
         }
         await removeNative()
+        if betterDisplayInUse { await disconnectBetterDisplay() }
     }
 
     private func provisionNative(_ points: VirtualDisplayGeometry.Size, refreshHz: Int) async throws -> CGDirectDisplayID {
