@@ -370,6 +370,14 @@ struct SessionPanel: View {
                     // "Allow Paste" prompt and came back empty, which read as declined.
                     closeThen { model.sendClipboard() }
                 }
+                if model.offersSelectText {
+                    row(StripItem.selectText.label, symbol: StripItem.selectText.symbol, identifier: "session.panel.selectText",
+                        disabledReason: model.canSelectText ? nil
+                        : model.screenNote == .asleep ? "\(host.thePossessiveCapitalized) display is asleep." : "Waiting for \(host.thePossessive) screen.") {
+                        // Once the panel's sheet has gone, so the picture it covered is in sight.
+                        closeThen { model.beginSelectText() }
+                    }
+                }
             }
             Divider()
             disclosure(.computer, title: host.name, symbol: host.symbol) {

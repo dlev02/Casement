@@ -55,6 +55,9 @@ struct ControlStrip: View {
     /// (the Mac, visionOS, the editor's preview).
     var onShowSessionPanel: (() -> Void)?
     var isShowingSessionPanel = false
+    /// Freezes the picture to select its text (iPhone, iPad and Vision Pro, where Live Text runs);
+    /// nil leaves the item and the menu row out.
+    var onSelectText: (() -> Void)?
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
@@ -320,6 +323,21 @@ struct ControlStrip: View {
         case .appKeys: appKeysButton
         case .siri: siriButton
         case .touchMode: touchModeButton
+        case .selectText: selectTextButton
+        }
+    }
+
+    /// Freezes the picture with Live Text over it; the strip gives way to Done until it closes.
+    @ViewBuilder private var selectTextButton: some View {
+        if let onSelectText {
+            Button { guarded(onSelectText) } label: {
+                Image(systemName: StripItem.selectText.symbol)
+            }
+            .buttonStyle(StripButtonStyle())
+            .help(StripItem.selectText.label)
+            .accessibilityLabel(StripItem.selectText.label)
+            .accessibilityHint("Freezes \(noun.thePossessive) screen so you can select and copy its text.")
+            .accessibilityIdentifier("session.toolbar.selectText")
         }
     }
 
@@ -662,6 +680,7 @@ struct ControlStrip: View {
             qualityPicker
             connectionRow
             fileRows
+            selectTextRow
             passwordRow
         }
 
@@ -753,6 +772,16 @@ struct ControlStrip: View {
                 Label("Dictation History…", systemImage: "clock")
             }
             .accessibilityIdentifier("session.menu.dictationHistory")
+        }
+    }
+
+    /// Select Text, where Live Text runs (visionOS's menu; iPhone and iPad have it in the panel).
+    @ViewBuilder private var selectTextRow: some View {
+        if let onSelectText {
+            Button(action: onSelectText) {
+                Label(StripItem.selectText.label, systemImage: StripItem.selectText.symbol)
+            }
+            .accessibilityIdentifier("session.menu.selectText")
         }
     }
 

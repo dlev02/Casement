@@ -21,6 +21,10 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var touch = false
     /// Where the picture goes and what the keyboard leaves in sight.
     var pictureLayout = PictureLayout()
+    /// Frozen for Select Text, which sits over it.
+    var isFrozen = false
+    /// ⌃⌥⌘S from a hardware keyboard; nil sends it to the computer.
+    var onSelectTextShortcut: (() -> Void)?
 
     func makeUIViewController(context: Context) -> RemoteSessionViewController {
         RemoteSessionViewController(input: input, video: video)
@@ -36,6 +40,8 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.stylusEnabled = stylus
         view.hostTakesTouch = touch
         view.pictureLayout = pictureLayout
+        view.onSelectTextShortcut = onSelectTextShortcut
+        view.isFrozen = isFrozen
     }
 }
 

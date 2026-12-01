@@ -281,6 +281,7 @@ struct SessionOnExternalDisplay: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: lends, initial: true) { _, lends in
+                model.isPictureOnExternalDisplay = lends
                 if lends {
                     ExternalDisplay.log.notice("Showing the picture on the connected display")
                     ExternalDisplay.shared.show(ExternalPicture(owner: owner, layer: model.video.displayLayer, input: model.input,

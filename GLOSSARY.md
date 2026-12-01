@@ -156,6 +156,10 @@ _Avoid_: quick panel, control center, overlay
 While the computer's display is fitted to the device, how much fits on it: **Larger Text**, **Default** or **More Space**, per computer. The device asks for its own size in points scaled by 0.8 or 1.25, keeping every pixel. Code name: `DisplaySize`, `SavedDevice.displaySize`.
 _Avoid_: resolution, zoom, scale
 
+**Select Text**:
+Freezes the computer's picture with Apple's Live Text over it, to select and copy text the computer won't let you select (a serial number in a dialog, words in a picture). Read on the device; nothing reaches the computer until Done. iPhone, iPad and Vision Pro. Code: `ScreenSessionModel.beginSelectText`, `SelectTextScreen`, `StripItem.selectText`.
+_Avoid_: OCR, screenshot, Live Text (Apple's name for the technology, not the feature)
+
 **Touch mode**:
 How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are. While a mouse or trackpad is connected, fingers touch directly whatever the mode (Direct Touch with a Mouse or Trackpad, on by default).
 _Avoid_: input mode, pointer mode

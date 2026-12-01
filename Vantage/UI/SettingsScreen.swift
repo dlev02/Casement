@@ -826,7 +826,7 @@ struct HelpScreen: View {
                      "Yes. Turn on Mac Audio (PC Audio for a PC) in the control strip or the \(sessionPlace), and the computer's sound plays on \(LocalDevice.this) while you're connected (the computer keeps playing it too). Casement remembers the choice for each Mac and PC, and you can set it ahead of time in a computer's settings. A PC sends its sound with Casement Host 1.3 or later; an older one dims the button and says why."),
             FAQEntry("How does the clipboard work?",
                      clipboardAnswer, picture: .clipboard),
-        ]),
+        ] + selectTextEntries),
         FAQSection("Privacy", [
             FAQEntry("Do pairings expire, and how do I remove an old device?",
                      "Pairings do not expire automatically. Remove a lost, sold or unused device in Casement Host → Settings → Devices on the computer. Removing it disconnects it and requires a new pairing code next time, even if it's on your Apple Account. Removing a computer from Casement doesn't unpair this device in Casement Host."),
@@ -865,6 +865,25 @@ extension HelpScreen {
     private static let dictationHistoryEntry = FAQEntry(
         "Can I get back something I dictated?",
         "Yes. The clock in the dictation panel, or Dictation History… in the \(sessionPlace), lists the last \(DictationHistory.limit) dictations you sent, each with Copy and Send. They're kept on \(LocalDevice.this) only and never synced. Turn off Save Dictation History in Settings → Dictation to stop keeping them, which also deletes them.")
+
+    /// Select Text (iPhone, iPad and Vision Pro; a Mac has its own tools for text in a window).
+    #if os(macOS)
+    private static let selectTextEntries: [FAQEntry] = []
+    #else
+    private static let selectTextEntries = [FAQEntry(
+        "How do I copy text I can't select on the computer?",
+        "Use Select Text, \(selectTextPlace). The computer's screen holds still and Live Text finds the text on it, a serial number in a dialog or the words in a picture: \(selectTextGesture) to select it, then Copy, and pinch to zoom in on small print. Nothing reaches the computer until you choose Done, and \(selectTextCopyNote) The text is read on \(LocalDevice.this); nothing is kept or sent anywhere. It needs a device with Live Text."
+    )]
+    #endif
+    #if os(visionOS)
+    private static let selectTextPlace = "in the session menu or the control strip"
+    private static let selectTextGesture = "pinch and hold"
+    private static let selectTextCopyNote = "what you copied stays on Apple Vision Pro; Send Clipboard sends it to the computer."
+    #elseif os(iOS)
+    private static let selectTextPlace = "under Files & Clipboard in the session panel, in the control strip if you add it there, or with Control-Option-Command-S on a keyboard"
+    private static let selectTextGesture = "touch and hold"
+    private static let selectTextCopyNote = "a button by the control strip then offers to send what you copied."
+    #endif
 
     #if os(macOS)
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or Spotlight?",
