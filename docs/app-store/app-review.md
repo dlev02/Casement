@@ -16,7 +16,7 @@ is no account.
 Casement is a remote desktop client. It shows and controls the user's own Mac or Windows PC, which runs my free companion app, Casement Host. The two connect directly over the user's own Tailscale network (recommended) or, for a Mac with Local and VPN Connections turned on, over the user's home network or their own VPN, encrypted end to end by Casement. There is no account, sign-in, or server of mine, so no demo account applies.
 
 DEMO VIDEO
-The attached video (about one minute, recorded against a test copy of Casement Host streaming a sample desktop) shows adding a Mac, pairing, the Mac's screen, moving and clicking the pointer, the control strip and session panel, a file arriving from the Mac, and disconnecting.
+Walkthrough videos for iPhone and iPad, Mac, and Apple Vision Pro were attached to version 1.1's review, showing adding a Mac, pairing, the Mac's screen, the pointer, the control strip, file transfer, and disconnecting. I can send them again on request, or walk through a live session on a call.
 
 WHY A LIVE TEST NEEDS SETUP
 The app connects only to a computer running Casement Host, and only over Tailscale, the user's local network (once paired or with a pairing QR code or link), or a private address on the user's own VPN, and never over the public internet. Without a host the app opens to Welcome and Set Up a Computer (or an empty list with Set Up a Computer, Add from Tailscale, and Add Manually).
