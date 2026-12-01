@@ -26,6 +26,9 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     /// Switches between Trackpad and Direct Touch in one tap; on the iPad's standard strip and
     /// available in the editor (the session panel has the same switch).
     case touchMode
+    /// Freezes the picture with Live Text over it, to select and copy its text on this device
+    /// (`ScreenSessionModel.beginSelectText`); in the editor's list, not the standard strip.
+    case selectText
 
     /// Groups the strip separates into their own floating glass pills, and the editor tints alike.
     enum Category: String, CaseIterable, Sendable {
@@ -84,6 +87,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .appKeys: "App Keys"
         case .siri: "Siri"
         case .touchMode: "Touch Mode"
+        case .selectText: "Select Text"
         }
     }
 
@@ -124,6 +128,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .appKeys: platform == .windows ? "star.square" : "command.square"
         case .siri: "siri"
         case .touchMode: "rectangle.and.hand.point.up.left" // the current mode's symbol on the strip
+        case .selectText: "text.viewfinder"
         }
     }
 
@@ -210,6 +215,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .appKeys: "Shortcuts for the app in front, and your own"
         case .siri: "Starts Siri on the Mac"
         case .touchMode: "Switches between Trackpad and Direct Touch"
+        case .selectText: "Freezes the picture to select and copy its text"
         }
     }
 
@@ -219,7 +225,7 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         case .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow: .keys
         case .startMenu, .spotlight, .missionControl, .applicationWindows, .showDesktop, .taskManager, .apps, .siri: .navigation
         case .undo, .redo, .appKeys, .typePassword: .shortcuts
-        case .dictate, .touchMode, .keyboard, .sendClipboard, .sendFile, .macAudio, .curtain, .disconnect: .actions
+        case .dictate, .touchMode, .keyboard, .sendClipboard, .sendFile, .macAudio, .curtain, .disconnect, .selectText: .actions
         }
     }
 
@@ -227,10 +233,11 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
     /// types on its own keyboard, so it has no on-screen one to show. The Apps rail is for a
     /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock. A
     /// Mac's pointer and a Vision Pro's look and pinch always point straight at the picture, so
-    /// there's no touch mode to switch.
+    /// there's no touch mode to switch. On a Mac the person has their own Mac's tools for text in
+    /// a window, so Select Text is for iPhone, iPad and Vision Pro.
     static var unavailableHere: Set<StripItem> {
         #if os(macOS)
-        [.keyboard, .apps, .appKeys, .touchMode]
+        [.keyboard, .apps, .appKeys, .touchMode, .selectText]
         #elseif os(visionOS)
         [.apps, .appKeys, .touchMode]
         #else

@@ -158,7 +158,16 @@ nonisolated enum LastScreenEncoder {
 
     /// `pixelBuffer` scaled down (never up) to at most `longSide` pixels on its longer side.
     static func scaledImage(_ pixelBuffer: CVPixelBuffer, longSide: CGFloat) -> CGImage? {
-        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        scaledImage(CIImage(cvPixelBuffer: pixelBuffer), longSide: longSide)
+    }
+
+    /// `image` scaled down (never up) to at most `longSide` pixels on its longer side.
+    static func scaledImage(_ image: CGImage, longSide: CGFloat) -> CGImage? {
+        if CGFloat(max(image.width, image.height)) <= longSide { return image }
+        return scaledImage(CIImage(cgImage: image), longSide: longSide)
+    }
+
+    private static func scaledImage(_ image: CIImage, longSide: CGFloat) -> CGImage? {
         let extent = image.extent
         guard extent.width > 0, extent.height > 0, longSide > 0 else { return nil }
         let scale = min(1, longSide / max(extent.width, extent.height))

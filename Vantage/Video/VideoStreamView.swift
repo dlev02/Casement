@@ -160,6 +160,32 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         }
     }
 
+    /// The picture on screen right now, as large as it is up to `longSide` pixels on its longer
+    /// side, for Select Text; nil when nothing is showing. A full-RGB still over the video is the
+    /// sharper of the two (the video's chroma blurs small coloured text), so it's taken when it's
+    /// up; otherwise the buffer the renderer is displaying. Converted off the main thread and the
+    /// decode queue.
+    @MainActor func captureDisplayedImage(longSide: CGFloat, _ completion: @escaping @Sendable (CGImage?) -> Void) {
+        if !stillLayer.isHidden, let contents = stillLayer.contents,
+           CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+            let still = contents as! CGImage
+            DispatchQueue.global(qos: .userInitiated).async {
+                completion(LastScreenEncoder.scaledImage(still, longSide: longSide))
+            }
+            return
+        }
+        queue.async {
+            guard let pixelBuffer = self.renderer.displayedPixelBuffer() else {
+                completion(nil)
+                return
+            }
+            nonisolated(unsafe) let buffer = pixelBuffer
+            DispatchQueue.global(qos: .userInitiated).async {
+                completion(LastScreenEncoder.scaledImage(buffer, longSide: longSide))
+            }
+        }
+    }
+
     private func applyConfig(_ config: VideoConfig) {
         hideStill()
         latestVideoSequence = nil

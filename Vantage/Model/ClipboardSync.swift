@@ -144,6 +144,22 @@ struct ClipboardOffer {
         offered = UIPasteboard.general.changeCount
     }
 
+    /// The pasteboard's change count now (Select Text notes it as it opens).
+    static var changeCount: Int { UIPasteboard.general.changeCount }
+
+    /// What to offer for a copy made inside Casement since `count` (Select Text's Copy), if there
+    /// is one; it counts as offered, so coming back from another app doesn't offer it again.
+    mutating func takeCopyMadeHere(since count: Int) -> ClipboardOfferKind? {
+        let board = UIPasteboard.general
+        let now = board.changeCount
+        guard now != count, now != offered, now != ClipboardSync.ownChangeCount else { return nil }
+        offered = now
+        if board.hasImages { return .picture }
+        if board.hasURLs { return .link }
+        if board.hasStrings { return .text }
+        return nil
+    }
+
     /// What to offer now, if a copy made while away hasn't been offered yet; taken once.
     mutating func takeOffer(at now: ContinuousClock.Instant) -> ClipboardOfferKind? {
         guard let leftAt, let cameBackAt, now - cameBackAt <= Self.lateness else { return nil }

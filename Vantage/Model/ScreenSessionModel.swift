@@ -4,6 +4,9 @@ import os
 #if os(iOS)
 import GameController
 #endif
+#if os(iOS) || os(visionOS)
+import VisionKit
+#endif
 import Observation
 import VantageCore
 import os
@@ -344,6 +347,7 @@ final class ScreenSessionModel {
         if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
         if appKeysHaveNothing { unavailable.insert(.appKeys) }
         if isInputOnly { unavailable.insert(.touchMode) } // the whole screen is the trackpad
+        if !offersSelectText { unavailable.insert(.selectText) } // no picture here, or no Live Text
         return unavailable
     }
 
@@ -450,6 +454,7 @@ final class ScreenSessionModel {
     func stop() {
         guard phase == .running else { return }
         phase = .stopped
+        endSelectText(returningToSession: false)
         // While the picture is still there.
         lastScreen?.finish()
         lastScreen = nil
@@ -648,6 +653,11 @@ final class ScreenSessionModel {
         guard viewport != self.viewport else { return }
         self.viewport = viewport
         viewportDebounce?.cancel()
+        // Select Text reads the picture as it was; the computer refits once it closes.
+        if isSelectingText {
+            viewportHeldForSelectText = true
+            return
+        }
         // Until the first picture the session hears the latest shape at once (it asks the host
         // at most once at a time), so the picture opens fitted to the view as it settled.
         guard hasPicture else {
@@ -1151,6 +1161,128 @@ final class ScreenSessionModel {
         session.setQuality(preset)
     }
 
+    // MARK: Select Text
+
+    /// Select Text (iPhone, iPad, Vision Pro): the picture frozen as it was, with Live Text over it,
+    /// so text the computer won't let you select (a serial number in About This Mac, a label, a
+    /// dialog, a video) can be selected and copied on this device. VisionKit reads it here; nothing
+    /// is stored or sent, and nothing reaches the computer while it's open: input is held back
+    /// (`wire`), the strip gives way to Done, and the computer's viewport waits until it closes.
+    private(set) var isSelectingText = false
+    /// The frozen picture, at most `selectTextLongSide` pixels on its longer side; nil while it's
+    /// being taken. Kept only while Select Text is open.
+    private(set) var selectTextImage: CGImage?
+    /// The display the picture was frozen from: a switch to another one leaves.
+    @ObservationIgnored private var selectTextDisplay: UInt32?
+    /// A rotation or resize while frozen: the computer is asked to refit once it closes, so the
+    /// picture being read doesn't change under it.
+    @ObservationIgnored private var viewportHeldForSelectText = false
+    @ObservationIgnored private var keyboardUpBeforeSelectText = false
+    #if os(iOS)
+    /// The pasteboard as Select Text opened, so a Copy inside it can be offered to the computer.
+    @ObservationIgnored private var pasteboardBeforeSelectText: Int?
+    #endif
+    /// Big enough to read small text on a 4K screen; a 6K picture with its UIKit backing was
+    /// about 160 MB.
+    static let selectTextLongSide: CGFloat = 3840
+
+    /// The picture is on a connected display (`SessionOnExternalDisplay`): this device is the
+    /// deck, with no picture of its own to freeze.
+    var isPictureOnExternalDisplay = false
+
+    /// This device runs Live Text (`ImageAnalyzer.isSupported`); never the native Mac app.
+    static let supportsSelectText: Bool = {
+        #if os(iOS) || os(visionOS)
+        ImageAnalyzer.isSupported
+        #else
+        false
+        #endif
+    }()
+
+    /// Select Text belongs in this session's strip, panel and menu: a picture of its own here.
+    var offersSelectText: Bool { Self.supportsSelectText && !isInputOnly && !isPictureOnExternalDisplay }
+
+    /// There's a live picture to freeze now.
+    var canSelectText: Bool { offersSelectText && isLive && screenNote == nil }
+
+    /// The strip's item, the panel's row, the visionOS menu and ⌃⌥⌘S: in, or back out.
+    func toggleSelectText() {
+        if isSelectingText { endSelectText() } else { beginSelectText() }
+    }
+
+    /// Freezes the picture as it is now. Everything held on the computer is let go first, while
+    /// input still reaches it (keys, buttons, the Pencil; the host lifts Mac Touchscreen fingers
+    /// too), and whatever sat over the picture (the panel, App Keys, the Apps rail, the keyboard,
+    /// dictation) steps aside.
+    func beginSelectText() {
+        guard !isSelectingText, canSelectText else { return }
+        sendHostCommand(.releaseAllInput)
+        stickyModifiers = []
+        if dictation.isListening { dictation.stop(then: .review) }
+        isShowingSessionPanel = false
+        isShowingAppKeys = false
+        apps.isRailOpen = false
+        textFocusKeyboard.clearPress()
+        clipboardOffer.clear()
+        keyboardUpBeforeSelectText = isKeyboardUp
+        if isKeyboardUp { keyboardRequest = KeyboardRequest(show: false, serial: (keyboardRequest?.serial ?? 0) &+ 1) }
+        #if os(iOS)
+        pasteboardBeforeSelectText = ClipboardOffer.changeCount
+        #endif
+        selectTextDisplay = session.activeConfig?.display.id
+        selectTextImage = nil
+        isSelectingText = true
+        let started = ContinuousClock.now
+        video.captureDisplayedImage(longSide: Self.selectTextLongSide) { [weak self] image in
+            Task { @MainActor in self?.selectTextPictureTaken(image, after: ContinuousClock.now - started) }
+        }
+    }
+
+    private func selectTextPictureTaken(_ image: CGImage?, after elapsed: Duration) {
+        guard isSelectingText, selectTextImage == nil else { return }
+        guard let image else {
+            Self.log.notice("select text: no picture on screen to freeze")
+            endSelectText(returningToSession: true)
+            return
+        }
+        Self.log.info("select text: froze \(image.width, privacy: .public)×\(image.height, privacy: .public) in \(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000, privacy: .public) ms")
+        selectTextImage = image
+    }
+
+    /// Done, Escape, ⌃⌥⌘S, or the strip's item: back to the live picture. A Copy made meanwhile
+    /// is offered to the computer as a copy made in another app is (`ClipboardOffer`).
+    func endSelectText() {
+        endSelectText(returningToSession: true)
+    }
+
+    /// `returningToSession` is false when the session itself is going (disconnect, the display
+    /// asleep, the app leaving): nothing comes back up then.
+    private func endSelectText(returningToSession: Bool) {
+        guard isSelectingText else { return }
+        isSelectingText = false
+        selectTextImage = nil
+        selectTextDisplay = nil
+        Self.log.info("select text: closed\(returningToSession ? "" : " with the session", privacy: .public)")
+        if viewportHeldForSelectText {
+            viewportHeldForSelectText = false
+            session.updateViewport(requestedViewport)
+        }
+        let keyboardWasUp = keyboardUpBeforeSelectText
+        keyboardUpBeforeSelectText = false
+        #if os(iOS)
+        let pasteboardBefore = pasteboardBeforeSelectText
+        pasteboardBeforeSelectText = nil
+        #endif
+        guard returningToSession else { return }
+        if keyboardWasUp { keyboardRequest = KeyboardRequest(show: true, serial: (keyboardRequest?.serial ?? 0) &+ 1) }
+        #if os(iOS)
+        if Self.offersClipboard, let pasteboardBefore, let kind = clipboardWatch.takeCopyMadeHere(since: pasteboardBefore) {
+            Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied in Select Text")
+            clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))
+        }
+        #endif
+    }
+
     // MARK: Siri
 
     /// The computer starts Siri when asked (`HostCapabilities.siri`; a Mac with a current Casement Host).
@@ -1450,8 +1582,10 @@ final class ScreenSessionModel {
         }
         session.onFitRequested = { [weak self] in self?.expectFirstFrame(requiringNewConfig: true) }
         input.send = { [weak self] message in
-            self?.inputSent(message)
-            self?.session.send(message)
+            // Nothing reaches the computer while its picture is frozen for Select Text.
+            guard let self, !isSelectingText else { return }
+            inputSent(message)
+            session.send(message)
         }
         session.onApps = { [weak self] message in self?.appsMessage(message) }
         apps.send = { [weak self] message in self?.session.send(message) }
@@ -1545,6 +1679,12 @@ final class ScreenSessionModel {
         watch({ $0.isLive }) { model, live in if live { model.offerClipboardIfDue() } }
         #endif
         watch({ $0.session.isAwaitingFittedStream }) { model, _ in model.updatePicture() }
+        // Select Text holds a picture of one display while it's live: a switch to another display,
+        // a lost connection, the display asleep or the picture moving to a connected display leaves.
+        watch({ $0.canSelectText }) { model, can in if !can { model.endSelectText(returningToSession: false) } }
+        watch({ $0.session.activeConfig?.display.id }) { model, display in
+            if model.isSelectingText, let frozen = model.selectTextDisplay, display != frozen { model.endSelectText(returningToSession: true) }
+        }
         watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
         watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
         watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
@@ -1664,6 +1804,7 @@ final class ScreenSessionModel {
 
     /// The app is leaving the screen: note the clipboard, to offer what's copied meanwhile.
     private func noteLeaving() {
+        endSelectText(returningToSession: false)
         sentDictation = nil
         dictation.closeSent()
         clipboardOffer.clear()

@@ -410,7 +410,17 @@ extension SettingsSearchItem {
             .init("Disconnect", elsewhere: "In \(session)", keywords: "end close leave quit session"),
             .init("Sleep Display", elsewhere: "In \(session)", keywords: "wake sleep display screen off"),
             .init("Dictation Language", elsewhere: "In the dictation panel", keywords: "language speak spoken speech dictate english accent"),
-        ]
+        ] + selectTextItems(in: session)
+    }
+
+    /// Select Text is for iPhone, iPad and Vision Pro, where Live Text runs.
+    private static func selectTextItems(in session: String) -> [SettingsSearchItem] {
+        #if os(macOS)
+        []
+        #else
+        [.init("Select Text", elsewhere: "In \(session) and the control strip",
+               keywords: "copy text live text ocr recognize serial number read words picture")]
+        #endif
     }
 }
 

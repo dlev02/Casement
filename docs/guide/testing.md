@@ -102,6 +102,11 @@ redo it); after that a turn takes about 6 s. Hardware-keyboard chords still need
 (`XCUIApplication(bundleIdentifier:).typeKey(_:modifierFlags:)` against the running app, which
 reaches a shortcut editor that's recording). Run sessions with `-VantageIgnoreHardwareKeyboard 1`
 so the picture behaves as on an iPhone without a keyboard (it never takes first responder; input.md).
+Select Text's Live Text runs in `mediaanalysisd`, which a slim simulator switches off with the rest of
+simslim's `photos` category ("Live Text failed: Couldn't communicate with a helper application." in the
+app's log): slim one for it with `--except icloud,store,photos`. The device tools can't press a hardware
+chord; Axiom's `xcui key-combo --modifiers 224,226,227 --key 22 --udid <sim>` sends ⌃⌥⌘S (and `xcui key 41`
+Escape), each through a keyboard that connects only for that command.
 `--synthetic-image <png>` (DEBUG) streams that picture instead, and the pretend display takes the
 picture's size at 2x (a 2752 × 2064 picture fills a 13" iPad in landscape). The README screenshots
 use it with the made-up desktops in `docs/images/source/` (HTML, rendered with headless Chrome:

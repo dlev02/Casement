@@ -238,6 +238,10 @@ decode, input, or Tailscale code.
   edge resize, Finder's menu on a hold). Still needing a real iPad: touches over the tailnet, the
   Pencil and a trackpad beside touch, Home and Control Center swipes (held back, never a tap), Safari's
   hold, the curtain up, and a release-signed host.
+- Select Text (2026-11-30): freezes the picture with Live Text over it (`client.md`, Select Text). Checked on
+  the iPad and iPhone simulators against a synthetic host only. Still needing a real device: selection beside
+  pinch on glass, data detectors, a real hardware keyboard's ⌃⌥⌘S and Escape, VoiceOver, Vision Pro (built, not
+  run) and a 5K or 6K Mac's picture.
 - Connecting card and handoff (2026-11-30): one centered card with timed steps until the picture
   is live, and one screen session per computer (another device opening it takes it: "Now on
   ⟨device⟩", Use Here). Checked on the iPad simulator against synthetic hosts and a second loopback
