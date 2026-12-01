@@ -85,44 +85,8 @@ nonisolated enum VirtualHIDProbe {
         descriptor: Data(gamepadDescriptor), vendorID: vendorID, productID: 0x0002, transport: .virtual,
         product: "Casement Gamepad", manufacturer: "Casement", uniqueID: "casement-virtual-gamepad")
 
-    /// A touchscreen digitizer with five contacts (tip switch, contact ID, X, Y in 0…32767 each)
-    /// and a contact count: report 1, 1 + 5 × 6 bytes.
-    static let touchscreenDescriptor: [UInt8] = {
-        let finger: [UInt8] = [
-            0x09, 0x22,                   //   Usage (Finger)
-            0xA1, 0x02,                   //   Collection (Logical)
-            0x09, 0x42,                   //     Usage (Tip Switch)
-            0x15, 0x00, 0x25, 0x01,       //     Logical 0…1
-            0x75, 0x01, 0x95, 0x01,       //     1 bit × 1
-            0x81, 0x02,                   //     Input (Data, Var, Abs)
-            0x75, 0x07, 0x95, 0x01,       //     7 bits padding
-            0x81, 0x03,                   //     Input (Const)
-            0x09, 0x51,                   //     Usage (Contact Identifier)
-            0x25, 0x0F, 0x75, 0x08,       //     Logical 0…15, 8 bits
-            0x81, 0x02,                   //     Input (Data, Var, Abs)
-            0x05, 0x01,                   //     Usage Page (Generic Desktop)
-            0x26, 0xFF, 0x7F,             //     Logical max 32767
-            0x75, 0x10, 0x95, 0x01,       //     16 bits × 1
-            0x09, 0x30, 0x81, 0x02,       //     Usage (X), Input
-            0x09, 0x31, 0x81, 0x02,       //     Usage (Y), Input
-            0x05, 0x0D,                   //     Usage Page (Digitizers)
-            0xC0,                         //   End Collection
-        ]
-        var descriptor: [UInt8] = [
-            0x05, 0x0D,                   // Usage Page (Digitizers)
-            0x09, 0x04,                   // Usage (Touch Screen)
-            0xA1, 0x01,                   // Collection (Application)
-            0x85, 0x01,                   //   Report ID 1
-        ]
-        for _ in 0 ..< 5 { descriptor += finger }
-        descriptor += [
-            0x09, 0x54,                   //   Usage (Contact Count)
-            0x25, 0x05, 0x75, 0x08, 0x95, 0x01,
-            0x81, 0x02,                   //   Input (Data, Var, Abs)
-            0xC0,                         // End Collection
-        ]
-        return descriptor
-    }()
+    /// The session touchscreen's (`VirtualTouchscreen.descriptor`).
+    static var touchscreenDescriptor: [UInt8] { VirtualTouchscreen.descriptor }
 
     /// A gamepad: 16 buttons, a hat, two sticks (X, Y, Z, Rz) and two triggers (Rx, Ry), 8 bits
     /// each: report 1, 2 + 1 + 6 bytes.

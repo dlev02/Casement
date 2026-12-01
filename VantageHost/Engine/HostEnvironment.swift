@@ -29,6 +29,9 @@ nonisolated struct HostEnvironment: Sendable {
     /// One per session, for the display being streamed; nil when the host can't inject input
     /// (synthetic), and then input is counted but goes nowhere.
     var makeInputSink: (@Sendable (_ displayFrame: CGRect, _ clientOnThisComputer: Bool) -> any InputSink)?
+    /// Whether a screen session's input sink makes a touchscreen for the display it streams
+    /// (`HostCapabilities.touch`); asked per session, with whether the device is on this computer.
+    var takesTouch: @Sendable (_ clientOnThisComputer: Bool) -> Bool = { _ in false }
     /// One per session; nil when the host has no clipboard to share (synthetic): long text is
     /// then typed rather than pasted, and `clipboard` messages are ignored.
     var makeClipboard: (@Sendable () -> any HostClipboard)?
@@ -116,11 +119,15 @@ nonisolated protocol HostStatusMonitor: AnyObject, Sendable {
 /// Where a session's input goes.
 nonisolated protocol InputSink: AnyObject, Sendable {
     func updateDisplayFrame(_ frame: CGRect)
+    /// The streamed display by id as well: a touchscreen belongs to one display.
+    func updateDisplay(id: UInt32, frame: CGRect)
     /// An input-only session: clicks land where the pointer is, and `moveBy` moves it.
     func followPointer()
     func handle(_ event: PointerEvent)
     /// Apple Pencil samples, as tablet events.
     func handle(_ event: StylusEvent)
+    /// Fingers, as real touches on the streamed display.
+    func handle(_ event: TouchEvent)
     func handle(_ event: ScrollEvent)
     func handle(_ event: KeyEvent)
     func typeText(_ text: String)

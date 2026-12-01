@@ -8,6 +8,7 @@ struct TouchSettingsSections: View {
     @AppStorage(ScreenSessionModel.touchModeKey) private var touchMode = InputController.TouchMode.trackpad
     @AppStorage(PointerPreferences.directTouchWithPointerKey) private var directWithPointer = true
     @AppStorage(PointerPreferences.directTouchOneFingerScrollKey) private var directTouchOneFingerScroll = true
+    @AppStorage(PointerPreferences.macTouchKey) private var macTouch = true
     @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
     @AppStorage(TouchAndHold.defaultsKey) private var touchAndHold = TouchAndHold.drag
     @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = InputController.defaultTrackpadSensitivity
@@ -35,13 +36,16 @@ struct TouchSettingsSections: View {
             Toggle("One-Finger Scroll in Direct Touch", isOn: $directTouchOneFingerScroll)
                 .accessibilityIdentifier("settings.directTouchOneFingerScroll")
                 .settingsAnchor("One-Finger Scroll in Direct Touch")
+            Toggle("Mac Touchscreen", isOn: $macTouch)
+                .accessibilityIdentifier("settings.macTouch")
+                .settingsAnchor("Mac Touchscreen")
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
                 .settingsAnchor("Three-Finger Swipes")
         } header: {
             Text("Touch")
         } footer: {
-            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly.")
+            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly. With Mac Touchscreen, a Mac on macOS 27 takes your fingers as real touches instead.")
         }
 
         Section {

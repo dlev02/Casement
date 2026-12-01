@@ -38,6 +38,9 @@ import VantageCore
 ///   Size can be tried without one.
 /// - `--virtual-hid`: try to create a virtual touchscreen and gamepad (`VirtualHIDProbe`) and log
 ///   whether the build's entitlement allows it.
+/// - `--touch-test`: real touches for a test device. A synthetic host offers `touch` and logs every
+///   `touchEvent` it gets (it has no touchscreen); a real host offers it to a device on this same
+///   Mac too (loopback), which it otherwise never does.
 /// - `--local-network`: take local and VPN connections and advertise over Bonjour, as Settings →
 ///   General → Local and VPN Connections does, without writing that setting.
 /// - `--print-pairing-link`: write each pairing link to standard output as it's made, for a test
@@ -118,6 +121,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let removeDeviceAtLaunch: String?
     /// Probe virtual HID device creation at launch (DEBUG only).
     let virtualHID: Bool
+    /// `--touch-test` (DEBUG only).
+    let touchTest: Bool
     let fixedPairingCode: String?
     let port: UInt16
     /// A client on this same Mac may raise the curtain (DEBUG only; for testing it). Real capture
@@ -217,6 +222,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
             removeDeviceAtLaunch = nil
         }
         virtualHID = args.contains("--virtual-hid")
+        touchTest = args.contains("--touch-test")
         if let index = args.firstIndex(of: "--port"), index + 1 < args.count,
            let value = UInt16(args[index + 1]), value > 0 { port = value }
         else { port = 47820 }
@@ -353,6 +359,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         printAccountPairing = false
         removeDeviceAtLaunch = nil
         virtualHID = false
+        touchTest = false
         fixedPairingCode = nil
         port = 47820
         allowsSelfCurtain = false

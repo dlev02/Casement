@@ -198,6 +198,11 @@ decode, input, or Tailscale code.
 
 ## Known limitations
 
+- Windows virtual display (2026-11-30): Casement Host drives an IddCx driver (SudoVDA's protocol)
+  to give a device a display of its own pixels, falling back to monitor modes; built and tested on
+  this Mac only. Nothing has run on a PC, and Casement's own signed driver package isn't built yet
+  (`WindowsHost/driver/README.md`, `docs/research/windows-virtual-display.md`).
+
 - Client polish of 2026-11-22 (three-finger swipes, dictation Pause/Resume and history, Parakeet
   on the device, Settings as a sheet, the Mac's bordered buttons and empty list): built for iOS,
   visionOS and macOS and checked in the iPhone simulator. Still needing hands: the three-finger
@@ -218,6 +223,19 @@ decode, input, or Tailscale code.
 - Curtain (2026-11-06) still needs hands and eyes: physical keys and mouse being dropped, ⌃⌥⌘L and
   Windows-L, the guard's lock path, click-through on Windows, and what the PC's panel shows. No real
   iPad has connected with it yet.
+
+- Mac Touchscreen (2026-11-30): fingers in Direct Touch reach a Mac on macOS 27 as real touches
+  (`VirtualTouchscreen`, Mac Touchscreen in `input.md`). Checked from the iPad simulator against a
+  synthetic host and, over loopback, a profile-signed host on this Mac (taps, pinch, title bar drag,
+  edge resize, Finder's menu on a hold). Still needing a real iPad: touches over the tailnet, the
+  Pencil and a trackpad beside touch, Home and Control Center swipes (held back, never a tap), Safari's
+  hold, the curtain up, and a release-signed host.
+- Connecting card and handoff (2026-11-30): one centered card with timed steps until the picture
+  is live, and one screen session per computer (another device opening it takes it: "Now on
+  ⟨device⟩", Use Here). Checked on the iPad simulator against synthetic hosts and a second loopback
+  client, and in loopback tests on both hosts; never between two real devices, with a real Mac's
+  virtual display or a PC's fitted mode changing hands, or with Face ID during a real unlock before
+  the picture (`client.md`, Connecting card; One screen at a time in `connection.md`).
 
 - Unlocking (2026-11-30): a session unlocks a computer it finds locked by itself (`AutoUnlock`,
   `input.md`): a Mac through Screen Sharing, a PC by typing its saved PIN at the lock screen through

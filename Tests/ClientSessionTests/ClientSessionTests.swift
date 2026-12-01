@@ -140,6 +140,45 @@ struct ClientSessionTests {
         try await server.value
     }
 
+    /// Another device took the screen over: the session stops there, nothing reconnects (not even
+    /// coming back to the app), and connecting again (Use Here) takes it back.
+    @Test @MainActor func aHandoffStopsTheSessionUntilUseHere() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+        let connections = Mutex(0)
+        let server = Task { () -> MessageChannel in
+            var iterator = channels.makeAsyncIterator()
+            let first = try #require(await iterator.next())
+            connections.withLock { $0 += 1 }
+            _ = try await authenticate(first, status: .ok, paired: true)
+            guard case .selectDisplay? = try await first.receive() else { throw TestFailure.unexpectedMessage }
+            try await first.send(.disconnect(DisconnectMessage(reason: "Now on iPhone.", movedToName: "iPhone", movedToModel: "iPhone18,1")))
+            let second = try #require(await iterator.next())
+            connections.withLock { $0 += 1 }
+            _ = try await authenticate(second, status: .ok, paired: true)
+            guard case .selectDisplay? = try await second.receive() else { throw TestFailure.unexpectedMessage }
+            return second
+        }
+        let session = ClientSession(identity: DeviceIdentity())
+        session.reconnectDelay = { _ in .milliseconds(20) }
+        defer { session.disconnect() }
+        let device = SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue)
+        let viewport = Viewport(widthPoints: 800, heightPoints: 600, scale: 2)
+        session.connect(to: device, viewport: viewport)
+        let handoff = SessionHandoff(name: "iPhone", model: "iPhone18,1")
+        try await eventually { session.state == .handedOff(handoff) }
+        #expect(handoff.deviceName == "your iPhone")
+        session.retryNow() // coming back to the app
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(session.state == .handedOff(handoff))
+        #expect(connections.withLock { $0 } == 1)
+
+        session.connect(to: device, viewport: viewport) // Use Here
+        try await eventually { session.state == .connected }
+        #expect(connections.withLock { $0 } == 2)
+        await (try server.value).close()
+    }
+
     @Test @MainActor func disconnectCancelsPendingHandshake() async throws {
         let (listener, channels) = try await listen()
         defer { listener.cancel() }

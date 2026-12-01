@@ -130,6 +130,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.
+- **Search closes on the second tap** (2026-11-30): Win S opens Windows Search but doesn't close it
+  (checked on build 26300 with real and injected presses; Win Tab does toggle Task View). So the
+  translator sends Escape instead of Win S while SearchHost.exe owns the foreground window
+  (`SearchWindow.IsInFront`, passed to `WindowsInputTranslator` as `isSearchOpen`; null on a
+  synthetic host), without pressing Win (Win down and up alone opens Start) and dropping that S's
+  repeats and release. Checked on the PC: Escape through the host path closes Search and returns
+  focus; the translator's sequences were checked here with a throwaway test.
 - **Long text is pasted**: a `textInput` over 16 UTF-16 units (dictation, a paste from the iPad)
   goes through the clipboard as on the Mac, since Electron/Chromium apps and some games drop
   `KEYEVENTF_UNICODE` bursts; 16 or fewer are typed. `ClipboardPaster` (one per listener) calls
@@ -194,7 +201,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   Quick Settings', never a Mac app ported over. **Settings window**: Mica across the whole window
   (NavigationView's rounded content panel is made transparent in `App.xaml`: a card on a panel on a
   window was the box in a box); `PageShell` is every page's frame (a title that stays put above a
-  scrolling column, left-aligned, ≤ 1000 wide); rows are `SettingsCard`/`SettingsExpander`
+  scrolling column, left-aligned, ≤ 1000 wide; a wheel nothing in the window used, such as one
+  over the navigation pane after a tap on a page's name, scrolls the page: `MainWindow.OnUnusedWheel`,
+  measured on the test PC 2026-11-30 from 0 % to 89 % for a slow two-finger drag); rows are `SettingsCard`/`SettingsExpander`
   (CommunityToolkit, MIT), label and description on the left, control on the trailing edge, 4
   between cards, 24 above a section heading, and `CardStyle` only for free-form content (the code,
   transfer rows). The pane is adaptive (names from 900 wide, icons from 640, overlay below; minimum
@@ -405,9 +414,38 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   readback 0.2 ms mean; WGC here sends nothing at all for a truly still screen. Tests:
   `FrameChangeTests`, `FrameComparerGpuTests` (skipped without a D3D11 device; prints the 4K cost,
   ~0.65 ms per frame with a synchronous readback). A real 22H2/23H2 or Windows 10 PC is unchecked.
-- **Display fitting** (the Mac's virtual display; Windows has none without a signed Indirect Display
-  Driver): `selectDisplay{fitViewport, useVirtualDisplay: true}` switches the main display's mode and
-  scale. **Scale** (`DisplayScales`): Windows App (RDP) makes its own session at the device's pixels
+- **Virtual display** (2026-11-30, the Mac's virtual display ported; decision and sources in
+  [`docs/research/windows-virtual-display.md`](../research/windows-virtual-display.md)):
+  `HostEnvironment.DisplayFitter` is `Capture/VirtualDisplay/VirtualDisplayFitter`, in front of the
+  monitor-mode `DisplayFitter` below. When an IddCx driver speaking SudoVDA's protocol answers
+  (Casement Virtual Display, interface `{225780ba-…}`, else an installed SudoVDA), a fit adds a
+  monitor of the device's own pixels (`VirtualDisplayPlan`: points × scale, even, long side ≤ 5120,
+  short side ≥ 720, 120 Hz, scale from `DisplayScales.Choose`, a GUID hashed from the shape), waits
+  ≤ 5 s for Windows to turn it on, sets its mode (`CDS_FULLSCREEN`) and scale, and makes it main by
+  moving every source so it is at 0, 0 (`SetDisplayConfig`, never `SDC_SAVE_TO_DATABASE`, so
+  removing it brings back Windows' saved arrangement). The physical monitors stay on at their own
+  modes. The same shape is `Unchanged`; a new shape adds the new monitor before removing the old;
+  another device is `Busy`; restore removes it. The driver's watchdog is pinged every second while a
+  display is up, so a crashed or hung host loses it ~3 s later; a driver that stops answering drops
+  the hold. No driver, a refusal, or a monitor that never comes on falls back to the mode fitter.
+  `DisplayEnumerator` names it "Casement Virtual" (`isVirtual`); `DisplayChoice` stops waiting for
+  the old main display's size once another display is main. **Never** `SDC_SAVE_TO_DATABASE` or a
+  registry mode write for it, and never keep it without the pinger. Install: Settings › Display ›
+  Virtual display (shown when Setup put a package in `VirtualDisplay\` beside the host, or it is
+  installed) runs `CasementHostService.exe install-display` elevated (`DisplayDriverInstaller`:
+  trusts the package's `.cer` if any, `SetupCopyOEMInf`, a root device `Root\Casement\VirtualDisplay`,
+  `UpdateDriverForPlugAndPlayDevices`); `uninstall-display` and Casement Host's uninstaller remove
+  the device, the store package and the certificates (`HKLM\SOFTWARE\Casement\VirtualDisplay`).
+  The package is built and signed on the PC from the fork recipe in `WindowsHost/driver/README.md`
+  into `driver/dist/<arch>/` (ignored), which `copy-virtual-display.ps1` puts in a build. Tests:
+  `VirtualDisplayTests` (the plan, the driver's bytes, the fitter with a fake driver and clock).
+  **Needs the PC** (nothing here has run on Windows yet): with Apollo's SudoVDA installed, an 11"
+  iPad fills edge to edge at 2420 × 1668 and 200 % while the PG32UCDM stays at its 240 Hz mode; a
+  rotation; disconnect makes the monitor main again; killing `VantageHost.exe` mid-session removes the
+  display within ~3 s; whether Memory Integrity blocks a non-Microsoft driver signature on x64; then
+  the Casement build installed and removed from Settings. ARM64 needs Microsoft attestation signing.
+- **Display fitting** (no virtual display driver): `selectDisplay{fitViewport, useVirtualDisplay: true}`
+  switches the main display's mode and scale. **Scale** (`DisplayScales`): Windows App (RDP) makes its own session at the device's pixels
   and scale (`RdpCoreTS` event 168 on the test PC: an iPad at 2420×1570; a Mac session running at 192 DPI),
   which is why its taskbar looks right on an iPad; a mode alone gave 2560×1600 at 100%, far smaller.
   `DisplayScales.Choose` picks the step giving the desktop about the device's own points (floor 1024×720
@@ -428,7 +466,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   mode, and ≥ viewport points × the display's scale; keep the current mode when its shape is within
   1% of the viewport's; else the best coverage (letterboxed fraction), ties by pixel count nearest
   viewport × device scale; switch only for ≥ 5% more coverage (portrait devices and 16:9 phones keep
-  the mode). `Host/DisplayChoice` (one per session) owns display choice and fitting: `Wanted(select)`
+  the mode). A custom resolution of the device's exact shape added by hand (NVIDIA Control Panel, AMD
+  Software, CRU; impossible on NVIDIA while DSC is on) wins at its own refresh rate, so 2420 × 1668
+  at 60 Hz beats 2048 × 1536 on the 240 Hz monitor. `DisplayScales.Choose` reads its 1024 × 720-point
+  floor as long × short side (portrait virtual displays). `Host/DisplayChoice` (one per session) owns display choice and fitting: `Wanted(select)`
   remembers whether the device wants the display fitted, `ChooseAsync(select)` (with capture
   stopped) lists the displays, fits or restores the mode as wanted, waits ≤ 1 s for the new size
   so `streamConfig` reports the new mode, then `LayoutSettle` (1200 ms) more so windows and the
@@ -442,7 +483,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   connection died), and a session that ends without a goodbye (no `disconnect` from the device, not
   ended by the host) lets go after `ReconnectGrace` (10 s) unless the device fits it again, so a
   dropped connection's reconnect doesn't switch the PC back and forth. A goodbye, `restoreDisplays`
-  and listener stop restore at once; another device asking during a grace ends it first. Casement's
+  and listener stop restore at once; another device asking during a grace ends it first. A screen
+  session from another device takes the screen (`HostListener.TakeOverScreenAsync`, One screen at a
+  time in [connection.md](connection.md)): the displaced session's goodbye restores its mode before
+  the new device fits its own, so `Busy` no longer comes up between two devices. Casement's
   closes the screen with `disconnect` (`ClientSession.disconnect(endingSession: true)`), so a
   deliberate close restores at once (~15 ms, the mode back ~1 s later) while a drop or the app going
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or
@@ -521,9 +565,9 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 72 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 75 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`). Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

@@ -122,6 +122,8 @@ actor HostSession {
     private let onStreaming: @Sendable (HostSession, _ name: String, _ model: String, _ key: String) -> Void
     /// Tells the controller the handshake is over, so it stops counting this session as pending.
     private let onAuthenticated: @Sendable (HostSession) -> Void
+    /// One screen at a time (`ScreenHandoff`): nil leaves other devices' screens alone (tests).
+    private let handoff: ScreenHandoff?
     /// `--capture-fails-for` (DEBUG): capture fails until then.
     private var captureFailsUntil: ContinuousClock.Instant?
     /// The device subscribed to the running apps (`appCommand`).
@@ -138,8 +140,10 @@ actor HostSession {
          attachTokens: AttachTokenRegistry<HostSession>, onFileChannel: @escaping @Sendable (HostFileChannel) -> Void,
          onStreaming: @escaping @Sendable (HostSession, String, String, String) -> Void = { _, _, _, _ in },
          onAuthenticated: @escaping @Sendable (HostSession) -> Void = { _ in },
+         handoff: ScreenHandoff? = nil,
          onEnded: @escaping @Sendable (HostSession) -> Void) {
         self.channel = channel
+        self.handoff = handoff
         self.onAuthenticated = onAuthenticated
         self.identity = identity
         self.trust = trust
@@ -236,7 +240,8 @@ actor HostSession {
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
                                                        agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
-                                                       stillFrame: env.platform == .macOS, model: env.model)
+                                                       stillFrame: env.platform == .macOS, touch: env.takesTouch(isLoopbackPeer),
+                                                       model: env.model)
 
         switch kind {
         case .availabilityCheck:
@@ -264,6 +269,14 @@ actor HostSession {
             if let refusal = SessionAdmission.screenRefusal(host: abilities) {
                 try await channel.send(.authResult(refusal))
                 throw SessionError.authFailed
+            }
+            // One screen at a time: another device's screen session hands over to this one and
+            // finishes tearing down first, so a virtual display it made is gone before this looks.
+            if let handoff {
+                await handoff.claim(self, key: DeviceIdentity.fingerprint(of: hello.clientPublicKey),
+                                    name: hello.clientName, model: hello.deviceModel)
+                // Handed on to yet another device (or removed) meanwhile.
+                guard state == .handshaking else { return false }
             }
             // A sleeping display lists no displays at all, so wake it before looking.
             if power.isDisplayAsleep { await wakeDisplayForStreaming() }
@@ -383,6 +396,24 @@ actor HostSession {
                 interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
+            case .touchEvent(let event):
+                pacer?.noteInput()
+                interruptStill()
+                env.agents?.humanInput()
+                let lifting = event.contacts.allSatisfy { $0.phase == .up || $0.phase == .cancel }
+                if admitsInput(isRelease: lifting) { injector?.handle(event) }
+                if usesWindowAssist, let landed = event.contacts.first(where: { $0.phase == .down }) {
+                    // A finger landing is a press for the text-field keyboard and window assist.
+                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(landed.x), y: $0.display.originY + Double(landed.y)) }
+                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                }
+                #if DEBUG
+                // A synthetic host has no touchscreen: say what arrived, so a test can check it.
+                if injector == nil {
+                    let summary = event.contacts.map { "\($0.id):\($0.phase)@\(String(format: "%.1f,%.1f", $0.x, $0.y))" }.joined(separator: " ")
+                    log.info("synthetic touch [\(summary, privacy: .public)] modifiers \(event.modifiers.rawValue, privacy: .public)")
+                }
+                #endif
             case .textInput(let input):
                 env.agents?.humanInput()
                 interruptStill()
@@ -605,7 +636,8 @@ actor HostSession {
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
         if let makeInputSink = env.makeInputSink {
-            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame, isLoopbackPeer) }
+            if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
+            injector?.updateDisplay(id: chosen.id, frame: frame)
         }
 
         let capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
@@ -1301,6 +1333,15 @@ actor HostSession {
         try? await channel.send(.hostStatus(status))
     }
 
+    /// Another device took the screen over (`ScreenHandoff`): tell this one where it went, so it
+    /// says so and doesn't reconnect by itself, and end the session.
+    func endMovedTo(name: String, model: String) async {
+        guard state != .closed else { return }
+        log.info("the screen moved to another device; ending this session")
+        try? await channel.send(.disconnect(DisconnectMessage(reason: "Now on \(name).", movedToName: name, movedToModel: model)))
+        await teardown()
+    }
+
     /// Disconnect in the menu: tell the device and end the session.
     func endFromThisMac() async {
         guard state != .closed else { return }
@@ -1332,6 +1373,7 @@ actor HostSession {
         let wasFilesOnly = state == .filesOnly
         state = .closed
         attachTokens.revoke(owner: self)
+        await handoff?.release(self)
         // The channel goes first, so a receive loop still running ends now and nothing it was
         // about to do (a curtain request, a display change, input) lands on a dead session.
         await channel.close()

@@ -123,7 +123,7 @@ final class DictationController {
     private var localEngine: (any OnDeviceSpeechEngine)?
     private var localTranscription: Task<String, any Error>?
     private var capture: MicrophoneCapture?
-    /// Closes the microphone a moment after Pause (the same tail as stopping).
+    /// Mutes the microphone a moment after Pause (the same tail as stopping), then closes it.
     private var pauseTask: Task<Void, Never>?
     /// Mic audio for the Mac, in capture order, drained on the main actor.
     private var uplink: AsyncStream<Data>.Continuation?
@@ -161,6 +161,8 @@ final class DictationController {
     /// How long the microphone stays open after the user stops: push-to-talk fingers lift while
     /// the last word is still sounding.
     static let captureTail: Duration = .milliseconds(400)
+    /// How long a paused dictation keeps the microphone open (muted) before letting it go.
+    static let pauseHold: Duration = .seconds(15)
     /// Uplink audio held for a preview that isn't ready yet (60 s of 16 kHz PCM16); past this
     /// the preview is skipped.
     static let previewBacklogLimit = 60 * 16_000 * 2
@@ -267,40 +269,72 @@ final class DictationController {
         }
     }
 
-    /// Closes the microphone and freezes the clock. The clip, the transcript and (on the Mac
-    /// route) the Mac's open clip all stay as they are until Resume, Stop, Send or Cancel.
+    /// Mutes the microphone and freezes the clock. The clip, the transcript and (on the Mac
+    /// route) the Mac's open clip all stay as they are until Resume, Stop, Send or Cancel. The
+    /// microphone itself stays open, its audio dropped, for `pauseHold`, so a quick Resume carries
+    /// on at once: reopening it restarts the audio session, which takes a second or more when a
+    /// Bluetooth headset has to switch to its microphone.
     func pause() {
         guard phase == .listening else { return }
         elapsedBeforePause = elapsed(at: .now)
         startedAt = nil
         phase = .paused
         level = 0
+        schedulePauseRelease()
+    }
+
+    private func schedulePauseRelease() {
         let attempt = self.attempt
+        pauseTask?.cancel()
         pauseTask = Task { [weak self] in
             // The same tail as stopping: the tap lands while the last word is still sounding.
             try? await Task.sleep(for: Self.captureTail)
             guard let self, !Task.isCancelled, attempt == self.attempt, self.phase == .paused else { return }
+            self.capture?.setMuted(true)
+            do { try await Task.sleep(for: Self.pauseHold) } catch { return }
+            guard attempt == self.attempt, self.phase == .paused else { return }
             self.stopObservingInterruptions()
             self.releaseMicrophone()
         }
     }
 
-    /// Opens the microphone again and carries on with the same clip and transcript.
+    /// Unmutes the microphone, or opens it again after a long pause, and carries on with the same
+    /// clip and transcript.
     func resume() {
         guard phase == .paused else { return }
         pauseTask?.cancel()
         pauseTask = nil
-        if capture == nil {
-            do {
-                try openMicrophone()
-            } catch {
-                log.error("dictation couldn't resume: \(error.localizedDescription, privacy: .public)")
-                fail(plainFailure(for: error))
-                return
-            }
-        }
         startedAt = .now
         phase = .listening
+        if let capture {
+            capture.setMuted(false)
+            return
+        }
+        let attempt = self.attempt
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.openMicrophone()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard attempt == self.attempt else { return }
+                self.log.error("dictation couldn't resume: \(error.localizedDescription, privacy: .public)")
+                self.fail(self.plainFailure(for: error))
+                return
+            }
+            switch self.phase {
+            case .listening:
+                break
+            case .paused:
+                // Paused again while the microphone was opening.
+                self.capture?.setMuted(true)
+                self.schedulePauseRelease()
+            default:
+                // Stopped while it was opening: the stop has already taken what was heard.
+                self.releaseMicrophone()
+            }
+        }
     }
 
     func cancel() {
@@ -575,7 +609,7 @@ final class DictationController {
                 for await chunk in samples { self?.upload(chunk) }
             }
         }
-        try openMicrophone()
+        try await openMicrophone()
         logStage("microphone started")
         elapsedBeforePause = 0
         startedAt = .now
@@ -584,7 +618,8 @@ final class DictationController {
 
     /// Starts a microphone capture feeding this dictation: at the start, and again after a pause
     /// (a stopped capture has flushed its converters and can't be started twice).
-    private func openMicrophone() throws {
+    private func openMicrophone() async throws {
+        let attempt = self.attempt
         let uplink = self.uplink
         let transcriber = self.transcriber
         let capture = MicrophoneCapture(
@@ -601,10 +636,18 @@ final class DictationController {
             })
         onMicrophoneActive?(true)
         do {
-            try capture.start()
+            // Activating the audio session can block for a second or more (a Bluetooth headset
+            // switching to its microphone), so it happens off the main actor.
+            try await Task.detached(priority: .userInitiated) { try capture.start() }.value
         } catch {
-            onMicrophoneActive?(false)
+            if self.capture == nil { onMicrophoneActive?(false) }
             throw error
+        }
+        guard attempt == self.attempt else {
+            // Cancelled while the microphone was starting.
+            Task.detached(priority: .userInitiated) { capture.stop() }
+            if self.capture == nil { onMicrophoneActive?(false) }
+            throw CancellationError()
         }
         self.capture = capture
         observeInterruptions(of: capture)

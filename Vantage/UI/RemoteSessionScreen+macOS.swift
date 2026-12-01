@@ -50,6 +50,7 @@ extension RemoteSessionLayout {
         case .reconnecting, .suspended: return "Reconnecting…"
         case .pairingRequired: return "Pairing"
         case .failed: return "Not connected"
+        case .handedOff(let handoff): return "Now on \(handoff.deviceName)"
         default: return ""
         }
     }

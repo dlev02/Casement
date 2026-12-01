@@ -31,6 +31,8 @@ final class HostController {
     private var fileSessions: [HostSession] = []
     /// Tokens a session's second (file) connection presents to join it.
     private let attachTokens = AttachTokenRegistry<HostSession>()
+    /// One screen at a time: a device signing in for the screen takes it from any other.
+    private let screenHandoff = ScreenHandoff()
     /// Connected clients with a file channel, most recent last.
     private(set) var fileChannels: [HostFileChannel] = []
     /// Files moving this run (both ways), newest last, for the menu.
@@ -121,7 +123,8 @@ final class HostController {
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                                                  captureFailsFor: captureFailsFor,
                                                  apps: SyntheticApps(cycleEvery: options.syntheticAppCycleSeconds.map { .seconds($0) }),
-                                                 windows: SyntheticWindowAssist(textFocusOnClick: options.syntheticTextFocus))
+                                                 windows: SyntheticWindowAssist(textFocusOnClick: options.syntheticTextFocus),
+                                                 touch: options.touchTest)
         }
         return MacHostEnvironment.make(hostName: hostName, platform: options.platform, allowsSelfCurtain: options.allowsSelfCurtain,
                                        fileDestination: files, captureFailsFor: captureFailsFor)
@@ -608,6 +611,7 @@ final class HostController {
                                   onAuthenticated: { [weak self] session in
                                       Task { @MainActor in self?.pendingHandshakes.remove(ObjectIdentifier(session)) }
                                   },
+                                  handoff: screenHandoff,
                                   onEnded: { [weak self] ended in Task { @MainActor in self?.remove(ended) } })
         pendingHandshakes.insert(ObjectIdentifier(session))
         // A files-only session isn't a connected screen: it stays out of the status and the

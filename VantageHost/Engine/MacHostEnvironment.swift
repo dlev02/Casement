@@ -21,8 +21,10 @@ nonisolated enum MacHostEnvironment {
                             #if DEBUG
                             InputEventLog.startIfRequested()
                             #endif
-                            return InputInjector(displayFrame: frame, allowsVirtualHID: !clientOnThisComputer)
+                            return InputInjector(displayFrame: frame, allowsVirtualHID: !clientOnThisComputer,
+                                                 allowsTouch: takesTouch(clientOnThisComputer: clientOnThisComputer))
                         },
+                        takesTouch: { takesTouch(clientOnThisComputer: $0) },
                         makeClipboard: { ClipboardBridge() },
                         audio: MacAudio(), curtain: MacCurtain(allowsSelfCurtain: allowsSelfCurtain),
                         dictation: MacDictation(), peers: TailscalePeers(),
@@ -30,6 +32,18 @@ nonisolated enum MacHostEnvironment {
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
                         naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
                         openSiri: { Task { @MainActor in openSiri() } })
+    }
+
+    /// Fingers as real touches: only where a touchscreen can be made (macOS 27 and the virtual HID
+    /// entitlement), not when input is held to CGEvents (`--input-path cgevent`), and not for a
+    /// device on this same Mac unless a DEBUG test asks (`--touch-test`): its touches would land
+    /// on the desktop it is shown on.
+    static func takesTouch(clientOnThisComputer: Bool) -> Bool {
+        guard InputPathChoice.current != .cgEvent, VirtualTouchscreen.isAvailable else { return false }
+        #if DEBUG
+        if clientOnThisComputer { return HostOptions.shared.touchTest }
+        #endif
+        return !clientOnThisComputer
     }
 
     /// Siri's launcher app (`com.apple.siri.launcher`, a background app): opening it starts Siri

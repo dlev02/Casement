@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using Vantage.Host.Windows.Capture.VirtualDisplay;
 using Vantage.Protocol.Messages;
 using Windows.Win32;
 using Windows.Win32.Devices.Display;
@@ -65,7 +66,8 @@ public static unsafe class DisplayEnumerator
 
             targets.TryGetValue(gdiName, out var target);
             var isPrimary = (info.monitorInfo.dwFlags & 1u) != 0; // MONITORINFOF_PRIMARY
-            var friendly = string.IsNullOrWhiteSpace(target.FriendlyName)
+            var friendly = target.IsVirtual ? VirtualDisplayPlan.DisplayName
+                : string.IsNullOrWhiteSpace(target.FriendlyName)
                 ? (target.IsBuiltIn ? "Built-in Display" : $"Display {number}")
                 : target.FriendlyName;
 
@@ -82,7 +84,7 @@ public static unsafe class DisplayEnumerator
                 OriginY = rect.top,
                 IsMain = isPrimary,
                 IsBuiltIn = target.IsBuiltIn,
-                IsVirtual = false,
+                IsVirtual = target.IsVirtual,
                 RefreshRate = refresh,
             }, handle, gdiName));
         }
@@ -98,9 +100,9 @@ public static unsafe class DisplayEnumerator
         return true;
     }
 
-    private readonly record struct TargetInfo(string? FriendlyName, bool IsBuiltIn);
+    private readonly record struct TargetInfo(string? FriendlyName, bool IsBuiltIn, bool IsVirtual);
 
-    /// <summary>GDI source name (<c>\\.\DISPLAYn</c>) → the monitor's friendly name and output technology.</summary>
+    /// <summary>GDI source name (<c>\\.\DISPLAYn</c>) → the monitor's friendly name, output technology, and whether it's a virtual display this host added.</summary>
     private static Dictionary<string, TargetInfo> TargetsBySourceName(ILogger? log)
     {
         var result = new Dictionary<string, TargetInfo>(StringComparer.OrdinalIgnoreCase);
@@ -138,7 +140,9 @@ public static unsafe class DisplayEnumerator
                     friendly = NativeText(target.monitorFriendlyDeviceName.AsReadOnlySpan());
 
                 var gdiName = NativeText(source.viewGdiDeviceName.AsReadOnlySpan());
-                result.TryAdd(gdiName, new TargetInfo(friendly, DisplayMath.IsBuiltIn((uint)path.targetInfo.outputTechnology)));
+                var ours = VirtualDisplayFitter.IsOurs(new VirtualDisplayTarget(
+                    VirtualDisplayProtocol.Luid(path.targetInfo.adapterId.LowPart, path.targetInfo.adapterId.HighPart), path.targetInfo.id));
+                result.TryAdd(gdiName, new TargetInfo(friendly, DisplayMath.IsBuiltIn((uint)path.targetInfo.outputTechnology), ours));
             }
             return result;
         }

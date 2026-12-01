@@ -38,6 +38,8 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
     private var analyzerResampler: AudioResampler?
     private var uplinkResampler: AudioResampler?
     private var isRunning = false
+    /// Paused: the engine keeps running so Resume is instant, but its audio goes nowhere.
+    private var isMuted = false
     private var loggedTapSize = false
 
     init(analyzerFormat: AVAudioFormat?, wantsUplink: Bool,
@@ -109,12 +111,18 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
         #endif
     }
 
+    /// Drops the microphone's audio (and its level) until unmuted, leaving the engine and the
+    /// audio session as they are.
+    func setMuted(_ muted: Bool) {
+        lock.withLock { isMuted = muted }
+    }
+
     // MARK: Audio thread
 
     private func process(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         defer { lock.unlock() }
-        guard isRunning else { return }
+        guard isRunning, !isMuted else { return }
         if !loggedTapSize {
             // What a stop can lose at most: the tap buffer that was still filling.
             loggedTapSize = true

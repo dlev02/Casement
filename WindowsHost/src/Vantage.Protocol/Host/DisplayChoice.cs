@@ -150,12 +150,14 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
 
         // The monitor's rect follows the mode at once, but give it a moment (≤ 1 s) to report the
         // new size so streamConfig describes the mode being shown, then let the desktop redraw at it.
+        // A virtual display made main instead leaves the old main as it was: that shows at once.
         var started = time.GetTimestamp();
         while (true)
         {
             var now = await screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
-            var after = main is null ? null : now.FirstOrDefault(d => d.Id == main.Id);
-            if (main is null || after is null || after.PixelWidth != main.PixelWidth || after.PixelHeight != main.PixelHeight
+            var newMain = now.FirstOrDefault(d => d.IsMain);
+            var after = main is null ? null : newMain is not null && newMain.Id != main.Id ? newMain : now.FirstOrDefault(d => d.Id == main.Id);
+            if (main is null || after is null || after.Id != main.Id || after.PixelWidth != main.PixelWidth || after.PixelHeight != main.PixelHeight
                 || after.Scale != main.Scale
                 || time.GetElapsedTime(started) >= ModeSettleLimit)
             {

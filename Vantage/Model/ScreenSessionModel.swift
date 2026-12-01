@@ -207,6 +207,9 @@ final class ScreenSessionModel {
     private(set) var hasSavedAccountName = false
     /// Unlocking a Mac that the session found locked, without the banner's button (`AutoUnlock`).
     private(set) var autoUnlock = AutoUnlock()
+    /// When unlocking began and ended on this connection, for the connecting card's Unlock step.
+    private var unlockStartedAt: Date?
+    private var unlockEndedAt: Date?
     /// VoiceOver is on, so notices stay long enough to reach their buttons.
     var usesVoiceOver = false {
         didSet { dictation.sentLinger = .seconds(usesVoiceOver ? 15 : 5) }
@@ -358,6 +361,40 @@ final class ScreenSessionModel {
 
     var isConnected: Bool { session.state == .connected }
     var isLive: Bool { isConnected && (hasPicture || isInputOnly) }
+    /// Another device took the computer's screen over (`ClientSession.State.handedOff`).
+    var handoff: SessionHandoff? {
+        if case .handedOff(let handoff) = session.state { handoff } else { nil }
+    }
+
+    /// The steps the connecting card lists until the picture is up (`ConnectingStages`).
+    var connectingStages: [ConnectingStages.Stage] {
+        ConnectingStages.make(progress: session.progress, isConnected: isConnected, unlock: unlockStage)
+    }
+
+    /// How far unlocking a computer found locked has gone; nil while it isn't locked and wasn't
+    /// unlocked on the way.
+    private var unlockStage: ConnectingStages.Unlock? {
+        guard isConnected else { return nil }
+        let locked = session.hostStatus?.isScreenLocked == true
+        let since = unlockStartedAt ?? session.progress.signedIn ?? .now
+        if isUnlocking {
+            return confirmationTask != nil && screenSharingTyping != .typing ? .confirming(since: since) : .typing(since: since)
+        }
+        if locked { return .needsYou }
+        if let started = unlockStartedAt, let ended = unlockEndedAt { return .done(seconds: ended.timeIntervalSince(started)) }
+        return nil
+    }
+
+    /// Face ID before the password, or the password going in, for a lock (by itself or from Unlock).
+    private var isUnlocking: Bool {
+        let locked = session.hostStatus?.isScreenLocked == true
+        return isUnlockingAutomatically || (locked && (confirmationTask != nil || screenSharingTyping == .typing))
+    }
+
+    /// The card's Unlock step is waiting on Face ID (Touch ID, Optic ID, the passcode).
+    var isConfirmingUnlock: Bool {
+        if case .confirming? = unlockStage { true } else { false }
+    }
     /// Why there's no live picture, if the computer has said.
     var screenNote: ScreenNote? {
         if session.isDisplayAsleep { return .asleep }
@@ -1375,12 +1412,15 @@ final class ScreenSessionModel {
         switch message {
         case .pointerEvent(let event) where event.action == .down:
             textFocusKeyboard.notePress(at: .now)
-        case .keyEvent, .textInput, .stylusEvent, .pointerEvent:
+        case .touchEvent(let event) where event.contacts.contains(where: { $0.phase == .down }):
+            textFocusKeyboard.notePress(at: .now) // a finger landing is a press, as a click is
+        case .keyEvent, .textInput, .stylusEvent, .pointerEvent, .touchEvent:
             break
         default:
             return
         }
         if case .pointerEvent(let event) = message, event.action != .down { return }
+        if case .touchEvent(let event) = message, !event.contacts.contains(where: { $0.phase == .down }) { return }
         if sentDictation != nil { sentDictation = nil }
         dictation.closeSent()
         clipboardOffer.clear()
@@ -1473,6 +1513,14 @@ final class ScreenSessionModel {
                                            canUnlock: model.canUnlockAutomatically)
         }
         watch({ $0.isAutoUnlockReady }) { model, ready in model.autoUnlockReadinessChanged(ready) }
+        watch({ $0.isUnlocking }) { model, unlocking in
+            if unlocking {
+                if model.unlockStartedAt == nil || model.unlockEndedAt != nil { model.unlockStartedAt = .now }
+                model.unlockEndedAt = nil
+            } else if model.unlockStartedAt != nil {
+                model.unlockEndedAt = .now
+            }
+        }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
@@ -1604,6 +1652,8 @@ final class ScreenSessionModel {
             #endif
         } else {
             announce(state)
+            unlockStartedAt = nil
+            unlockEndedAt = nil
             expectFirstFrame(requiringNewConfig: false)
             dictation.connectionLost()
             macAudio.connectionLost()
@@ -1663,6 +1713,7 @@ final class ScreenSessionModel {
         case .reconnecting: "Reconnecting to \(device.name)"
         case .pairingRequired: "Enter the pairing code shown on \(host.the)"
         case .failed(let message): message
+        case .handedOff(let handoff): "Now on \(handoff.deviceName)"
         default: nil
         }
         if let text { AccessibilityNotification.Announcement(text).post() }

@@ -78,12 +78,43 @@ final class RemoteInteractionView: UIView {
     private var fingersTouchBesidePointer: Bool {
         input.preferences.directTouchWithPointer && ConnectedInputDevices.shared.hasPointer
     }
+
+    /// Fingers on the picture that the Mac has (or is about to have) as touches.
+    private var fingerTouches = FingerTouches()
+    /// Sends fingers held back at the screen's edge once they've stayed long enough.
+    private var heldFingerRelease: DispatchWorkItem?
     #endif
+
+    /// The host takes fingers as real touches (`HostCapabilities.touch`: a Mac on macOS 27).
+    var hostTakesTouch = false {
+        didSet {
+            #if os(iOS)
+            if !hostTakesTouch { cancelFingerTouches() }
+            #endif
+        }
+    }
+
+    /// Mac Touchscreen (Settings → Controls, on by default): where fingers touch the computer
+    /// directly and the host takes real touches, they skip the tap, pan and hold recognizers and go
+    /// out as touches, so the Mac's own touch handling applies (title bar drags, edge resizing,
+    /// touch scrolling, pinch). The Pencil, a mouse and a trackpad keep their own paths, and the
+    /// lower half of an iPhone Duo stays a trackpad.
+    private var takesFingersAsTouches: Bool {
+        #if os(iOS)
+        hostTakesTouch && input.preferences.macTouch && !isTrackpadSurface && !input.relativeOnly
+            && (input.mode == .direct || fingersTouchBesidePointer)
+        #else
+        false
+        #endif
+    }
 
     init(input: InputController, displayLayer: AVSampleBufferDisplayLayer?) {
         self.input = input
         self.displayLayer = displayLayer
         super.init(frame: .zero)
+        #if os(iOS)
+        isMultipleTouchEnabled = true // every finger reaches touchesBegan when they go to a Mac as touches
+        #endif
         setupGestures()
         // One element for VoiceOver, touched directly: gestures on the picture go to the Mac
         // rather than being read out.
@@ -175,7 +206,10 @@ final class RemoteInteractionView: UIView {
                 MainActor.assumeIsolated { if let self, GCKeyboard.coalesced == nil, self.isFirstResponder { self.resignFirstResponder() } }
             },
             center.addObserver(forName: SessionKeyboardGate.somethingCameInFront, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.releaseHeldKeys() }
+                MainActor.assumeIsolated {
+                    self?.releaseHeldKeys()
+                    self?.cancelFingerTouches()
+                }
             },
         ]
     }
@@ -406,7 +440,11 @@ final class RemoteInteractionView: UIView {
             recognizer.delegate = self
             pictureTouchRecognizers.append(recognizer)
         }
+        fingerRecognizers = pictureTouchRecognizers + [threeFingerSwipeRecognizer].compactMap { $0 }
     }
+
+    /// Every recognizer that takes fingers; none of them do while fingers go to a Mac as touches.
+    private var fingerRecognizers: [UIGestureRecognizer] = []
 
     /// The finger and Pencil recognizers that only take touches beginning on the picture while
     /// fingers point where they land.
@@ -614,6 +652,13 @@ final class RemoteInteractionView: UIView {
         let velocity = recognizer.velocity(in: self)
         switch recognizer.state {
         case .began:
+            // Two fingers on the picture in Direct Touch scroll what's under them, as one finger
+            // does: the computer scrolls whatever is under its pointer, so it goes there first.
+            // Otherwise a tap on a sidebar left the pointer there and the page beside it never
+            // scrolled. A trackpad's scroll (no touches here) stays where its pointer is.
+            if recognizer.numberOfTouches >= 2, pointsAbsolutely {
+                input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: heldModifiers)
+            }
             input.touchScroll(translation: CGSize(width: translation.x, height: translation.y), phase: .began, modifiers: heldModifiers)
             recognizer.setTranslation(.zero, in: self)
         case .changed:
@@ -789,6 +834,10 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if os(iOS)
+        let touches = fingersBegan(touches)
+        guard !touches.isEmpty else { return }
+        #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
             sendStylus(pencil, phase: .down, event: event)
             if touches.count == 1 { return }
@@ -803,6 +852,10 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if os(iOS)
+        let touches = fingersMoved(touches)
+        guard !touches.isEmpty else { return }
+        #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
             sendStylus(pencil, phase: .move, event: event)
             if touches.count == 1 { return }
@@ -815,6 +868,10 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if os(iOS)
+        let touches = fingersEnded(touches)
+        guard !touches.isEmpty else { return }
+        #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
             sendStylus(pencil, phase: .up, event: event)
             scheduleStylusLeave(at: pencil.location(in: self))
@@ -835,6 +892,10 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if os(iOS)
+        let touches = fingersCancelled(touches)
+        guard !touches.isEmpty else { return }
+        #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
             // A system gesture took the stroke: lift where it was, then leave.
             sendStylus(pencil, phase: .up, event: event)
@@ -881,6 +942,7 @@ final class RemoteInteractionView: UIView {
         super.didMoveToWindow()
         onWindowChange?(window)
         watchHardwareKeyboard()
+        if window == nil { cancelFingerTouches() }
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil
@@ -892,6 +954,66 @@ final class RemoteInteractionView: UIView {
     private func sideButton(_ button: PointerButton, isDown: Bool) {
         if input.sendsShortcut(for: button, isDown: isDown) { return }
         if isDown { input.press(button: button, modifiers: heldModifiers) } else { input.release(button: button, modifiers: heldModifiers) }
+    }
+
+    // MARK: Fingers as touches (Mac Touchscreen)
+
+    /// Fingers landing while they go to a Mac as touches; returns the touches left for the usual
+    /// paths. A finger that lands away from the picture does nothing, as in Direct Touch.
+    private func fingersBegan(_ touches: Set<UITouch>) -> Set<UITouch> {
+        guard takesFingersAsTouches else { return touches }
+        let fingers = touches.filter { $0.type == .direct }
+        guard !fingers.isEmpty else { return touches }
+        let began = fingers.filter { !touchStartsAwayFromPicture($0) }.map { touch in
+            let point = touch.location(in: self)
+            return (key: ObjectIdentifier(touch), point: point, atSystemEdge: startsAtSystemEdge(point))
+        }
+        sendFingers(fingerTouches.update(began: began))
+        if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
+        return touches.subtracting(fingers)
+    }
+
+    private func fingersMoved(_ touches: Set<UITouch>) -> Set<UITouch> {
+        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        guard !fingers.isEmpty else { return touches }
+        sendFingers(fingerTouches.update(moved: fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }))
+        return touches.subtracting(fingers)
+    }
+
+    private func fingersEnded(_ touches: Set<UITouch>) -> Set<UITouch> {
+        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        guard !fingers.isEmpty else { return touches }
+        sendFingers(fingerTouches.update(ended: fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }))
+        return touches.subtracting(fingers)
+    }
+
+    /// A system gesture took them: the Mac lets go without a tap.
+    private func fingersCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
+        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        guard !fingers.isEmpty else { return touches }
+        sendFingers(fingerTouches.update(cancelled: fingers.map { ObjectIdentifier($0) }))
+        return touches.subtracting(fingers)
+    }
+
+    /// Every finger the Mac still has, cancelled: the view left the screen, something came in
+    /// front of the session, or the host stopped taking touches.
+    private func cancelFingerTouches() {
+        heldFingerRelease?.cancel()
+        sendFingers(fingerTouches.cancelAll())
+    }
+
+    private func scheduleHeldFingerRelease() {
+        heldFingerRelease?.cancel()
+        let release = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.sendFingers(self.fingerTouches.releaseHeld())
+        }
+        heldFingerRelease = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: release)
+    }
+
+    private func sendFingers(_ events: [[FingerTouches.Contact]]) {
+        for contacts in events where !contacts.isEmpty { input.touch(contacts, modifiers: heldModifiers) }
     }
     #endif
 
@@ -969,6 +1091,7 @@ final class RemoteInteractionView: UIView {
 
 extension RemoteInteractionView: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if touch.type == .direct, takesFingersAsTouches, fingerRecognizers.contains(where: { $0 === recognizer }) { return false }
         guard pictureTouchRecognizers.contains(where: { $0 === recognizer }) else { return true }
         return !touchStartsAwayFromPicture(touch)
     }

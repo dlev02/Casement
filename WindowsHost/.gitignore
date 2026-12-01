@@ -4,3 +4,8 @@ obj/
 .vs/
 TestResults/
 artifacts/
+
+# Casement Virtual Display: the signed driver package built on the PC, and anything that signs it.
+driver/dist/
+driver/build/
+*.pfx

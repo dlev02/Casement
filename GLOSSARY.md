@@ -113,6 +113,10 @@ _Avoid_: ping, status check
 A connection that shows a computer's screen and sends it input. With a current Casement Host, ending one doesn't stop files already moving.
 _Avoid_: stream, remote session, connection (when files-only sessions are also in play)
 
+**Handoff**:
+Another device opening a computer's screen takes it from the device that had it: one screen session per computer at a time. The device that had it says "Now on ⟨device⟩" and stays put until Use Here takes it back. Files-only sessions, availability checks and Trackpad & Keyboard never take or lose the screen. Code name: `SessionHandoff`, `ScreenHandoff`.
+_Avoid_: kick, steal, takeover (in UI text)
+
 **Files-only session**:
 A connection that moves files to or from a computer without opening its screen.
 _Avoid_: background session, file session
@@ -156,6 +160,9 @@ _Avoid_: resolution, zoom, scale
 How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are. While a mouse or trackpad is connected, fingers touch directly whatever the mode (Direct Touch with a Mouse or Trackpad, on by default).
 _Avoid_: input mode, pointer mode
 
+**Mac Touchscreen**:
+Fingers on the picture reach a Mac on macOS 27 as real touches, through a touchscreen Casement Host makes for the display being shown, so the Mac's own touch behaviour applies: drag a window by its title bar, resize it from an edge, pinch, touch and hold for the menu. Used in Direct Touch, on iPhone and iPad, when the Mac offers it; a setting in Controls, on by default. Code: `VirtualTouchscreen`, `touchEvent`, `FingerTouches`.
+
 **Touch and Hold**:
 What a finger held still does: picks up what's under the pointer to drag it (the default), or a secondary click. Code: `TouchAndHold`.
 _Avoid_: long press (in UI text), press and hold
@@ -165,7 +172,7 @@ A session that shows the screen and sends no input.
 _Avoid_: read-only, spectator mode
 
 **Fit the display**:
-Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, a change of display mode and scale on a PC. The switch is **Virtual Display** for a Mac and **Fit Display** for a PC, everywhere it appears.
+Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, and on a PC a virtual display of the device's own pixels when Casement Virtual Display (the PC's driver) is installed, else a change of display mode and scale. The switch is **Virtual Display** for a Mac and **Fit Display** for a PC, everywhere it appears.
 _Avoid_: resize, match resolution, "Fit the PC's display to this screen"
 
 **Quality**:

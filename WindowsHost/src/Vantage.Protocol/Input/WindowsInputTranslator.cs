@@ -23,6 +23,9 @@ public sealed class WindowsInputTranslator : IInputSink
 
     private readonly IInputInjector _injector;
     private readonly ILogger _log;
+    private readonly Func<bool>? _isSearchOpen;
+    /// <summary>Keys whose press was sent as something else (Win S closing Search); their repeats and release are dropped.</summary>
+    private readonly HashSet<ushort> _swallowedKeys = [];
     private readonly HashSet<ushort> _heldModifiers = [];
     private readonly HashSet<ushort> _heldKeys = [];
     private readonly Dictionary<ushort, List<ushort>> _impliedForKey = [];
@@ -36,10 +39,14 @@ public sealed class WindowsInputTranslator : IInputSink
     private double _horizontalRemainder;
 
     /// <summary>Creates a translator that sends through <paramref name="injector"/>.</summary>
-    public WindowsInputTranslator(IInputInjector injector, ILogger logger)
+    /// <param name="injector">Where the batches go.</param>
+    /// <param name="logger">The input log.</param>
+    /// <param name="isSearchOpen">Whether Windows Search is the foreground window (null: never asked).</param>
+    public WindowsInputTranslator(IInputInjector injector, ILogger logger, Func<bool>? isSearchOpen = null)
     {
         _injector = injector;
         _log = logger;
+        _isSearchOpen = isSearchOpen;
     }
 
     /// <summary>Modifier keys (kVK) held right now, left and right apart.</summary>
@@ -143,7 +150,24 @@ public sealed class WindowsInputTranslator : IInputSink
             if (code != ScanCodes.Function) _log.LogInformation("dropping key 0x{KeyCode:X2}: no Windows key", code);
             return;
         }
+        if (_swallowedKeys.Contains(code))
+        {
+            if (!keyEvent.IsDown) _swallowedKeys.Remove(code);
+            return;
+        }
         _batch.Clear();
+        if (keyEvent.IsDown && !keyEvent.IsRepeat && IsSearchChord(keyEvent) && _isSearchOpen?.Invoke() == true)
+        {
+            // Win S opens Search but, unlike Win Tab and Task View, doesn't close it again, so the
+            // Search button's second tap would do nothing. Escape closes it and puts focus back.
+            // The Win key isn't pressed: Win down and up with nothing between opens Start.
+            _swallowedKeys.Add(code);
+            var escape = ScanCodes.For(ScanCodes.Escape)!.Value;
+            _batch.Add(InputAction.KeyScan(escape.Code, escape.Extended, true));
+            _batch.Add(InputAction.KeyScan(escape.Code, escape.Extended, false));
+            Flush();
+            return;
+        }
         if (ScanCodes.IsModifier(code))
         {
             if (keyEvent.IsDown) _heldModifiers.Add(code); else _heldModifiers.Remove(code);
@@ -167,6 +191,17 @@ public sealed class WindowsInputTranslator : IInputSink
             if (_impliedForKey.Remove(code, out var release)) ReleaseImplied(release);
         }
         Flush();
+    }
+
+    /// <summary>S with Win and no other modifier, carried by the event or held.</summary>
+    private bool IsSearchChord(KeyEvent keyEvent)
+    {
+        if (keyEvent.KeyCode != ScanCodes.LetterS) return false;
+        var win = keyEvent.Modifiers.HasFlag(KeyModifiers.Command)
+            || _heldModifiers.Contains(ScanCodes.LeftCommand) || _heldModifiers.Contains(ScanCodes.RightCommand);
+        var others = (keyEvent.Modifiers & (KeyModifiers.Control | KeyModifiers.Option | KeyModifiers.Shift)) != 0
+            || _heldModifiers.Any(key => key is not (ScanCodes.LeftCommand or ScanCodes.RightCommand));
+        return win && !others;
     }
 
     /// <inheritdoc />
@@ -215,6 +250,7 @@ public sealed class WindowsInputTranslator : IInputSink
         }
         _heldKeys.Clear();
         _impliedForKey.Clear();
+        _swallowedKeys.Clear();
         foreach (var modifier in _heldModifiers.OrderBy(k => k))
         {
             var scan = ScanCodes.For(modifier)!.Value;

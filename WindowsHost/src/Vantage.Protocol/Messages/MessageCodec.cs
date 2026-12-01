@@ -99,6 +99,7 @@ public static class MessageCodec
         MessageKind.MicAudio => MicAudio.Decode(payload),
         MessageKind.FileChunkToHost => FileChunk.Decode(payload, toHost: true),
         MessageKind.StylusEvent => StylusEvent.Decode(payload.Span),
+        MessageKind.TouchEvent => TouchEvent.Decode(payload.Span),
         _ => throw new FrameException(FrameError.UnknownKind, $"Unknown message kind {(byte)kind}."),
     };
 
