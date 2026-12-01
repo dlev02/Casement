@@ -193,3 +193,17 @@ one), three times:
 So the plan above (`touchEvent`, `VirtualTouchscreen`) is buildable and brings real touch behaviour
 (title bar drags, edge resizing, touch scrolling, gesture recognizers) to Macs on macOS 27.
 
+Fourth run (same day; the experiment now runs a normal-level part, then two fingers above everything):
+
+- **What sat in front:** Notification Center's window covers the whole display at layer 23 (alpha 1)
+  while banners are up, above every normal window. With it there, a title bar drag at the normal level
+  still moved the window this time, and the tap that failed was the first one (see above), so it
+  catches touches only some of the time (run 1, when a banner was new, it caught all of them). Watch
+  for it when touches go missing; the experiment lists the windows above the test window at each point.
+- **Two fingers work:** a pinch reached `NSMagnificationGestureRecognizer` (magnification 2.18 for
+  80 → 280 pt apart), two fingers moving together reached the pan recognizer, and lifting one contact
+  alone (listed with its tip clear in the report that lifts it, the other still down) then the other
+  left nothing stuck (`touchstats` down 11, up 11). A quarter-turn rotation arrived as a small
+  magnification, not at the rotation recognizer (AppKit lets one recognizer win at a time).
+- Three fingers weren't sent: they would have triggered Mission Control or Spaces on the desktop in use.
+

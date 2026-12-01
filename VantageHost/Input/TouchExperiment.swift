@@ -87,51 +87,47 @@ enum TouchExperiment {
         let contentOnScreen = window.convertToScreen(content)
         let center = CGPoint(x: contentOnScreen.midX, y: contentOnScreen.midY)
 
-        await step("tap in the content") {
+        // Part 1, at the normal window level: does anything in front take the touches?
+        await step("normal level: tap in the content") {
             await down(center); try? await Task.sleep(for: .milliseconds(80)); await up(center)
         }
-        await step("hold 1.2 s in the content") {
-            await down(center); try? await Task.sleep(for: .milliseconds(1200)); await up(center)
-        }
-        await step("one-finger swipe up in the content") {
-            await drag(from: center, by: CGVector(dx: 0, dy: 150), steps: 15, holdFirst: 0)
-        }
+        reportCovering(center, label: "content centre")
         let titleBar = CGPoint(x: window.frame.midX, y: window.frame.maxY - 14)
-        await step("title bar drag 200 right, 100 down") {
-            await drag(from: titleBar, by: CGVector(dx: 200, dy: -100), steps: 20, holdFirst: 0)
+        await step("normal level: title bar drag 120 right") {
+            await drag(from: titleBar, by: CGVector(dx: 120, dy: 0), steps: 15, holdFirst: 0)
         }
-        let edge = CGPoint(x: window.frame.maxX - 1, y: window.frame.midY)
-        await step("right edge drag 150 right") {
-            await drag(from: edge, by: CGVector(dx: 150, dy: 0), steps: 15, holdFirst: 0)
+        reportCovering(titleBar, label: "title bar")
+
+        // Part 2, above everything: two fingers.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)) - 1)
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .milliseconds(300))
+        let mid = CGPoint(x: window.frame.midX, y: window.frame.midY - 20)
+        await step("two fingers: pinch open") {
+            await twoFingers(from: (CGPoint(x: mid.x - 40, y: mid.y), CGPoint(x: mid.x + 40, y: mid.y)),
+                             to: (CGPoint(x: mid.x - 140, y: mid.y), CGPoint(x: mid.x + 140, y: mid.y)))
         }
-        if let close = window.standardWindowButton(.closeButton) {
-            let rect = window.convertToScreen(close.convert(close.bounds, to: nil))
-            let point = CGPoint(x: rect.midX, y: rect.midY)
-            await step("hold on the close button, picture, slide into the content, lift") {
-                await down(point)
-                try? await Task.sleep(for: .milliseconds(700))
-                await picture(displayID, name: "close-button-held")
-                let away = CGPoint(x: window.frame.midX, y: window.frame.midY)
-                await move(from: point, to: away, steps: 12)
-                await up(away)
+        await step("two fingers: rotate a quarter turn") {
+            await twoFingers(from: (CGPoint(x: mid.x - 80, y: mid.y), CGPoint(x: mid.x + 80, y: mid.y)),
+                             to: (CGPoint(x: mid.x, y: mid.y - 80), CGPoint(x: mid.x, y: mid.y + 80)))
+        }
+        await step("two fingers: pan up together") {
+            await twoFingers(from: (CGPoint(x: mid.x - 40, y: mid.y - 60), CGPoint(x: mid.x + 40, y: mid.y - 60)),
+                             to: (CGPoint(x: mid.x - 40, y: mid.y + 60), CGPoint(x: mid.x + 40, y: mid.y + 60)))
+        }
+        await step("two fingers down, lift the second alone, move the first, lift") {
+            let a = CGPoint(x: mid.x - 60, y: mid.y), b = CGPoint(x: mid.x + 60, y: mid.y)
+            send(multiReport([(0, a, true), (1, b, true)]))
+            try? await Task.sleep(for: .milliseconds(150))
+            send(multiReport([(0, a, true), (1, b, false)]))
+            try? await Task.sleep(for: .milliseconds(100))
+            for index in 1 ... 10 {
+                send(multiReport([(0, CGPoint(x: a.x, y: a.y + Double(index) * 8), true)]))
+                try? await Task.sleep(for: .milliseconds(16))
             }
+            send(multiReport([(0, CGPoint(x: a.x, y: a.y + 80), false)]))
         }
-        let middle = CGPoint(x: window.frame.midX, y: window.frame.midY)
-        await step("tap in the content again") {
-            await down(middle); try? await Task.sleep(for: .milliseconds(80)); await up(middle)
-        }
-        await step("hold 1.2 s in the content again") {
-            await down(middle); try? await Task.sleep(for: .milliseconds(1200)); await up(middle)
-        }
-        if let zoom = window.standardWindowButton(.zoomButton) {
-            let rect = window.convertToScreen(zoom.convert(zoom.bounds, to: nil))
-            let point = CGPoint(x: rect.midX, y: rect.midY)
-            await step("tap the green window button once, then a picture") {
-                await down(point); try? await Task.sleep(for: .milliseconds(80)); await up(point)
-                try? await Task.sleep(for: .milliseconds(400))
-                await picture(displayID, name: "after-control-tap")
-            }
-        }
+        say("view saw \(TouchView.seen) recognizer or responder calls in all")
         say("pointer before \(pointerBefore), after \(NSEvent.mouseLocation)")
         say("done; window still open: \(window.isVisible)")
         touch = nil
@@ -160,6 +156,55 @@ enum TouchExperiment {
         bytes += [UInt8](repeating: 0, count: 6 * 4)
         bytes.append(1)
         return bytes
+    }
+
+    /// Several contacts in one report: each (id, point, tip). A lifted contact is still listed,
+    /// with its tip clear, in the report that lifts it.
+    private static func multiReport(_ contacts: [(UInt8, CGPoint, Bool)]) -> [UInt8] {
+        guard let screen else { return [] }
+        var bytes: [UInt8] = [0x01]
+        for (id, point, tip) in contacts.prefix(5) {
+            let x = (point.x - screen.frame.minX) / screen.frame.width
+            let y = (screen.frame.maxY - point.y) / screen.frame.height
+            let hx = UInt16(max(0, min(32767, (x * 32767).rounded())))
+            let hy = UInt16(max(0, min(32767, (y * 32767).rounded())))
+            bytes += [tip ? 1 : 0, id, UInt8(hx & 0xFF), UInt8(hx >> 8), UInt8(hy & 0xFF), UInt8(hy >> 8)]
+        }
+        bytes += [UInt8](repeating: 0, count: 6 * (5 - min(5, contacts.count)))
+        bytes.append(UInt8(min(5, contacts.count)))
+        return bytes
+    }
+
+    private static func twoFingers(from start: (CGPoint, CGPoint), to end: (CGPoint, CGPoint)) async {
+        send(multiReport([(0, start.0, true), (1, start.1, true)]))
+        try? await Task.sleep(for: .milliseconds(40))
+        let steps = 20
+        for index in 1 ... steps {
+            let t = Double(index) / Double(steps)
+            func lerp(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+            send(multiReport([(0, lerp(start.0, end.0), true), (1, lerp(start.1, end.1), true)]))
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        send(multiReport([(0, end.0, false), (1, end.1, false)]))
+    }
+
+    /// Windows above the test window that contain `point` (AppKit screen coordinates): whatever
+    /// could be taking the touches there.
+    private static func reportCovering(_ point: CGPoint, label: String) {
+        guard let window else { return }
+        let mainHeight = NSScreen.screens.first?.frame.maxY ?? 0
+        let cgPoint = CGPoint(x: point.x, y: mainHeight - point.y)
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber)) as? [[String: Any]] ?? []
+        let covering = list.filter { info in
+            guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return rect.contains(cgPoint)
+        }
+        say("  above the test window at the \(label): \(covering.isEmpty ? "nothing" : "")")
+        for info in covering {
+            let bounds = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            say("    \(info[kCGWindowOwnerName as String] ?? "?") pid \(info[kCGWindowOwnerPID as String] ?? "?") name \"\(info[kCGWindowName as String] ?? "")\" layer \(info[kCGWindowLayer as String] ?? "?") alpha \(info[kCGWindowAlpha as String] ?? "?") bounds \(bounds)")
+        }
     }
 
     private static func send(_ bytes: [UInt8]) {
@@ -225,8 +270,6 @@ enum TouchExperiment {
                               backing: .buffered, defer: false)
         window.title = "Touch Test"
         window.isReleasedWhenClosed = false
-        // Above everything (Little Snitch's alerts included), so every touch lands on this window.
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)) - 1)
         let view = TouchView(frame: CGRect(origin: .zero, size: size))
         window.contentView = view
         window.setFrame(frame, display: true)
@@ -293,7 +336,9 @@ private final class TouchView: NSView {
         let press = NSPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0.5
         let pan = NSPanGestureRecognizer(target: self, action: #selector(panned(_:)))
-        for recognizer in [click, press, pan] as [NSGestureRecognizer] {
+        let magnify = NSMagnificationGestureRecognizer(target: self, action: #selector(magnified(_:)))
+        let rotate = NSRotationGestureRecognizer(target: self, action: #selector(rotated(_:)))
+        for recognizer in [click, press, pan, magnify, rotate] as [NSGestureRecognizer] {
             if #available(macOS 27, *) { recognizer.allowedTouchTypes = [.direct] }
             addGestureRecognizer(recognizer)
         }
@@ -301,7 +346,17 @@ private final class TouchView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    private func say(_ line: String) { FileHandle.standardError.write(Data("touch-experiment:   view \(line)\n".utf8)) }
+    nonisolated(unsafe) static var seen = 0
+    private func say(_ line: String) {
+        Self.seen += 1
+        FileHandle.standardError.write(Data("touch-experiment:   view \(line)\n".utf8))
+    }
+    @objc private func magnified(_ recognizer: NSMagnificationGestureRecognizer) {
+        if recognizer.state == .began || recognizer.state == .ended { say("magnify recognizer \(recognizer.state.rawValue) magnification \(recognizer.magnification)") }
+    }
+    @objc private func rotated(_ recognizer: NSRotationGestureRecognizer) {
+        if recognizer.state == .began || recognizer.state == .ended { say("rotate recognizer \(recognizer.state.rawValue) degrees \(recognizer.rotationInDegrees)") }
+    }
 
     @objc private func clicked(_ recognizer: NSClickGestureRecognizer) { say("click recognizer \(recognizer.state.rawValue)") }
     @objc private func pressed(_ recognizer: NSPressGestureRecognizer) { say("press recognizer \(recognizer.state.rawValue)") }
