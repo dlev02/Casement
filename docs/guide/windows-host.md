@@ -194,7 +194,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   Quick Settings', never a Mac app ported over. **Settings window**: Mica across the whole window
   (NavigationView's rounded content panel is made transparent in `App.xaml`: a card on a panel on a
   window was the box in a box); `PageShell` is every page's frame (a title that stays put above a
-  scrolling column, left-aligned, ≤ 1000 wide); rows are `SettingsCard`/`SettingsExpander`
+  scrolling column, left-aligned, ≤ 1000 wide; a wheel nothing in the window used, such as one
+  over the navigation pane after a tap on a page's name, scrolls the page: `MainWindow.OnUnusedWheel`,
+  measured on the test PC 2026-11-30 from 0 % to 89 % for a slow two-finger drag); rows are `SettingsCard`/`SettingsExpander`
   (CommunityToolkit, MIT), label and description on the left, control on the trailing edge, 4
   between cards, 24 above a section heading, and `CardStyle` only for free-form content (the code,
   transfer rows). The pane is adaptive (names from 900 wide, icons from 640, overlay below; minimum

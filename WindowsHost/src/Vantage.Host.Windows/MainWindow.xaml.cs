@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Vantage.Host.Windows.App.Pages;
 using WinRT.Interop;
 
@@ -42,6 +44,37 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumHeight = (int)(MinimumHeight * scale);
         }
         AppWindow.Closing += OnClosing;
+        NavView.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUnusedWheel), handledEventsToo: false);
+    }
+
+    /// <summary>
+    /// A wheel nothing in the window used scrolls the page. Windows sends the wheel to whatever is
+    /// under the pointer, and a device's two-finger scroll leaves the pointer where it was: after
+    /// a tap on a page's name that's the navigation pane, which can't scroll, so the page didn't
+    /// move. A scroller that can move (the page, or a pane too long for the window) takes the wheel
+    /// first and marks it handled, so this only sees wheels that would otherwise do nothing.
+    /// </summary>
+    private void OnUnusedWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (PageScroller(ContentFrame.Content as DependencyObject) is not { } scroller) return;
+        var wheel = e.GetCurrentPoint(scroller).Properties;
+        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0) return;
+        // Half the page per notch: what the page's own scroller does with a notch on the test PC.
+        var offset = scroller.VerticalOffset - wheel.MouseWheelDelta / 120.0 * scroller.ViewportHeight / 2;
+        scroller.ChangeView(null, Math.Clamp(offset, 0, scroller.ScrollableHeight), null, disableAnimation: true);
+        e.Handled = true;
+    }
+
+    /// <summary>The first scroller in the page that has somewhere to go (the page's own column).</summary>
+    private static ScrollViewer? PageScroller(DependencyObject? element)
+    {
+        if (element is null) return null;
+        if (element is ScrollViewer { ScrollableHeight: > 0 } scroller) return scroller;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            if (PageScroller(VisualTreeHelper.GetChild(element, i)) is { } found) return found;
+        }
+        return null;
     }
 
 #if DEBUG
