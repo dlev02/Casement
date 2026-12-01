@@ -132,6 +132,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   everywhere. One-finger Direct Touch scroll is direct manipulation and always uses sign `-1` so
   content follows your finger regardless of `naturalScroll`; two-finger scroll, indirect trackpad
   scroll and mouse wheels continue applying `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`).
+  **Two-finger scroll in Direct Touch** (2026-11-30) also moves the pointer to the fingers first
+  (`handleScroll`, `.began`, only with touches and `pointsAbsolutely`): Mac and PC alike scroll
+  whatever is under the pointer, so after a tap on a sidebar the page beside it never moved (found
+  on Casement Host for Windows' General page). Trackpad mode and a real trackpad's scroll stay where
+  the pointer is. Checked in the iPad simulator against a synthetic host: each swipe's pointer move
+  landed under the fingers before its scroll.
   **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
   `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
   (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).

@@ -614,6 +614,13 @@ final class RemoteInteractionView: UIView {
         let velocity = recognizer.velocity(in: self)
         switch recognizer.state {
         case .began:
+            // Two fingers on the picture in Direct Touch scroll what's under them, as one finger
+            // does: the computer scrolls whatever is under its pointer, so it goes there first.
+            // Otherwise a tap on a sidebar left the pointer there and the page beside it never
+            // scrolled. A trackpad's scroll (no touches here) stays where its pointer is.
+            if recognizer.numberOfTouches >= 2, pointsAbsolutely {
+                input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: heldModifiers)
+            }
             input.touchScroll(translation: CGSize(width: translation.x, height: translation.y), phase: .began, modifiers: heldModifiers)
             recognizer.setTranslation(.zero, in: self)
         case .changed:
