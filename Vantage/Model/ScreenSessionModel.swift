@@ -717,6 +717,12 @@ final class ScreenSessionModel {
             return
         }
         input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
+        if shortcut.expectsTextInput {
+            noteShortcutForKeyboard(expectsTextInput: true)
+        } else {
+            // Desktop switches and undo/redo don't intend to raise the keyboard over what opens.
+            textFocusKeyboard.clearPress()
+        }
     }
 
     /// The person chose to open the administrator app anyway.
@@ -724,6 +730,11 @@ final class ScreenSessionModel {
         guard let shortcut = adminShortcutToConfirm else { return }
         adminShortcutToConfirm = nil
         input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
+        if shortcut.expectsTextInput {
+            noteShortcutForKeyboard(expectsTextInput: true)
+        } else {
+            textFocusKeyboard.clearPress()
+        }
     }
 
     /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
@@ -1472,6 +1483,21 @@ final class ScreenSessionModel {
         if !shown { textFocusKeyboard.keyboardClosed() }
     }
 
+    private func noteShortcutForKeyboard(expectsTextInput: Bool) {
+        #if os(iOS)
+        let hardwareKeyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
+        let canType = session.hostStatus?.isScreenLocked != true && session.hostStatus?.isSecureInputActive != true
+        let action = textFocusKeyboard.noteShortcut(at: .now, expectsTextInput: expectsTextInput && canType,
+                                                    isEnabled: keyboardForTextFields && !isInputOnly,
+                                                    hasHardwareKeyboard: hardwareKeyboard,
+                                                    isKeyboardShown: isKeyboardShown)
+        if let action {
+            Self.log.info("shortcut keyboard: \(action == .show ? "show" : "hide", privacy: .public) (expectsTextInput \(expectsTextInput), hardware keyboard \(hardwareKeyboard), shown \(self.isKeyboardShown), setting \(self.keyboardForTextFields))")
+            keyboardRequest = KeyboardRequest(show: action == .show, serial: (keyboardRequest?.serial ?? 0) &+ 1)
+        }
+        #endif
+    }
+
     private func appsMessage(_ message: Message) {
         guard case .textFocus(let focus) = message else {
             apps.handle(message)
@@ -1546,6 +1572,8 @@ final class ScreenSessionModel {
             textFocusKeyboard.notePress(at: .now)
         case .touchEvent(let event) where event.contacts.contains(where: { $0.phase == .down }):
             textFocusKeyboard.notePress(at: .now) // a finger landing is a press, as a click is
+        case .keyEvent(let event) where event.mayMoveFocus:
+            textFocusKeyboard.notePress(at: .now) // a chord, Escape or Return can move focus in or out of a field
         case .keyEvent, .textInput, .stylusEvent, .pointerEvent, .touchEvent:
             break
         default:

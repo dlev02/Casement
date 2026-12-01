@@ -57,6 +57,13 @@ struct RemoteSessionLayout: View {
     @State private var stripScreenFrame: CGRect?
     /// The bottom of the agents' banner and approval cards, on screen, while they're up.
     @State private var agentBannerBottom: CGFloat?
+    /// Width of the visible top-banner stack, used to clear a colliding top-docked control strip.
+    @State private var topBannerWidth: CGFloat = 0
+    /// Safe-area width (same space as `toolbarSpace`), measured alongside `screenSize`.
+    @State private var safeAreaWidth: CGFloat = 0
+    /// Bounding frame of the entire floating controls stack (strip plus any stacked App Keys,
+    /// dictation panel or clipboard offer) in `toolbarSpace`, for top-banner clearance.
+    @State private var topControlsFrame = CGRect.zero
     /// The whole screen, under the safe area; nil until the first layout pass measures it so the
     /// initial connect sends the real viewport instead of a hardcoded iPad size.
     @State private var screenSize: CGSize?
@@ -216,97 +223,103 @@ struct RemoteSessionLayout: View {
             }
 
             VStack {
-                #if os(macOS)
-                if model.showsFullScreenExit && model.isConnected {
-                    FullScreenExitPill(name: device.name,
-                                       onExitFullScreen: {
-                                           model.showsFullScreenExit = false
-                                           windowShape.toggleFullScreen()
-                                       },
-                                       onDisconnect: { model.disconnect() })
-                        .padding(.top, 12)
-                        .transition(bannerTransition)
-                }
-                if let hint = model.fullScreenNotice.value {
-                    SessionHintNotice(symbol: "arrow.down.right.and.arrow.up.left", message: hint)
-                        .padding(.top, 12)
-                        .transition(bannerTransition)
-                        .allowsHitTesting(false)
-                }
-                if model.viewsThisMac && model.isConnected {
-                    ThisMacBanner(isViewOnly: model.isViewOnly)
-                        .padding(.top, 12)
-                        .transition(bannerTransition)
-                }
-                #endif
-                // A sleeping Mac also reports its lock screen; the asleep note says enough. Before the
-                // picture the connecting card has the lock and its Unlock.
-                if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
-                    HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
-                                     typingState: model.screenSharingTyping) { model.typePassword() }
-                        .padding(.top, 12)
-                        .transition(bannerTransition)
-                }
-                if model.agents.isBannerShown && model.isConnected && !showsAgentBannerOnDeck {
-                    AgentBanner(agents: model.agents, host: host)
-                        .padding(.top, 8)
-                        .padding(.horizontal, 16)
-                        .transition(bannerTransition)
-                        #if os(iOS)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { agentBannerBottom = $0 }
-                        .onDisappear { agentBannerBottom = nil }
-                        #endif
-                }
-                // The status banner shows the typing itself when it's up. A lock the session is
-                // unlocking by itself gets only this, from before Face ID until the Mac answers;
-                // before the picture, the connecting card's Unlock step says it instead.
-                if !model.isLive {
-                    EmptyView()
-                } else if model.isUnlockingAutomatically {
-                    ScreenSharingTypingBadge(state: model.screenSharingTyping ?? .typing, isUnlocking: true)
-                        .padding(.top, 12)
-                        .transition(bannerTransition)
-                } else if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
-                    ScreenSharingTypingBadge(state: screenSharingTyping)
-                        .padding(.top, 8)
-                        .transition(bannerTransition)
-                }
-                if let macAudioNotice = model.macAudioNotice.value {
-                    MacAudioNotice(message: macAudioNotice)
-                        .padding(.top, 8)
-                        .transition(bannerTransition)
-                }
-                if let clipboardNotice = model.clipboardNotice.value {
-                    MacAudioNotice(message: clipboardNotice, symbol: "doc.on.clipboard")
-                        .padding(.top, 8)
-                        .transition(bannerTransition)
-                }
-                #if os(iOS)
-                if let note = model.pastePermissionNote.value {
-                    PastePermissionNote(note: note) {
-                        model.pastePermissionNote.clear()
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                VStack(spacing: 0) {
+                    #if os(macOS)
+                    if model.showsFullScreenExit && model.isConnected {
+                        FullScreenExitPill(name: device.name,
+                                           onExitFullScreen: {
+                                               model.showsFullScreenExit = false
+                                               windowShape.toggleFullScreen()
+                                           },
+                                           onDisconnect: { model.disconnect() })
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
                     }
-                    .padding(.top, 8)
-                    .padding(.horizontal, 16)
-                    .transition(bannerTransition)
-                }
-                #endif
-                if model.isDropTargeted && model.canSendFiles {
-                    DropToSendHint(macName: device.name)
-                        .padding(.top, 12)
-                        .transition(noticeTransition)
-                }
-                if let receivedNotice = model.receivedNotice.value {
-                    ReceivedFileNotice(transfer: receivedNotice)
+                    if let hint = model.fullScreenNotice.value {
+                        SessionHintNotice(symbol: "arrow.down.right.and.arrow.up.left", message: hint)
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                            .allowsHitTesting(false)
+                    }
+                    if model.viewsThisMac && model.isConnected {
+                        ThisMacBanner(isViewOnly: model.isViewOnly)
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                    }
+                    #endif
+                    // A sleeping Mac also reports its lock screen; the asleep note says enough. Before the
+                    // picture the connecting card has the lock and its Unlock.
+                    if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
+                        HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
+                                         typingState: model.screenSharingTyping) { model.typePassword() }
+                            .padding(.top, 12)
+                            .padding(.horizontal, 12)
+                            .transition(bannerTransition)
+                    }
+                    if model.agents.isBannerShown && model.isConnected && !showsAgentBannerOnDeck {
+                        AgentBanner(agents: model.agents, host: host)
+                            .padding(.top, 8)
+                            .padding(.horizontal, 16)
+                            .transition(bannerTransition)
+                            #if os(iOS)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { agentBannerBottom = $0 }
+                            .onDisappear { agentBannerBottom = nil }
+                            #endif
+                    }
+                    // The status banner shows the typing itself when it's up. A lock the session is
+                    // unlocking by itself gets only this, from before Face ID until the Mac answers;
+                    // before the picture, the connecting card's Unlock step says it instead.
+                    if !model.isLive {
+                        EmptyView()
+                    } else if model.isUnlockingAutomatically {
+                        ScreenSharingTypingBadge(state: model.screenSharingTyping ?? .typing, isUnlocking: true)
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                    } else if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
+                        ScreenSharingTypingBadge(state: screenSharingTyping)
+                            .padding(.top, 8)
+                            .transition(bannerTransition)
+                    }
+                    if let macAudioNotice = model.macAudioNotice.value {
+                        MacAudioNotice(message: macAudioNotice)
+                            .padding(.top, 8)
+                            .transition(bannerTransition)
+                    }
+                    if let clipboardNotice = model.clipboardNotice.value {
+                        MacAudioNotice(message: clipboardNotice, symbol: "doc.on.clipboard")
+                            .padding(.top, 8)
+                            .transition(bannerTransition)
+                    }
+                    #if os(iOS)
+                    if let note = model.pastePermissionNote.value {
+                        PastePermissionNote(note: note) {
+                            model.pastePermissionNote.clear()
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
                         .padding(.top, 8)
                         .padding(.horizontal, 16)
-                        .transition(noticeTransition)
+                        .transition(bannerTransition)
+                    }
+                    #endif
+                    if model.isDropTargeted && model.canSendFiles {
+                        DropToSendHint(macName: device.name)
+                            .padding(.top, 12)
+                            .transition(noticeTransition)
+                    }
+                    if let receivedNotice = model.receivedNotice.value {
+                        ReceivedFileNotice(transfer: receivedNotice)
+                            .padding(.top, 8)
+                            .padding(.horizontal, 16)
+                            .transition(noticeTransition)
+                    }
+                    if capsuleOnTop {
+                        transferCapsule
+                            .padding(.top, 12)
+                    }
                 }
-                if capsuleOnTop {
-                    transferCapsule
-                        .padding(.top, 12)
-                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { topBannerWidth = $0 }
+                .padding(.top, topBannerClearance)
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: topBannerClearance)
                 Spacer()
                 if !capsuleOnTop {
                     transferCapsule
@@ -333,8 +346,7 @@ struct RemoteSessionLayout: View {
             #endif
             // Only once the picture is live: before that the connecting card is the whole screen,
             // with its own Cancel, and the strip at the top had sat over it.
-            if model.isLive && tabletop == nil && !model.isInputOnly && externalScreen == nil
-                && (!model.areControlsHidden || model.dictation.isActive) && !showsSessionSheet && !model.isSelectingText {
+            if showsFloatingControls {
                 floatingControls
             }
             #endif
@@ -583,6 +595,9 @@ struct RemoteSessionLayout: View {
                 EdgeInsets()
                 #endif
             } action: { screenInsets = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if width > 0 { safeAreaWidth = width }
+            }
             .onGeometryChange(for: CGSize.self) { proxy in
                 #if os(iOS)
                 let insets = proxy.safeAreaInsets
@@ -730,6 +745,9 @@ struct RemoteSessionLayout: View {
                 if toolbarDock.isTop { dictationPanel }
                 if toolbarDock.isTop { clipboardOffer }
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
+                if toolbarOffset == .zero { topControlsFrame = frame }
+            }
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: showsFloatingAppKeys)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: stripStepsAsideForKeyboard)
@@ -786,6 +804,35 @@ struct RemoteSessionLayout: View {
             toolbarDock = corner
             toolbarOffset = .zero
         }
+    }
+
+    /// Whether `floatingControls` (the strip and any dictation panel, App Keys or clipboard offer
+    /// stacked beside it) is rendered on screen.
+    private var showsFloatingControls: Bool {
+        #if os(visionOS)
+        false
+        #else
+        model.isLive && tabletop == nil && !model.isInputOnly && externalScreen == nil
+            && (!model.areControlsHidden || model.dictation.isActive)
+            && !showsSessionSheet && !model.isSelectingText
+        #endif
+    }
+
+    /// Whether the top-docked controls stack currently has visible content that top banners must clear.
+    private var hasVisibleTopControls: Bool {
+        showsFloatingControls && ((!model.areControlsHidden && !stripStepsAsideForKeyboard)
+            || model.dictation.isActive || showsFloatingAppKeys || model.clipboardOffer.value != nil)
+    }
+
+    /// Extra top padding for centered top banners when a visible top-docked control strip (or
+    /// App Keys / dictation / clipboard offer stacked under it) would horizontally overlap them.
+    private var topBannerClearance: CGFloat {
+        SessionChromeLayout.topBannerClearance(
+            safeWidth: safeAreaWidth,
+            bannerWidth: topBannerWidth,
+            stripFrame: hasVisibleTopControls ? topControlsFrame : nil,
+            dockIsTop: toolbarDock.isTop
+        )
     }
 
     private var toolbarAlignment: Alignment {
@@ -869,16 +916,21 @@ struct RemoteSessionLayout: View {
         return layout
     }
 
-    /// A phone has no height to spare while the keyboard is up: the strip steps aside and the
-    /// row above the keyboard carries esc, the modifiers, the app keys and Hide Keyboard, which
-    /// brings the strip back. Held upright the picture then stays whole above the keyboard.
-    private var stripStepsAsideForKeyboard: Bool {
-        isPhone && showKeyboard && tabletop == nil
+    /// Compact screens (any iPhone orientation, or narrow iPad Split View / Slide Over) have no
+    /// room for a floating strip above the software keyboard: the strip steps aside and the row
+    /// above the keyboard carries esc, the modifiers, the app keys, the minimap and Hide Keyboard,
+    /// which brings the strip back.
+    private var usesCompactKeyboardBar: Bool {
+        isPhone || horizontalSizeClass == .compact || verticalSizeClass == .compact
     }
 
-    /// The App Keys row by the strip; on an iPhone with the keyboard up the keyboard's row has them.
+    private var stripStepsAsideForKeyboard: Bool {
+        usesCompactKeyboardBar && showKeyboard && tabletop == nil
+    }
+
+    /// The App Keys row by the strip; on a compact screen with the keyboard up the keyboard's row has them.
     private var showsFloatingAppKeys: Bool {
-        model.isShowingAppKeys && model.isConnected && !(isPhone && showKeyboard)
+        model.isShowingAppKeys && model.isConnected && !(usesCompactKeyboardBar && showKeyboard)
     }
 
     @ViewBuilder private var appKeysRow: some View {
@@ -889,12 +941,12 @@ struct RemoteSessionLayout: View {
         }
     }
 
-    /// iPad: the viewport minimap floats on glass at the trailing edge just above the keyboard,
-    /// while the keyboard hides part of the picture, and steps up above the strip when the strip
-    /// sits there, so it never covers it. It takes no focus, so the keyboard stays up. An iPhone
-    /// has it in the key row instead.
+    /// Full-width iPad: the viewport minimap floats on glass at the trailing edge just above the
+    /// keyboard, while the keyboard hides part of the picture, and steps up above the strip when
+    /// the strip sits there, so it never covers it. It takes no focus, so the keyboard stays up.
+    /// Compact screens have it in the key row instead.
     private var floatingViewportMinimap: some View {
-        let frame = isPhone || !showKeyboard || !model.isConnected || model.input.viewport.visibleRange == nil
+        let frame = usesCompactKeyboardBar || !showKeyboard || !model.isConnected || model.input.viewport.visibleRange == nil
             ? nil : floatingMinimapFrame
         return GeometryReader { proxy in
             if let frame {
@@ -929,9 +981,9 @@ struct RemoteSessionLayout: View {
         return CGRect(x: visible.minX, y: visible.minY, width: max(0, trailing - visible.minX), height: max(0, bottom - visible.minY))
     }
 
-    /// The row above an iPhone's keyboard.
+    /// The row above a compact screen's software keyboard.
     private var keyboardRow: AnyView? {
-        guard isPhone, model.isConnected else { return nil }
+        guard usesCompactKeyboardBar, model.isConnected else { return nil }
         return AnyView(AppKeysRow(model: model, style: .keyboard, onHideKeyboard: { showKeyboard = false }))
     }
     #else

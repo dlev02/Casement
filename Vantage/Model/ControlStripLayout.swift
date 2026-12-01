@@ -229,6 +229,20 @@ nonisolated enum StripItem: String, Codable, CaseIterable, Identifiable, Sendabl
         }
     }
 
+    /// One-shot actions that leave the strip behind (opening a launcher, switching the desktop
+    /// view, sending a file, clipboard or password): on compact screens an expanded strip
+    /// collapses after them so it isn't left covering what just opened. Repeatable keys,
+    /// modifiers, toggles and sub-panels stay open.
+    var collapsesStrip: Bool {
+        switch self {
+        case .spotlight, .startMenu, .missionControl, .applicationWindows, .showDesktop,
+             .taskManager, .siri, .typePassword, .sendClipboard, .sendFile:
+            true
+        default:
+            false
+        }
+    }
+
     /// Controls this device can't use, so neither the strip nor the editor shows them: a Mac
     /// types on its own keyboard, so it has no on-screen one to show. The Apps rail is for a
     /// phone or iPad's small view of the computer; a Mac or Vision Pro window has the Dock. A

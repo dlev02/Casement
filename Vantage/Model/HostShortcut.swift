@@ -70,6 +70,11 @@ nonisolated struct HostShortcut: Identifiable, Hashable, Sendable {
     /// whose host isn't elevated can show but not control: Windows drops the clicks and keys.
     var opensAdminApp: Bool { id == HostShortcut.taskManager.id }
 
+    /// Opens a launcher where the person is about to type (Spotlight / Raycast on a Mac, Search
+    /// or Start on a PC), so the software keyboard should open even when the launcher doesn't
+    /// report Accessibility text focus.
+    var expectsTextInput: Bool { id == HostShortcut.spotlight.id || id == HostShortcut.start.id }
+
     // MARK: Three-finger swipes
 
     /// ⌃→ and ⌃← with Fn, the way macOS stores "Move right/left a space" (hot keys 81 and 79).

@@ -383,7 +383,12 @@ actor HostSession {
                 pacer?.noteInput()
                 interruptStill()
                 env.agents?.humanInput()
-                if admitsInput(isRelease: !event.isDown) { injector?.handle(event) }
+                if admitsInput(isRelease: !event.isDown) {
+                    injector?.handle(event)
+                    if event.mayMoveFocus, usesWindowAssist {
+                        env.windows?.keyPressed(ObjectIdentifier(self), checkFocus: true)
+                    }
+                }
                 #if DEBUG
                 // A synthetic host has no injector: say what arrived, so a test can check the keys
                 // a device sent (its shortcuts and app keys).

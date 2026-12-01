@@ -411,6 +411,14 @@ public struct KeyEvent: Sendable, Equatable {
         self.isRepeat = isRepeat
     }
 
+    /// A key-down that may move focus in or out of a text field (a modified chord with ⌘/⌃/⌥,
+    /// Escape, or Return), shared by the client's text-focus keyboard rule and the host's
+    /// WindowAssist. Plain letters and Shift-only typing return false.
+    public var mayMoveFocus: Bool {
+        isDown && (!modifiers.intersection([.command, .control, .option]).isEmpty
+            || keyCode == 0x35 || keyCode == 0x24)
+    }
+
     func encode() -> Data {
         var writer = BinaryWriter(capacity: 8)
         writer.write(keyCode)

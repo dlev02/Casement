@@ -395,8 +395,13 @@ struct SessionPanel: View {
                 }
                 ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
                     row(shortcut.label, symbol: shortcut.symbol) {
-                        close()
-                        model.sendShortcut(shortcut)
+                        if shortcut.expectsTextInput {
+                            // Let an iPhone sheet finish dismissing before the software keyboard rises.
+                            closeThen { model.sendShortcut(shortcut) }
+                        } else {
+                            close()
+                            model.sendShortcut(shortcut)
+                        }
                     }
                 }
                 if !host.isWindows {

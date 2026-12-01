@@ -472,7 +472,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   quadrant the strip's centre is thrown into, with a mostly-horizontal (or vertical) throw
   moving only along that axis. The strip moves with the finger, so a drag started on a button
   would also "tap" it on release: every strip button goes through `StripTapGuard`, and the mic
-  cancels the dictation it began once the finger travels. Covered by `ToolbarDockTests` and
+  cancels the dictation it began once the finger travels. On compact layouts (`horizontalSizeClass ==
+  .compact || verticalSizeClass == .compact`), one-shot strip actions (`StripItem.collapsesStrip`:
+  launchers, desktop switches, Siri, Type Password, Send Clipboard, Send Files) auto-collapse an
+  expanded strip so multi-row pills don't linger over what just opened, and the floating strip
+  steps aside for the software keyboard's accessory row (`usesCompactKeyboardBar`). Whenever a
+  visible top-docked strip would horizontally overlap the centered top banner stack (`HostStatusBanner`,
+  `AgentBanner`, notices), `SessionChromeLayout.topBannerClearance` pushes the banners clear below
+  the strip rather than overlapping; wide screens where they sit side by side keep zero extra
+  offset. Covered by `ToolbarDockTests` and
   `SessionUITests.testToolbarThrowsLandInTheIntendedCorner`.
 - **Control strip layout** (`ControlStripLayout.swift`, `ControlStripEditor.swift`): the strip
   renders a `ControlStripLayout` (ordered `StripItem`s; each case carries label, symbol, detail,

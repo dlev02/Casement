@@ -401,7 +401,7 @@ struct ControlStrip: View {
     }
 
     private var siriButton: some View {
-        Button { guarded(onOpenSiri) } label: {
+        Button { guarded { onOpenSiri(); afterAction(.siri) } } label: {
             Image(systemName: StripItem.siri.symbol)
         }
         .buttonStyle(StripButtonStyle())
@@ -475,7 +475,7 @@ struct ControlStrip: View {
     /// Opens the Files picker. While files are moving, a thin ring round the glyph fills with
     /// their progress. Dimmed, with the reason as its VoiceOver hint, when the Mac can't take files.
     private var sendFileButton: some View {
-        Button { guarded(files.onSend) } label: {
+        Button { guarded { files.onSend(); afterAction(.sendFile) } } label: {
             Image(systemName: StripItem.sendFile.symbol)
                 .overlay {
                     if let fraction = files.progress {
@@ -514,7 +514,7 @@ struct ControlStrip: View {
     }
 
     private var clipboardButton: some View {
-        Button { guarded(onSendClipboard) } label: {
+        Button { guarded { onSendClipboard(); afterAction(.sendClipboard) } } label: {
             Image(systemName: StripItem.sendClipboard.symbol)
         }
         .buttonStyle(StripButtonStyle())
@@ -523,7 +523,7 @@ struct ControlStrip: View {
     }
 
     private var passwordButton: some View {
-        Button { guarded(onSendPassword) } label: {
+        Button { guarded { onSendPassword(); afterAction(.typePassword) } } label: {
             Image(systemName: "key.radiowaves.forward")
         }
         .buttonStyle(StripButtonStyle())
@@ -536,13 +536,25 @@ struct ControlStrip: View {
     /// strip never shows them; the default layout's preview shows them as on a PC.
     @ViewBuilder private func shortcutButton(_ item: StripItem) -> some View {
         if let shortcut = HostShortcut.forItem(item, on: host) ?? HostShortcut.forItem(item, on: .windows) {
-            Button { guarded { send(shortcut) } } label: {
+            Button { guarded { send(shortcut); afterAction(item) } } label: {
                 Image(systemName: shortcut.symbol)
             }
             .buttonStyle(StripButtonStyle())
             .help(shortcut.label)
             .accessibilityLabel(shortcut.label)
         }
+    }
+
+    /// Collapses an expanded strip after a one-shot action on compact screens so multi-row pills
+    /// don't linger over whatever just opened (Spotlight, Mission Control, file picker).
+    private func afterAction(_ item: StripItem) {
+        #if os(iOS)
+        guard item.collapsesStrip, !isCollapsed, !isPreview,
+              horizontalSizeClass == .compact || verticalSizeClass == .compact else { return }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1)) {
+            isCollapsed = true
+        }
+        #endif
     }
 
     /// Shortcuts ignore whatever modifiers are being held — ⌃↑ means Mission Control, not

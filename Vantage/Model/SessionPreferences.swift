@@ -85,6 +85,33 @@ struct ToolbarPlacement {
     }
 }
 
+/// Geometry-driven rules that keep the control strip and top banners from overlapping on tight
+/// screens (iPhone, narrow iPad Split View, or an expanded strip at the top) without branching
+/// on device kind.
+nonisolated enum SessionChromeLayout {
+    /// Extra top padding for the centered top-banner stack so it clears a visible top-docked
+    /// control strip whenever their horizontal spans would collide. Returns 0 when the strip is
+    /// hidden, docked at the bottom, or horizontally clear of the banner.
+    static func topBannerClearance(
+        safeWidth: CGFloat,
+        bannerWidth: CGFloat,
+        stripFrame: CGRect?,
+        dockIsTop: Bool,
+        baseTopPadding: CGFloat = 8,
+        horizontalGap: CGFloat = 12,
+        verticalGap: CGFloat = 8
+    ) -> CGFloat {
+        guard dockIsTop, let strip = stripFrame, strip.width > 0, strip.height > 0,
+              safeWidth > 0, bannerWidth > 0 else { return 0 }
+        let clampedBanner = min(bannerWidth, safeWidth)
+        let bannerMinX = (safeWidth - clampedBanner) / 2
+        let bannerMaxX = bannerMinX + clampedBanner
+        let overlapsHorizontally = strip.maxX + horizontalGap > bannerMinX && strip.minX - horizontalGap < bannerMaxX
+        guard overlapsHorizontally else { return 0 }
+        return max(0, strip.maxY + verticalGap - baseTopPadding)
+    }
+}
+
 /// What an Apple Pencil squeeze or double-tap does during a session.
 ///
 /// The Pencil is always an absolute pointer — it points at the thing you want — so these are the
