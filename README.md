@@ -47,9 +47,9 @@
 
 ## Getting Casement
 
-Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.2](docs/releases/1.2.md).
+Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.3](docs/releases/1.3.md).
 
-**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.8](docs/releases/host-1.8.md):
+**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.12](docs/releases/host-1.12.md):
 
 | Computer | Download | Install |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 **See your screen, sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Bitrate and frame rate adapt to your connection; text stays crisp and motion stays smooth. Optionally, a Mac can make a virtual display shaped exactly like your iPad or iPhone, and a PC can switch its display to the resolution closest to your screen's shape while you're connected.
 
 **Control it naturally.**
-- *iPad and iPhone:* Trackpad or Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control, scrolling with momentum, Apple Pencil, and a hardware keyboard, mouse, or trackpad. Move the pointer into a screen edge or corner and the Mac's Dock, menu bar, and hot corners respond.
+- *iPad and iPhone:* Trackpad or Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control, scrolling with momentum, Apple Pencil, and a hardware keyboard, mouse, or trackpad. Move the pointer into a screen edge or corner and the Mac's Dock, menu bar, and hot corners respond. On a Mac with macOS 27 and the newest Casement Host, Mac Touchscreen hands your fingers to the Mac as real touches.
 - *Mac:* each computer opens in its own window. Your keyboard shortcuts go through, and full screen really is full screen.
 - *Apple Vision Pro:* look and pinch, in windows that keep the computer's shape.
 - A **control strip** you can customize per computer, with Mission Control, Spotlight, Show Desktop, and the modifier keys (or Start, Task View, and Task Manager on a PC). Drag it to any corner or collapse it.
@@ -83,11 +83,11 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 **Keep the screen to yourself.** Curtain blacks out the computer's own screen and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
 
-**Get into a locked computer.** Type your saved password even where macOS blocks typing (the lock screen, password fields), through the Mac's own Screen Sharing. A locked PC unlocks the same way with its saved PIN or password, once Control administrator prompts and apps is on in Casement Host. Casement Host can also stop an accidental restart while you're connected, and **Restart Safely** gets past FileVault for a planned restart.
+**Get into a locked computer.** Type your saved password even where macOS blocks typing (the lock screen, password fields), through the Mac's own Screen Sharing. A locked PC unlocks the same way with its saved PIN or password, once Control administrator prompts and apps is on in Casement Host. Connect to a computer that's locked and Casement unlocks it by itself. Casement Host can also stop an accidental restart while you're connected, and **Restart Safely** gets past FileVault for a planned restart.
 
 **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, a Face ID, Touch ID, or Optic ID app lock, and iCloud Keychain sync for saved passwords.
 
-**Keep it private.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted by Casement itself. Each device has its own key and pairs once, by scanning the pairing QR code Casement Host for Mac shows or typing its six-digit pairing code over Tailscale. See the [privacy policy](PRIVACY.md).
+**Keep it private.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted by Casement itself. Each device has its own key and pairs once, by scanning the pairing QR code Casement Host for Mac shows, typing its six-digit pairing code over Tailscale, or, with a Mac signed in to your Apple Account, by itself. See the [privacy policy](PRIVACY.md).
 
 ## Platforms
 
@@ -103,7 +103,7 @@ Both devices need [Tailscale](https://tailscale.com), signed in to the same tail
 
 ## First connection
 
-The first time Casement opens, it walks you through these steps and checks each one off as it happens; Settings › Help › **Set Up a Computer** (Help › Set Up a Computer… on a Mac) brings the steps back any time.
+The first time Casement opens, it walks you through these steps and checks each one off as it happens; Settings › **Set Up a Computer** (Help › Set Up a Computer… on a Mac) brings the steps back any time.
 
 1. **Install Tailscale** on the computer and on your iPad, iPhone, Mac, or Vision Pro, and sign in to the same tailnet on both.
 2. **Start Casement Host** on the computer.
@@ -114,7 +114,7 @@ The first time Casement opens, it walks you through these steps and checks each 
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
 4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its pairing QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
-The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation, locked Macs, and restarts in more detail.
+The in-app **Help & FAQ** (Settings › Help & FAQ, or Help › Casement Help on a Mac) covers controls, files, dictation, locked Macs, and restarts in more detail.
 
 ## Troubleshooting
 
@@ -122,7 +122,7 @@ The in-app **Help & FAQ** (Settings › About) covers controls, files, dictation
 | --- | --- |
 | Can't connect, or keeps reconnecting | Tailscale is connected on both devices, Casement Host is running, and your tailnet's access rules allow TCP port 47820. |
 | The pairing code is rejected | Show a fresh code on the computer. Codes expire after 10 minutes and after 5 wrong tries. On a Mac, 3 wrong codes in a row pause pairing for 5 minutes, and 10 lock it until you choose Allow Pairing Again in Casement Host's menu. |
-| Casement asks you to grant Screen Recording | Approve Casement Host in System Settings › Privacy & Security › Screen & System Audio Recording, reopen it, then choose Retry. |
+| The Mac shows Needs permission | Approve Casement Host in System Settings › Privacy & Security › Screen & System Audio Recording and Accessibility, reopen it, then connect again. |
 | Video works but clicks and typing don't | Approve Accessibility for Casement Host. If only typing fails, the Mac is locked or a password field has focus: use Type Password. |
 | "Waiting for the Mac's screen…" | The display is asleep or reconfiguring. Choose Wake, or wait: Casement keeps trying. |
 | The computer restarted and is unreachable | Tailscale starts only after someone logs in. See "Restarts & Locked Macs" in the in-app FAQ for Restart Safely, subnet routers, and Log In with Screen Sharing. |
@@ -196,9 +196,8 @@ Casement collects nothing. There are no Casement servers, and the developer neve
 
 ## Limits
 
-- The computer has to be on, awake enough to reach, and logged in. Tailscale can't wake a sleeping Mac, and nothing can get past FileVault's pre-boot screen remotely (Restart Safely avoids it for planned restarts).
-- There's no curtain mode: someone at the computer sees what you're doing.
-- Windows hosts don't type saved passwords. Instead of a virtual display, a PC switches its own display mode to fit your device (Casement Host 1.3 or later).
+- The computer has to be on, awake enough to reach, and logged in. Tailscale can't wake a sleeping Mac, and Casement can't get past FileVault's pre-boot screen (Restart Safely avoids it for planned restarts, and the in-app FAQ covers unlocking it over SSH).
+- On a PC, a saved PIN or password is typed only at its lock screen, with Control administrator prompts and apps on. A PC fits your device by switching its own display mode (Casement Host 1.3 or later); a virtual display of your device's own size needs a driver that isn't published yet.
 - Casement streams one display: the main display, or a virtual one sized to your iPad. There's no switching between several displays yet.
 
 ## Support Casement
