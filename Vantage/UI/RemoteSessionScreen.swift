@@ -174,7 +174,7 @@ struct RemoteSessionLayout: View {
                 RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
                                            screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
                                            onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true,
-                                           pictureLayout: pictureLayout)
+                                           touch: session.capabilities?.touch == true, pictureLayout: pictureLayout)
                     .overlay { pictureCover }
                     .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
                     // The half above the fold in tabletop; nil sizes fill the screen as always.

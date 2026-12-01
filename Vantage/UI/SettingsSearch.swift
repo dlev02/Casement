@@ -281,6 +281,7 @@ extension SettingsSearchItem {
             .init("Touch", .controls, keywords: "direct trackpad mode finger pointer tap click"),
             .init("Direct Touch with a Mouse or Trackpad", .controls, section: "Touch", keywords: "mouse trackpad pointer"),
             .init("One-Finger Scroll in Direct Touch", .controls, section: "Touch", keywords: "scroll swipe finger drag direct touch"),
+            .init("Mac Touchscreen", .controls, section: "Touch", keywords: "touch touchscreen macos 27 pinch resize title bar real touches"),
             .init("Three-Finger Swipes", .controls, section: "Touch", keywords: "spaces desktops mission control task view gestures"),
             .init("Touch and Hold", .controls, keywords: "drag secondary click right click long press hold"),
             .init("Tracking Speed", .controls, section: "Trackpad", keywords: "sensitivity pointer speed fast slow"),

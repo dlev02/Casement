@@ -26,16 +26,21 @@ nonisolated struct PointerPreferences: Equatable, Sendable {
     var directTouchOneFingerScroll = true
     /// Multiplies every scroll (`ScrollSpeed`).
     var scrollSpeed = ScrollSpeed.standard
+    /// Mac Touchscreen: where fingers touch directly and the Mac takes real touches
+    /// (`HostCapabilities.touch`), they reach it as touches rather than clicks and scrolls.
+    var macTouch = true
 
     static let directTouchWithPointerKey = "vantage.directTouchWithPointer"
     static let directTouchOneFingerScrollKey = "vantage.directTouchOneFingerScroll"
+    static let macTouchKey = "vantage.macTouch"
 
     static func read(from defaults: UserDefaults) -> PointerPreferences {
         PointerPreferences(
             touchAndHold: defaults.string(forKey: TouchAndHold.defaultsKey).flatMap(TouchAndHold.init(rawValue:)) ?? .drag,
             directTouchWithPointer: defaults.object(forKey: directTouchWithPointerKey) as? Bool ?? true,
             directTouchOneFingerScroll: defaults.object(forKey: directTouchOneFingerScrollKey) as? Bool ?? true,
-            scrollSpeed: ScrollSpeed.clamped(defaults.object(forKey: ScrollSpeed.defaultsKey) as? Double ?? ScrollSpeed.standard))
+            scrollSpeed: ScrollSpeed.clamped(defaults.object(forKey: ScrollSpeed.defaultsKey) as? Double ?? ScrollSpeed.standard),
+            macTouch: defaults.object(forKey: macTouchKey) as? Bool ?? true)
     }
 }
 

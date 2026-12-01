@@ -207,3 +207,31 @@ Fourth run (same day; the experiment now runs a normal-level part, then two fing
   magnification, not at the rotation recognizer (AppKit lets one recognizer win at a time).
 - Three fingers weren't sent: they would have triggered Mission Control or Spaces on the desktop in use.
 
+
+## Built: Mac Touchscreen (2026-11-30)
+
+The plan above shipped as `touchEvent` (kind 126, per-finger phases rather than the 10-contact
+radius layout sketched earlier), `VirtualTouchscreen` and the client's Mac Touchscreen switch
+(Mac Touchscreen in [input.md](../guide/input.md)). The descriptor gained HID's Confidence bit
+(`VirtualTouchscreen.descriptor`, which the probe and the experiment now use). Fifth experiment run,
+with that descriptor (lid closed):
+
+- Everything from run four still holds: `touchCapabilities` 0 → multiTouch, title bar drag, pinch
+  (magnification 2.18), two-finger pan, lifting one contact of two.
+- **Confidence is ignored:** a tap lifted with confidence clear still fired the click recognizer.
+  macOS 27.2 has no way found to cancel a touch, so the client holds back fingers in iOS's
+  system-swipe strip instead.
+- A 1.2 s still hold fired no click (a hold is not a tap), and no `rightMouseDown` in a view with
+  direct-touch recognizers, as TN3212 says.
+- **The curtain's kind of window doesn't block touches:** a shielding-level window that ignores the
+  mouse, over the test window, let a tap and a swipe through to it.
+
+Then end to end, an iPad simulator over loopback to a profile-signed Debug host (`--touch-test`)
+streaming the real desktop, touches only inside a throwaway window at the highest level: the
+second tap reached its click recognizer at the right point (the first was ignored again), a pinch
+reached magnification, a title bar drag moved the window (−76 pt for −87), a left-edge drag resized
+it (600 → 645 wide), and a hold on a plain view gave nothing. In **Finder**, a 1.5 s hold on an empty
+window's background opened its context menu (Ask Siri, New Folder, Get Info, View…), and a tap on
+its close button closed it: macOS turns a held finger into a secondary click where the app has no
+touch recognizer of its own, so Casement adds no right-click of its own. When the streamed display
+changed mid-test, the host made a touchscreen for the new one by itself. Safari's hold isn't checked.

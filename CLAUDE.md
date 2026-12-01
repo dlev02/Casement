@@ -219,6 +219,13 @@ decode, input, or Tailscale code.
   Windows-L, the guard's lock path, click-through on Windows, and what the PC's panel shows. No real
   iPad has connected with it yet.
 
+- Mac Touchscreen (2026-11-30): fingers in Direct Touch reach a Mac on macOS 27 as real touches
+  (`VirtualTouchscreen`, Mac Touchscreen in `input.md`). Checked from the iPad simulator against a
+  synthetic host and, over loopback, a profile-signed host on this Mac (taps, pinch, title bar drag,
+  edge resize, Finder's menu on a hold). Still needing a real iPad: touches over the tailnet, the
+  Pencil and a trackpad beside touch, Home and Control Center swipes (held back, never a tap), Safari's
+  hold, the curtain up, and a release-signed host.
+
 - Unlocking (2026-11-30): a session unlocks a computer it finds locked by itself (`AutoUnlock`,
   `input.md`): a Mac through Screen Sharing, a PC by typing its saved PIN at the lock screen through
   Casement Host Service, which now also brings a session Remote Desktop parked back to the PC's
