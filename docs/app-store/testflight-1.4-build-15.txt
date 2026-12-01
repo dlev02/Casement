@@ -1,0 +1,20 @@
+Casement 1.4 (15): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.13 on Mac and PC: https://github.com/dlev02/Casement/releases/tag/host-1.13
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.4.md
+
+NEW IN THIS BUILD
+- Mac Touchscreen: on a Mac with macOS 27 and Casement Host 1.13, Direct Touch sends your fingers as real touches. Drag windows by the title bar, resize from an edge, pinch, and touch and hold for the context menu. Settings > Controls > Touch > Mac Touchscreen.
+- Select Text: freeze the picture and select text the computer won't let you select (a serial number, a label, a dialog), then Copy, Look Up or Translate. Session panel > Files & Clipboard, the control strip, or Control-Option-Command-S.
+- One device at a time: opening a computer on a second device moves the screen there; the first shows "Now on" and Use Here.
+- A single centered card while connecting, with each step and how long it took.
+- Unmute in dictation is instant.
+- The Search button closes Raycast (Mac) and Windows Search (PC) when tapped again.
+
+WHAT TO TEST
+1. On a macOS 27 Mac: in Direct Touch, drag a window by its title bar, resize one from its edge, pinch in Maps or Photos, and touch and hold in Finder.
+2. Open About This Mac, then Select Text: select the serial number, Copy, and paste it somewhere on your device. Try pinching to zoom, then Done.
+3. Open the same computer on two devices one after the other. The first should say "Now on" with the other device's name; Use Here takes it back.
+4. Start dictation, pause, then unmute: it should be instant.
+
+Report anything broken from Settings > Report a Problem.

@@ -47,9 +47,9 @@
 
 ## Getting Casement
 
-Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.3](docs/releases/1.3.md).
+Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.4](docs/releases/1.4.md).
 
-**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.12](docs/releases/host-1.12.md):
+**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.13](docs/releases/host-1.13.md):
 
 | Computer | Download | Install |
 | --- | --- | --- |
@@ -84,6 +84,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 - **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus).
 - **Dictate.** Speak and Casement types for you, transcribed on your device (Apple speech recognition or an optional Parakeet download) or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Mute and unmute mid-sentence, switch languages, undo right after sending, and copy or resend from **Dictation History** (your last 30 dictations, kept on that device only).
 - **Share the clipboard.** Text, rich text, and images. What you copy on the computer arrives on your device automatically, except items a password manager marks as private. Coming back from another app on iPhone or iPad with something copied offers a quick button to send or paste it; on a Mac, ⌘V sends your clipboard as it pastes.
+- **Select Text.** On iPhone, iPad, and Apple Vision Pro, freeze the computer's picture and select text it won't let you select, like a serial number in a dialog or words in a picture, then copy, look up, or translate it. Live Text reads it on your device; nothing is sent anywhere.
 
 ### Your computer list and connections
 - **Last screen and covers.** Each computer's card shows its **last screen** as this device last saw it (kept on that device only, never synced, hidden in the app switcher), or a **cover** you pick: one of six drawn designs (tinted with the accent colour if you like) or a photo from that device.
