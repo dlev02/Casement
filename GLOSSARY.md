@@ -113,6 +113,10 @@ _Avoid_: ping, status check
 A connection that shows a computer's screen and sends it input. With a current Casement Host, ending one doesn't stop files already moving.
 _Avoid_: stream, remote session, connection (when files-only sessions are also in play)
 
+**Handoff**:
+Another device opening a computer's screen takes it from the device that had it: one screen session per computer at a time. The device that had it says "Now on ⟨device⟩" and stays put until Use Here takes it back. Files-only sessions, availability checks and Trackpad & Keyboard never take or lose the screen. Code name: `SessionHandoff`, `ScreenHandoff`.
+_Avoid_: kick, steal, takeover (in UI text)
+
 **Files-only session**:
 A connection that moves files to or from a computer without opening its screen.
 _Avoid_: background session, file session

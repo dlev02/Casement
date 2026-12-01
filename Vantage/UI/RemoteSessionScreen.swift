@@ -201,13 +201,15 @@ struct RemoteSessionLayout: View {
             }
             #endif
 
-            if let screenNote = model.screenNote {
+            // Until the first picture the connecting card says everything, a display asleep or a
+            // screen that never started included; after it, the note over the frozen picture.
+            if !model.isLive {
+                connectionOverlay
+                    .transition(.opacity)
+            } else if let screenNote = model.screenNote {
                 MacScreenNote(kind: screenNote, host: host, isWaking: model.isWakeRequested, hasPicture: model.hasPicture,
                               onWake: model.wakeDisplay)
                     .padding(.bottom, belowPicture)
-                    .transition(.opacity)
-            } else if !model.isLive {
-                connectionOverlay
                     .transition(.opacity)
             }
 
@@ -235,8 +237,9 @@ struct RemoteSessionLayout: View {
                         .transition(bannerTransition)
                 }
                 #endif
-                // A sleeping Mac also reports its lock screen; the asleep note says enough.
-                if let status = shownHostStatus, !model.isUnlockingAutomatically {
+                // A sleeping Mac also reports its lock screen; the asleep note says enough. Before the
+                // picture the connecting card has the lock and its Unlock.
+                if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
                     HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
                                      typingState: model.screenSharingTyping) { model.typePassword() }
                         .padding(.top, 12)
@@ -253,8 +256,11 @@ struct RemoteSessionLayout: View {
                         #endif
                 }
                 // The status banner shows the typing itself when it's up. A lock the session is
-                // unlocking by itself gets only this, from before Face ID until the Mac answers.
-                if model.isUnlockingAutomatically {
+                // unlocking by itself gets only this, from before Face ID until the Mac answers;
+                // before the picture, the connecting card's Unlock step says it instead.
+                if !model.isLive {
+                    EmptyView()
+                } else if model.isUnlockingAutomatically {
                     ScreenSharingTypingBadge(state: model.screenSharingTyping ?? .typing, isUnlocking: true)
                         .padding(.top, 12)
                         .transition(bannerTransition)
@@ -323,7 +329,9 @@ struct RemoteSessionLayout: View {
                 tabletopDeck(tabletop)
             }
             #endif
-            if model.isConnected && tabletop == nil && !model.isInputOnly && externalScreen == nil
+            // Only once the picture is live: before that the connecting card is the whole screen,
+            // with its own Cancel, and the strip at the top had sat over it.
+            if model.isLive && tabletop == nil && !model.isInputOnly && externalScreen == nil
                 && (!model.areControlsHidden || model.dictation.isActive) && !showsSessionSheet {
                 floatingControls
             }
@@ -345,15 +353,19 @@ struct RemoteSessionLayout: View {
         }
         #if os(iOS)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.38, bounce: 0.12), value: showsFloatingSessionPanel)
-        #endif
+        #else
+        // The Connection card's own coming and going. On iPhone and iPad the details fold inside
+        // the session panel, which animates them itself: this over the whole screen moved the
+        // panel's placement as well, and its contents flew up as the details closed.
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.isShowingConnection)
+        #endif
         .animation(.smooth(duration: 0.35), value: model.isLive)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: ScreenSharingLogIn.shared.progress(for: device.id))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.35), value: model.screenNote)
         #if os(visionOS)
         // Keep the window bar: it's how the session window is moved and closed.
-        .ornament(visibility: model.isConnected ? .visible : .hidden,
+        .ornament(visibility: model.isLive ? .visible : .hidden,
                   attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             controlStrip
                 .padding(.top, 20)
@@ -1206,44 +1218,15 @@ struct RemoteSessionLayout: View {
         return status
     }
 
+    /// The connecting card over the computer's last screen (until signed in) or the black cover:
+    /// connecting, unlocking, a screen that didn't start, a failure, or the screen gone to another
+    /// device. A tap outside it does nothing: the session's own buttons are on the card.
     private var connectionOverlay: some View {
         ZStack {
             if !model.isConnected { ConnectingBackdrop(device: device).transition(.opacity) }
-            ConnectingCard(device: device, session: session, host: host, isConnected: model.isConnected,
-                           preparingText: session.isAwaitingFittedStream ? "Fitting display…" : "Starting screen capture…",
-                           onRetry: { model.retry() }, onClose: { model.disconnect() },
-                           onPairingCode: { model.submitPairingCode($0) }, offersLogIn: model.logInOffer.offer != nil,
-                           goingAway: model.hostGoingAway) {
-                logInOffer
-            }
-            .padding(20)
-        }
-    }
-
-    /// A Mac that doesn't answer but whose Screen Sharing does is probably at its login window:
-    /// one button logs in there (after Face ID), then the session connects by itself.
-    @ViewBuilder private var logInOffer: some View {
-        let progress = ScreenSharingLogIn.shared.progress(for: device.id)
-        if let progress {
-            LogInProgressLine(progress: progress)
-                .transition(.opacity)
-        }
-        if let offer = model.logInOffer.offer, !model.isConnected,
-           progress.map({ !$0.phase.isBusy && $0.phase != .ready }) ?? true {
-            switch offer {
-            case .logIn:
-                Button { model.logInFromConnectingScreen() } label: {
-                    Text("Log In with Screen Sharing").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.onCard) // Try Again is the card's one prominent action
-                .accessibilityIdentifier("session.logIn")
-            case .savePassword:
-                Button { model.savePasswordForLogIn() } label: {
-                    Text("Save Password to Log In…").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.onCard) // Try Again is the card's one prominent action
-                .accessibilityIdentifier("session.logIn.savePassword")
-            }
+            ConnectingCard(model: model)
+                .padding(.bottom, belowPicture)
+                .padding(20)
         }
     }
 

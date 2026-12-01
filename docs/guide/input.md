@@ -373,6 +373,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only if the Mac still says locked: the automatic path never falls through to ordinary typing,
   which would put the password into whatever has the keyboard. While it runs the banner steps
   aside for a slim "Unlocking…" (`ScreenSharingTypingBadge(isUnlocking:)`, `session.unlock.automatic`).
+  Before the first picture neither shows: the connecting card's Unlock step says it ("Waiting for
+  Face ID…", "Unlocking…", "Unlocked"), and a lock it won't unlock by itself puts the banner's
+  button on the card (2026-11-30).
   A PC's lock is typed through Casement Host, not Screen Sharing (Unlocking in
   [pc-on-the-client.md](pc-on-the-client.md)). Test:
   `ScreenSessionModelTests.automaticUnlockFiresOncePerFoundLock`. Checked in the iPhone simulator

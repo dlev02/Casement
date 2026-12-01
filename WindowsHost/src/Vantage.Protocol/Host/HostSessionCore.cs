@@ -52,6 +52,7 @@ public sealed class HostSessionCore
     private readonly ILogger _log;
     private readonly SerialQueue _queue;
     private readonly CancellationTokenSource _ended = new();
+    private readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Hello? _hello;
     private volatile bool _saidGoodbye; // the device's disconnect, or the host ending the session on purpose
     private PeerIdentity? _peer;
@@ -120,6 +121,9 @@ public sealed class HostSessionCore
     /// <summary>When the session authenticated.</summary>
     public DateTimeOffset ConnectedAt { get; private set; }
 
+    /// <summary>Completes once the session has torn down (capture stopped, display put back, input released).</summary>
+    internal Task Over => _over.Task;
+
     /// <summary>A readiness probe (never listed).</summary>
     public bool IsProbe => _hello?.IsReadinessProbe == true;
 
@@ -158,13 +162,17 @@ public sealed class HostSessionCore
         await TeardownAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Ends the session deliberately: <c>disconnect{reason}</c>, then close.</summary>
-    internal async Task DisconnectAsync(string reason)
+    /// <summary>
+    /// Ends the session deliberately: <c>disconnect{reason}</c>, then close. <paramref name="movedToName"/>
+    /// and <paramref name="movedToModel"/> name the device the screen went to, when another one took it over.
+    /// </summary>
+    internal async Task DisconnectAsync(string reason, string? movedToName = null, string? movedToModel = null)
     {
         _saidGoodbye = true; // ended on purpose: nothing will reconnect
         try
         {
-            await _connection.SendAsync(new DisconnectMessage { Reason = reason }).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            var goodbye = new DisconnectMessage { Reason = reason, MovedToName = movedToName, MovedToModel = movedToModel };
+            await _connection.SendAsync(goodbye).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or TimeoutException)
         {
@@ -224,6 +232,9 @@ public sealed class HostSessionCore
                 _log.LogInformation("files-only session for {Client}", hello.ClientName);
                 return true;
             default:
+                // One screen at a time: another device's screen session hands over to this one and
+                // finishes tearing down first, so a display it fitted is back before this one looks.
+                await _listener.TakeOverScreenAsync(this, hello.ClientName, hello.DeviceModel).ConfigureAwait(false);
                 // A sleeping display may list nothing, so wake it before looking.
                 if (_env.Status.Current.IsDisplayAsleep) await WakeDisplayForStreamingAsync().ConfigureAwait(false);
                 var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
@@ -942,5 +953,6 @@ public sealed class HostSessionCore
         _connection.Close();
         _queue.Complete();
         _listener.SessionEnded(this);
+        _over.TrySetResult();
     }
 }

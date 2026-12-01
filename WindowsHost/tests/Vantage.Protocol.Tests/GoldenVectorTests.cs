@@ -230,6 +230,7 @@ public class GoldenVectorTests
         ("ping", new Ping { SentAtNanos = 18_446_744_073_709_551_615 }),
         ("pong", new Pong { EchoNanos = 9_007_199_254_740_993 }),
         ("disconnect", new DisconnectMessage { Reason = "The PC ended the session." }),
+        ("disconnectMovedTo", new DisconnectMessage { Reason = "Now on another device.", MovedToName = "Alex’s iPad", MovedToModel = "iPad16,6" }),
         ("attachMedia", new AttachMedia { SessionToken = Token }),
         ("textInput", new TextInput { Text = "héllo\n\t😀" }),
         ("videoConfig", new VideoConfig

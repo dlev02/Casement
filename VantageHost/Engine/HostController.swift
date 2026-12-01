@@ -31,6 +31,8 @@ final class HostController {
     private var fileSessions: [HostSession] = []
     /// Tokens a session's second (file) connection presents to join it.
     private let attachTokens = AttachTokenRegistry<HostSession>()
+    /// One screen at a time: a device signing in for the screen takes it from any other.
+    private let screenHandoff = ScreenHandoff()
     /// Connected clients with a file channel, most recent last.
     private(set) var fileChannels: [HostFileChannel] = []
     /// Files moving this run (both ways), newest last, for the menu.
@@ -609,6 +611,7 @@ final class HostController {
                                   onAuthenticated: { [weak self] session in
                                       Task { @MainActor in self?.pendingHandshakes.remove(ObjectIdentifier(session)) }
                                   },
+                                  handoff: screenHandoff,
                                   onEnded: { [weak self] ended in Task { @MainActor in self?.remove(ended) } })
         pendingHandshakes.insert(ObjectIdentifier(session))
         // A files-only session isn't a connected screen: it stays out of the status and the

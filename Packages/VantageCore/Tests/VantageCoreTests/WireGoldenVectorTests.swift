@@ -116,6 +116,7 @@ import Testing
         ("ping", .ping(Ping(sentAtNanos: 18_446_744_073_709_551_615))),
         ("pong", .pong(Pong(echoNanos: 9_007_199_254_740_993))),
         ("disconnect", .disconnect(DisconnectMessage(reason: "The PC ended the session."))),
+        ("disconnectMovedTo", .disconnect(DisconnectMessage(reason: "Now on another device.", movedToName: "Alex’s iPad", movedToModel: "iPad16,6"))),
         ("attachMedia", .attachMedia(AttachMedia(sessionToken: token))),
         ("textInput", .textInput(TextInput(text: "héllo\n\t😀"))),
         ("videoConfig", .videoConfig(VideoConfig(codec: .h264, width: 1600, height: 1000,
