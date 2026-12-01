@@ -1,7 +1,7 @@
 # App Store submission kit: Casement
 
-For the current 1.3 beta, see the [release log](../releases/1.3.md),
-[What to Test](testflight-1.3-build-11.txt), and
+For 1.3 (build 14, in App Review), see the [release log](../releases/1.3.md),
+[What to Test](testflight-1.3-build-14.txt), and
 [metadata/version/1.3/en-US.json](metadata/version/1.3/en-US.json). The October preparation notes below are historical.
 
 > **Snapshot:** this folder records how Casement 1.0 was prepared for the App Store in October 2026, before submission. Statuses and IDs below reflect that moment; 1.0 (build 2) was submitted for review on 2026-10-12 for iOS, macOS and visionOS.
@@ -26,7 +26,7 @@ pushed to App Store Connect as drafts (nothing submitted).
 | File | What's in it |
 | --- | --- |
 | [`metadata.md`](metadata.md) | Name, subtitle, promotional text, keywords and why, description notes, What's New, URLs, copyright, categories |
-| [`metadata/`](metadata) | The canonical `asc` files: `app-info/en-US.json` (name, subtitle, privacy policy URL) and `version/1.0/en-US.json` (description, keywords, promotional text, support and marketing URLs). Pushed to all three platforms. |
+| [`metadata/`](metadata) | The canonical `asc` files: `app-info/en-US.json` (name, subtitle, privacy policy URL) and `version/<version>/en-US.json` (description, keywords, promotional text, What's New, support and marketing URLs; 1.3 is current). Pushed to all three platforms. |
 | [`app-privacy.json`](app-privacy.json) | The App Privacy declaration for `asc web privacy` (Data Not Collected) |
 | [`privacy-nutrition-label.md`](privacy-nutrition-label.md) | Why Data Not Collected is right, with code evidence; Accessibility Nutrition Labels |
 | [`age-rating.md`](age-rating.md) | Every questionnaire answer (2025 version) and the Unrestricted Web Access reasoning |
@@ -53,7 +53,7 @@ pushed to App Store Connect as drafts (nothing submitted).
 | Content rights | Does not contain, show, or access third-party content |
 | Encryption | `ITSAppUsesNonExemptEncryption = NO` (in the build; nothing to set in App Store Connect) |
 | Copyright | `2026 Drew Levinson` (each platform's version) |
-| Support / Marketing / Privacy URL | `github.com/dlev02/Casement/issues`, `github.com/dlev02/Casement`, `…/blob/main/PRIVACY.md` (404 until the repo is public) |
+| Support / Marketing / Privacy URL | `github.com/dlev02/Casement/issues`, `github.com/dlev02/Casement`, `…/blob/main/PRIVACY.md` |
 | Review contact | Set on each version (the team's contact; kept out of this repo). Demo account: not required. |
 
 ## Counts (2026-11-29, 1.3)

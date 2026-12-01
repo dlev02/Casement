@@ -138,8 +138,16 @@ test-first work or a regression test for every fix.
   `PRIVACY.md`, `TERMS.md`, `SECURITY.md` (private vulnerability reporting), `CONTRIBUTING.md`,
   `.github/` (issue forms, `FUNDING.yml`). The policies list every network destination (the
   user's own hosts, Screen Sharing on 5900, `api.tailscale.com`, Hugging Face for Parakeet, GitHub
-  for host updates): a new
+  for host updates, Bonjour on the local network, agents on 127.0.0.1): a new
   destination or a new stored secret means updating `PRIVACY.md` and the FAQ's Privacy answers.
+- **User-facing text moves with the behaviour**: a change to what someone sees or does updates, in
+  the same change, every place that describes it: the in-app FAQ (`HelpScreen` in
+  `Vantage/UI/SettingsScreen.swift`) and Settings search (`SettingsSearch.swift`), `README.md`
+  (Casement Host for Mac's Help and FAQ link opens it), `PRIVACY.md` and `TERMS.md` for new data,
+  secrets or destinations, Casement Host for Windows' Help page (`Pages/HelpPage.xaml`) and
+  `WindowsHost/README.md`, and the App Store text for the next version (releases.md). Check menu
+  paths and setting names against the code, not against other docs. `scripts/lint.sh` checks that
+  links and pictures in the user-facing documents exist; the words are on you.
 - **Never name Claude in the repository's history**: no `claude/…` branches (a merge commit then
   reads "from dlev02/claude/…"), no `Co-Authored-By` or "Generated with" lines, and no mention in
   commit messages, PR titles or PR descriptions, unless the change is itself an AI feature. This
