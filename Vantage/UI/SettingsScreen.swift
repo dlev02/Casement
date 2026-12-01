@@ -751,7 +751,11 @@ struct HelpScreen: View {
             FAQEntry("Can I control a Windows PC?",
                      "Yes, with Casement Host for Windows running on the PC and Tailscale on both devices. A PC shows up in Add from Tailscale next to your Macs and pairs the same way. In a session, your keyboard's ⌘ presses Ctrl (turn off ⌘ Acts as Ctrl in the PC's settings to send the Windows key instead), and the control strip can show Start, Search, Task View and Task Manager, with Ctrl, Alt and Win keys. With Casement Host 1.3 or later the PC also sends its sound (PC Audio in the \(sessionPlace)) and fits its display to \(LocalDevice.this) unless you turn that off in its settings. Type Password is Mac-only."),
             FAQEntry("What do the dot and the small symbol on a computer mean?",
-                     "The dot is how the computer answered just now: green is ready, orange means something needs doing (the words beside it say what, such as Needs pairing), red means its identity changed, and grey means it didn't answer. The symbol after its name is how this device last reached it: over Tailscale, on your local network, or at its private address. Under the name is what the computer is, as Casement Host on a Mac reports it once it has been updated (a PC shows PC for now). Its address and when you last connected are in Info, from its menu."),
+                     "The dot is how the computer answered just now: green is ready, orange means something needs doing (the words beside it say what, such as Needs pairing), red means its identity changed, and grey means it didn't answer. The symbol after its name is how this device last reached it: over Tailscale, on your local network, or at its private address. Under the name is what the computer is, as Casement Host on a Mac reports it once it has been updated (a PC shows PC for now). Its address and when you last connected are in \(infoTitle), from its menu."),
+            FAQEntry("Can I choose a cover for a computer?",
+                     "Yes. By default each computer shows its last screen from \(LocalDevice.this), kept here only (turn that off in Settings → Privacy & Security → Show Last Screen). To show a cover instead, \(listMenuAction) and choose Choose Cover…, or open its settings and pick Appearance → Cover. You can pick one of six drawn covers (in its own colors, or with Tint with Accent Color) or a photo from \(LocalDevice.this). Drawn covers sync with iCloud; a photo stays on \(LocalDevice.this) only and is deleted if you change covers or remove the computer."),
+            FAQEntry("What's in \(infoTitle)?",
+                     infoAnswer),
             FAQEntry("What happens when a computer doesn't answer?",
                      "Within a few seconds Casement says so by name, gives the likely reason (asleep or off, Tailscale off on this device, or Casement Host not running there) and offers Try Again, Check Connection, and on a Mac whose Screen Sharing answers, Log In. It keeps trying in the background and opens the session as soon as the computer answers."),
             FAQEntry("Why does it say Now on another device?",
@@ -866,6 +870,9 @@ extension HelpScreen {
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or Spotlight?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, or add the Connect to Mac action to a Shortcut. The Mac opens in a window of its own. If Casement is locked with Touch ID, the connection waits until you unlock.")
     private static let logInGesture = "select the Mac in the sidebar"
+    private static let listMenuAction = "right-click a computer in the sidebar"
+    private static let infoTitle = "Get Info"
+    private static let infoAnswer = "Right-click a computer in the sidebar and choose Get Info for its live status, quick actions (Send Files and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this Mac paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
     private static let leavingEntries: [FAQEntry] = [] // the Mac app isn't suspended when it's in the background
     private static let typePasswordGesture = "choose Type Password in the Session menu (⌃⌥⌘P)"
     private static let receivedFilesPlace = "in this Mac's Downloads folder"
@@ -895,6 +902,9 @@ extension HelpScreen {
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or Spotlight?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, or add the Connect to Mac action to a Shortcut. The Mac opens in a window of its own. If Casement is locked with Optic ID, the connection waits until you unlock.")
     private static let logInGesture = "pinch and hold the Mac in the list"
+    private static let listMenuAction = "pinch and hold a computer in the list"
+    private static let infoTitle = "Info"
+    private static let infoAnswer = "Pinch and hold a computer in the list and choose Info for its live status, quick actions (Connect, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this device paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
     private static let typePasswordGesture = "pinch Type Password (the key) in the control strip"
     private static let receivedFilesPlace = "in the Files app, under On My Apple Vision Pro › Casement › Received"
     private static let listMenuGesture = "pinch and hold"
@@ -907,6 +917,9 @@ extension HelpScreen {
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or a widget?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, add the Connect to Mac action to a Shortcut or the Action button, put the Connect widget on your Home Screen, or add the Connect to Mac control to Control Center (it opens the Mac you used last). If Casement is locked with Face ID, the connection waits until you unlock.")
     private static let logInGesture = "long-press the Mac in the list"
+    private static let listMenuAction = "long-press a computer in the list"
+    private static let infoTitle = "Info"
+    private static let infoAnswer = "Long-press a computer in the list and choose Info for its live status, quick actions (Connect, Trackpad & Keyboard for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when \(LocalDevice.this) paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
     private static let typePasswordGesture = "tap Type Password (the key) in the control strip"
     private static let receivedFilesPlace = "in the Files app, under On My iPad (or On My iPhone) › Casement › Received"
     private static let listMenuGesture = "long-press"
@@ -931,6 +944,8 @@ extension HelpScreen {
                          "Casement opens the keyboard when the Mac says your tap landed in a text field, unless a keyboard is attached. Chrome, Slack, VS Code and other apps built on Chromium or Electron don't tell macOS where their text fields are, so tap the keyboard button in those. Turn it off in Settings → Controls → Show Keyboard for Text Fields."),
                 FAQEntry("Can I use a monitor or TV?",
                          "Yes. During a session, plug this device into a display or choose a TV in Screen Mirroring: the computer fills the display at its own shape and size (with Virtual Display on for a Mac), and this device becomes its trackpad and keyboard. Unplug it and the picture comes back. A hardware keyboard types and hides the on-screen keys; on iPad a mouse moves the computer's pointer. Turn it off in Settings → External Display. An iPad that extends its desktop with Stage Manager doesn't need this: drag the session's window onto the display."),
+                FAQEntry("What does Trackpad & Keyboard do?",
+                         "It turns \(LocalDevice.this) into a Mac's trackpad and keyboard with no picture — handy when you can already see the Mac's display. Long-press a Mac in the list and choose Trackpad & Keyboard (it's on its Info page too) to show a trackpad, an on-screen Mac keyboard, or both. A hardware keyboard works through it, and on iPad a mouse does too. It doesn't take the screen away from another device."),
                 FAQEntry("Can I use a mouse with my iPhone?",
                          "Yes, through AssistiveTouch. Settings → Controls → Mouse → Set Up a Mouse on iPhone walks through the four switches, and lists what each button does in a session."),
                 FAQEntry("What do three-finger swipes do?",
