@@ -21,17 +21,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/ipad-session.png" width="820" alt="Casement on iPad controlling a Mac, with the control strip in the corner">
+  <img src="docs/images/ipad-session.png" width="480" alt="Casement on iPad controlling a Mac, with the session panel and control strip open">
 </p>
 
 <table>
   <tr>
-    <td width="22%" valign="top"><img src="docs/images/iphone-devices.png" alt="Casement on iPhone listing Macs and a PC"></td>
-    <td width="39%" valign="top"><img src="docs/images/mac-client.png" alt="Casement for Mac with its sidebar of computers"></td>
-    <td width="39%" valign="top"><img src="docs/images/mac-pc-session.png" alt="Casement for Mac controlling a Windows PC, with Start and Task Manager in the control strip"></td>
+    <td width="24%" valign="top"><img src="docs/images/iphone-devices.png" alt="Casement on iPad listing Macs and a PC, with last screen, route symbols, and status dots"></td>
+    <td width="38%" valign="top"><img src="docs/images/mac-client.png" alt="Casement for Mac with its sidebar of computers"></td>
+    <td width="38%" valign="top"><img src="docs/images/mac-pc-session.png" alt="Casement for Mac controlling a Windows PC, with Start and Task Manager in the control strip"></td>
   </tr>
   <tr>
-    <td align="center">iPhone</td>
+    <td align="center">iPad</td>
     <td align="center">Mac</td>
     <td align="center">A Mac controlling a PC</td>
   </tr>
@@ -65,29 +65,43 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 ## What it does
 
-**See your screen, sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Bitrate and frame rate adapt to your connection; text stays crisp and motion stays smooth. Optionally, a Mac can make a virtual display shaped exactly like your iPad or iPhone, and a PC can switch its display to the resolution closest to your screen's shape while you're connected.
+### See your screen
+- **Sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Up to 120 frames a second on ProMotion screens (iPhone Pro, iPad Pro, MacBook Pro) and 90 on Apple Vision Pro in Fluid and Balanced; Sharp Text stays at 60.
+- **Quality per computer.** Pick **Fluid** for smooth motion, **Balanced** (the default) to adapt and sharpen text once the screen settles, or **Sharp Text** for crisp detail. Once a Mac's screen stops moving in Balanced or Sharp Text, Casement Host sends a full-colour still so small text and icons stay clean.
+- **Fit the display.** Turn on **Virtual Display** and Casement Host on a Mac creates its own display shaped like your iPad or iPhone (no BetterDisplay needed); a PC switches its display to the resolution closest to your screen's shape (**Fit Display**). While fitted, **Display Size** switches between **Larger Text**, **Default**, and **More Space**.
+- **External displays and Trackpad & Keyboard.** Plug an iPhone or iPad into a monitor or TV, or choose one in Screen Mirroring, and the computer fills that display at its own shape while your device becomes its trackpad and keyboard (the **deck**). Or open a Mac from the list as **Trackpad & Keyboard** with no picture at all.
 
-**Control it naturally.**
-- *iPad and iPhone:* Trackpad or Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control, scrolling with momentum, Apple Pencil, and a hardware keyboard, mouse, or trackpad. Move the pointer into a screen edge or corner and the Mac's Dock, menu bar, and hot corners respond. On a Mac with macOS 27 and the newest Casement Host, Mac Touchscreen hands your fingers to the Mac as real touches.
-- *Mac:* each computer opens in its own window. Your keyboard shortcuts go through, and full screen really is full screen.
-- *Apple Vision Pro:* look and pinch, in windows that keep the computer's shape.
-- A **control strip** you can customize per computer, with Mission Control, Spotlight, Show Desktop, and the modifier keys (or Start, Task View, and Task Manager on a PC). Drag it to any corner or collapse it.
+### Control it naturally
+- **iPhone and iPad.** **Trackpad** or **Direct Touch** (with one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control or Windows desktops and Task View, momentum scrolling, Apple Pencil, and hardware keyboards, mice, and trackpads). Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27, **Mac Touchscreen** passes your fingers through in Direct Touch as real touches to drag title bars, resize from edges, pinch, and touch and hold for menus.
+- **Built for iPhone.** The screen gets the space above a compact strip, shifts up under the camera when the keyboard or a panel opens, and puts a **key row** above the software keyboard (esc, ⌃ ⌥ ⇧ ⌘, the front app's keys, and a small screen map to pan without closing the keyboard). Half fold an iPhone Duo to use it like a laptop.
+- **Mac and Apple Vision Pro.** On a Mac, each computer opens in its own window with your keyboard shortcuts passed through and true full screen. On Apple Vision Pro, look and pinch in windows that keep the computer's shape.
+- **Control strip and session panel.** Rearrange the floating **control strip** per computer, drag it to any corner, or collapse it. On iPhone and iPad, its `⋯` button opens the **session panel**: connection status and figures, quick toggles for sound, microphone, touch mode, Curtain, keyboard, and Disconnect, plus Display, Quality, and the rest one tap down (Mac and Vision Pro use the **session menu**).
+- **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** shows shortcuts for the app in front on the Mac and follows as you switch, alongside shortcuts you make yourself in Settings › Controls › Shortcuts (synced through iCloud and available on the control strip).
+- **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
 
-**Move files both ways.** Drop files onto the screen, send them from another app, or send them from the device list without opening the screen at all. Big transfers resume where they stopped after a dropped connection and keep going after you disconnect.
+### Files, sound, dictation, and clipboard
+- **Move files both ways.** Drop files onto the screen, share them from another app, or send them from the list without opening the screen. Transfers travel on their own file channel, resume where they stopped after a dropped connection, and keep going after you disconnect.
+- **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus).
+- **Dictate.** Speak and Casement types for you, transcribed on your device (Apple speech recognition or an optional Parakeet download) or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Mute and unmute mid-sentence, switch languages, undo right after sending, and copy or resend from **Dictation History** (your last 30 dictations, kept on that device only).
+- **Share the clipboard.** Text, rich text, and images. What you copy on the computer arrives on your device automatically, except items a password manager marks as private. Coming back from another app on iPhone or iPad with something copied offers a quick button to send or paste it; on a Mac, ⌘V sends your clipboard as it pastes.
 
-**Hear your Mac or PC.** Stream the computer's sound to your device with low latency (Opus).
+### Your computer list and connections
+- **Last screen and covers.** Each computer's card shows its **last screen** as this device last saw it (kept on that device only, never synced, hidden in the app switcher), or a **cover** you pick: one of six drawn designs (tinted with the accent colour if you like) or a photo from that device.
+- **Info and Check Connection.** Open **Info** (Get Info on a Mac) for live status, route, encryption, pairing method, identity, and quick actions. **Check Connection** tries every way of reaching the computer at once (Local Network, Private Address, Tailscale, and Screen Sharing on a Mac) with round-trip times and a one-line summary.
+- **Connecting card and one screen at a time.** While connecting, one card tracks each step and says plainly if a computer isn't answering. A computer shows its screen to one device at a time: opening it on another device moves the screen there ("Now on ⟨device⟩") until **Use Here** takes it back, without interrupting file transfers or Trackpad & Keyboard.
+- **Stay Connected After Leaving.** Switching to another app on iPhone or iPad keeps the session alive for about 25 seconds (as long as iOS allows), pausing video and sound on a Mac so returning picks up where you left off.
+- **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, Face ID / Touch ID / Optic ID app lock, iCloud sync for saved computers, passwords, and shortcuts, and **Report a Problem** (which prepares one inspectable text file of recent logs and settings—names and addresses left out—that leaves your device only if you send it).
 
-**Dictate.** Speak and Casement types for you, transcribed on your device or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or a built-in Parakeet model. Pause and resume mid-sentence, and copy or resend anything from your last 30 dictations. An optional Parakeet download brings the same accuracy to your iPhone, iPad, or Mac when you dictate to a PC.
+### Privacy, locking, and restarts
+- **Private by default.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted end to end by Casement itself. No account, no relay server, no tracking. See the [privacy policy](PRIVACY.md).
+- **Pairing.** Each device has its own key and pairs once: scan a Mac's **pairing QR code** (or paste its pairing link), type a six-digit **pairing code** over Tailscale, or let a Mac and device on the same Apple Account pair automatically through iCloud Keychain (**Apple Account pairing**).
+- **Curtain.** Blacks out the computer's own displays and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
+- **Locked computers and restarts.** Save a Mac's account password (typed through Screen Sharing) or a PC's PIN or password (typed through Casement Host Service when **Control administrator prompts and apps** is on), and Casement unlocks a locked computer automatically when you connect, or on demand with **Type Password**. Casement Host can also hold an accidental restart while a device is connected, and **Restart Safely** skips FileVault's unlock screen for a planned Mac restart.
 
-**Share the clipboard.** Text, rich text, and images. What you copy on the computer arrives on your device, except what a password manager marks as private; your device's clipboard is sent only when you ask.
-
-**Keep the screen to yourself.** Curtain blacks out the computer's own screen and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
-
-**Get into a locked computer.** Type your saved password even where macOS blocks typing (the lock screen, password fields), through the Mac's own Screen Sharing. A locked PC unlocks the same way with its saved PIN or password, once Control administrator prompts and apps is on in Casement Host. Connect to a computer that's locked and Casement unlocks it by itself. Casement Host can also stop an accidental restart while you're connected, and **Restart Safely** gets past FileVault for a planned restart.
-
-**Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, a Face ID, Touch ID, or Optic ID app lock, and iCloud Keychain sync for saved passwords.
-
-**Keep it private.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted by Casement itself. Each device has its own key and pairs once, by scanning the pairing QR code Casement Host for Mac shows, typing its six-digit pairing code over Tailscale, or, with a Mac signed in to your Apple Account, by itself. See the [privacy policy](PRIVACY.md).
+### Agents (Mac)
+- **Off by default, local to that Mac only.** Turn on **Let agents use this Mac** in Casement Host › Settings › Agents to let agents running on that Mac—tools that speak MCP—see the screen, read UI elements, click, type, and open apps through a local endpoint on `127.0.0.1` only (never reachable over the network).
+- **You stay in control.** Each agent gets its own token (pinned to its signed program) and per-app rules. While you're connected from a device, a banner shows what each agent is doing with a Pause button, and requests for approval (Deny, Allow, or Always) show on both the Mac and your device. Any touch, click, or key from you pauses agents at once and returns a borrowed pointer. Password managers, password fields, security prompts, the lock screen, sensitive System Settings panes, and Casement itself are always off limits, and every call is logged on the Mac.
+- **Data leaves through the agent, not Casement.** Casement sends nothing anywhere itself, but an agent sends what it sees—screenshots and UI text—to its own AI provider.
 
 ## Platforms
 
@@ -170,8 +184,11 @@ Quit the synthetic host afterwards, and leave port 47820 to the real host.
 Mac host:      ScreenCaptureKit ─→ VideoToolbox (HEVC/H.264) ─────┐
 Windows host:  Graphics Capture ─→ Media Foundation (HEVC/H.264) ─┤
                                                                   │  one framed TCP stream per session,
-                                                                  │  plus a second one for files,
-                                                                  ▼  inside Tailscale's WireGuard tunnel
+                                                                  │  plus a second one for files:
+                                                                  │  • inside Tailscale's WireGuard tunnel, or
+                                                                  │  • on a home network or VPN (Mac,
+                                                                  │    already-paired devices; encrypted by
+                                                                  ▼    Casement with X25519 + ChaCha20)
 Client:        AVSampleBufferDisplayLayer ←── VantageCore ←───────┘
                touch, pointer, keyboard, clipboard, mic ──→ CGEvent / SendInput on the host
 ```
