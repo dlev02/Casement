@@ -381,9 +381,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     the display main (origins moved so it's at 0, 0, `.forSession`) and never a mirror's
     secondary (ScreenCaptureKit drops those; a reconfiguration callback undoes a mirror macOS adds
     later), waits for ScreenCaptureKit to list it (≤ 6 s), then `layoutSettle` (500 ms). The same
-    shape again returns at once; a smaller size of the same shape (Larger Text) switches mode in
-    place; any other shape (a rotation, More Space) starts a new helper and stops the old one only
-    once the new display is main, so the windows on it land on the new display, not the built-in.
+    shape again returns at once (unmirroring and waiting for ScreenCaptureKit to re-list if macOS
+    mirrored it meanwhile); a smaller size of the same shape (Larger Text) switches mode in place
+    (falling through to a fresh helper if `CGConfigureDisplayWithDisplayMode` fails); any other
+    shape (a rotation, More Space) starts a new helper and stops the old one only once the new
+    display is main, so the windows on it land on the new display, not the built-in. When a live
+    helper must be replaced at the exact same shape and rate (for example, after it dropped out of
+    2× mode), the old helper is torn down first because CoreGraphics refuses a second virtual display
+    with the same vendor/product/serial (helper exit 70); if make-before-break fails for any other
+    shape, the old helper is torn down and creation is retried once. Captures restarting by display
+    id on Casement's own virtual display retain it (`VirtualDisplayManager.retain`) rather than
+    releasing it, and `MacScreen.resolve` refreshes `SCShareableContent` after provisioning before
+    falling back so a failed provision never tries to capture a vanished display id.
     The display goes `releaseGrace` (60 s) after the last session using it ends (`HostScreen.
     sessionEnded`), and the display that was main before is main again. A session that ends while
     its display is still being chosen releases it again once `resolve` returns: the teardown's
@@ -396,15 +405,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     display that has gone, so check the online list instead. **Needs a device check**: making it
     main and restoring the old main, the auto-mirror guard, a rotation's make-before-break with
     windows on the display, the 60 s release, and a second display at the desk.
-  - **BetterDisplay fallback**: only when the native classes are missing (or fail) and
-    `/opt/homebrew/bin/betterdisplaycli` exists. Its virtual screen "Casement Virtual" gets the
-    shape in points (`aspectWidth`/`aspectHeight` from the size's ratio, `resolutionList`, HiDPI
-    on) and `set -type=Display -resolution=W×H -hiDPI=on`; earlier builds passed 2× pixels as the
-    resolution, which made a 16:9 default screen. Every CLI call has a 3 s limit (it hangs on
-    arguments it doesn't like); on the development Mac it answered "Failed." to everything and the
-    old 15 s poll made every connect take 16 s. A BetterDisplay screen Casement turned on is turned
-    off with the native display (`releaseGrace` after the last session, or Virtual Display off);
-    until 2026-11-30 it stayed connected, and three were left from one morning's fallback.
+  - **BetterDisplay fallback**: only when the native classes are missing (`!NativeVirtualDisplay.isSupported`)
+    and `/opt/homebrew/bin/betterdisplaycli` exists — never on a transient failure when native
+    `CGVirtualDisplay` is supported, where shelling out to the CLI added 10–20 s per retry. It
+    queries `betterdisplaycli get -type=VirtualScreen -nameLike="Casement Virtual" -identifiers`
+    (`BetterDisplayIdentifiers.parse`) to reuse an existing screen's `tagID` and read its real
+    `displayID` instead of calling `DisplayEnumerator.isVirtual` (BetterDisplay assigns non-zero
+    vendor/serial numbers, so that check always returned nil and leaked duplicate virtual screens on
+    every retry). Every CLI call has a 3 s limit (it hangs on arguments it doesn't like). A
+    BetterDisplay screen Casement turned on is turned off with the native display (`releaseGrace`
+    after the last session, or Virtual Display off).
   **Virtual displays that give no picture**: with the lid closed at the lock screen and only
   virtual displays online, WindowServer streamed none of them (`WSDisplayStreamGetDisplay:
   display = NULL`, zero ScreenCaptureKit frames, Screen Sharing black too) while a screenshot
@@ -622,9 +632,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   one; `maxFPS` in `HostCapabilities` is 120. Hosts before this clamp to 60, and clients before
   it ask for 60. The secure-desktop helper on Windows stays at 60. **Send backlog**: over TCP an
   overloaded link shows up as delay, never as loss in the device's report (its `queueDepth` is
-  always 0), so the Mac host counts video frames the network stack hasn't taken yet
-  (`SendBacklog`); three waiting at once in a feedback window counts as loss and cuts the
-  bitrate, as the Windows host's lane drop (`NoteBacklog`) already did. `--synthetic-refresh 120`
+  always 0), so the Mac host counts video frames the network stack hasn't taken yet across the
+  session (`SendBacklog`); three waiting at once (`fullAt`) in a feedback window counts as loss and
+  cuts the bitrate, and at six waiting (`maxWaiting`) `VideoPacer` holds and coalesces new encodes
+  until a frame drains (`linkDrained`) so video never head-of-line blocks control messages such as
+  `hostStatus` or `streamConfig` behind hundreds of queued frames, as the Windows host's lane drop
+  (`NoteBacklog`) already did. `--synthetic-refresh 120`
   (DEBUG) gives a synthetic host a 120 Hz pretend display. The mode's ceiling
   reaches the encoder (`VideoEncoding.setMaxQP`, `kVTCompressionPropertyKey_MaxAllowedFrameQP`,
   which VideoToolbox takes mid-session) before the frame it applies to; before this the Mac set 44

@@ -392,8 +392,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   256-bit exponent over the server's 4096-bit prime, MD5, AES-128-ECB — then KeyEvents only, no
   framebuffer) directly at `<device.host>:5900` and types there; screensharingd is exempt from
   Secure Input. Shifted characters get an explicit Shift_L. **Pacing** (`ScreenSharingTyper.plan`,
-  `Pace`): keys sent the instant ServerInit arrived were dropped and a lock screen swallowed the
-  first key waking its field, so an unlock took two or three taps. Now the run waits 200 ms after
+  `Pace`): on a cold launch `screensharingd`'s agent reports the cursor position ~20 ms after
+  ServerInit (`SSDaemon_CursorPosition_rpc`), which starts a hardcoded 2.0 s local-user priority
+  window in `screensharingd` (`HandleKeyEventMessage`) that drops every key-down (`ignore key
+  event`), and a lock screen loses keys sent faster than it takes them, so an unlock used to fail
+  its first try whenever `screensharingd` cold-started. Now the run waits 2200 ms after
   ServerInit, sends one character per write 20 ms apart, waits 40 ms before Return and 350 ms
   before closing. At the lock screen and the login window (`wakeLockScreen`: the Mac reports
   `isScreenLocked`, and every Log In) it first taps Shift and waits 250 ms for the password field,

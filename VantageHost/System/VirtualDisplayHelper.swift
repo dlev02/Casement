@@ -71,16 +71,16 @@ nonisolated enum NativeVirtualDisplay {
     static var isSupported: Bool { missing == nil }
 
     /// Creates the display and applies its modes. Returns the display object (it lives as long as
-    /// that does) and its id. Only ever called in the helper process.
+    /// that does) and its id, or the reason it failed. Only ever called in the helper process.
     fileprivate static func create(points: VirtualDisplayGeometry.Size, refreshHz: Int,
-                                   onTerminated: @escaping @Sendable () -> Void) -> (object: AnyObject, id: CGDirectDisplayID)? {
+                                   onTerminated: @escaping @Sendable () -> Void) -> Result<(object: AnyObject, id: CGDirectDisplayID), CreationFailure> {
         guard isSupported,
               let descriptorClass = NSClassFromString(classNames.descriptor) as? NSObject.Type,
               let settingsClass = NSClassFromString(classNames.settings) as? NSObject.Type,
               let modeClass = NSClassFromString(classNames.mode),
-              let displayClass = NSClassFromString(classNames.display) else { return nil }
+              let displayClass = NSClassFromString(classNames.display) else { return .failure(.missingClasses) }
         let modes = VirtualDisplayGeometry.pixelModes(for: points)
-        guard let top = modes.first else { return nil }
+        guard let top = modes.first else { return .failure(.noModes) }
 
         let descriptor = unsafeBitCast(descriptorClass.init(), to: VirtualDisplayDescriptorObject.self)
         descriptor.setDispatchQueue(DispatchQueue.main)
@@ -105,8 +105,25 @@ nonisolated enum NativeVirtualDisplay {
 
         let displayFactory = unsafeBitCast(displayClass, to: VirtualDisplayObject.Type.self)
         let display = displayFactory.init(descriptor: descriptor)
-        guard display.displayID != 0, display.applySettings(settings) else { return nil }
-        return (display, display.displayID)
+        guard display.displayID != 0 else { return .failure(.zeroDisplayID(productID: descriptor.productID)) }
+        guard display.applySettings(settings) else { return .failure(.applySettingsFailed(displayID: display.displayID)) }
+        return .success((display, display.displayID))
+    }
+
+    fileprivate enum CreationFailure: Error, CustomStringConvertible {
+        case missingClasses
+        case noModes
+        case zeroDisplayID(productID: UInt32)
+        case applySettingsFailed(displayID: UInt32)
+
+        var description: String {
+            switch self {
+            case .missingClasses: "virtual display classes unavailable"
+            case .noModes: "no modes for requested size"
+            case .zeroDisplayID(let productID): "CGVirtualDisplay returned displayID 0 (product \(productID))"
+            case .applySettingsFailed(let displayID): "applySettings returned false for display \(displayID)"
+            }
+        }
     }
 }
 
@@ -138,11 +155,16 @@ nonisolated enum VirtualDisplayHelper {
         }
         let points = VirtualDisplayGeometry.Size(width: width, height: height)
         let started = ContinuousClock.now
-        guard let created = NativeVirtualDisplay.create(points: points, refreshHz: refresh, onTerminated: {
+        let created: (object: AnyObject, id: CGDirectDisplayID)
+        switch NativeVirtualDisplay.create(points: points, refreshHz: refresh, onTerminated: {
             Log(.virtualDisplay).error("helper: macOS removed the virtual display")
             exit(3)
-        }) else {
-            log.error("helper: couldn't create a \(points.description, privacy: .public) virtual display")
+        }) {
+        case .success(let value):
+            created = value
+        case .failure(let failure):
+            log.error("helper: couldn't create a \(points.description, privacy: .public) virtual display: \(failure.description, privacy: .public)")
+            FileHandle.standardError.write(Data("\(failure.description)\n".utf8))
             exit(70)
         }
         retained = created.object

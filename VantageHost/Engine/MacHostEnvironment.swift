@@ -87,14 +87,22 @@ nonisolated struct MacScreen: HostScreen {
     }
 
     func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo {
-        let all = try await DisplayEnumerator.shareableDisplays()
-        let mainID = CGMainDisplayID()
+        var all = try await DisplayEnumerator.shareableDisplays()
+        var mainID = CGMainDisplayID()
         if all.isEmpty { Self.log.error("ScreenCaptureKit lists no displays (main \(mainID), asleep \(DisplayPower.isAsleep()))") }
         let manager = VirtualDisplayManager.shared
         switch select.selection {
         case .display(let id):
-            await manager.release(holder)
-            guard let match = all.first(where: { $0.info.id == id }) else { throw CaptureError.displayNotFound }
+            guard let match = all.first(where: { $0.info.id == id }) else {
+                // Keep a virtual display held while a restart falls through to its viewport target.
+                if !VirtualDisplayManager.owns(id) { await manager.release(holder) }
+                throw CaptureError.displayNotFound
+            }
+            if VirtualDisplayManager.owns(id) {
+                await manager.retain(holder)
+            } else {
+                await manager.release(holder)
+            }
             return match.info
         case .fitViewport(let viewport):
             // Only provision a virtual display when the client asked for one. The default path
@@ -114,8 +122,12 @@ nonisolated struct MacScreen: HostScreen {
                 if VirtualDisplayManager.isAvailable {
                     let started = MonotonicClock.nanos()
                     let refresh = VirtualDisplayGeometry.refreshHz(forTargetFPS: select.targetFPS)
-                    if let virtualID = try? await manager.provision(wanted, refreshHz: refresh, for: holder),
-                       let match = try? await DisplayEnumerator.shareableDisplays().first(where: { $0.info.id == virtualID }) {
+                    let virtualID = try? await manager.provision(wanted, refreshHz: refresh, for: holder)
+                    // Provisioning can change the display list even when it fails (tearing down a
+                    // broken helper, restoring the main display), so re-read before picking one.
+                    all = (try? await DisplayEnumerator.shareableDisplays()) ?? all
+                    mainID = CGMainDisplayID()
+                    if let virtualID, let match = all.first(where: { $0.info.id == virtualID }) {
                         return match.info
                     }
                     Self.log.error("virtual display unavailable after \((MonotonicClock.nanos() - started) / 1_000_000) ms; using the main display")
@@ -123,13 +135,22 @@ nonisolated struct MacScreen: HostScreen {
                     Self.log.info("virtual display requested but this Mac can't make one; using the main display")
                 }
             }
-            await manager.release(holder)
-            // Casement's own display is never the fallback: it's about to go (it may still be main
-            // while Virtual Display turns off).
+            // Casement's own display is never the fallback when another display is shareable: it's
+            // about to go (it may still be main while Virtual Display turns off).
             let candidates = all.filter { !VirtualDisplayManager.owns($0.info.id) }
-            if let match = candidates.first(where: { $0.info.id == mainID }) ?? candidates.first(where: { $0.info.isBuiltIn }) ?? candidates.first ?? all.first {
+            if let match = candidates.first(where: { $0.info.id == mainID }) ?? candidates.first(where: { $0.info.isBuiltIn }) ?? candidates.first {
+                await manager.release(holder)
                 return match.info
             }
+            if let match = all.first {
+                if VirtualDisplayManager.owns(match.info.id) {
+                    await manager.retain(holder)
+                } else {
+                    await manager.release(holder)
+                }
+                return match.info
+            }
+            await manager.release(holder)
             throw CaptureError.displayNotFound
         }
     }

@@ -361,4 +361,52 @@ struct VideoPacerTests {
         #expect(wire.kinds == [.videoConfig, .videoFrame])
         #expect(encoder.encodes.count == 3 && encoder.encodes[2].ptsNanos == 3)
     }
+
+    @Test func fullSendQueueHoldsAndCoalescesFramesUntilTheLinkDrains() {
+        let encoder = FakeEncoder(), wire = Wire()
+        let full = Mutex(false)
+        var pacer = VideoPacer(encoder: encoder, adaptive: AdaptiveController(startBitrateKbps: 20_000), fps: 60,
+                               isLinkFull: { full.withLock { $0 } }) { wire.append($0) }
+        _ = pacer.ingest(frame(at: 1), now: t0)
+        pacer.encoderReported(encoded(sequence: 0, keyframe: true), now: t0)
+        #expect(encoder.encodes.count == 1)
+
+        // Link hits its cap: new frames coalesce to the latest without starting encodes, and the
+        // sharpen timer stays off while capped so the watch never spins.
+        full.withLock { $0 = true }
+        #expect(pacer.sharpenDeadline == nil)
+        _ = pacer.ingest(frame(at: 2), now: t0 + .milliseconds(16))
+        _ = pacer.ingest(frame(at: 3), now: t0 + .milliseconds(32))
+        #expect(encoder.encodes.count == 1)
+        #expect(!pacer.isSettled)
+
+        // Link drains: the newest coalesced frame encodes immediately.
+        full.withLock { $0 = false }
+        pacer.linkDrained(now: t0 + .milliseconds(40))
+        #expect(encoder.encodes.count == 2)
+        #expect(encoder.encodes[1].ptsNanos == 3 && !encoder.encodes[1].forceKeyframe)
+        pacer.encoderReported(encoded(sequence: 1, keyframe: false), now: t0 + .milliseconds(45))
+
+        // If the link stays capped past the sharpen deadline, draining runs the sharpen pass.
+        full.withLock { $0 = true }
+        let afterSharpen = t0 + .milliseconds(45) + VideoPacer.sharpenDelay
+        #expect(pacer.sharpenIfDue(now: afterSharpen) == nil)
+        #expect(encoder.encodes.count == 2)
+        full.withLock { $0 = false }
+        pacer.linkDrained(now: afterSharpen)
+        #expect(encoder.encodes.count == 3 && encoder.maxQPs.map(\.qp) == [20])
+    }
+
+    @Test func sendBacklogSignalsOnlyWhenCrossingBelowMaxWaiting() {
+        let backlog = SendBacklog()
+        for _ in 0..<SendBacklog.maxWaiting { backlog.sent() }
+        #expect(backlog.isCapped)
+        backlog.sent() // maxWaiting + 1 (e.g. an overlapping in-flight encode)
+        #expect(!backlog.taken()) // still at maxWaiting
+        #expect(backlog.isCapped)
+        #expect(backlog.taken()) // crossed from maxWaiting down to maxWaiting - 1
+        #expect(!backlog.isCapped)
+        #expect(!backlog.taken()) // already below maxWaiting
+        #expect(backlog.takePeak() == SendBacklog.maxWaiting + 1)
+    }
 }

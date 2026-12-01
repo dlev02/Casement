@@ -63,13 +63,16 @@ nonisolated struct VideoPacer {
     static let sharpenRetryLimit = 3
 
     private let encoder: any VideoEncoding
+    private let isLinkFull: @Sendable () -> Bool
     private let send: @Sendable (Message) -> Void
     private(set) var adaptive: AdaptiveController
     /// The newest captured frame, kept so a keyframe can be made of a still screen.
     private var latest: CVPixelBuffer?
     private var latestPTSNanos: UInt64 = 0
-    /// A changed frame arrived while an encode was in flight and its change hasn't been encoded yet.
+    /// A changed frame arrived while an encode was in flight or the send queue was capped.
     private var pendingEncode = false
+    /// A rate-control-skipped frame still needs to be re-encoded once the link has room.
+    private var pendingReencode = false
     private var lastEncodeID: UInt64 = 0
     /// The encodes awaiting the encoder's answer, oldest first (it answers in order): when each is
     /// written off if still unanswered, and whether it was a forced keyframe or the sharper
@@ -105,8 +108,10 @@ nonisolated struct VideoPacer {
     private(set) var isPaused = false
 
     init(encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int, maxInFlight: Int = 1,
+         isLinkFull: @escaping @Sendable () -> Bool = { false },
          send: @escaping @Sendable (Message) -> Void) {
         self.encoder = encoder
+        self.isLinkFull = isLinkFull
         self.maxInFlight = max(1, maxInFlight)
         self.adaptive = adaptive
         self.currentFPS = fps
@@ -129,21 +134,21 @@ nonisolated struct VideoPacer {
     /// owes nothing.
     var outstanding: (encodeID: UInt64, deadline: ContinuousClock.Instant)? { inFlight.first.map { ($0.encodeID, $0.deadline) } }
 
-    /// When to call `sharpenIfDue`; nil while an encode is in flight (its answer takes over) or
-    /// when nothing is owed.
-    var sharpenDeadline: ContinuousClock.Instant? { inFlight.isEmpty ? sharpenAt : nil }
+    /// When to call `sharpenIfDue`; nil while an encode is in flight or the send queue is capped
+    /// (their completion takes over) or when nothing is owed.
+    var sharpenDeadline: ContinuousClock.Instant? { inFlight.isEmpty && !isLinkFull() ? sharpenAt : nil }
 
     /// The picture the device has is the screen as it is, at its best: something has been sent,
     /// nothing is in flight, waiting or owed, and no sharper re-encode is still to come. What a
     /// full-RGB still of the screen waits for.
     var isSettled: Bool {
-        framesSent > 0 && !isPaused && inFlight.isEmpty && !pendingEncode && !needsKeyframe && sharpenAt == nil
+        framesSent > 0 && !isPaused && inFlight.isEmpty && !pendingEncode && !pendingReencode && !needsKeyframe && sharpenAt == nil
     }
 
-    /// Whether another encode may start now: always with nothing in flight; beside others only
-    /// for an ordinary changed frame (no keyframe owed) while there's room.
+    /// Whether another encode may start now: the send queue has room, and either nothing is in
+    /// flight or an ordinary changed frame (no keyframe owed) can overlap.
     private var canStartEncode: Bool {
-        inFlight.isEmpty || (inFlight.count < maxInFlight && !needsKeyframe)
+        !isLinkFull() && (inFlight.isEmpty || (inFlight.count < maxInFlight && !needsKeyframe))
     }
 
     /// Pointer, scroll or key input: the frame rate stays up for a moment.
@@ -219,7 +224,18 @@ nonisolated struct VideoPacer {
             // The client's decoder has a hole now; the next frame fills it.
             markLost(through: finished.encodeID)
         }
-        if pendingEncode || resend || (needsKeyframe && latest != nil) {
+        if resend { pendingReencode = true }
+        if pendingEncode || pendingReencode || (needsKeyframe && latest != nil) {
+            encodeLatest(now: now, reencoding: !pendingEncode)
+        } else if inFlight.isEmpty, let sharpenAt, now >= sharpenAt {
+            encodeLatest(now: now, reencoding: true, sharpening: true)
+        }
+    }
+
+    /// The network send queue dropped below its cap: encode whatever waited while the link was full.
+    mutating func linkDrained(now: ContinuousClock.Instant) {
+        guard !isPaused, !isLinkFull(), latest != nil else { return }
+        if pendingEncode || pendingReencode || needsKeyframe {
             encodeLatest(now: now, reencoding: !pendingEncode)
         } else if inFlight.isEmpty, let sharpenAt, now >= sharpenAt {
             encodeLatest(now: now, reencoding: true, sharpening: true)
@@ -248,6 +264,7 @@ nonisolated struct VideoPacer {
     mutating func pause() {
         isPaused = true
         pendingEncode = false
+        pendingReencode = false
         sharpenAt = nil
     }
 
@@ -287,14 +304,14 @@ nonisolated struct VideoPacer {
     /// the detail the earlier frames left out. Returns the ceiling it used when it did.
     @discardableResult
     mutating func sharpenIfDue(now: ContinuousClock.Instant) -> Int? {
-        guard let sharpenAt, now >= sharpenAt, inFlight.isEmpty else { return nil }
+        guard let sharpenAt, now >= sharpenAt, inFlight.isEmpty, !isLinkFull() else { return nil }
         guard latest != nil else {
             self.sharpenAt = nil
             return nil
         }
         // A change or a keyframe still owed goes first, as an ordinary encode (which sets the
         // deadline again), so a due deadline never sits waiting on something that isn't coming.
-        encodeLatest(now: now, reencoding: !pendingEncode, sharpening: !pendingEncode && !needsKeyframe)
+        encodeLatest(now: now, reencoding: !pendingEncode, sharpening: !pendingEncode && !pendingReencode && !needsKeyframe)
         return inFlight.last?.sharpening == true ? encoderMaxQP : nil
     }
 
@@ -323,6 +340,7 @@ nonisolated struct VideoPacer {
     private mutating func encodeLatest(now: ContinuousClock.Instant, reencoding: Bool, sharpening: Bool = false) {
         guard !isPaused, let latest, canStartEncode, !sharpening || inFlight.isEmpty else { return }
         pendingEncode = false
+        pendingReencode = false
         let force = needsKeyframe
         needsKeyframe = false
         let sharpens = sharpening && !force && adaptive.limits.idleMaxQP != nil

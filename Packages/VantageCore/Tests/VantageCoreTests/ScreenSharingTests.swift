@@ -75,6 +75,9 @@ private let sharedSecret = hex("b9eed156440f5df8963e176a83e0b61cd885198a8deb8316
     let steps = ScreenSharingTyper.plan(for: "aB", pressReturn: true, wakeLockScreen: true)
     let keys: (Step) -> [(UInt32, Bool)]? = { if case .keys(let events) = $0 { events.map { ($0.keysym, $0.down) } } else { nil } }
     #expect(steps.first == .pause(pace.afterSignIn))
+    // Cold-launched screensharingd reports the cursor ~20 ms after ServerInit and drops key-downs
+    // for 2.0 s after that; afterSignIn must clear that window so the first try lands.
+    #expect(pace.afterSignIn > .seconds(2))
     #expect(keys(steps[1])?.map(\.0) == [0xFFE1, 0xFFE1])
     #expect(steps[2] == .pause(pace.afterWake))
     #expect(keys(steps[3])?.map(\.0) == [0xFFEB, 0x61, 0x61, 0xFFEB, 0xFF08, 0xFF08])
