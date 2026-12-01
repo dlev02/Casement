@@ -165,7 +165,7 @@ A session that shows the screen and sends no input.
 _Avoid_: read-only, spectator mode
 
 **Fit the display**:
-Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, a change of display mode and scale on a PC. The switch is **Virtual Display** for a Mac and **Fit Display** for a PC, everywhere it appears.
+Making the computer's display match the shape of the device's screen for the session, then putting it back: a virtual display on a Mac, and on a PC a virtual display of the device's own pixels when Casement Virtual Display (the PC's driver) is installed, else a change of display mode and scale. The switch is **Virtual Display** for a Mac and **Fit Display** for a PC, everywhere it appears.
 _Avoid_: resize, match resolution, "Fit the PC's display to this screen"
 
 **Quality**:

@@ -1,8 +1,10 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using Vantage.Host.Windows.Capture;
+using Vantage.Host.Windows.Capture.VirtualDisplay;
 
 namespace Vantage.Host.Windows.App.Pages;
 
@@ -33,6 +35,7 @@ public sealed partial class DisplayPage : Page
         FitSwitch.IsOn = runtime.Settings.Current.AllowDisplayFitting;
         FitSwitch.IsEnabled = runtime.DisplayFitter is not null; // synthetic runs never change modes
         _updating = false;
+        UpdateVirtualDisplay(runtime.DisplayFitter);
         var displays = await runtime.Environment.Screen.GetDisplaysAsync(CancellationToken.None);
         var main = displays.FirstOrDefault(d => d.IsMain) ?? displays.FirstOrDefault();
         if (main is null)
@@ -57,6 +60,35 @@ public sealed partial class DisplayPage : Page
             _ => "Every frame counts as changed, so a still screen streams at the full frame rate.",
         };
         EncoderCard.Description = runtime.Encoders.CurrentEncoderName ?? "Chosen when a device first connects: the graphics card's HEVC or H.264 encoder when it has one.";
+    }
+
+    /// <summary>The virtual display row: shown when this copy ships the driver or it's installed.</summary>
+    private void UpdateVirtualDisplay(VirtualDisplayFitter? fitter)
+    {
+        var installed = VirtualDisplayInstall.IsInstalled;
+        VirtualDisplayCard.Visibility = fitter is not null && (installed || AppController.HasVirtualDisplayPackage) ? Visibility.Visible : Visibility.Collapsed;
+        VirtualDisplayCard.Description = installed ? "Installed" : "Not installed";
+        VirtualDisplayButton.Content = installed ? "Remove…" : "Install…";
+        AutomationProperties.SetName(VirtualDisplayButton, installed ? "Remove the virtual display" : "Install the virtual display");
+    }
+
+    private async void OnVirtualDisplayClick(object sender, RoutedEventArgs e)
+    {
+        if (_controller is null) return;
+        var install = !VirtualDisplayInstall.IsInstalled;
+        VirtualDisplayButton.IsEnabled = false;
+        try
+        {
+            if (!await _controller.SetVirtualDisplayInstalledAsync(install))
+                VirtualDisplayCard.Description = install
+                    ? "Not installed. Try again and accept the Windows permission prompt."
+                    : "Not removed. Try again and accept the Windows permission prompt.";
+            else await UpdateAsync();
+        }
+        finally
+        {
+            VirtualDisplayButton.IsEnabled = true;
+        }
     }
 
     private void OnFitToggled(object sender, RoutedEventArgs e)

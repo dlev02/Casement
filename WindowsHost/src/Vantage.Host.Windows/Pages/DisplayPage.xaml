@@ -14,7 +14,7 @@
                 </tk:SettingsCard.HeaderIcon>
             </tk:SettingsCard>
             <tk:SettingsCard
-                Description="This PC's own screen switches resolution and scale while that device is connected, and goes back when it disconnects."
+                Description="Everything goes back when the device disconnects."
                 Header="Let devices fit this PC's display to their screen">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE740;" />
@@ -24,9 +24,15 @@
                     AutomationProperties.Name="Let devices fit this PC's display to their screen"
                     Toggled="OnFitToggled" />
             </tk:SettingsCard>
+            <tk:SettingsCard x:Name="VirtualDisplayCard" Header="Virtual display" Visibility="Collapsed">
+                <tk:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F8;" />
+                </tk:SettingsCard.HeaderIcon>
+                <Button x:Name="VirtualDisplayButton" Click="OnVirtualDisplayClick" />
+            </tk:SettingsCard>
             <TextBlock
                 Style="{StaticResource SectionFootnoteStyle}"
-                Text="Casement shares the main display unless your device picks another one. Windows can't add a virtual display the way a Mac can, so fitting picks the resolution closest to the device's shape and the scale that gives it the room of its own screen." />
+                Text="Casement shares the main display unless your device picks another one. With the virtual display installed, a device gets a display of its own size, edge to edge; without it, fitting picks this PC's resolution closest to the device's shape and the scale that gives it the room of its own screen." />
 
             <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Advanced" />
             <tk:SettingsExpander Description="How the picture is captured and encoded" Header="Streaming details">

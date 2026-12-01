@@ -81,13 +81,19 @@ public static class HelperInstall
     /// </summary>
     /// <param name="hostFolder">The folder with the host's executable and <see cref="ExecutableName"/>.</param>
     /// <param name="install">Install (true) or uninstall (false).</param>
-    public static async Task<bool> RunElevatedAsync(string hostFolder, bool install)
+    public static Task<bool> RunElevatedAsync(string hostFolder, bool install) => RunElevatedAsync(hostFolder, install ? "install" : "uninstall");
+
+    /// <summary>
+    /// Runs <c>CasementHostService.exe <paramref name="verb"/></c> from the host's folder as
+    /// administrator (<c>install</c>, <c>uninstall</c>, <c>install-display</c>, <c>uninstall-display</c>).
+    /// </summary>
+    public static async Task<bool> RunElevatedAsync(string hostFolder, string verb)
     {
         var source = Path.Combine(hostFolder, ExecutableName);
         // Uninstalling works from the installed copy too (a host folder without one, e.g. a dev build).
-        if (!File.Exists(source) && !install) source = InstalledExecutable;
+        if (!File.Exists(source) && verb.StartsWith("uninstall", StringComparison.Ordinal)) source = InstalledExecutable;
         if (!File.Exists(source)) return false;
-        var info = new ProcessStartInfo(source, install ? "install" : "uninstall")
+        var info = new ProcessStartInfo(source, verb)
         {
             UseShellExecute = true,
             Verb = "runas",

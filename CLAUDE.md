@@ -198,6 +198,11 @@ decode, input, or Tailscale code.
 
 ## Known limitations
 
+- Windows virtual display (2026-11-30): Casement Host drives an IddCx driver (SudoVDA's protocol)
+  to give a device a display of its own pixels, falling back to monitor modes; built and tested on
+  this Mac only. Nothing has run on a PC, and Casement's own signed driver package isn't built yet
+  (`WindowsHost/driver/README.md`, `docs/research/windows-virtual-display.md`).
+
 - Client polish of 2026-11-22 (three-finger swipes, dictation Pause/Resume and history, Parakeet
   on the device, Settings as a sheet, the Mac's bordered buttons and empty list): built for iOS,
   visionOS and macOS and checked in the iPhone simulator. Still needing hands: the three-finger

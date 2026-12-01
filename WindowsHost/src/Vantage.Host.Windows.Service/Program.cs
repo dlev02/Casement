@@ -1,7 +1,10 @@
-// Casement Host Service: one executable, four jobs, chosen by the first argument.
+// Casement Host Service: one executable, six jobs, chosen by the first argument.
 //   install    (elevated, from the host's folder) copy into Program Files, make the helper's key,
 //              register and start the service; also removes the old elevated launch task.
 //   uninstall  (elevated) stop and remove the service, its files and its key.
+//   install-display, uninstall-display
+//              (elevated, from the host's folder) add or remove Casement Virtual Display, the
+//              driver that gives a device a display of its own pixels (DisplayDriverInstaller).
 //   service    (Services, as LocalSystem) keep the desktop helper running in the signed-in
 //              console session.
 //   helper     (started by the service, SYSTEM in the user's session) serve Casement Host's pipe:
@@ -38,6 +41,10 @@ try
             return Installer.Install(log);
         case "uninstall":
             return Installer.Uninstall(log);
+        case "install-display":
+            return DisplayDriverInstaller.Install(log);
+        case "uninstall-display":
+            return DisplayDriverInstaller.Uninstall(log);
         case "helper":
             using (var quit = new CancellationTokenSource())
             {
@@ -52,7 +59,7 @@ try
             ServiceBase.Run(new HostService(logging));
             return 0;
         default:
-            log.LogError("unknown mode {Mode}; use install or uninstall", mode);
+            log.LogError("unknown mode {Mode}; use install, uninstall, install-display or uninstall-display", mode);
             return 2;
     }
 }
