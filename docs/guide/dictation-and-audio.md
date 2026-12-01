@@ -104,12 +104,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   this device's Parakeet when the route resolves there (`-vantage.dictationEngine iPad` with its
   model installed).
   **Pause and Resume** (`DictationController.pause()`/`resume()`, `Phase.paused`): Pause freezes
-  the clock (`elapsedBeforePause`, `elapsed(at:)`), closes the microphone after the same
-  `captureTail` as Stop (so Mac audio comes back and the mic indicator goes out), and keeps
-  everything else open: the transcript, the uplink stream, the on-device analyzer, and on the
-  Mac route the Mac's open clip (no audio arrives, so its five-minute cap doesn't run). Resume
-  starts a new `MicrophoneCapture` into the same stream and analyzer (`openMicrophone()`; a
-  stopped capture has flushed its converters and can't restart). Stop, Send and Send + Return
+  the clock (`elapsedBeforePause`, `elapsed(at:)`), mutes the microphone after the same
+  `captureTail` as Stop (`MicrophoneCapture.setMuted`: the engine runs, its audio goes nowhere)
+  and closes it `pauseHold` (15 s) later (then Mac audio comes back and the mic indicator goes
+  out). Everything else stays open: the transcript, the uplink stream, the on-device analyzer,
+  and on the Mac route the Mac's open clip (no audio arrives, so its five-minute cap doesn't
+  run). Resume inside the hold just unmutes; after it, it starts a new `MicrophoneCapture` into
+  the same stream and analyzer (`openMicrophone()`; a stopped capture has flushed its converters
+  and can't restart). `openMicrophone()` starts the capture off the main actor: activating the
+  audio session blocks for a second or more when a Bluetooth headset switches to its microphone,
+  and Unmute used to freeze the app for that long (2026-11-30, Drew's report). Checked in the
+  iPad simulator with this device's Parakeet: Unmute after 2 s reuses the open mic, after 17 s
+  reopens it on a background thread. Stop, Send and Send + Return
   work from Paused; a strip tap or ⌃⌥⌘D while paused resumes; a lost connection treats Paused
   like Listening. Opening the history pauses a live recording. Pause and Resume with a real
   microphone still need a device check (fixtures only so far).
