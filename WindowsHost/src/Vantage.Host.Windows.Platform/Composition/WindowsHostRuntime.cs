@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.Audio;
 using Vantage.Host.Windows.Capture;
+using Vantage.Host.Windows.Capture.VirtualDisplay;
 using Vantage.Host.Windows.Clipboard;
 using Vantage.Host.Windows.Desktop;
 using Vantage.Host.Windows.DesktopHelper;
@@ -88,8 +89,16 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
               : options.Audio == AudioLoopback.Off ? null
               : new WasapiAudioSource(logging, options.Audio);
 
-        // Synthetic runs share the PC with a real host and never touch its display modes.
-        DisplayFitter = options.Synthetic ? null : Own(new DisplayFitter(() => Settings.Current.AllowDisplayFitting, logging, Paths.DisplayRestoreFile));
+        // Synthetic runs share the PC with a real host and never touch its display modes. With the
+        // virtual display driver installed a device gets a display of its own pixels; without it,
+        // the monitor's closest mode.
+        if (!options.Synthetic)
+        {
+            var modes = Own(new DisplayFitter(() => Settings.Current.AllowDisplayFitting, logging, Paths.DisplayRestoreFile));
+            var displayLog = logging.CreateLogger("Vantage.Display");
+            DisplayFitter = Own(new VirtualDisplayFitter(modes, () => Settings.Current.AllowDisplayFitting, () => VirtualDisplayDriver.Open(displayLog),
+                                                         new VirtualDisplayTopology(displayLog), TimeProvider.System, logging));
+        }
         Curtain = options.Synthetic ? null : Own(new Desktop.ScreenCurtain(Window, logging));
 
         Environment = new HostEnvironment
@@ -187,8 +196,11 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
     /// <summary>The screen source (its <see cref="WindowsScreenSource.DirtyRegions"/> is shown on the Display page).</summary>
     public WindowsScreenSource Screen { get; }
 
-    /// <summary>Switches the display's mode to fit a device's screen (null for synthetic runs).</summary>
-    public DisplayFitter? DisplayFitter { get; }
+    /// <summary>
+    /// Fits the display to a device's screen: a virtual display of its pixels when the driver is
+    /// installed, else the monitor's closest mode (null for synthetic runs).
+    /// </summary>
+    public VirtualDisplayFitter? DisplayFitter { get; }
 
     /// <summary>The curtain (null on a synthetic host).</summary>
     public Desktop.ScreenCurtain? Curtain { get; }

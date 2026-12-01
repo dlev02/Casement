@@ -8,6 +8,7 @@ using Microsoft.Windows.AppLifecycle;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 using Microsoft.Windows.Storage.Pickers;
+using Vantage.Host.Windows.Capture.VirtualDisplay;
 using Vantage.Host.Windows.Composition;
 using Vantage.Host.Windows.Files;
 using Vantage.Host.Windows.DesktopHelper;
@@ -574,6 +575,23 @@ public sealed class AppController
             await QuitAsync();
         }
         return true;
+    }
+
+    /// <summary>Whether this copy of Casement Host ships the virtual display driver (Setup puts it beside the executable).</summary>
+    public static bool HasVirtualDisplayPackage => VirtualDisplayInstall.PackageInf(Path.GetDirectoryName(ExecutablePath)!) is not null;
+
+    /// <summary>
+    /// Installs Casement Virtual Display (Windows asks permission at the PC) or removes it. False when
+    /// the prompt was declined or it failed (<c>%ProgramData%\Casement Host Service\install-display.log</c>).
+    /// </summary>
+    public async Task<bool> SetVirtualDisplayInstalledAsync(bool install)
+    {
+        if (Runtime is null) return false;
+        var done = await VirtualDisplayInstall.RunElevatedAsync(Path.GetDirectoryName(ExecutablePath)!, install);
+        _log.LogInformation("Casement Virtual Display {Outcome}", done ? (install ? "installed" : "removed") : $"not {(install ? "installed" : "removed")}");
+        Runtime.DisplayFitter?.Rescan();
+        Refresh();
+        return done;
     }
 
     /// <summary>Stops the host and exits.</summary>

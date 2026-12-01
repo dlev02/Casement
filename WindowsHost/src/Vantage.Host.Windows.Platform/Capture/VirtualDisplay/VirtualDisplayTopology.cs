@@ -1,0 +1,149 @@
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
+using Windows.Win32;
+using Windows.Win32.Devices.Display;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
+
+namespace Vantage.Host.Windows.Capture.VirtualDisplay;
+
+/// <summary>What the virtual display fitter needs from Windows' display configuration.</summary>
+public interface IVirtualDisplayTopology
+{
+    /// <summary>The <c>\\.\DISPLAYn</c> name of the active monitor at <paramref name="target"/>, or null while Windows hasn't turned it on.</summary>
+    string? FindSource(VirtualDisplayTarget target);
+
+    /// <summary>
+    /// Shows the monitor at <paramref name="gdiName"/> at <paramref name="spec"/>'s mode and scale and
+    /// makes it the main display (the taskbar and new windows go to it). Nothing is saved: when the
+    /// monitor goes, Windows puts back the arrangement it keeps for the displays left.
+    /// </summary>
+    bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec);
+}
+
+/// <summary>
+/// <see cref="IVirtualDisplayTopology"/> through DisplayConfig: <c>QueryDisplayConfig</c> finds the
+/// target's source; <c>ChangeDisplaySettingsEx(CDS_FULLSCREEN)</c> sets the mode (never written to
+/// the registry); <c>SetDisplayConfig</c> without <c>SDC_SAVE_TO_DATABASE</c> moves every source so
+/// the virtual one is at 0, 0 (main), the Mac host's "origins moved, <c>.forSession</c>"; and
+/// <see cref="DisplayScales"/> sets the scale.
+/// </summary>
+public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplayTopology
+{
+    /// <inheritdoc />
+    public string? FindSource(VirtualDisplayTarget target)
+    {
+        if (Query() is not { } config) return null;
+        foreach (var path in config.Paths)
+        {
+            if (!Matches(path.targetInfo.adapterId, path.targetInfo.id, target)) continue;
+            var name = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+            name.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE.DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            name.header.size = (uint)sizeof(DISPLAYCONFIG_SOURCE_DEVICE_NAME);
+            name.header.adapterId = path.sourceInfo.adapterId;
+            name.header.id = path.sourceInfo.id;
+            if (PInvoke.DisplayConfigGetDeviceInfo(&name.header) != 0) return null;
+            var text = name.viewGdiDeviceName.AsReadOnlySpan();
+            var end = text.IndexOf('\0');
+            return new string(end >= 0 ? text[..end] : text);
+        }
+        return null;
+    }
+
+    /// <inheritdoc />
+    public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
+    {
+        if (!SetMode(gdiName, spec)) return false;
+        if (!MakeMain(target)) return false;
+        if (DisplayScales.Read(gdiName) is { } now && now.Percent != Math.Min(spec.ScalePercent, now.MaximumPercent)
+            && !DisplayScales.SetPercent(gdiName, now, spec.ScalePercent))
+            log.LogWarning("{Display} refused {Percent}%; leaving {Current}%", gdiName, spec.ScalePercent, now.Percent);
+        return true;
+    }
+
+    private bool SetMode(string gdiName, VirtualDisplaySpec spec)
+    {
+        var current = new DEVMODEW { dmSize = (ushort)sizeof(DEVMODEW) };
+        fixed (char* name = gdiName)
+        {
+            if (PInvoke.EnumDisplaySettingsEx(name, ENUM_DISPLAY_SETTINGS_MODE.ENUM_CURRENT_SETTINGS, &current, 0)
+                && current.dmPelsWidth == spec.Width && current.dmPelsHeight == spec.Height && current.dmDisplayFrequency == spec.RefreshRate)
+                return true;
+            var mode = new DEVMODEW
+            {
+                dmSize = (ushort)sizeof(DEVMODEW),
+                dmPelsWidth = (uint)spec.Width,
+                dmPelsHeight = (uint)spec.Height,
+                dmBitsPerPel = 32,
+                dmDisplayFrequency = (uint)spec.RefreshRate,
+                dmFields = DEVMODE_FIELD_FLAGS.DM_PELSWIDTH | DEVMODE_FIELD_FLAGS.DM_PELSHEIGHT | DEVMODE_FIELD_FLAGS.DM_BITSPERPEL
+                           | DEVMODE_FIELD_FLAGS.DM_DISPLAYFREQUENCY,
+            };
+            var result = PInvoke.ChangeDisplaySettingsEx(name, &mode, HWND.Null, CDS_TYPE.CDS_FULLSCREEN, null);
+            if (result == DISP_CHANGE.DISP_CHANGE_SUCCESSFUL) return true;
+            log.LogError("{Display} refused {Spec} ({Result})", gdiName, spec, result);
+            return false;
+        }
+    }
+
+    private bool MakeMain(VirtualDisplayTarget target)
+    {
+        if (Query() is not { } config) return false;
+        var paths = config.Paths;
+        var modes = config.Modes;
+        int? sourceMode = null;
+        foreach (var path in paths)
+        {
+            if (!Matches(path.targetInfo.adapterId, path.targetInfo.id, target)) continue;
+            var index = path.sourceInfo.Anonymous.modeInfoIdx;
+            if (index < modes.Length && modes[index].infoType == DISPLAYCONFIG_MODE_INFO_TYPE.DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) sourceMode = (int)index;
+            break;
+        }
+        if (sourceMode is not { } main)
+        {
+            log.LogError("the virtual display has no source mode to move");
+            return false;
+        }
+        var origin = modes[main].Anonymous.sourceMode.position;
+        if (origin.x == 0 && origin.y == 0) return true;
+        for (var i = 0; i < modes.Length; i++)
+        {
+            if (modes[i].infoType != DISPLAYCONFIG_MODE_INFO_TYPE.DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) continue;
+            modes[i].Anonymous.sourceMode.position.x -= origin.x;
+            modes[i].Anonymous.sourceMode.position.y -= origin.y;
+        }
+        int error;
+        fixed (DISPLAYCONFIG_PATH_INFO* pathArray = paths)
+        fixed (DISPLAYCONFIG_MODE_INFO* modeArray = modes)
+        {
+            error = SetDisplayConfig((uint)paths.Length, pathArray, (uint)modes.Length, modeArray,
+                                     SdcApply | SdcUseSuppliedDisplayConfig | SdcAllowChanges);
+        }
+        if (error == 0) return true;
+        log.LogError("Windows wouldn't make the virtual display the main one ({Error})", error);
+        return false;
+    }
+
+    private static bool Matches(LUID adapter, uint id, VirtualDisplayTarget target) =>
+        id == target.TargetId && VirtualDisplayProtocol.Luid(adapter.LowPart, adapter.HighPart) == target.AdapterLuid;
+
+    private static (DISPLAYCONFIG_PATH_INFO[] Paths, DISPLAYCONFIG_MODE_INFO[] Modes)? Query()
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (PInvoke.GetDisplayConfigBufferSizes(QUERY_DISPLAY_CONFIG_FLAGS.QDC_ONLY_ACTIVE_PATHS, out var pathCount, out var modeCount) != WIN32_ERROR.NO_ERROR) return null;
+            var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
+            var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
+            var error = PInvoke.QueryDisplayConfig(QUERY_DISPLAY_CONFIG_FLAGS.QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes);
+            if (error == WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER) continue;
+            if (error != WIN32_ERROR.NO_ERROR) return null;
+            return (paths[..(int)pathCount], modes[..(int)modeCount]);
+        }
+        return null;
+    }
+
+    private const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcAllowChanges = 0x400;
+
+    [DllImport("user32.dll")]
+    private static extern int SetDisplayConfig(uint pathCount, DISPLAYCONFIG_PATH_INFO* paths, uint modeCount, DISPLAYCONFIG_MODE_INFO* modes, uint flags);
+}

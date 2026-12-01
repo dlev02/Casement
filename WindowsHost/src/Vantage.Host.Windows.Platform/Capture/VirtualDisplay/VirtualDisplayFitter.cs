@@ -1,0 +1,236 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Vantage.Protocol.Host;
+using Vantage.Protocol.Messages;
+
+namespace Vantage.Host.Windows.Capture.VirtualDisplay;
+
+/// <summary>
+/// <see cref="IDisplayFitter"/> that gives a device a display of its own exact pixels, as Remote
+/// Desktop does, when an indirect display driver is installed (Display page, Install Virtual
+/// Display); otherwise, or when the driver fails, the monitor's own modes through
+/// the mode fitter (<see cref="DisplayFitter"/>). The Mac host's virtual display, ported:
+/// <list type="bullet">
+/// <item>A fit adds a monitor shaped by <see cref="VirtualDisplayPlan"/>, waits for Windows to turn
+/// it on, sets its mode and scale and makes it the main display, so the taskbar and new windows
+/// land on it and <c>DisplayChoice</c> streams it. The physical monitors stay on, as they are.</item>
+/// <item>The same shape again is <see cref="DisplayFitResult.Unchanged"/>; another shape (a
+/// rotation) adds the new monitor and makes it main before removing the old one.</item>
+/// <item>One device holds it at a time; another is <see cref="DisplayFitResult.Busy"/> and streams
+/// the main display, which is the first device's.</item>
+/// <item>Restore removes the monitor; Windows then puts back the arrangement it keeps for the
+/// monitors left, since nothing here was saved to its database.</item>
+/// <item>While a monitor is up the driver's watchdog is pinged every second; if Casement Host
+/// crashes or hangs, the driver removes the monitor by itself after its timeout (3 s).</item>
+/// </list>
+/// </summary>
+public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
+{
+    /// <summary>How long Windows gets to turn a new monitor on.</summary>
+    public static readonly TimeSpan AppearLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>How often the driver's watchdog hears from this host.</summary>
+    public static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(1);
+
+    private readonly IDisplayFitter _modes;
+    private readonly Func<bool> _enabled;
+    private readonly Func<IVirtualDisplayDriver?> _open;
+    private readonly IVirtualDisplayTopology _topology;
+    private readonly TimeProvider _time;
+    private readonly ILogger _log;
+    private readonly Lock _lock = new();
+    private IVirtualDisplayDriver? _driver;
+    private bool _driverChecked;
+    private Hold? _hold;
+    private ITimer? _pinger;
+
+    private sealed record Hold(Guid Owner, VirtualDisplaySpec Spec, VirtualDisplayTarget Target);
+
+    /// <param name="modes">The monitor-mode fitter, for when there's no driver.</param>
+    /// <param name="enabled">The "Let devices fit this PC's display" setting, read at each request.</param>
+    /// <param name="open">Opens the installed driver (<see cref="VirtualDisplayDriver.Open"/>); null when there is none.</param>
+    /// <param name="topology">Windows' display configuration.</param>
+    /// <param name="time">The clock for waits and the watchdog.</param>
+    /// <param name="logging">Loggers (category <c>Vantage.Display</c>).</param>
+    public VirtualDisplayFitter(IDisplayFitter modes, Func<bool> enabled, Func<IVirtualDisplayDriver?> open, IVirtualDisplayTopology topology,
+                                TimeProvider time, ILoggerFactory logging)
+    {
+        _modes = modes;
+        _enabled = enabled;
+        _open = open;
+        _topology = topology;
+        _time = time;
+        _log = logging.CreateLogger("Vantage.Display");
+    }
+
+    /// <summary>The monitors this host has added, by target (for <see cref="DisplayEnumerator"/>, which names them).</summary>
+    public static IReadOnlyCollection<VirtualDisplayTarget> ActiveTargets => s_active.Keys.ToArray();
+
+    private static readonly ConcurrentDictionary<VirtualDisplayTarget, byte> s_active = new();
+
+    /// <summary>Whether <paramref name="target"/> is a monitor this host added.</summary>
+    public static bool IsOurs(VirtualDisplayTarget target) => s_active.ContainsKey(target);
+
+    /// <summary>The installed driver's name, or null when devices get the monitor's own modes.</summary>
+    public string? DriverName
+    {
+        get
+        {
+            lock (_lock) return Driver()?.Name;
+        }
+    }
+
+    /// <summary>Forgets the driver so the next fit looks again (after installing or removing it).</summary>
+    public void Rescan()
+    {
+        lock (_lock)
+        {
+            if (_hold is not null) return; // a display is up on the one open now
+            _driver?.Dispose();
+            _driver = null;
+            _driverChecked = false;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool IsEnabled => _enabled();
+
+    /// <inheritdoc />
+    public DisplayFitResult Fit(Guid owner, DisplayInfo display, Viewport viewport)
+    {
+        lock (_lock)
+        {
+            if (!IsEnabled) return DisplayFitResult.Unchanged;
+            if (_hold is { } other && other.Owner != owner) return DisplayFitResult.Busy;
+            if (Driver() is not { } driver || VirtualDisplayPlan.For(viewport) is not { } spec) return _modes.Fit(owner, display, viewport);
+            if (_hold is { } same && same.Spec == spec) return DisplayFitResult.Unchanged;
+
+            if (Show(driver, spec) is not { } target)
+            {
+                if (_hold is not null) return DisplayFitResult.Unchanged; // the display it has stays
+                _log.LogWarning("no virtual display for {Spec}; fitting the monitor's own modes instead", spec);
+                return _modes.Fit(owner, display, viewport);
+            }
+            // A device that was on the monitor's modes (no driver then) gets them back now.
+            _modes.Restore(owner);
+            if (_hold is { } previous && previous.Spec.MonitorId != spec.MonitorId) RemoveLocked(driver, previous);
+            _hold = new Hold(owner, spec, target);
+            _pinger ??= _time.CreateTimer(_ => PingDriver(), null, PingInterval, PingInterval);
+            return DisplayFitResult.Changed;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool Restore(Guid owner)
+    {
+        var restored = _modes.Restore(owner);
+        lock (_lock)
+        {
+            if (_hold is not { } hold || hold.Owner != owner) return restored;
+            ReleaseLocked(hold);
+            return true;
+        }
+    }
+
+    /// <inheritdoc />
+    public void RestoreAll()
+    {
+        _modes.RestoreAll();
+        lock (_lock)
+        {
+            if (_hold is { } hold) ReleaseLocked(hold);
+        }
+    }
+
+    /// <summary>Removes the monitor and closes the driver; its watchdog would remove the monitor anyway.</summary>
+    public void Dispose()
+    {
+        RestoreAll();
+        lock (_lock)
+        {
+            _pinger?.Dispose();
+            _pinger = null;
+            _driver?.Dispose();
+            _driver = null;
+        }
+    }
+
+    private IVirtualDisplayDriver? Driver()
+    {
+        if (_driverChecked) return _driver;
+        _driverChecked = true;
+        try
+        {
+            _driver = _open();
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning("the virtual display driver didn't open: {Error}", error.Message);
+            _driver = null;
+        }
+        if (_driver is null) _log.LogInformation("no virtual display driver; devices get the monitor's own modes");
+        return _driver;
+    }
+
+    /// <summary>Adds the monitor, waits for it, and shows it as the main display. Null when any step failed (and the monitor is gone again).</summary>
+    private VirtualDisplayTarget? Show(IVirtualDisplayDriver driver, VirtualDisplaySpec spec)
+    {
+        VirtualDisplayTarget target;
+        try
+        {
+            target = driver.Add(spec);
+        }
+        catch (Exception error)
+        {
+            _log.LogError("the virtual display driver refused {Spec}: {Error}", spec, error.Message);
+            return null;
+        }
+        s_active[target] = 0;
+        var started = _time.GetTimestamp();
+        string? gdiName;
+        while ((gdiName = _topology.FindSource(target)) is null && _time.GetElapsedTime(started) < AppearLimit)
+            Thread.Sleep(50);
+        if (gdiName is null || !_topology.Show(gdiName, target, spec))
+        {
+            _log.LogError("the virtual display for {Spec} {Problem}; removing it", spec, gdiName is null ? "never came on" : "couldn't be made the main display");
+            driver.Remove(spec.MonitorId);
+            s_active.TryRemove(target, out _);
+            return null;
+        }
+        _log.LogInformation("{Display} is a virtual display at {Spec} for a device's screen, and the main display ({Driver}, {Ms} ms)",
+                            gdiName, spec, driver.Name, (int)_time.GetElapsedTime(started).TotalMilliseconds);
+        return target;
+    }
+
+    private void ReleaseLocked(Hold hold)
+    {
+        if (_driver is { } driver) RemoveLocked(driver, hold);
+        _hold = null;
+        _pinger?.Dispose();
+        _pinger = null;
+    }
+
+    private void RemoveLocked(IVirtualDisplayDriver driver, Hold hold)
+    {
+        var removed = driver.Remove(hold.Spec.MonitorId);
+        s_active.TryRemove(hold.Target, out _);
+        _log.LogInformation("virtual display {Spec} {Outcome}", hold.Spec, removed ? "removed" : "was already gone");
+    }
+
+    private void PingDriver()
+    {
+        lock (_lock)
+        {
+            if (_hold is not { } hold || _driver is not { } driver || driver.Ping()) return;
+            // The driver went (removed, restarted): its monitors went with it.
+            _log.LogWarning("the virtual display driver stopped answering; its display {Spec} is gone", hold.Spec);
+            s_active.TryRemove(hold.Target, out _);
+            _hold = null;
+            _pinger?.Dispose();
+            _pinger = null;
+            _driver.Dispose();
+            _driver = null;
+            _driverChecked = false;
+        }
+    }
+}

@@ -19,7 +19,10 @@ public static unsafe class DisplayScales
     /// <summary>The steps Windows offers, in percent.</summary>
     public static readonly int[] Steps = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
 
-    /// <summary>The smallest desktop chosen, in points: below it Windows' own UI stops fitting.</summary>
+    /// <summary>
+    /// The smallest desktop chosen, in points, long side by short side (a portrait virtual display
+    /// turns it round): below it Windows' own UI stops fitting.
+    /// </summary>
     public const int MinimumWidth = 1024, MinimumHeight = 720;
 
     /// <summary>
@@ -36,7 +39,9 @@ public static unsafe class DisplayScales
         if (viewportWidthPoints <= 0 || viewportHeightPoints <= 0) return 100;
         // The picture is letterboxed into the viewport, so the tighter side sets its pixels per point.
         var wanted = Math.Max(modeWidth / viewportWidthPoints, modeHeight / viewportHeightPoints) * 100;
-        return Steps.Where(step => modeWidth * 100 / step >= MinimumWidth && modeHeight * 100 / step >= MinimumHeight)
+        var longSide = Math.Max(modeWidth, modeHeight);
+        var shortSide = Math.Min(modeWidth, modeHeight);
+        return Steps.Where(step => longSide * 100 / step >= MinimumWidth && shortSide * 100 / step >= MinimumHeight)
                     .DefaultIfEmpty(100)
                     .MinBy(step => Math.Abs(Math.Log(step / wanted)));
     }

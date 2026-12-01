@@ -212,6 +212,16 @@ begin
     ShellExec('runas', ExpandConstant('{app}\CasementHostService.exe'), 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+// Display > Virtual display installs Casement Virtual Display (a driver and its device). Its own
+// uninstall-display removes both, and the certificate it trusted; Windows asks only when it's there.
+procedure RemoveVirtualDisplay;
+var
+  ResultCode: Integer;
+begin
+  if RegKeyExists(HKLM, 'SOFTWARE\Casement\VirtualDisplay') then
+    ShellExec('runas', ExpandConstant('{app}\CasementHostService.exe'), 'uninstall-display', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
@@ -219,6 +229,7 @@ begin
     RegDeleteValue(HKCU, '{#RunKey}', '{#RunValue}');
     RemoveAdministratorTask;
     RemoveDesktopService;
+    RemoveVirtualDisplay;
 #ifndef TestInstall
     if SuppressibleMsgBox('Also remove Casement Host''s settings and the list of paired devices?' + #13#10 + #13#10 + 'Keep them if you plan to install it again: your devices will connect without a new pairing code.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
       DelTree(ExpandConstant('{localappdata}\Vantage Host'), True, True, True);

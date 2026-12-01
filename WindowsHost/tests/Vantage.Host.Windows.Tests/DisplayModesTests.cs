@@ -71,6 +71,36 @@ public class DisplayModesTests
     }
 
     [Fact]
+    public void AModeOfTheViewportsExactShapeWinsAtItsOwnRefreshRate()
+    {
+        // A 4K 240 Hz monitor with custom resolutions of the 11" iPad's shape (1.451), offered at 60 Hz only.
+        RawDisplayMode[] raw =
+        [
+            new(3840, 2160, 32, 240), new(3840, 2160, 32, 60), new(2560, 1600, 32, 240), new(2048, 1536, 32, 240),
+            new(2420, 1668, 32, 60), new(2320, 1600, 32, 60),
+        ];
+        var native = new DisplayMode(3840, 2160, 240);
+        var modes = DisplayModes.Distinct(raw, native);
+        var chosen = DisplayModes.Choose(modes, native, 1210, 834, 2);
+        Assert.Equal(new DisplayMode(2420, 1668, 60), chosen);
+        Assert.Equal(200, DisplayScales.Choose(chosen.Width, chosen.Height, 1210, 834));
+        // Without the exact one, the near one (0.06% off) beats 4:3.
+        Assert.Equal(new DisplayMode(2320, 1600, 60), DisplayModes.Choose([.. modes.Where(m => m.Width != 2420)], native, 1210, 834, 2));
+        // A virtual display listing its own size first, with larger scaled copies: its own mode stays.
+        DisplayMode[] virtualModes = [new(3630, 2502, 120), new(3025, 2085, 120), new(2420, 1668, 120), new(1920, 1080, 120)];
+        Assert.Equal(virtualModes[2], DisplayModes.Choose(virtualModes, virtualModes[2], 1210, 834, 2));
+    }
+
+    [Fact]
+    public void APortraitDisplayKeepsAUsableDesktopTurnedRound()
+    {
+        // iPad portrait, its own pixels: 2x leaves 834 × 1210 points.
+        Assert.Equal(200, DisplayScales.Choose(1668, 2420, 834, 1210));
+        // iPhone portrait: 175% would leave 689 points across, so 150%.
+        Assert.Equal(150, DisplayScales.Choose(1206, 2622, 402, 874));
+    }
+
+    [Fact]
     public void ModesAreThirtyTwoBitProgressiveOnePerSizeAtTheCurrentRefreshRate()
     {
         var current = new DisplayMode(3840, 2160, 60);
