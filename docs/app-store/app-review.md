@@ -16,7 +16,7 @@ is no account.
 Casement is a remote desktop client. It shows and controls the user's own Mac or Windows PC, which runs my free companion app, Casement Host. The two connect directly over the user's own Tailscale network (recommended) or, for a Mac with Local and VPN Connections turned on, over the user's home network or their own VPN, encrypted end to end by Casement. There is no account, sign-in, or server of mine, so no demo account applies.
 
 DEMO VIDEO
-The attached video (about one minute, recorded against a test copy of Casement Host streaming a sample desktop) shows adding a Mac, pairing, the Mac's screen, moving and clicking the pointer, the control strip and session panel, a file arriving from the Mac, and disconnecting.
+Walkthrough videos for iPhone and iPad, Mac, and Apple Vision Pro were attached to version 1.1's review, showing adding a Mac, pairing, the Mac's screen, the pointer, the control strip, file transfer, and disconnecting. I can send them again on request, or walk through a live session on a call.
 
 WHY A LIVE TEST NEEDS SETUP
 The app connects only to a computer running Casement Host, and only over Tailscale, the user's local network (once paired or with a pairing QR code or link), or a private address on the user's own VPN, and never over the public internet. Without a host the app opens to Welcome and Set Up a Computer (or an empty list with Set Up a Computer, Add from Tailscale, and Add Manually).
@@ -24,7 +24,7 @@ The app connects only to a computer running Casement Host, and only over Tailsca
 TO TEST IT LIVE (about 10 minutes, one Mac)
 1. On a Mac with macOS 26 or later, download Casement Host from https://github.com/dlev02/Casement/releases and open it. It appears in the menu bar. Allow Screen Recording and Accessibility when it asks.
 2. Recommended: install Tailscale (free) on that Mac and on the test device and sign in to the same Tailscale account on both. Or, on the same Wi-Fi network without Tailscale, turn on Local and VPN Connections in Casement Host (Settings > General) and Local Network in Casement (Settings > Connection).
-3. In Casement Host's menu, choose Pair a Device. Either scan the pairing QR code with the device's Camera (or Add Computer > Scan Pairing QR Code), or tap Add Manually, enter the Mac's Tailscale address, and enter the six-digit pairing code (the code works only over Tailscale; without Tailscale, use the QR code). (If both devices share an Apple Account with iCloud Keychain on and use the official Casement Host 1.9 download, pairing over Tailscale happens automatically.)
+3. In Casement Host's menu, choose Pair a Device. Either scan the pairing QR code with the device's Camera (or Add Computer > Scan Pairing QR Code), or tap Add Manually, enter the Mac's Tailscale address, and enter the six-digit pairing code (the code works only over Tailscale; without Tailscale, use the QR code). (If both devices share an Apple Account with iCloud Keychain on and use the official Casement Host download, pairing over Tailscale happens automatically.)
 4. The Mac's screen appears. Try the control strip, session panel, Send Files, Mac Audio, and Dictate (microphone button).
 The Mac version of Casement can connect to Casement Host on the same Mac at its Tailscale address. It opens in View Only so the session doesn't control itself.
 

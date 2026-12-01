@@ -1,0 +1,18 @@
+Casement 1.3 (14): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.12 on Mac and PC: https://github.com/dlev02/Casement/releases/tag/host-1.12
+This is the build going to the App Store as 1.3. Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.3.md
+
+NEW IN THIS BUILD
+- Unlock without asking: connecting to a locked Mac starts the unlock itself (Face ID, then the saved password) and shows the lock banner only if that fails. A PC can be unlocked the same way with its saved PIN or password (needs Control administrator prompts and apps on in Casement Host 1.12). Off switch: Settings > Privacy & Security > Unlock Computers Automatically.
+- A PC left parked by Remote Desktop comes back to its own screen, locked, when you connect (Casement Host 1.12 with Casement Host Service; turn Control administrator prompts and apps off and on once after updating).
+- Safety: received file names can't escape the receive folder; removing a device ends a sign-in it still had under way; a new computer that turns out to be one already saved is refused, by name.
+- Casement Host recognises Tailscale on a Mac whose Tailscale command-line tool fails to start.
+
+WHAT TO TEST
+1. Lock a Mac (Control-Command-Q), then connect: it should unlock by itself after Face ID, with a slim "Unlocking…" instead of the banner. Lock it again from the session menu: it should not unlock by itself.
+2. On a PC with Casement Host 1.12 and Control administrator prompts and apps on: save its PIN from the lock banner, lock it (Windows-L), disconnect and reconnect. It should type the PIN at the lock screen.
+3. On a PC: sign in through Remote Desktop, disconnect Remote Desktop, then connect with Casement. The PC's own screen should come back, at the lock screen.
+4. Send a few files both ways and check they land in the usual folder.
+
+Report anything broken from Settings > Report a Problem.
