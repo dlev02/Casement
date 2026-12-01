@@ -29,23 +29,23 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: Casement (Settings › About), Casement Host, and the operating systems on both devices. Report a Problem fills this in.
+      description: Casement (Settings › About Casement), Casement Host, and the operating systems on both devices. Report a Problem fills this in.
       placeholder: "Casement 1.0 (2), Casement Host 1.0, iPadOS 26.1, macOS 26.1"
   - type: textarea
     id: report
     attributes:
       label: Report
       description: >-
-        Please attach a report: in Casement, Settings › Help › Report a Problem › Share Report
+        Please attach a report: in Casement, Settings › Report a Problem › Share Report…
         (Save to Files, then drag the file here); on a Mac, Help › Report a Problem…; in Casement
-        Host, its menu's More › Save a Report…. Names and addresses are taken out, but this issue
+        Host for Mac, its menu's More › Save a Report…; on a PC, Casement Host's About › Open logs folder. Names and addresses are taken out, but this issue
         is public, so look it over first (Show Report).
       placeholder: Drag the report file here.
   - type: dropdown
     id: tailscale
     attributes:
       label: Does Tailscale show both devices as connected?
-      options: ["Yes", "No", "Not sure"]
+      options: ["Yes", "No", "Not sure", "Not using Tailscale"]
   - type: textarea
     id: extra
     attributes:
