@@ -70,6 +70,22 @@ if [ "$mode" != commits ]; then
   everything="$(grep_files '100\.|fd7a:|\.ts\.net|@|[Dd][Rr][Ee][Ww]' . ':!scripts/lint.sh')"
   personal_in_lines <<< "$everything"
 
+  # --- User-facing documents (CLAUDE.md, "User-facing text") ---------------------------
+  # Every link and picture that points inside the repository exists. A line inside an HTML
+  # comment (a picture still to take) is skipped.
+  user_docs=(README.md PRIVACY.md TERMS.md SECURITY.md CONTRIBUTING.md WindowsHost/README.md 'docs/releases/*.md')
+  report "A link or picture in a user-facing document points at a file that isn't there" \
+    "$(grep_files '\]\(|(src|href|srcset)="' "${user_docs[@]}" | allowed | grep -vE '^[^:]+:[0-9]+:[[:space:]]*<!--' \
+       | while IFS= read -r line; do
+           dir="$(dirname "${line%%:*}")"
+           cut -d: -f3- <<< "$line" | grep -oE '\]\([^)[:space:]]+\)|(src|href|srcset)="[^"]+"' \
+             | sed -E 's/^\]\(//; s/\)$//; s/^(src|href|srcset)="//; s/"$//; s/[[:space:]].*//; s/#.*//' \
+             | grep -vE '^(https?:|mailto:|$)' \
+             | while IFS= read -r target; do
+                 [ -e "$dir/$target" ] || printf '%s → %s\n' "${line%%:*}" "$target"
+               done
+         done || true)"
+
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------
   app_swift=('Vantage/*.swift' 'VantageHost/*.swift' 'Shared/*.swift' 'VantageWidgets/*.swift' 'Packages/VantageCore/Sources/*.swift')
 
