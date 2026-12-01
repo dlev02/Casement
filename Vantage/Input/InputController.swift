@@ -259,6 +259,24 @@ final class InputController {
                                        azimuth: Float(azimuth), clickCount: UInt8(clamping: max(1, clickCount)), modifiers: modifiers)))
     }
 
+    // MARK: Touches
+
+    /// Fingers as real touches on a Mac (`HostCapabilities.touch`), each mapped like every
+    /// absolute position. A finger landing puts the pointer's place there too, so the picture
+    /// keeps what was touched in sight above the keyboard.
+    func touch(_ fingers: [FingerTouches.Contact], modifiers: KeyModifiers = []) {
+        var landed: CGPoint?
+        let contacts = fingers.compactMap { finger -> TouchContact? in
+            guard let point = pointerMapping.displayPoint(forViewPoint: finger.point) else { return nil }
+            if finger.phase == .down { landed = point }
+            return TouchContact(id: finger.id, phase: finger.phase, x: Float(point.x), y: Float(point.y))
+        }
+        guard !contacts.isEmpty else { return }
+        if let landed { cursorPoint = landed }
+        send?(.touchEvent(TouchEvent(contacts: contacts, modifiers: modifiers)))
+        if landed != nil { onPointerMoved?() }
+    }
+
     // MARK: Scroll
 
     /// Sign turning a UIKit pan's screen-space translation or velocity (+y down) into a continuous

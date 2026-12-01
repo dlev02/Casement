@@ -273,13 +273,17 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host sends a full-RGB `stillFrame` of a screen that has gone still, to a client that
     /// said `ClientFeatures.stillFrame`. Nil from older hosts and the Windows host.
     public var stillFrame: Bool?
+    /// The host takes `touchEvent`: fingers arrive on the computer as real touches, through a
+    /// touchscreen it makes for the streamed display (Casement Host for Mac on macOS 27, where it
+    /// can make one). Nil from older hosts, which would drop the session on that kind, and from PCs.
+    public var touch: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
-                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil) {
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -303,6 +307,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.agents = agents
         self.cursorVisibility = cursorVisibility
         self.stillFrame = stillFrame
+        self.touch = touch
     }
 }
 

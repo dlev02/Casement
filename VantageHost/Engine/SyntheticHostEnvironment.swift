@@ -15,13 +15,14 @@ nonisolated enum SyntheticHostEnvironment {
                      picture: CGImage? = nil, refreshRate: Double = 60, fitsDisplay: Bool = false, fileDestination: @escaping @Sendable () -> FileDestination,
                      resumeFolder: @escaping @Sendable (UUID) -> URL? = { _ in nil },
                      captureFailsFor: Duration? = nil, clock: any HostClock = SystemHostClock(),
-                     apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist()) -> HostEnvironment {
+                     apps: any HostApps = SyntheticApps(), windows: any HostWindowAssist = SyntheticWindowAssist(),
+                     touch: Bool = false) -> HostEnvironment {
         HostEnvironment(hostName: hostName, platform: platform, model: model,
                         screen: SyntheticScreen(display: display, picture: picture, refreshRate: refreshRate, canManageVirtualDisplay: fitsDisplay),
                         screenRecordingGranted: { true }, accessibilityGranted: { true },
                         makePower: { SyntheticPower(display: display) },
                         makeStatusMonitor: { SyntheticStatusMonitor(display: display) },
-                        makeInputSink: nil, makeClipboard: nil,
+                        makeInputSink: nil, takesTouch: { _ in touch }, makeClipboard: nil,
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
                         fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
                         apps: apps, windows: windows,

@@ -114,6 +114,44 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the bottom stays in the app), so the cancel was checked with a throwaway hook that cancelled the
   pan 80 ms in: three swipes from the bottom edge, no click on the synthetic host; an uncancelled
   edge drag and a tap still arrived. Needs a device check on a real iPhone's home swipe.
+- **Mac Touchscreen: fingers as real touches on a Mac** (2026-11-30; Settings → Controls → Touch,
+  `vantage.macTouch`, on; iPhone and iPad only). A Mac host on macOS 27 that can make virtual HID
+  devices offers `HostCapabilities.touch`; then, in Direct Touch (or fingers beside a connected
+  pointer), fingers skip every finger recognizer (`gestureRecognizer(_:shouldReceive:)` refuses
+  `.direct` touches; the Pencil, a mouse and a trackpad keep their paths) and `RemoteInteractionView`
+  sends them raw from `touchesBegan`/`Moved`/`Ended`/`Cancelled` as `touchEvent` (kind 126):
+  every finger the Mac has, each with id 0…9 (`FingerTouches`, lowest free id) and phase
+  down/move/up/cancel, in display points, plus the held modifiers. The host feeds them to a
+  `VirtualTouchscreen` tied to the streamed display (`displayUUID`; made again only when the display
+  id changes, with a generation so a late one is dropped; on `InputInjector`'s queue; its event
+  service joins the senders the curtain lets through), so macOS's own touch handling applies:
+  title bar drags, edge resizing, touch scrolling, pinch, taps on window controls, and **touch and
+  hold opens the context menu** (Finder, checked on this Mac: macOS gives a held finger the
+  secondary click where nothing in the app claims it, so there's no client-side right-click and
+  Touch and Hold, One-Finger Scroll and Scrolling Speed don't apply). The pointer never moves.
+  A lifted finger is listed once with its tip clear (never just dropped, or macOS keeps it down);
+  a cancelled one also with HID's confidence bit clear, which macOS 27.2 ignores (a cancelled tap
+  still clicked in the experiment), so cancels lean on the client: a finger landing in the
+  system-swipe strip at the top or bottom is held back 250 ms like `pendingEdgePress` (cancelled
+  in that time: nothing sent; lifted sooner: down and up at once), and fingers still down are
+  cancelled when the view leaves its window, something comes in front (`somethingCameInFront`) or
+  the host stops offering touch. The outside-the-picture rule still applies. `ScreenSessionModel.inputSent`
+  treats a finger landing as a press (text-field keyboard, Dictation Undo, the clipboard offer) and
+  `InputController.touch` moves the pointer's place there for `PicturePan`. Modifiers on a
+  `touchEvent` are held on the virtual keyboard while any finger is down (a sticky ⌘ from the strip).
+  The host offers `touch` only where `VirtualTouchscreen.isAvailable` (macOS 27 and the entitlement;
+  probed once without activating, so nothing appears), never with `--input-path cgevent`, never for
+  input-only sessions or a device on the same Mac (DEBUG `--touch-test` allows loopback; on a
+  synthetic host it offers touch and logs `synthetic touch [id:phase@x,y …]`). Not on visionOS, not
+  the iPhone Duo trackpad surface, never for a PC. The very first tap after a window appears is
+  sometimes ignored by macOS, and window controls don't grow under a finger
+  (`authenticated: NO` touchscreen); see virtual-hid.md. Checked: simulator against a synthetic
+  host (taps, one-finger drags, pinch, two-finger pan and tap with stable ids, an edge tap held
+  then sent, an edge drag iOS took sending nothing, the strip sending nothing, Trackpad mode and the
+  switch off unchanged), and simulator over loopback to a profile-signed host on this Mac (tap,
+  pinch, title bar drag, edge resize, a tap on Finder's close button, Finder's context menu on a
+  hold, the touchscreen made again when the streamed display changed). Not yet: a real iPad, the
+  Pencil beside touch, Safari's hold, the curtain up.
 - **Touch and Hold** (Settings → Controls, `TouchAndHold`, `vantage.touchAndHold`): a finger held
   0.35 s either picks up (`.drag`, the default and what it always did: Direct Touch presses at the
   finger and follows it; Trackpad, and the deck's trackpad, presses where the pointer is, moves it
@@ -132,6 +170,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   everywhere. One-finger Direct Touch scroll is direct manipulation and always uses sign `-1` so
   content follows your finger regardless of `naturalScroll`; two-finger scroll, indirect trackpad
   scroll and mouse wheels continue applying `InputController.continuousTouchScrollSign` (`naturalScroll ? -1 : 1`).
+  **Two-finger scroll in Direct Touch** (2026-11-30) also moves the pointer to the fingers first
+  (`handleScroll`, `.began`, only with touches and `pointsAbsolutely`): Mac and PC alike scroll
+  whatever is under the pointer, so after a tap on a sidebar the page beside it never moved (found
+  on Casement Host for Windows' General page). Trackpad mode and a real trackpad's scroll stay where
+  the pointer is. Checked in the iPad simulator against a synthetic host: each swipe's pointer move
+  landed under the fingers before its scroll.
   **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
   `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
   (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).
@@ -278,7 +322,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
   key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
   Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
-  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast. CGEvent keys stay on
+  else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast.
+  The URL only ever shows Raycast, so a second ⌘Space while Raycast is the front app closes it
+  (`RaycastToggle`): the host makes the app that was in front before active again, and Raycast
+  hides its window when it loses focus, as with a click elsewhere (checked against Raycast on this
+  Mac, 2026-11-30: open, close, open, close, focus back each time). CGEvent keys stay on
   `.cgSessionEventTap`: a HID-tap post buys nothing and runs through every other app's HID tap.
   `--log-input-events` (DEBUG host) logs each key and click reaching the HID level (`hidtap`) and
   the session (`tap`) with its flags, source state and origin (`casement-hid`, `hardware`, or the

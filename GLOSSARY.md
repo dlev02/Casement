@@ -156,6 +156,9 @@ _Avoid_: resolution, zoom, scale
 How fingers on the screen act: **Trackpad** moves the pointer like a laptop trackpad, **Direct Touch** clicks where the finger lands. A mouse, a trackpad and the Pencil always point where they are. While a mouse or trackpad is connected, fingers touch directly whatever the mode (Direct Touch with a Mouse or Trackpad, on by default).
 _Avoid_: input mode, pointer mode
 
+**Mac Touchscreen**:
+Fingers on the picture reach a Mac on macOS 27 as real touches, through a touchscreen Casement Host makes for the display being shown, so the Mac's own touch behaviour applies: drag a window by its title bar, resize it from an edge, pinch, touch and hold for the menu. Used in Direct Touch, on iPhone and iPad, when the Mac offers it; a setting in Controls, on by default. Code: `VirtualTouchscreen`, `touchEvent`, `FingerTouches`.
+
 **Touch and Hold**:
 What a finger held still does: picks up what's under the pointer to drag it (the default), or a secondary click. Code: `TouchAndHold`.
 _Avoid_: long press (in UI text), press and hold

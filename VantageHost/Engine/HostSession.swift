@@ -236,7 +236,8 @@ actor HostSession {
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
                                                        agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
-                                                       stillFrame: env.platform == .macOS, model: env.model)
+                                                       stillFrame: env.platform == .macOS, touch: env.takesTouch(isLoopbackPeer),
+                                                       model: env.model)
 
         switch kind {
         case .availabilityCheck:
@@ -383,6 +384,24 @@ actor HostSession {
                 interruptStill()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
+            case .touchEvent(let event):
+                pacer?.noteInput()
+                interruptStill()
+                env.agents?.humanInput()
+                let lifting = event.contacts.allSatisfy { $0.phase == .up || $0.phase == .cancel }
+                if admitsInput(isRelease: lifting) { injector?.handle(event) }
+                if usesWindowAssist, let landed = event.contacts.first(where: { $0.phase == .down }) {
+                    // A finger landing is a press for the text-field keyboard and window assist.
+                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(landed.x), y: $0.display.originY + Double(landed.y)) }
+                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                }
+                #if DEBUG
+                // A synthetic host has no touchscreen: say what arrived, so a test can check it.
+                if injector == nil {
+                    let summary = event.contacts.map { "\($0.id):\($0.phase)@\(String(format: "%.1f,%.1f", $0.x, $0.y))" }.joined(separator: " ")
+                    log.info("synthetic touch [\(summary, privacy: .public)] modifiers \(event.modifiers.rawValue, privacy: .public)")
+                }
+                #endif
             case .textInput(let input):
                 env.agents?.humanInput()
                 interruptStill()
@@ -605,7 +624,8 @@ actor HostSession {
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
         if let makeInputSink = env.makeInputSink {
-            if let injector { injector.updateDisplayFrame(frame) } else { injector = makeInputSink(frame, isLoopbackPeer) }
+            if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
+            injector?.updateDisplay(id: chosen.id, frame: frame)
         }
 
         let capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)

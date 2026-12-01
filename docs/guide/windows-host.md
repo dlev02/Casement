@@ -130,6 +130,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.
+- **Search closes on the second tap** (2026-11-30): Win S opens Windows Search but doesn't close it
+  (checked on build 26300 with real and injected presses; Win Tab does toggle Task View). So the
+  translator sends Escape instead of Win S while SearchHost.exe owns the foreground window
+  (`SearchWindow.IsInFront`, passed to `WindowsInputTranslator` as `isSearchOpen`; null on a
+  synthetic host), without pressing Win (Win down and up alone opens Start) and dropping that S's
+  repeats and release. Checked on the PC: Escape through the host path closes Search and returns
+  focus; the translator's sequences were checked here with a throwaway test.
 - **Long text is pasted**: a `textInput` over 16 UTF-16 units (dictation, a paste from the iPad)
   goes through the clipboard as on the Mac, since Electron/Chromium apps and some games drop
   `KEYEVENTF_UNICODE` bursts; 16 or fewer are typed. `ClipboardPaster` (one per listener) calls
@@ -194,7 +201,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   Quick Settings', never a Mac app ported over. **Settings window**: Mica across the whole window
   (NavigationView's rounded content panel is made transparent in `App.xaml`: a card on a panel on a
   window was the box in a box); `PageShell` is every page's frame (a title that stays put above a
-  scrolling column, left-aligned, ≤ 1000 wide); rows are `SettingsCard`/`SettingsExpander`
+  scrolling column, left-aligned, ≤ 1000 wide; a wheel nothing in the window used, such as one
+  over the navigation pane after a tap on a page's name, scrolls the page: `MainWindow.OnUnusedWheel`,
+  measured on the test PC 2026-11-30 from 0 % to 89 % for a slow two-finger drag); rows are `SettingsCard`/`SettingsExpander`
   (CommunityToolkit, MIT), label and description on the left, control on the trailing edge, 4
   between cards, 24 above a section heading, and `CardStyle` only for free-form content (the code,
   transfer rows). The pane is adaptive (names from 900 wide, icons from 640, overlay below; minimum
@@ -521,9 +530,9 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 72 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 75 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`). Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

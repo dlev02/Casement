@@ -87,6 +87,8 @@ public enum MessageKind : byte
     FileChunkToHost = 124,
     /// <summary>Apple Pencil samples; only sent to hosts that offer <c>stylus</c>.</summary>
     StylusEvent = 125,
+    /// <summary>Fingers as real touches; only sent to hosts that offer <c>touch</c>.</summary>
+    TouchEvent = 126,
 }
 
 public static class MessageKindExtensions

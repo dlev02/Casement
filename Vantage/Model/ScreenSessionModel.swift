@@ -1375,12 +1375,15 @@ final class ScreenSessionModel {
         switch message {
         case .pointerEvent(let event) where event.action == .down:
             textFocusKeyboard.notePress(at: .now)
-        case .keyEvent, .textInput, .stylusEvent, .pointerEvent:
+        case .touchEvent(let event) where event.contacts.contains(where: { $0.phase == .down }):
+            textFocusKeyboard.notePress(at: .now) // a finger landing is a press, as a click is
+        case .keyEvent, .textInput, .stylusEvent, .pointerEvent, .touchEvent:
             break
         default:
             return
         }
         if case .pointerEvent(let event) = message, event.action != .down { return }
+        if case .touchEvent(let event) = message, !event.contacts.contains(where: { $0.phase == .down }) { return }
         if sentDictation != nil { sentDictation = nil }
         dictation.closeSent()
         clipboardOffer.clear()

@@ -15,6 +15,7 @@ enum HostEntry {
         if CommandLine.arguments.contains("--launch-check") { exit(0) }
         #if DEBUG
         if CommandLine.arguments.contains("--account-pairing-keychain-check") { exit(AccountPairingHost.keychainCheck()) }
+        TouchExperiment.runIfAsked()
         #endif
         CurtainGuard.runIfAsked()
         HostDiagnostics.start() // the log file and MetricKit, before anything else logs

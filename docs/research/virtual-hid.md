@@ -162,3 +162,76 @@ a test port, with nothing sent to the touchscreen.
   down/up and see whether the window gets a touch, then measure the same on a Mac whose only screen
   is its built-in one. If touches arrive, the plan above (wire `touchEvent`, `VirtualTouchscreen`)
   is buildable.
+
+## Touches delivered (2026-11-30)
+
+`--touch-experiment` (DEBUG host, `TouchExperiment.swift`; sign a copy with
+`scripts/sign-host-with-profile.sh` first) makes a 1280 × 800 virtual display through the helper, puts
+a titled test window on it at the highest window level, ties a touchscreen (`touchscreenDescriptor`,
+`displayUUID` of that display) to it, sends contacts as reports, and logs what the window gets and its
+frame after each step. Run on macOS 27.2 with the lid closed (so the test display became the main
+one), three times:
+
+- **The touchscreen works.** `NSScreen.touchCapabilities` went from 0 to `.multiTouch` once it
+  existed; BackBoard logged `digitizer attached` and every contact (`contact 0 presence: touching`,
+  `touchstats` down/up per gesture). The pointer never moved: touches are separate from the mouse.
+- **macOS's own touch handling applies to ordinary windows:** a one-finger drag on the title bar moved
+  the window (+191, −95 for a +200, −100 drag), a drag from the right edge resized it (600 → 740 wide),
+  a one-finger swipe in the content reached the view's `NSPanGestureRecognizer` as a direct touch, a
+  tap reached its `NSClickGestureRecognizer`, and a tap on the green window button zoomed the window.
+  A window made before the touchscreen existed behaved the same, so a session's touchscreen works on
+  windows already open.
+- **Not seen:** the window buttons growing (neither on a 0.7 s hold, pictured mid-hold, nor on a tap,
+  which acted at once); `NSPressGestureRecognizer` never fired on 1.2 s holds; the first tap after the
+  window appeared did nothing (later ones worked). WindowServer marks the touchscreen `authenticated: NO`
+  (`BKDirectTouchState`), which may be what withholds the enlarged controls; unproven.
+- **Something above a window takes its touches.** In the first run the window was at the normal level
+  and nothing reached it: BackBoard routed the touches to other contexts (`touchstats` destinations with
+  no process). At the highest level everything arrived. Some window in front, perhaps an invisible one
+  that a mouse passes through, caught them; which one wasn't found. Worth finding before shipping.
+
+So the plan above (`touchEvent`, `VirtualTouchscreen`) is buildable and brings real touch behaviour
+(title bar drags, edge resizing, touch scrolling, gesture recognizers) to Macs on macOS 27.
+
+Fourth run (same day; the experiment now runs a normal-level part, then two fingers above everything):
+
+- **What sat in front:** Notification Center's window covers the whole display at layer 23 (alpha 1)
+  while banners are up, above every normal window. With it there, a title bar drag at the normal level
+  still moved the window this time, and the tap that failed was the first one (see above), so it
+  catches touches only some of the time (run 1, when a banner was new, it caught all of them). Watch
+  for it when touches go missing; the experiment lists the windows above the test window at each point.
+- **Two fingers work:** a pinch reached `NSMagnificationGestureRecognizer` (magnification 2.18 for
+  80 → 280 pt apart), two fingers moving together reached the pan recognizer, and lifting one contact
+  alone (listed with its tip clear in the report that lifts it, the other still down) then the other
+  left nothing stuck (`touchstats` down 11, up 11). A quarter-turn rotation arrived as a small
+  magnification, not at the rotation recognizer (AppKit lets one recognizer win at a time).
+- Three fingers weren't sent: they would have triggered Mission Control or Spaces on the desktop in use.
+
+
+## Built: Mac Touchscreen (2026-11-30)
+
+The plan above shipped as `touchEvent` (kind 126, per-finger phases rather than the 10-contact
+radius layout sketched earlier), `VirtualTouchscreen` and the client's Mac Touchscreen switch
+(Mac Touchscreen in [input.md](../guide/input.md)). The descriptor gained HID's Confidence bit
+(`VirtualTouchscreen.descriptor`, which the probe and the experiment now use). Fifth experiment run,
+with that descriptor (lid closed):
+
+- Everything from run four still holds: `touchCapabilities` 0 → multiTouch, title bar drag, pinch
+  (magnification 2.18), two-finger pan, lifting one contact of two.
+- **Confidence is ignored:** a tap lifted with confidence clear still fired the click recognizer.
+  macOS 27.2 has no way found to cancel a touch, so the client holds back fingers in iOS's
+  system-swipe strip instead.
+- A 1.2 s still hold fired no click (a hold is not a tap), and no `rightMouseDown` in a view with
+  direct-touch recognizers, as TN3212 says.
+- **The curtain's kind of window doesn't block touches:** a shielding-level window that ignores the
+  mouse, over the test window, let a tap and a swipe through to it.
+
+Then end to end, an iPad simulator over loopback to a profile-signed Debug host (`--touch-test`)
+streaming the real desktop, touches only inside a throwaway window at the highest level: the
+second tap reached its click recognizer at the right point (the first was ignored again), a pinch
+reached magnification, a title bar drag moved the window (−76 pt for −87), a left-edge drag resized
+it (600 → 645 wide), and a hold on a plain view gave nothing. In **Finder**, a 1.5 s hold on an empty
+window's background opened its context menu (Ask Siri, New Folder, Get Info, View…), and a tap on
+its close button closed it: macOS turns a held finger into a secondary click where the app has no
+touch recognizer of its own, so Casement adds no right-click of its own. When the streamed display
+changed mid-test, the host made a touchscreen for the new one by itself. Safari's hold isn't checked.

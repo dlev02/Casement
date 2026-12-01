@@ -17,6 +17,8 @@ public static class ScanCodes
     public const ushort Function = 0x3F;
     public const ushort Return = 0x24;
     public const ushort Tab = 0x30;
+    public const ushort Escape = 0x35;
+    public const ushort LetterS = 0x01;
 
     private static readonly Dictionary<ushort, ScanCode> s_table = Build();
 

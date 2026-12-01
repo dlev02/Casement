@@ -94,6 +94,15 @@ public class GoldenVectorTests
                 StreamPause = true,
             },
         }),
+        ("authResultTouch", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                Stylus = true, Touch = true,
+            },
+        }),
         ("authResultSiri", new AuthResult
         {
             Status = AuthStatus.Ok,
@@ -284,6 +293,18 @@ public class GoldenVectorTests
             Phase = StylusPhase.Move, X = 812.5f, Y = 433.25f, Pressure = 0.625f, Altitude = 0.75f, Azimuth = -1.5f, ClickCount = 2,
             Modifiers = KeyModifiers.Shift,
         }),
+        ("touchEvent", new TouchEvent
+        {
+            Contacts =
+            [
+                new TouchContact(0, TouchPhase.Move, 812.5f, 433.25f),
+                new TouchContact(1, TouchPhase.Down, -0.5f, 1439.75f),
+                new TouchContact(3, TouchPhase.Up, 20, 30),
+                new TouchContact(15, TouchPhase.Cancel, 2559, 0),
+            ],
+            Modifiers = KeyModifiers.Command | KeyModifiers.Option,
+        }),
+        ("touchEventEmpty", new TouchEvent { Contacts = [] }),
         ("keyEvent", new KeyEvent { KeyCode = 0x7E, IsDown = true, Modifiers = KeyModifiers.Control | KeyModifiers.Function, IsRepeat = true }),
         ("fileChunkToClient", new FileChunk { ToHost = false, Id = Id, Offset = 262_144, Data = new byte[] { 1, 2, 3, 4, 5 } }),
         ("fileChunkToHost", new FileChunk { ToHost = true, Id = Id, Offset = 0x0102_0304_0506_0708, Data = new byte[] { 0xFF } }),

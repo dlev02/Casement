@@ -5,7 +5,7 @@ import SwiftUI
 /// Info page and costs no image files or downloads.
 ///
 /// The colours are artwork, not interface: each cover has its own palette, and a tinted one is
-/// built from the app's accent instead (`Color.accentColor` mixed toward dark and light), so it
+/// built from the app's accent instead (the AccentColor asset mixed toward dark and light), so it
 /// follows whatever accent the app has.
 struct CoverArtwork: View {
     let preset: CoverPreset
@@ -31,7 +31,16 @@ struct CoverArtwork: View {
         preset.id == "slate" && !tinted && scheme == .light
     }
 
-    private var accent: Color { .accentColor }
+    /// The accent as a fixed colour. `Color.accentColor` is the view's tint, which UIKit dims to
+    /// grey whenever a menu or popover is up, so a tinted cover lost its colour behind the Add
+    /// menu. The Mac keeps `accentColor`, which follows the accent chosen in System Settings.
+    private var accent: Color {
+        #if os(macOS)
+        .accentColor
+        #else
+        Color("AccentColor")
+        #endif
+    }
 
     private func shade(_ amount: Double) -> Color { accent.mix(with: .black, by: amount) }
     private func tint(_ amount: Double) -> Color { accent.mix(with: .white, by: amount) }
