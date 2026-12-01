@@ -70,7 +70,7 @@ enum TouchExperiment {
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
               let uuidString = CFUUIDCreateString(nil, uuid) as String? else { return say("no display UUID") }
         let properties = HIDVirtualDevice.Properties(
-            descriptor: Data(VirtualHIDProbe.touchscreenDescriptor), vendorID: 0xF0C5, productID: 0x0001, transport: .virtual,
+            descriptor: Data(VirtualTouchscreen.descriptor), vendorID: 0xF0C5, productID: 0x0001, transport: .virtual,
             product: "Casement Touch", manufacturer: "Casement", uniqueID: "casement-touch-experiment-\(UUID().uuidString)",
             extraProperties: ["displayUUID": uuidString as NSString])
         guard let device = HIDVirtualDevice(properties: properties) else { return say("touchscreen refused: the build lacks the virtual HID entitlement") }
@@ -127,6 +127,32 @@ enum TouchExperiment {
             }
             send(multiReport([(0, CGPoint(x: a.x, y: a.y + 80), false)]))
         }
+        // Part 3: what the shipping touchscreen adds or meets.
+        await step("tap lifted as cancelled (confidence clear): no click wanted") {
+            await down(mid); try? await Task.sleep(for: .milliseconds(80)); send(report(mid, tip: false, confident: false))
+        }
+        await step("tap as before, for comparison: a click wanted") {
+            await down(mid); try? await Task.sleep(for: .milliseconds(80)); await up(mid)
+        }
+        await step("hold 1.2 s still: does anything treat it as a secondary click") {
+            await down(mid); try? await Task.sleep(for: .milliseconds(1200)); await up(mid)
+        }
+        // The curtain's kind of window (shielding level, passing the mouse through) over the test window.
+        let shield = NSWindow(contentRect: window.frame.insetBy(dx: 40, dy: 40), styleMask: .borderless, backing: .buffered, defer: false)
+        shield.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
+        shield.ignoresMouseEvents = true
+        shield.isOpaque = false
+        shield.backgroundColor = NSColor.black.withAlphaComponent(0.4)
+        shield.orderFrontRegardless()
+        try? await Task.sleep(for: .milliseconds(300))
+        reportCovering(mid, label: "content centre, under a shielding-level window")
+        await step("tap under a shielding-level window that passes the mouse through") {
+            await down(mid); try? await Task.sleep(for: .milliseconds(80)); await up(mid)
+        }
+        await step("one-finger swipe under it") {
+            await drag(from: mid, by: CGVector(dx: 0, dy: 80), steps: 10, holdFirst: 0)
+        }
+        shield.orderOut(nil)
         say("view saw \(TouchView.seen) recognizer or responder calls in all")
         say("pointer before \(pointerBefore), after \(NSEvent.mouseLocation)")
         say("done; window still open: \(window.isVisible)")
@@ -145,34 +171,20 @@ enum TouchExperiment {
 
     // MARK: Touch reports
 
-    /// Report 1: five contacts (tip, id, X, Y), then the contact count; one contact used.
-    private static func report(_ point: CGPoint, tip: Bool) -> [UInt8] {
-        guard let screen else { return [] }
-        let x = (point.x - screen.frame.minX) / screen.frame.width
-        let y = (screen.frame.maxY - point.y) / screen.frame.height
-        let hx = UInt16(max(0, min(32767, (x * 32767).rounded())))
-        let hy = UInt16(max(0, min(32767, (y * 32767).rounded())))
-        var bytes: [UInt8] = [0x01, tip ? 1 : 0, 0, UInt8(hx & 0xFF), UInt8(hx >> 8), UInt8(hy & 0xFF), UInt8(hy >> 8)]
-        bytes += [UInt8](repeating: 0, count: 6 * 4)
-        bytes.append(1)
-        return bytes
+    /// Report 1 (`VirtualTouchscreen.report`) with one contact; `confident` false lifts it as
+    /// cancelled.
+    private static func report(_ point: CGPoint, tip: Bool, confident: Bool = true) -> [UInt8] {
+        multiReport([(0, point, tip)], confident: confident)
     }
 
-    /// Several contacts in one report: each (id, point, tip). A lifted contact is still listed,
-    /// with its tip clear, in the report that lifts it.
-    private static func multiReport(_ contacts: [(UInt8, CGPoint, Bool)]) -> [UInt8] {
+    /// Several contacts in one report: each (id, point, tip), at AppKit screen points. A lifted
+    /// contact is still listed, with its tip clear, in the report that lifts it.
+    private static func multiReport(_ contacts: [(UInt8, CGPoint, Bool)], confident: Bool = true) -> [UInt8] {
         guard let screen else { return [] }
-        var bytes: [UInt8] = [0x01]
-        for (id, point, tip) in contacts.prefix(5) {
-            let x = (point.x - screen.frame.minX) / screen.frame.width
-            let y = (screen.frame.maxY - point.y) / screen.frame.height
-            let hx = UInt16(max(0, min(32767, (x * 32767).rounded())))
-            let hy = UInt16(max(0, min(32767, (y * 32767).rounded())))
-            bytes += [tip ? 1 : 0, id, UInt8(hx & 0xFF), UInt8(hx >> 8), UInt8(hy & 0xFF), UInt8(hy >> 8)]
-        }
-        bytes += [UInt8](repeating: 0, count: 6 * (5 - min(5, contacts.count)))
-        bytes.append(UInt8(min(5, contacts.count)))
-        return bytes
+        return VirtualTouchscreen.report(contacts.map { id, point, tip in
+            VirtualTouchscreen.ReportContact(id: id, x: (point.x - screen.frame.minX) / screen.frame.width,
+                                             y: (screen.frame.maxY - point.y) / screen.frame.height, touching: tip, confident: confident)
+        })
     }
 
     private static func twoFingers(from start: (CGPoint, CGPoint), to end: (CGPoint, CGPoint)) async {
