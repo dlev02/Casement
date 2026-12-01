@@ -130,6 +130,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.
+- **Search closes on the second tap** (2026-11-30): Win S opens Windows Search but doesn't close it
+  (checked on build 26300 with real and injected presses; Win Tab does toggle Task View). So the
+  translator sends Escape instead of Win S while SearchHost.exe owns the foreground window
+  (`SearchWindow.IsInFront`, passed to `WindowsInputTranslator` as `isSearchOpen`; null on a
+  synthetic host), without pressing Win (Win down and up alone opens Start) and dropping that S's
+  repeats and release. Checked on the PC: Escape through the host path closes Search and returns
+  focus; the translator's sequences were checked here with a throwaway test.
 - **Long text is pasted**: a `textInput` over 16 UTF-16 units (dictation, a paste from the iPad)
   goes through the clipboard as on the Mac, since Electron/Chromium apps and some games drop
   `KEYEVENTF_UNICODE` bursts; 16 or fewer are typed. `ClipboardPaster` (one per listener) calls

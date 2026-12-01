@@ -104,7 +104,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             Cursor = new Cursor.WindowsCursorSource(logging),
             Audio = Audio,
             Encoders = encoders,
-            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog),
+            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog, options.Synthetic ? null : SearchWindow.IsInFront),
             Clipboard = clipboard,
             Status = status,
             Power = power,
