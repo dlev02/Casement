@@ -85,6 +85,29 @@ final class RemoteInteractionView: UIView {
     private var heldFingerRelease: DispatchWorkItem?
     #endif
 
+    /// ⌃⌥⌘S from a hardware keyboard: Select Text (`ScreenSessionModel.toggleSelectText`). It never
+    /// reaches the computer; nil sends it like any other chord.
+    var onSelectTextShortcut: (() -> Void)?
+
+    /// The picture is frozen for Select Text, which sits over this view: it takes no touches, gives
+    /// up the keyboard, and forgets what it held (the session let go of it all on the computer
+    /// before freezing, and sends nothing more until it's live again).
+    var isFrozen = false {
+        didSet {
+            guard isFrozen != oldValue else { return }
+            isUserInteractionEnabled = !isFrozen
+            if isFrozen {
+                if isFirstResponder { _ = resignFirstResponder() }
+                releaseHeldKeys()
+                #if os(iOS)
+                cancelFingerTouches()
+                #endif
+            } else if window != nil {
+                _ = becomeFirstResponder()
+            }
+        }
+    }
+
     /// The host takes fingers as real touches (`HostCapabilities.touch`: a Mac on macOS 27).
     var hostTakesTouch = false {
         didSet {
@@ -173,7 +196,7 @@ final class RemoteInteractionView: UIView {
 
     /// Never while a sheet, cover or alert is in front of the session (`SessionKeyboardGate`).
     override func becomeFirstResponder() -> Bool {
-        guard SessionKeyboardGate.isInFront(self) else { return false }
+        guard SessionKeyboardGate.isInFront(self), !isFrozen else { return false }
         return super.becomeFirstResponder()
     }
 
@@ -1021,6 +1044,8 @@ final class RemoteInteractionView: UIView {
 
     /// Keys sent down to the computer and not yet up, by HID usage.
     private var heldKeyUsages: Set<UInt16> = []
+    /// Keys Casement kept for itself (⌃⌥⌘S): their release isn't sent either.
+    private var keptKeyUsages: Set<UInt16> = []
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         // Something in front of the session that didn't take the keyboard: keys are for it.
@@ -1033,6 +1058,12 @@ final class RemoteInteractionView: UIView {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
             let usage = UInt16(key.keyCode.rawValue)
+            if let onSelectTextShortcut, Self.isSelectTextChord(key) {
+                keptKeyUsages.insert(usage)
+                onSelectTextShortcut()
+                handled = true
+                continue
+            }
             heldKeyUsages.insert(usage)
             input.key(hidUsage: usage, isDown: true, modifiers: heldModifiers)
             handled = true
@@ -1046,6 +1077,10 @@ final class RemoteInteractionView: UIView {
             guard let key = press.key else { continue }
             updateModifiers(from: key.modifierFlags)
             let usage = UInt16(key.keyCode.rawValue)
+            if keptKeyUsages.remove(usage) != nil {
+                handled = true
+                continue
+            }
             // A key that went down while something else was in front never reached the computer.
             guard heldKeyUsages.remove(usage) != nil || SessionKeyboardGate.isInFront(self) else { continue }
             input.key(hidUsage: usage, isDown: false, modifiers: heldModifiers)
@@ -1057,6 +1092,12 @@ final class RemoteInteractionView: UIView {
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         releaseHeldKeys()
         super.pressesCancelled(presses, with: event)
+    }
+
+    /// ⌃⌥⌘S, Select Text: Casement's own session shortcuts all hold ⌃⌥⌘ (the Mac client's menu bar),
+    /// and S is free there.
+    static func isSelectTextChord(_ key: UIKey) -> Bool {
+        key.keyCode == .keyboardS && key.modifierFlags.intersection([.control, .alternate, .command, .shift]) == [.control, .alternate, .command]
     }
 
     /// Lets go on the computer of every key this view sent down, modifiers included.

@@ -15,7 +15,7 @@ import VantageCore
             .control, .option, .shift,
             .escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow,
             .applicationWindows, .showDesktop, .taskManager, .typePassword,
-            .sendFile, .macAudio, .curtain, .disconnect, .siri,
+            .sendFile, .macAudio, .curtain, .disconnect, .siri, .selectText,
         ])
     }
 

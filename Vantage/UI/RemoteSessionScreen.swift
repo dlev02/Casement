@@ -174,7 +174,8 @@ struct RemoteSessionLayout: View {
                 RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
                                            screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
                                            onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true,
-                                           touch: session.capabilities?.touch == true, pictureLayout: pictureLayout)
+                                           touch: session.capabilities?.touch == true, pictureLayout: pictureLayout,
+                                           isFrozen: model.isSelectingText, onSelectTextShortcut: selectTextAction)
                     .overlay { pictureCover }
                     .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
                     // The half above the fold in tabletop; nil sizes fill the screen as always.
@@ -186,7 +187,8 @@ struct RemoteSessionLayout: View {
             if model.isConnected {
                 RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
                                            screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
-                                           onPencilAction: performPencilAction)
+                                           onPencilAction: performPencilAction, isFrozen: model.isSelectingText,
+                                           onSelectTextShortcut: selectTextAction)
                     .overlay { pictureCover }
                     // Exactly the Mac's shape, so a window that's a little off never shows black
                     // bars (see `VisionSessionPicture`).
@@ -332,8 +334,16 @@ struct RemoteSessionLayout: View {
             // Only once the picture is live: before that the connecting card is the whole screen,
             // with its own Cancel, and the strip at the top had sat over it.
             if model.isLive && tabletop == nil && !model.isInputOnly && externalScreen == nil
-                && (!model.areControlsHidden || model.dictation.isActive) && !showsSessionSheet {
+                && (!model.areControlsHidden || model.dictation.isActive) && !showsSessionSheet && !model.isSelectingText {
                 floatingControls
+            }
+            #endif
+            #if !os(macOS)
+            // Over everything of the session's but the strip, which gives way to its Done.
+            if model.isSelectingText {
+                SelectTextScreen(model: model, pictureArea: selectTextPictureArea,
+                                 doneAlignment: selectTextDoneAlignment, doneInsets: selectTextDoneInsets)
+                    .transition(.opacity)
             }
             #endif
             #if os(iOS)
@@ -360,12 +370,13 @@ struct RemoteSessionLayout: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1), value: model.isShowingConnection)
         #endif
         .animation(.smooth(duration: 0.35), value: model.isLive)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.isSelectingText)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: ScreenSharingLogIn.shared.progress(for: device.id))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.35), value: model.screenNote)
         #if os(visionOS)
         // Keep the window bar: it's how the session window is moved and closed.
-        .ornament(visibility: model.isLive ? .visible : .hidden,
+        .ornament(visibility: model.isLive && !model.isSelectingText ? .visible : .hidden,
                   attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             controlStrip
                 .padding(.top, 20)
@@ -625,8 +636,48 @@ struct RemoteSessionLayout: View {
             onOpenSiri: { model.openSiri() },
             onShowSessionPanel: sessionPanelOpener,
             isShowingSessionPanel: model.isShowingSessionPanel,
+            onSelectText: selectTextAction,
             host: model.hostPlatform
         )
+    }
+
+    // MARK: Select Text
+
+    /// The strip's item, visionOS's menu row and ⌃⌥⌘S; nil where there's no picture here to read
+    /// or no Live Text (and on the Mac, where the person has their own Mac's tools).
+    private var selectTextAction: (() -> Void)? {
+        #if os(macOS)
+        nil
+        #else
+        model.offersSelectText ? { model.toggleSelectText() } : nil
+        #endif
+    }
+
+    /// Where the live picture was fitted, for the frozen one to open exactly over it.
+    private var selectTextPictureArea: CGRect? {
+        if let tabletop { return CGRect(origin: .zero, size: tabletop.picture.size) }
+        #if os(iOS)
+        return pictureLayout.area
+        #else
+        return nil
+        #endif
+    }
+
+    /// Done takes the strip's place: its corner, or under the window on Vision Pro.
+    private var selectTextDoneAlignment: Alignment {
+        #if os(visionOS)
+        .bottom
+        #else
+        toolbarAlignment
+        #endif
+    }
+
+    private var selectTextDoneInsets: EdgeInsets {
+        #if os(visionOS)
+        EdgeInsets(top: 24, leading: 24, bottom: 24, trailing: 24)
+        #else
+        toolbarInsets
+        #endif
     }
 
     /// iPhone and iPad open the session panel; the Mac and visionOS keep the system menu.

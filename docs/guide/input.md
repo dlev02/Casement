@@ -216,6 +216,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   key, Cancel brings the keyboard and key row back, Pair and Connect opens the PC); with a hardware
   keyboard (`xcui key 227 --duration 6` held through the link: ⌘ up logged as the sheet arrived;
   keys typed with it up never reached the host; keys reach it again after Cancel).
+- **Select Text holds everything back** (2026-11-30): while the picture is frozen for Select Text
+  (client.md), `ScreenSessionModel` drops every message `InputController` sends, after sending
+  `releaseAllInput` on the way in; `RemoteInteractionView.isFrozen` takes no touches and gives up first
+  responder. ⌃⌥⌘S from a hardware keyboard is Casement's own (`isSelectTextChord`, by key code): S and its
+  release never reach the computer, though ⌃⌥⌘ themselves went down before it and are let go by
+  `releaseAllInput`.
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
   in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
