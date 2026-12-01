@@ -486,8 +486,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   renders a `ControlStripLayout` (ordered `StripItem`s; each case carries label, symbol, detail,
   category: `modifiers`, `keys`, `navigation`, `shortcuts`, `actions`) followed by the always-present session menu and collapse button. Pill breaks go
   wherever the category changes; narrow widths wrap via `ViewThatFits` into 2–5 rows cut at those
-  boundaries (`ControlStripLayout.rows`, most even split). The pill shows Dictate/Keyboard only if
-  the layout has them. Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
+  boundaries (`ControlStripLayout.rows`, most even split). The collapsed pill always keeps the session
+  menu (`⋯`) and collapse button, plus Dictate/Keyboard if the layout has them. Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
   `RawRepresentable`); per Mac: `SavedDevice.controlStrip` (nil = default), set through
   `DeviceStore.setControlStrip`, which bumps `updatedAt` so it syncs with the list. Decoding drops
   unknown raw values and repeats, so a new case needs only its `StripItem` rows and a button in
