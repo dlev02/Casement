@@ -71,6 +71,9 @@ struct ConnectionHaptics {
         case .failed:
             dropped = false
             return .error
+        case .handedOff:
+            dropped = false // the screen went to another device on purpose: nothing went wrong
+            return nil
         case .idle, .suspended:
             dropped = false // you left, or the app went to the background
             return nil

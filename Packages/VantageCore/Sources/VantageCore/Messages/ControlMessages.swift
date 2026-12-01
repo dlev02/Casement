@@ -548,9 +548,25 @@ public struct Pong: Codable, Sendable {
     public init(echoNanos: UInt64) { self.echoNanos = echoNanos }
 }
 
-public struct DisconnectMessage: Codable, Sendable {
+/// The host or the device ends the session on purpose. A host that hands its screen to another
+/// device names that device (`movedToName`, `movedToModel`: its `Hello.clientName` and
+/// `Hello.deviceModel`), so the device that was showing it can say where the screen went and not
+/// reconnect by itself. Both are omitted otherwise; an older device ignores them and shows the
+/// session as ended.
+public struct DisconnectMessage: Codable, Sendable, Equatable {
     public var reason: String
-    public init(reason: String) { self.reason = reason }
+    /// The device now showing the screen, when another device took it over.
+    public var movedToName: String?
+    /// That device's hardware model ("iPad16,6", "Mac16,1", "RealityDevice14,1").
+    public var movedToModel: String?
+    public init(reason: String, movedToName: String? = nil, movedToModel: String? = nil) {
+        self.reason = reason
+        self.movedToName = movedToName
+        self.movedToModel = movedToModel
+    }
+
+    /// Another device took the screen over.
+    public var isHandoff: Bool { movedToName != nil }
 }
 
 public struct ProtocolErrorMessage: Codable, Sendable, Error {

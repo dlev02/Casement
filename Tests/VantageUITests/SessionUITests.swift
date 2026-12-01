@@ -545,8 +545,8 @@ nonisolated final class SessionUITests: XCTestCase {
     }
 
     /// Against a synthetic host started with `--capture-fails-for 6`: the Mac is awake but there's
-    /// no picture, so after ~3 s the session says so ("Waiting for the Mac's screen…") instead of
-    /// showing nothing; Retry reaches the host, and the note clears once frames arrive.
+    /// no picture, so after ~3 s the connecting card says so ("The Screen Didn't Start") instead of
+    /// showing nothing; Try Again reaches the host, and the card clears once frames arrive.
     /// `TEST_RUNNER_VANTAGE_UNAVAILABLE_HOST` picks the host:port (default 127.0.0.1:47822).
     @MainActor func testMissingPictureIsExplainedUntilFramesReturn() {
         let host = ProcessInfo.processInfo.environment["VANTAGE_UNAVAILABLE_HOST"] ?? "127.0.0.1:47822"
@@ -556,11 +556,15 @@ nonisolated final class SessionUITests: XCTestCase {
         app.launch()
         let retry = app.buttons["session.retryScreen"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Waiting for the Mac's screen…"].exists)
-        XCTAssertTrue(app.buttons["Session Panel"].exists, "still in the session")
-        screenshot("Waiting for the Mac's screen", app)
+        // The card's heading is one element: its title, route and reason.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The Screen Didn't Start")).firstMatch.exists,
+                      app.debugDescription)
+        XCTAssertTrue(app.buttons["session.close"].exists, "the card keeps its own way out")
+        XCTAssertFalse(app.buttons["Session Panel"].exists, "the strip waits for the picture")
+        screenshot("The screen didn't start", app)
         retry.tap()
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 20), "the note should clear once frames arrive")
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 20), "the card should clear once frames arrive")
+        XCTAssertTrue(app.buttons["Session Panel"].waitForExistence(timeout: 5), "still in the session")
         XCTAssertFalse(app.staticTexts["Reconnecting…"].exists)
         screenshot("Picture back", app)
     }

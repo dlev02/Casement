@@ -291,37 +291,68 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   and may have disconnected Tailscale; both `Info` and `ConnectingCard` refresh `TailscaleReachability`
   before running the check). No new
   destinations: only the computer's own addresses.
-- **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1): until the picture
-  arrives the session shows one dark glass card (360 pt) over the computer's last screen blurred
-  30 pt under 40 % black (black without one), with a 44 pt glass close button at its top-leading
-  corner. "Connecting to ⟨name⟩…" with what's being tried ("Over Tailscale", "On your local network
-  or over Tailscale", "At its private address or …"); "Reconnecting to ⟨name⟩…" only once this
-  session had connected (`ClientSession.hasConnected`). After 2.5 s still trying, Check Connection
-  appears; as soon as an attempt fails (`ClientSession.lastFailure`: no answer, refused, dropped;
+- **Connecting card** (`ConnectingCard`, `ConnectingBackdrop`; audit #1, redesigned 2026-11-30):
+  until the picture is live (`ScreenSessionModel.isLive`) the session shows one dark glass card
+  (380 pt, 28 pt corners) in the middle of the screen, over the computer's last screen blurred
+  30 pt under 40 % black (black without one) until signed in, and **nothing else**: the control
+  strip, the lock banner and the "Unlocking…" badge wait for the picture (they had sat at the top
+  over the card while it connected and unlocked). Top to bottom: the computer's tile, five dots and
+  this device's tile (`ConnectionLinkPicture`: a glow runs from the computer to the device while
+  connecting, still and dim once stopped, still under Reduce Motion, hidden from VoiceOver); the
+  title ("Connecting to ⟨name⟩…", "Reconnecting to ⟨name⟩…" only once this session had connected
+  (`ClientSession.hasConnected`), "⟨name⟩ Isn't Answering" / "Isn't Ready" with an orange dot,
+  "Couldn't Connect to ⟨name⟩", "The Screen Didn't Start", "The Mac's Display Is Asleep", "Now on
+  ⟨device⟩"); the route with its glyph ("Through Tailscale", "On Your Local Network", "Through Its
+  Private Address", "Through Your Local Network or Tailscale" while more than one is tried); the
+  reason when something is wrong. While connecting, the **steps** (`ConnectingStages`, from
+  `ClientSession.progress` and the model's unlock state; `session.connectingStage.<id>`): Reached
+  the Mac, Encrypted, an Unlock step only for a computer found locked ("Waiting for Face ID…",
+  "Unlocking…", "Unlocked", or "The Mac is locked" with the lock's Unlock / Save Password… as the
+  card's prominent button, `session.unlock`), and Starting the screen (with "The Mac is making a
+  screen the size of this iPad." / "Adjusting the PC's display to fit this iPad." while it fits
+  the display). Each shows a green check and how long it took, or a turning dashed ring and the
+  time so far (0.1 s steps, hidden from VoiceOver, which hears each step and its state once).
+  **Buttons**: Cancel (`session.close`, the only way out now that the strip waits; it replaced the
+  44 pt X) alone while connecting; for a failure Cancel beside the one prominent action (Try Again
+  `session.tryAgain`; Open Tailscale when Tailscale is off on this device; Scan Pairing QR Code for
+  a changed identity; Try Again `session.retryScreen` for a screen that didn't start, Wake
+  `session.wakeDisplay` for a display asleep before the first picture; Use Here for a handoff), side
+  by side and stacked at accessibility sizes; under them **Other Options** (`session.otherOptions`, a
+  menu; also after 2.5 s on a first attempt): Try Again when it isn't the prominent one, Check
+  Connection (results open inside the card), Log In with Screen Sharing… or Save Password to Log
+  In… (where `LogInOffer` offers it; the reason says to log in), Forget Identity…, Report a
+  Problem…. As soon as an attempt fails (`ClientSession.lastFailure`: no answer, refused, dropped;
   `HostRoute.connectFirst(…, refused:)` tells a refusal from silence), or 8 s into failing
-  reconnects (`failingSince`), it becomes "⟨name⟩ isn't answering" ("isn't ready" when it refused)
-  with an orange dot, the reason in plain words (asleep or off; Casement Host not running; Tailscale
-  off on this device — calling out when another VPN is active — with Open Tailscale; the session
-  cover and visionOS session window receive `TailscaleReachability` in their environment), a small "Still trying…", and Try Again (the one
-  prominent button), Log In with Screen Sharing or Save Password to Log In (where `LogInOffer`
-  offers it), and Check Connection, whose results open inside the card. `.warning` plays once on
-  entering that state. Attempts carry on with the usual backoff and the first that gets through
-  takes the card away. Pairing, Fitting display… and Starting screen capture… use the same card. The orange dot is part
-  of the title's text, so a wrapped title keeps it beside its first word. **The backdrop never sizes
+  reconnects (`failingSince`), it says why in plain words (asleep or off; Casement Host not
+  running; Tailscale off on this device, calling out another active VPN) with a small "Still
+  trying…"; `.warning` plays once on entering that state. Attempts carry on with the usual backoff
+  and the first that gets through takes the card away. A display asleep or a screen that never
+  started *before the first picture* is said on the card (with Cancel); `MacScreenNote` is only for
+  a live session whose picture went (`testMissingPictureIsExplainedUntilFramesReturn` passes on the
+  iPad simulator). **Handoff** (`SessionHandoff`): "Now on ⟨device⟩" with the other device's tile,
+  "⟨name⟩ moved to ⟨device⟩. Use it here again whenever you like.", Close and Use Here
+  (`session.useHere`, connects again and takes the screen back); "your iPad" when the device's name
+  is only its kind (all iOS gives an app). The orange dot is part of the title's text, so a wrapped
+  title keeps it beside its first word. Checked on the iPad Air 11" simulator against no host, a
+  synthetic host with `--capture-fails-for 8` and `-VantageHostStatus locked` (steps and the
+  in-card Save Password…), and a second loopback client taking the screen (handoff card, Use Here
+  taking it back, the other client staying on its own card). Needs a device check: Face ID during
+  a real auto-unlock before the picture, a real Mac's virtual display caption, and the card at
+  accessibility sizes on a phone. **The backdrop never sizes
   the session** (2026-11-29): the blurred last screen is an overlay on black, clipped; as a
   `scaledToFill` image in the session's ZStack it made the stack as wide as the picture, so at
   accessibility sizes the full-width card ran off both sides of the screen (the identity-changed
   card at AX1 and AX5 lost its close button), and the session measured that width as its screen
   (Picture on a phone held upright).
   **Refusals Try Again can't fix** (`ClientSession.refusal`, 2026-11-29): a changed identity leads
-  with Scan Pairing QR Code and Forget Identity… (no Try Again or Check Connection); too many wrong
+  with Scan Pairing QR Code, with Forget Identity… under Other Options (no Try Again or Check Connection); too many wrong
   pairing codes says when pairing opens again ("…opens again at 8:48 AM", from the minutes in the
   host's own words, `SessionAdmission.pausedMinutes`) and its only button counts down, disabled,
   "Try Again in 4:39" (a `TimelineView` while the card is up; the pause covers links and the
   Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
   Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
   the card takes the width it's given (at most 560 pt on a wide screen), is as tall as its words while they fit and scrolls inside the
-  height only when they don't (`ViewThatFits`), and stops growing at accessibility3
+  height only when they don't (`HuggingScrollView`), and stops growing at accessibility3
   (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
   bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
   own; the dictation panel's review field keeps 3 lines and scrolls. Checked on the iPhone 18 Pro

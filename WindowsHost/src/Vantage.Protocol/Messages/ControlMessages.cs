@@ -435,10 +435,20 @@ public sealed record Pong : IMessage
     [JsonPropertyName("echoNanos")] public required ulong EchoNanos { get; init; }
 }
 
+/// <summary>
+/// The session ends on purpose. When another device takes the screen over, <see cref="MovedToName"/>
+/// and <see cref="MovedToModel"/> name it (its <c>Hello.clientName</c> and <c>Hello.deviceModel</c>),
+/// so the device that was showing it says where the screen went and doesn't reconnect by itself.
+/// Both are omitted otherwise.
+/// </summary>
 public sealed record DisconnectMessage : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.Disconnect;
     [JsonPropertyName("reason")] public required string Reason { get; init; }
+    /// <summary>The device now showing the screen, when another device took it over.</summary>
+    [JsonPropertyName("movedToName")] public string? MovedToName { get; init; }
+    /// <summary>That device's hardware model ("iPad16,6", "Mac16,1").</summary>
+    [JsonPropertyName("movedToModel")] public string? MovedToModel { get; init; }
 }
 
 /// <summary>Never sent by the host; decodable for completeness.</summary>

@@ -442,7 +442,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   connection died), and a session that ends without a goodbye (no `disconnect` from the device, not
   ended by the host) lets go after `ReconnectGrace` (10 s) unless the device fits it again, so a
   dropped connection's reconnect doesn't switch the PC back and forth. A goodbye, `restoreDisplays`
-  and listener stop restore at once; another device asking during a grace ends it first. Casement's
+  and listener stop restore at once; another device asking during a grace ends it first. A screen
+  session from another device takes the screen (`HostListener.TakeOverScreenAsync`, One screen at a
+  time in [connection.md](connection.md)): the displaced session's goodbye restores its mode before
+  the new device fits its own, so `Busy` no longer comes up between two devices. Casement's
   closes the screen with `disconnect` (`ClientSession.disconnect(endingSession: true)`), so a
   deliberate close restores at once (~15 ms, the mode back ~1 s later) while a drop or the app going
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or

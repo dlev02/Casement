@@ -20,6 +20,10 @@ final class ClientSession {
         case reconnecting
         case suspended
         case failed(String)
+        /// Another device took the computer's screen over. Nothing reconnects by itself, not even
+        /// coming back to the app, so two devices never take it back and forth; connecting again
+        /// (Use Here) takes it back on purpose.
+        case handedOff(SessionHandoff)
     }
 
     private let log = Log(.client)
@@ -37,6 +41,8 @@ final class ClientSession {
     /// A session was open on this computer since it was chosen, so a later attempt is a
     /// reconnection rather than a first connection.
     private(set) var hasConnected = false
+    /// When this attempt reached the computer and signed in, for the connecting card's steps.
+    private(set) var progress = ConnectProgress()
 
     /// Why an attempt failed, coarse enough to say in one sentence.
     enum ConnectFailure: Equatable, Sendable {
@@ -585,6 +591,7 @@ final class ClientSession {
         guard let device else { return }
         while !Task.isCancelled, connectionID == id {
             var connectedAt: ContinuousClock.Instant?
+            progress = ConnectProgress(started: .now)
             state = reconnectAttempts == 0 ? .connecting : .reconnecting
             activeConfig = nil
             hostStatus = nil
@@ -619,6 +626,7 @@ final class ClientSession {
                     channel = connected
                     self.channel = connected
                     guard connectionID == id, !Task.isCancelled else { await connected.close(); return }
+                    if progress.reached == nil { progress.reached = .now }
                     // Also bound the handshake: an accepted socket need not send a challenge.
                     log.info("trying the \(candidate.description, privacy: .public) route (\(ReportRedactor.addressKind("\(candidate.endpoint)"), privacy: .public), \(index + 1) of \(remaining.count), attempt \(self.reconnectAttempts + 1), timeout \(candidate.connectTimeout.components.seconds) s)")
                     timeout = Task {
@@ -679,6 +687,7 @@ final class ClientSession {
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 goingAway = nil
+                progress.signedIn = .now
                 state = .connected
                 hasConnected = true
                 lastFailure = nil
@@ -696,19 +705,34 @@ final class ClientSession {
                 // only the connection itself ending brings a reconnect.
                 while let message = try await channel.receive() {
                     guard connectionID == id, !Task.isCancelled else { break }
-                    if case .disconnect = message {
-                        log.notice("the computer ended the session")
+                    if case .disconnect(let goodbye) = message {
                         await channel.close()
                         self.channel = nil
                         isHeldInBackground = false
-                        fileLink.screenDidEnd()
-                        state = .failed("The Mac ended the session.")
+                        fileLink.screenDidEnd() // files keep moving on a computer that allows it
+                        if let handoff = SessionHandoff(goodbye) {
+                            log.notice("the screen moved to another device; not reconnecting")
+                            state = .handedOff(handoff)
+                        } else {
+                            log.notice("the computer ended the session")
+                            state = .failed("\(HostNoun(hostPlatform ?? .macOS).theCapitalized) ended the session.")
+                        }
                         return
                     }
                     if reconnectAttempts > 0, Self.answersStream(message) { reconnectAttempts = 0 }
                     route(message)
                 }
                 if connectionID == id, !Task.isCancelled { log.notice("the connection closed (the computer quit, slept or went away)") }
+            } catch let handedOff as HandedOff {
+                // Another device's screen signed in while this one was still signing in.
+                timeout?.cancel()
+                await channel?.close()
+                guard connectionID == id, !Task.isCancelled else { return }
+                log.notice("the screen moved to another device while signing in; not reconnecting")
+                self.channel = nil
+                fileLink.screenDidEnd()
+                state = .handedOff(handedOff.handoff)
+                return
             } catch let error as ProtocolErrorMessage {
                 timeout?.cancel()
                 await channel?.close()
@@ -818,6 +842,7 @@ final class ClientSession {
         try await channel.send(.hello(prepared))
 
         let first = try await channel.receive()
+        if case .disconnect(let goodbye)? = first, let handoff = SessionHandoff(goodbye) { throw HandedOff(handoff: handoff) }
         if case .authResult(let refused)? = first {
             // Turned away before a challenge (off Tailscale and not paired, or a link it no longer shows).
             if link != nil, let device { PairingLinkInbox.shared.done(for: device.id) }
@@ -882,7 +907,9 @@ final class ClientSession {
         if let keys { await channel.encrypt(with: keys) }
         try await channel.send(.authenticate(auth))
 
-        guard case let .authResult(result)? = try await channel.receive() else { throw ClientHandshakeError.badHandshake }
+        let answer = try await channel.receive()
+        if case .disconnect(let goodbye)? = answer, let handoff = SessionHandoff(goodbye) { throw HandedOff(handoff: handoff) }
+        guard case let .authResult(result)? = answer else { throw ClientHandshakeError.badHandshake }
         guard connectionID == id, !Task.isCancelled else { throw CancellationError() }
         log.info("sign-in answer: \(result.status.rawValue, privacy: .public)\(result.message == nil ? "" : ": ", privacy: .public)\(result.message ?? "", privacy: .private)")
         // A link that paired, or one the computer refused, is spent either way.
@@ -1055,6 +1082,11 @@ nonisolated enum MacComputer {
 
 enum ClientHandshakeError: Error {
     case badHandshake
+}
+
+/// The computer handed its screen to another device before this one had signed in.
+private struct HandedOff: Error {
+    let handoff: SessionHandoff
 }
 
 extension HostIdentityCheck.Failure {

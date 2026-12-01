@@ -219,6 +219,13 @@ decode, input, or Tailscale code.
   Windows-L, the guard's lock path, click-through on Windows, and what the PC's panel shows. No real
   iPad has connected with it yet.
 
+- Connecting card and handoff (2026-11-30): one centered card with timed steps until the picture
+  is live, and one screen session per computer (another device opening it takes it: "Now on
+  ⟨device⟩", Use Here). Checked on the iPad simulator against synthetic hosts and a second loopback
+  client, and in loopback tests on both hosts; never between two real devices, with a real Mac's
+  virtual display or a PC's fitted mode changing hands, or with Face ID during a real unlock before
+  the picture (`client.md`, Connecting card; One screen at a time in `connection.md`).
+
 - Unlocking (2026-11-30): a session unlocks a computer it finds locked by itself (`AutoUnlock`,
   `input.md`): a Mac through Screen Sharing, a PC by typing its saved PIN at the lock screen through
   Casement Host Service, which now also brings a session Remote Desktop parked back to the PC's

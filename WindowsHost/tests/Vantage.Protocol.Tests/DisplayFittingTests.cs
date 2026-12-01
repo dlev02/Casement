@@ -216,28 +216,42 @@ public class DisplayFittingTests
     }
 
     [Fact]
-    public async Task ASecondDeviceStreamsWhatsThere()
+    public async Task ASecondDeviceTakesTheScreenOver()
     {
         var fitter = new RecordingDisplayFitter();
         await using var host = new TestHost(displayFitter: fitter);
-        var first = new TestClient();
-        var (a, _, _) = await first.ConnectAsync(host.Port, "246810");
+        var (a, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
         await a.SendAsync(Fit(s_iPad));
         await Loopback.Next<VideoFrame>(a);
 
         host.Listener.Pairing.NewCode(); // the fixed code again, for a second device
-        var (b, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
+        var third = new TestClient();
+        // Files and availability checks from another device leave the screen where it is.
+        var (files, _, filesResult) = await third.ConnectAsync(host.Port, "246810", filesOnly: true);
+        Assert.Equal(AuthStatus.Ok, filesResult.Status);
+        var (_, _, probe) = await third.ConnectAsync(host.Port, probe: true);
+        Assert.Equal(AuthStatus.Ok, probe.Status);
+        await a.SendAsync(new Ping { SentAtNanos = 7 });
+        Assert.Equal(7UL, (await Loopback.Next<Pong>(a)).EchoNanos);
+
+        host.Listener.Pairing.NewCode();
+        var (b, _, result) = await new TestClient().ConnectAsync(host.Port, "246810");
+        Assert.Equal(AuthStatus.Ok, result.Status);
+        // The first device hears where its screen went, and its fitted mode is back before the
+        // second device fits its own (no Busy).
+        var goodbye = await Loopback.Next<DisconnectMessage>(a);
+        Assert.Equal("Test iPad", goodbye.MovedToName);
+        Assert.Equal("iPad16,1", goodbye.MovedToModel);
+        Assert.Equal(["fit 1376x1032", "restore"], fitter.Snapshot());
         await b.SendAsync(Fit(new Viewport { WidthPoints = 874, HeightPoints = 402, Scale = 3 }));
         Assert.True((await Loopback.Next<VideoFrame>(b)).IsKeyframe);
-        Assert.Equal(["fit 1376x1032", "fit 874x402"], fitter.Snapshot()); // the second got Busy
+        Assert.Equal(["fit 1376x1032", "restore", "fit 874x402"], fitter.Snapshot());
+        Assert.Contains(host.Listener.Sessions, s => s.IsFilesOnly); // the files-only session is still up
+        Assert.Equal(2, host.Listener.Sessions.Count);
         await b.SendAsync(new DisconnectMessage { Reason = "closed" });
-        b.Close();
-        await Task.Delay(300);
-        Assert.True(fitter.IsHeld); // still the first device's
-        // Close only once the goodbye has landed: a close that reaches the host first reads as a
-        // dropped connection, which keeps the mode for DisplayHolds.ReconnectGrace (10 s).
-        await a.SendAsync(new DisconnectMessage { Reason = "closed" });
         await WaitUntil(() => !fitter.IsHeld, "restored when its owner left");
+        b.Close();
+        files.Close();
         a.Close();
     }
 }

@@ -292,7 +292,7 @@ message. The host must **never send** a kind the client didn't opt into.
 
 **Ping (50)**: `sentAtNanos` UInt64. **Pong (51)**: `echoNanos` UInt64; echo the ping's value exactly.
 
-**DisconnectMessage (52)**: `reason` String. **ProtocolErrorMessage (53)**: `code` String, `message` String.
+**DisconnectMessage (52)**: `reason` String, `movedToName` String?, `movedToModel` String? (§9.6). **ProtocolErrorMessage (53)**: `code` String, `message` String.
 
 **TextInput (61)**: `text` String. **ModifierState (62)**: `modifiers` Number.
 
@@ -860,8 +860,19 @@ device and never sends kinds 64 or 123.
 - Client → host: end the session.
 - Host → client: the client stops and shows "The Mac ended the session." with **no automatic
   reconnect**.
-- Send it only when the user deliberately disconnects or revokes a device. On app quit or restart,
-  just close the socket so clients reconnect.
+- Send it only when the user deliberately disconnects or revokes a device, or another device takes
+  the screen over (below). On app quit or restart, just close the socket so clients reconnect.
+- **One screen at a time.** When a screen session from another device (another key fingerprint)
+  signs in, every other device's screen session is sent `disconnect` with `movedToName` and
+  `movedToModel` (the new device's `Hello.clientName` and `Hello.deviceModel`) and closed, and the
+  new session waits (≤ 4 s) for them to finish tearing down before it lists displays and answers
+  `authResult`, so a fitted display is put back before the new device fits its own. Availability
+  checks and files-only sessions never displace anything and are never displaced; a file channel
+  outlives its session as always. On a Mac an input-only session (Trackpad & Keyboard) neither
+  displaces nor is displaced: it moves no picture. A session of the same device is left alone (a
+  reconnect replaces it the usual way). The displaced client shows "Now on ⟨device⟩" and doesn't
+  reconnect until the person chooses Use Here. An older client ignores the two fields and shows the
+  session as ended.
 
 ## 10. File channel (`AttachTokenRegistry`, `FileTransferEngine`, `HostController`, `HostSession.attachFileChannel`)
 

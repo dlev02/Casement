@@ -193,6 +193,37 @@ public sealed class HostListener : IAsyncDisposable
     public Task DisconnectAsync(Guid sessionId, string reason) =>
         _sessions.TryGetValue(sessionId, out var session) ? session.DisconnectAsync(reason) : Task.CompletedTask;
 
+    /// <summary>How long a new screen session waits for the ones it displaces to finish tearing down.</summary>
+    internal static readonly TimeSpan HandOffWait = TimeSpan.FromSeconds(4);
+
+    /// <summary>
+    /// One screen at a time: a screen session from <paramref name="incoming"/>'s device is signing in,
+    /// so every other device's screen session is told where the screen went
+    /// (<c>disconnect{movedToName, movedToModel}</c>) and closed, and this waits (up to
+    /// <see cref="HandOffWait"/>) for them to tear down, so a display one of them fitted is back
+    /// before the new device fits its own. Files-only sessions, probes and the same device's own
+    /// sessions are left alone; file channels carry on.
+    /// </summary>
+    internal async Task TakeOverScreenAsync(HostSessionCore incoming, string name, string model)
+    {
+        var displaced = _sessions.Values
+            .Where(s => !ReferenceEquals(s, incoming) && s.State == SessionState.Streaming && s.Fingerprint != incoming.Fingerprint)
+            .ToList();
+        if (displaced.Count == 0) return;
+        var started = Environment.Time.GetTimestamp();
+        _log.LogInformation("handing the screen to {Client}: ending {Count} session(s) of other devices", name, displaced.Count);
+        await Task.WhenAll(displaced.Select(s => s.DisconnectAsync($"Now on {name}.", name, model))).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(displaced.Select(s => s.Over)).WaitAsync(HandOffWait, Environment.Time).ConfigureAwait(false);
+            _log.LogInformation("handed the screen over in {Millis} ms", (int)Environment.Time.GetElapsedTime(started).TotalMilliseconds);
+        }
+        catch (TimeoutException)
+        {
+            _log.LogError("a displaced session hadn't torn down after {Seconds} s; starting the new one anyway", HandOffWait.TotalSeconds);
+        }
+    }
+
     /// <summary>
     /// Queues a file to send on a file channel (FIFO, one at a time) and completes when it ends.
     /// "Send File to ⟨iPad⟩…" in the tray.

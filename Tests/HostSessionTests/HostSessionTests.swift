@@ -65,6 +65,39 @@ struct HostSessionTests {
         await connection.close()
     }
 
+    /// One screen at a time (`ScreenHandoff`): another device signing in for the screen takes it,
+    /// and the first hears where it went; files from a third device displace nothing.
+    @Test func aSecondDeviceTakesTheScreenOver() async throws {
+        let host = try await TestHost()
+        defer { host.stop() }
+        let first = TestClient(), second = TestClient(), third = TestClient()
+        for client in [first, second, third] { host.trust.trusted.insert(DeviceIdentity.fingerprint(of: client.identity.publicKeyData)) }
+        let (a, _) = try await first.connect(to: host.port, pairingCode: nil)
+        try await a.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: a)
+
+        let (files, filesResult) = try await third.connect(to: host.port, pairingCode: nil, filesOnly: true)
+        #expect(filesResult.status == .ok)
+        try await a.send(.ping(Ping(sentAtNanos: 7)))
+        guard case .pong(let pong) = try await next(.pong, on: a) else { throw Failure.unexpected }
+        #expect(pong.echoNanos == 7, "a files-only session leaves the screen where it is")
+
+        let (b, result) = try await second.connect(to: host.port, pairingCode: nil, name: "Alex’s iPhone", model: "iPhone18,1")
+        #expect(result.status == .ok)
+        guard case .disconnect(let goodbye) = try await next(.disconnect, on: a) else { throw Failure.unexpected }
+        #expect(goodbye.movedToName == "Alex’s iPhone")
+        #expect(goodbye.movedToModel == "iPhone18,1")
+        try await b.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        guard case .videoFrame(let frame) = try await next(.videoFrame, on: b) else { throw Failure.unexpected }
+        #expect(frame.isKeyframe)
+        try await files.send(.ping(Ping(sentAtNanos: 8)))
+        guard case .pong(let filesPong) = try await next(.pong, on: files) else { throw Failure.unexpected }
+        #expect(filesPong.echoNanos == 8, "the screen moving leaves files alone")
+        await a.close()
+        await b.close()
+        await files.close()
+    }
+
     @Test func sleepingDisplayIsReportedAndWakeBringsThePictureBack() async throws {
         let host = try await TestHost(displayAsleep: true)
         defer { host.stop() }
@@ -308,12 +341,13 @@ final class TestHost: Sendable {
         let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
         let identity = self.identity, trust = self.trust, sessions = self.sessions
         let attachTokens = AttachTokenRegistry<HostSession>()
+        let handoff = ScreenHandoff()
         // Set before `start`: a listener started without one fails with EINVAL.
         listener.newConnectionHandler = { connection in
             let channel = MessageChannel(connection: connection)
             let session = HostSession(channel: channel, identity: identity, trust: trust, environment: environment,
                                       peerDescription: "127.0.0.1", peerHost: "127.0.0.1", attachTokens: attachTokens,
-                                      onFileChannel: { _ in }, onEnded: { sessions.remove($0) })
+                                      onFileChannel: { _ in }, handoff: handoff, onEnded: { sessions.remove($0) })
             sessions.add(session)
             Task {
                 do {
@@ -535,20 +569,26 @@ nonisolated final class TestClient: Sendable {
     static let shared = TestClient()
     let identity = DeviceIdentity()
 
-    func connect(to port: UInt16, pairingCode: String?) async throws -> (MessageChannel, AuthResult) {
+    /// A screen session, or a files-only one (Send Files from the device list).
+    func connect(to port: UInt16, pairingCode: String?, filesOnly: Bool = false, name: String = "Test iPad",
+                 model: String = "iPad16,6") async throws -> (MessageChannel, AuthResult) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: VantageNetwork.tcpParameters())
         let channel = MessageChannel(connection: connection)
         try await channel.start()
         let nonce = AuthTranscript.randomNonce()
-        let hello = Hello(clientName: "Test iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: identity.publicKeyData,
-                          supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 4096,
-                          viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
-                          features: ClientFeatures(curtain: true), clientNonce: nonce)
+        let hello = filesOnly
+            ? Hello(clientName: name, deviceModel: model, appVersion: "1.0", clientPublicKey: identity.publicKeyData,
+                    supportedCodecs: [], maxDecodeWidth: 0, maxDecodeHeight: 0, viewport: nil,
+                    features: ClientFeatures(fileTransfer: true, filesOnly: true), clientNonce: nonce)
+            : Hello(clientName: name, deviceModel: model, appVersion: "1.0", clientPublicKey: identity.publicKeyData,
+                    supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 4096,
+                    viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
+                    features: ClientFeatures(curtain: true), clientNonce: nonce)
         try await channel.send(.hello(hello))
         guard case .challenge(let challenge)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         _ = try HostIdentityCheck.verify(challenge, clientNonce: nonce, clientPublicKey: identity.publicKeyData, expected: nil)
         let signature = try identity.sign(AuthTranscript.clientBytes(clientNonce: nonce, hostNonce: challenge.nonce, hostPublicKey: challenge.hostPublicKey,
-                                                                     clientPublicKey: identity.publicKeyData, purpose: .screen))
+                                                                     clientPublicKey: identity.publicKeyData, purpose: filesOnly ? .files : .screen))
         try await channel.send(.authenticate(Authenticate(signature: signature, pairingCode: pairingCode)))
         guard case .authResult(let result)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         return (channel, result)

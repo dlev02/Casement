@@ -85,7 +85,22 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   device was removed can't leave a curtain holder or a capture behind for a dead session (a start
   that finishes after the teardown stops the capture it made itself: the teardown's stop ran
   before ScreenCaptureKit had a stream to stop); the client shows "The Mac
-  ended the session." and doesn't reconnect.
+  ended the session." ("The PC …") and doesn't reconnect.
+  **One screen at a time** (2026-11-30, both hosts): a screen session from another device (another
+  key fingerprint) that signs in takes the screen. Every other device's screen session is sent
+  `disconnect` with `movedToName`/`movedToModel` (the new device's `Hello.clientName` and
+  `deviceModel`) and torn down, and the new session waits for that (≤ 4 s) before it lists displays
+  and answers, so a virtual display or fitted mode the old one made is back first (Mac
+  `ScreenHandoff`, claimed in `HostSession.handshake`; PC `HostListener.TakeOverScreenAsync`).
+  Availability checks and files-only sessions never claim, so they displace nothing and are never
+  displaced, and a file channel carries on as always; a Mac's Trackpad & Keyboard session neither
+  takes nor loses the screen (no picture to fight over); the same device's older session is left to
+  the usual reconnect. The displaced client goes to `ClientSession.State.handedOff` (also when the
+  goodbye arrives mid-handshake): nothing reconnects by itself, coming back to the app included
+  (`retryNow` skips it), so two devices never take it back and forth; the card's Use Here connects
+  on purpose. An older client ignores the two fields and shows the session as ended. Tests:
+  `HostSessionTests.aSecondDeviceTakesTheScreenOver`, `DisplayFittingTests.ASecondDeviceTakesTheScreenOver`,
+  `ClientSessionTests.aHandoffStopsTheSessionUntilUseHere`, golden vector `disconnectMovedTo`.
   The host names its OS in `Challenge.hostPlatform` and `HostCapabilities.platform` (`HostPlatform`,
   a string wrapper: `macos`, `windows`, unknown values still decode; nil from older hosts means a
   Mac). The client keeps it as `ClientSession.hostPlatform` (from the challenge, then the
@@ -412,7 +427,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   changes. The two failure notifications that already flushed and asked now say so in the log.
 - **The first picture** (client): with Fit Display on, `ClientSession.isAwaitingFittedStream` holds
   from the connection's fitted `selectDisplay` until the host's `streamConfig` answers it; the
-  overlay says "Fitting display…" and `pictureCover` keeps the picture black. A viewport change
+  connecting card's Starting the screen step says what's being fitted and `pictureCover` keeps the picture black. A viewport change
   meanwhile isn't sent at once (`ScreenSessionModel.viewportChanged` skips its debounce until the
   first picture, so the session always knows the latest shape): the answer brings one more request,
   so there is at most one in flight and the picture opens on the display as fitted to the view as
@@ -651,9 +666,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   is off (IOKit has no display power state on Apple silicon), watches every capture start and
   treats one with no frame in 5 s as failed (armed on every start as the Windows host does, not
   only after a failure), and after 3 s sets `HostStatus.isScreenUnavailable` (optional), cleared on
-  the first frame back. Wake doubles as Retry (restarts capture at once). Client: `MacScreenNote`
-  (last frame dimmed, glass note, Wake/Retry button, tap anywhere) shows "The Mac's display is
-  asleep" or "Waiting for the Mac's screen…", never a frozen frame without a word; the lock
+  the first frame back. Wake doubles as Retry (restarts capture at once). Client: once the picture
+  has been live, `MacScreenNote` (last frame dimmed, glass note, Wake/Retry button, tap anywhere)
+  shows "The Mac's display is asleep" or "Waiting for the Mac's screen…", never a frozen frame
+  without a word; before the first picture the connecting card says it ("The Screen Didn't Start",
+  "The Mac's Display Is Asleep") with Try Again or Wake beside Cancel; the lock
   banner hides only while asleep. `ClientSession`
   resets its reconnect backoff only once the host answers the stream request or the connection
   lasted 10 s, and idle video never triggers a reconnect. Debug: host `--display-asleep` (with
