@@ -101,17 +101,31 @@ straight away.
 
 Closing the window keeps Casement Host running in the notification area; use **Quit** to stop it.
 
+### Sound
+
 Casement Host can send the PC's sound: everything the PC plays except Casement Host's own sounds
 (or, where Windows won't leave those out, everything its output device plays), only after Casement
-asks for it, and nothing while the PC is quiet. On a PC, Casement types a saved PIN or password only
-at the lock screen, with **Control administrator prompts and apps** on, and dictation runs on your device. With the virtual
-display installed (Settings › Display › Virtual display › Install…, which Windows asks permission
-for once), a device set to match its screen gets a display of its own size, edge to edge, while the
-PC's monitor stays as it is; the display goes away when the device disconnects, and on its own a few
-seconds after Casement Host stops. Without it, the PC's main display switches to the resolution
-closest to the device's shape instead (an 11" iPad gets 2048 × 1536 on a 4K monitor, with narrow
-bars at the sides) and goes back when the device disconnects, and on its own if Casement Host stops. Start, Task View, Task Manager, and the other Windows shortcuts are in Casement's
-control strip, and ⌘ acts as Ctrl unless you turn that off for the PC in Casement.
+asks for it, and nothing while the PC is quiet.
+
+### Unlocking and dictation
+
+On a PC, Casement types a saved PIN or password only at the lock screen, with **Control
+administrator prompts and apps** on. Dictation runs on your device.
+
+### Fitting the display
+
+With the virtual display installed (Settings › Display › Virtual display › Install…, which Windows
+asks permission for once), a device set to match its screen gets a display of its own size, edge to
+edge, while the PC's monitor stays as it is; the display goes away when the device disconnects, and
+on its own a few seconds after Casement Host stops. Without it, the PC's main display switches to
+the resolution closest to the device's shape instead (an 11" iPad gets 2048 × 1536 on a 4K monitor,
+with narrow bars at the sides) and goes back when the device disconnects, and on its own if Casement
+Host stops.
+
+### Shortcuts
+
+Start, Task View, Task Manager, and the other Windows shortcuts are in Casement's control strip, and
+⌘ acts as Ctrl unless you turn that off for the PC in Casement.
 
 ### Curtain
 
