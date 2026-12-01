@@ -2,10 +2,16 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
-- **In the app**: About links Source Code, Privacy Policy, and Report a Problem (`AppInfo`
-  `githubURL`/`privacyURL`/`supportURL`; the repo has been public since 2026-10-11). The
+- **In the app**: About links Website, Source Code and Privacy Policy (`AppInfo`
+  `websiteURL`/`githubURL`/`privacyURL`; the repo has been public since 2026-10-11), and Report a
+  Problem has its own row in Settings (Help › Report a Problem… on a Mac). The
   Ko-fi donation link lives only on GitHub: App Review guideline 3.1.1 rejects in-app links that
   take money outside in-app purchase, so never add it to the app.
+- **User-facing text** (rule in the project guide, "User-facing text moves with the behaviour"): a
+  user-facing change updates the FAQ, README, PRIVACY/TERMS, the Windows Help page and the App
+  Store text in the same change. The App Store text of a version already submitted stays as
+  submitted; a change after it goes into the next version's `metadata/version/<version>/en-US.json`
+  (copy the last one to start it) and its What's New.
 - **App Store readiness**: `Vantage/PrivacyInfo.xcprivacy` declares UserDefaults (CA92.1), file
   timestamps (C617.1, 3B52.1: `FileTransferEngine`'s partials and user-picked files), disk space
   (E174.1: the free-space check before a receive), and system boot time (35F9.1: uptime clocks for
@@ -14,7 +20,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Apple's (CryptoKit, CommonCrypto for the ARD login): authentication, integrity, and from 1.2 (9)
   the encryption of a local network session (`docs/app-store/export-compliance.md` has the reasoning;
   bundling a crypto library would change the answer).
-  Vantage Host can't be on the Mac App Store (unsandboxed, CGEvent injection); it ships as a
+  Casement Host can't be on the Mac App Store (unsandboxed, CGEvent injection); it ships as a
   notarized Developer ID download.
 - **Releases and versions**: version numbers live only in the pbxproj (`MARKETING_VERSION` and
   `CURRENT_PROJECT_VERSION` per target; the client and widget share one pair, the host has its
