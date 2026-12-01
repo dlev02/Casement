@@ -95,8 +95,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   locks; and `CurtainGuard`, a second copy of the host, locks the Mac if the host dies (killing a
   host with the curtain up therefore locks the Mac). A client on the same Mac is refused.
   **Windows**: `Desktop/ScreenCurtain.cs`: one topmost black window over the virtual screen with
-  `WDA_EXCLUDEFROMCAPTURE` and click-through, low-level hooks dropping non-injected input. A locked
-  PC can't be unlocked from a device, so the curtain waits with nobody connected, and comes down when
+  `WDA_EXCLUDEFROMCAPTURE` and click-through, low-level hooks dropping non-injected input. Without
+  Casement Host Service a locked PC can't be unlocked from a device, so the curtain waits with nobody connected, and comes down when
   the PC locks (Windows-L, Ctrl+Alt+Del's Lock); `CurtainGuard` locks if the host dies; unattended
   updates wait while it's up. Checked on the test PC with a throwaway client: affinity reads back 0x11,
   WGC still sees the desktop under it, 102 frames in 1.8 s while up, 0 windows and guards after. Limits:

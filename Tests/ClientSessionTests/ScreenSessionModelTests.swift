@@ -208,7 +208,14 @@ struct ScreenSessionModelTests {
     /// The whole routing table for the key button.
     @Test func typePasswordRouting() {
         let pc = HostNoun(.windows), mac = HostNoun.mac
-        #expect(TypePasswordDecision.decide(host: pc, password: "hunter2", hasAccountName: true, status: Self.locked) == .nothing)
+        #expect(TypePasswordDecision.decide(host: pc, password: "hunter2", hasAccountName: false, status: Self.locked) == .nothing,
+                "a PC's lock screen is out of reach without Casement Host Service")
+        var reachable = Self.locked
+        reachable.controlsSecureDesktop = true
+        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: reachable) == .lockScreen("2468"))
+        #expect(TypePasswordDecision.decide(host: pc, password: nil, hasAccountName: false, status: reachable) == .ask(.missing))
+        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: Self.unlocked) == .type("2468"))
+        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: Self.secureField) == .nothing)
         #expect(TypePasswordDecision.decide(host: mac, password: nil, hasAccountName: true, status: nil) == .ask(.missing))
         #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: nil) == .type("hunter2"),
                 "before the host has said anything, plain typing")
@@ -217,6 +224,52 @@ struct ScreenSessionModelTests {
         #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: Self.secureField) == .ask(.needsAccount))
         #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: true, status: Self.locked) == .screenSharing)
         #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: true, status: Self.secureField) == .screenSharing)
+    }
+
+    /// When a session unlocks its Mac by itself: a lock it found, once, and never one that began
+    /// in front of the person. A password typed at the wrong moment lands in whatever has the keyboard.
+    @Test func automaticUnlockFiresOncePerFoundLock() {
+        var unlock = AutoUnlock()
+        // Found locked at connect, with a password saved: due, then one try.
+        unlock.statusChanged(.locked, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .due)
+        let began = unlock.begin(), again = unlock.begin()
+        #expect(began && !again, "one try")
+        unlock.ended()
+        #expect(unlock.phase == .left && !unlock.isInProgress, "still locked: the banner's button takes over")
+        // Reconnecting to the same locked Mac doesn't ask again.
+        unlock.statusChanged(.none, inFront: true, canUnlock: true)
+        unlock.statusChanged(.locked, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .left)
+        // Seen unlocked, then locked in front of the person (Lock in the session menu): theirs.
+        unlock.statusChanged(.unlocked, inFront: true, canUnlock: true)
+        unlock.statusChanged(.locked, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .left)
+        // Locked while the session was held in the background: found on return.
+        unlock.statusChanged(.unlocked, inFront: true, canUnlock: true)
+        unlock.statusChanged(.locked, inFront: false, canUnlock: true)
+        #expect(unlock.phase == .due)
+        // A lock that clears before the try (display sleep's false lock) is forgotten.
+        unlock.statusChanged(.unlocked, inFront: true, canUnlock: true)
+        let afterClearing = unlock.begin()
+        #expect(unlock.phase == .idle && !afterClearing)
+        // The connection dropped before the try: the next one looks again.
+        unlock.statusChanged(.none, inFront: true, canUnlock: true)
+        unlock.statusChanged(.locked, inFront: true, canUnlock: true)
+        unlock.statusChanged(.none, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .idle)
+        // A parked PC says locked before its lock screen can be reached: that isn't yet the
+        // status that tells a found lock from a watched one, so the lock that follows is found.
+        unlock.statusChanged(.none, inFront: true, canUnlock: true)
+        unlock.statusChanged(.unreachable, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .idle)
+        unlock.statusChanged(.locked, inFront: true, canUnlock: true)
+        #expect(unlock.phase == .due)
+        unlock.statusChanged(.unlocked, inFront: true, canUnlock: true)
+        // Nothing saved or the setting off: never.
+        unlock.statusChanged(.locked, inFront: true, canUnlock: false)
+        let withNothingSaved = unlock.begin()
+        #expect(unlock.phase == .left && !withNothingSaved)
     }
 
     /// Disconnect asks only when an older Mac, which keeps no file channel without the screen,

@@ -44,7 +44,7 @@ config. The only hard-coded URLs are in the table above.
 
 - Saved computers, settings, and the device-catalog JSON for widgets: UserDefaults and
   Application Support.
-- The device identity key (Ed25519), the Tailscale key, and Mac passwords: Keychain. Optional
+- The device identity key (Ed25519), the Tailscale key, and Mac and PC passwords: Keychain. Optional
   iCloud Keychain sync is Apple's end-to-end-encrypted service, so the developer can't read it.
   Data synced by the user's own iCloud isn't "collected" by the developer.
 - Each computer's last screen (Settings › Privacy & Security › Show Last Screen): a small HEIC

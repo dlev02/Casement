@@ -205,6 +205,8 @@ final class ScreenSessionModel {
     /// status changes and after saving (not on every redraw).
     private(set) var hasSavedPassword = false
     private(set) var hasSavedAccountName = false
+    /// Unlocking a Mac that the session found locked, without the banner's button (`AutoUnlock`).
+    private(set) var autoUnlock = AutoUnlock()
     /// VoiceOver is on, so notices stay long enough to reach their buttons.
     var usesVoiceOver = false {
         didSet { dictation.sentLinger = .seconds(usesVoiceOver ? 15 : 5) }
@@ -264,6 +266,7 @@ final class ScreenSessionModel {
     private var heldTicks = 0
     private var screenSharingTask: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
+    private var autoUnlockTask: Task<Void, Never>?
     private var watchers: [Task<Void, Never>] = []
     /// Keeps the computer's last screen for the list while the picture is live (`LastScreenStore`).
     @ObservationIgnored private var lastScreen: LastScreenRecorder?
@@ -427,6 +430,8 @@ final class ScreenSessionModel {
         screenSharingTask = nil
         confirmationTask?.cancel()
         confirmationTask = nil
+        autoUnlockTask?.cancel()
+        autoUnlockTask = nil
         for watcher in watchers { watcher.cancel() }
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -774,16 +779,19 @@ final class ScreenSessionModel {
             break
         case .ask(let prompt):
             passwordPrompt = prompt
-        case .type, .screenSharing:
+        case .type, .screenSharing, .lockScreen:
             guard confirmed else {
                 confirmThenType(reason: confirmationReason)
                 return
             }
-            if case .type(let password) = decision {
+            switch decision {
+            case .type(let password):
                 stickyModifiers = []
                 input.typeCharacters(password)
                 input.tapChord(keyCode: 0x24, modifiers: []) // Return
-            } else {
+            case .lockScreen(let password):
+                typeAtLockScreen(password)
+            default:
                 typeThroughScreenSharing()
             }
         }
@@ -804,6 +812,68 @@ final class ScreenSessionModel {
             case .confirmed: typePassword(confirmed: true)
             case .cancelled: break
             case .failed(let message): screenSharingError = message
+            }
+        }
+    }
+
+    // MARK: Unlocking automatically
+
+    /// The banner steps aside for a slim "Unlocking…" while a lock the session found is being
+    /// unlocked by itself; it comes back with its button if that doesn't unlock the Mac.
+    var isUnlockingAutomatically: Bool { autoUnlock.isInProgress }
+
+    /// A lock is due its try and nothing is in the way: the display is awake (connecting wakes
+    /// it), the session is in front, and App Lock has cleared.
+    private var isAutoUnlockReady: Bool {
+        autoUnlock.phase == .due && isConnected && lockForAutoUnlock == .locked && !session.isDisplayAsleep
+            && !session.isHeldInBackground && passwordPrompt == nil && !AutoUnlock.isAppLocked()
+    }
+
+    /// The computer's lock as `AutoUnlock` reads it: a PC's counts once Casement Host reaches its
+    /// lock screen.
+    private var lockForAutoUnlock: AutoUnlock.Lock {
+        guard let status = session.hostStatus else { return .none }
+        guard status.isScreenLocked else { return .unlocked }
+        return host.isWindows && status.controlsSecureDesktop != true ? .unreachable : .locked
+    }
+
+    /// The setting is on and what this computer's lock screen needs is saved.
+    private var canUnlockAutomatically: Bool {
+        AutoUnlock.isOn && hasSavedPassword && (host.isWindows || hasSavedAccountName)
+    }
+
+    private func autoUnlockReadinessChanged(_ ready: Bool) {
+        autoUnlockTask?.cancel()
+        autoUnlockTask = nil
+        guard ready else { return }
+        autoUnlockTask = Task { [weak self] in
+            try? await Task.sleep(for: AutoUnlock.settle)
+            guard let self, !Task.isCancelled else { return }
+            autoUnlockTask = nil
+            guard isAutoUnlockReady, confirmationTask == nil, screenSharingTyping != .typing, autoUnlock.begin() else { return }
+            Self.log.info("unlocking by itself: the session found the computer locked")
+            unlockAutomatically()
+        }
+    }
+
+    /// Face ID, then the password, and only at a lock screen: if the computer unlocked while
+    /// Face ID was up, nothing is typed (the key button would type it as ordinary keys, into
+    /// whatever has the keyboard).
+    private func unlockAutomatically() {
+        confirmationTask = Task { [weak self, reason = confirmationReason] in
+            let outcome = await PasswordConfirmation.confirm(reason)
+            guard let self, !Task.isCancelled else { return }
+            confirmationTask = nil
+            guard outcome == .confirmed, isConnected, lockForAutoUnlock == .locked else {
+                autoUnlock.ended()
+                return
+            }
+            if host.isWindows, let password = DeviceSecrets.password(for: savedDevice) {
+                typeAtLockScreen(password)
+            } else if ScreenSharingPassword.canLogIn(savedDevice) {
+                typeThroughScreenSharing()
+            } else {
+                autoUnlock.ended()
             }
         }
     }
@@ -869,12 +939,60 @@ final class ScreenSessionModel {
                 try? await Task.sleep(for: isTypingBlocked ? .seconds(3.5) : .seconds(1.6))
                 guard !Task.isCancelled else { return }
                 if screenSharingTyping == .sent { screenSharingTyping = nil }
+                autoUnlock.ended() // still locked: the banner and its button are back
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 screenSharingTyping = nil
+                autoUnlock.ended()
                 screenSharingError = ScreenSharingPassword.message(for: error)
             }
         }
+    }
+
+    /// A PC's PIN or password at its lock screen, as keys through Casement Host
+    /// (`LockScreenTyping`): the field woken and cleared, one character at a time, and Return only
+    /// while the PC still says locked. It stops the moment the PC unlocks or the connection goes,
+    /// so nothing meant for the lock screen reaches the desktop. The banner shows it as it shows
+    /// Screen Sharing's typing.
+    private func typeAtLockScreen(_ secret: String) {
+        guard screenSharingTyping != .typing else { return }
+        stickyModifiers = []
+        screenSharingTyping = .typing
+        screenSharingTask = Task { [weak self] in
+            guard let self else { return }
+            var atLockScreen: Bool { isConnected && session.hostStatus?.isScreenLocked == true && !Task.isCancelled }
+            func pause(_ time: Duration) async -> Bool {
+                try? await Task.sleep(for: time)
+                return atLockScreen
+            }
+            defer { autoUnlock.ended() }
+            input.tapChord(keyCode: LockScreenTyping.wakeKey, modifiers: [])
+            guard await pause(LockScreenTyping.wake) else { return stopLockScreenTyping() }
+            input.tapChord(keyCode: 0x00, modifiers: .control) // Ctrl A
+            input.tapChord(keyCode: 0x33, modifiers: [])       // Backspace
+            guard await pause(LockScreenTyping.afterClearing) else { return stopLockScreenTyping() }
+            for character in secret {
+                input.typeCharacters(String(character))
+                // Unlocked at the last digit of a PIN: nothing more to type.
+                guard await pause(LockScreenTyping.betweenKeys) else { return stopLockScreenTyping() }
+            }
+            let deadline = ContinuousClock.now + LockScreenTyping.waitBeforeReturn(for: secret)
+            while ContinuousClock.now < deadline {
+                guard await pause(.milliseconds(50)) else { return stopLockScreenTyping() }
+            }
+            input.tapChord(keyCode: 0x24, modifiers: []) // Return
+            screenSharingTyping = .sent
+            try? await Task.sleep(for: isTypingBlocked ? .seconds(3.5) : .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            if screenSharingTyping == .sent { screenSharingTyping = nil }
+        }
+    }
+
+    /// The typing ended before Return: the PC unlocked (its banner goes with the lock), or the
+    /// connection went.
+    private func stopLockScreenTyping() {
+        guard !Task.isCancelled else { return }
+        screenSharingTyping = nil
     }
 
     // MARK: Files
@@ -1347,11 +1465,14 @@ final class ScreenSessionModel {
         watch({ $0.keyRemap }) { model, remap in model.input.keyRemap = remap }
         // A lock screen or secure field: the banner's button says what's saved (another device
         // may have synced a password in meanwhile).
-        watch({ $0.session.hostStatus }) { model, _ in
+        watch({ $0.session.hostStatus }) { model, status in
             model.refreshSavedSignIn()
             // The password went in and the Mac took it: the banner goes, and its "Password sent" with it.
             if model.screenSharingTyping == .sent, !model.isTypingBlocked { model.screenSharingTyping = nil }
+            model.autoUnlock.statusChanged(model.lockForAutoUnlock, inFront: !model.session.isHeldInBackground,
+                                           canUnlock: model.canUnlockAutomatically)
         }
+        watch({ $0.isAutoUnlockReady }) { model, ready in model.autoUnlockReadinessChanged(ready) }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }

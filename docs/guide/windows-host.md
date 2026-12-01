@@ -283,9 +283,38 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (`HelperFrames.Split`, only the last `IsLastPart`); the host paints them with `UpdateSubresource` onto
   a canvas and hands the encoder a pooled copy. The pointer isn't in those frames (devices that draw
   their own still show it). While it's connected `SessionStatusMonitor` reports no secure desktop and
-  `hostStatus.controlsSecureDesktop`, so the device drops the "unlock it at the PC" banner. Both sides
-  refuse another `HelperPipe.Version`; an installed service is only replaced by turning the switch off
+  `hostStatus.controlsSecureDesktop`, so the device's lock banner offers Unlock instead of sending
+  the person to the PC. The two sides agree a `HelperPipe.Version` (Pipe versions, below); an installed service is only replaced by turning the switch off
   and on (not by the host's updater yet). Logs: `%ProgramData%\Casement Host Service\{install,service,helper}.log`.
+  **A session parked by Remote Desktop** (found on the test PC, 2026-11-30; ADR 0006): an RDP
+  connection takes the signed-in session off the console, and when it disconnects the session stays
+  disconnected (`query session`: the user's session `Disc`, a new console session at the sign-in
+  screen with nobody in it). The host, inside the parked session, logs `locked` at each RDP
+  disconnect and "capture didn't start: no displays to capture", and a device saw "The PC is locked"
+  with no picture until someone signed in at the PC; the helper only ran for a session on the
+  console, so the service installed there on 2026-11-29 never connected. Now
+  (`Platform/DesktopHelper/SessionPlacement.cs`): `SessionPlacements.Of(session)` is `OnConsole`,
+  `Parked` (not the console session and `WTSConnectState` disconnected) or `Remote`;
+  `HostService` serves `SessionToServe()`, the console session with a signed-in user as before,
+  else a parked session that `VantageHost`/`VantageHostCli` runs in. `SessionStatusMonitor`'s
+  one-second poll (running while a device watches) sees its own session parked and sends
+  `HelperBringToConsole` through `HelperClient.BringToConsole()`, again every 15 s while it stays
+  parked; the helper (`SessionPlacements.BringToConsole`) leaves it alone when it isn't parked (in
+  use over RDP) or someone else is signed in on the console, else `WTSConnectSession(session,
+  console, "", wait)` and then `LockWorkStation`, logging a refusal once per reason. While parked the
+  host reports the lock without `controlsSecureDesktop` (the helper is connected but has no screen),
+  and when the session lands within 10 s of asking it reads the lock again and locks it itself if
+  Windows handed it back open: the lock screen is the decision, not a detail. From there the
+  existing path shows the lock screen and the device types the saved PIN (Unlocking in
+  [pc-on-the-client.md](pc-on-the-client.md)). **Pipe versions**: `HelperPipe.Version` 2 added
+  `HelperBringToConsole` (kind 5, no payload, no answer). The host says the newest version it
+  speaks, the helper answers `HelperPipe.Agreed` (the lower of the two) and each keeps to it; a
+  version 1 helper (Host 1.8 to 1.11's service) answers 1 and hangs up on a newer hello, so the
+  host connects again at once saying 1, logs that the installed service is older, and never sends
+  it the new kind. Built and its tests run on the Mac; **never run on a PC**: whether a SYSTEM
+  reattach arrives locked, whether `LockWorkStation` works from the helper, how fast capture comes
+  back, and the whole path from a real device need the test PC with someone to approve the
+  service's reinstall (turn the switch off and on).
   Published single-file, self-contained and partially trimmed (~13 MB) by `scripts/publish-service.ps1`,
   which `publish.ps1` and `make-release.ps1` call, into the host's folder. Users of the old task
   (`HostSettings.ControlAdminApps`, `AdminLaunch`, `Program.ShouldRelaunchElevated`) keep it until they

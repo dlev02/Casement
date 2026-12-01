@@ -83,7 +83,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 
 **Keep the screen to yourself.** Curtain blacks out the computer's own screen and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
 
-**Get into a locked Mac.** Type your saved password even where macOS blocks typing (the lock screen, password fields), through the Mac's own Screen Sharing. Casement Host can also stop an accidental restart while you're connected, and **Restart Safely** gets past FileVault for a planned restart.
+**Get into a locked computer.** Type your saved password even where macOS blocks typing (the lock screen, password fields), through the Mac's own Screen Sharing. A locked PC unlocks the same way with its saved PIN or password, once Control administrator prompts and apps is on in Casement Host. Casement Host can also stop an accidental restart while you're connected, and **Restart Safely** gets past FileVault for a planned restart.
 
 **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, a Face ID, Touch ID, or Optic ID app lock, and iCloud Keychain sync for saved passwords.
 
@@ -97,7 +97,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 | **Casement** for Mac | macOS 26 | Native, sandboxed, one window per computer |
 | **Casement** for Apple Vision Pro | visionOS 26 | Native, one window per computer |
 | **Casement Host** for Mac | macOS 26 | Menu-bar app. Needs Screen Recording and Accessibility |
-| **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sends sound and fits its display to your device from version 1.3. Type Password is Mac-only |
+| **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sends sound and fits its display to your device from version 1.3 |
 
 Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet, unless you connect on your home network or over your own VPN (Local and VPN Connections in Casement Host for Mac). Casement Host listens on TCP port 47820, to Tailscale addresses and, with that setting on, private ones; never the internet. Casement has its own protocol: it doesn't connect to VNC, Microsoft Remote Desktop, or Apple's Screen Sharing (apart from typing passwords).
 

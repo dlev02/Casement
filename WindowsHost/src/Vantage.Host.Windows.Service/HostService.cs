@@ -1,16 +1,16 @@
 using System.Diagnostics;
 using System.ServiceProcess;
 using Microsoft.Extensions.Logging;
-using Windows.Win32;
-using Windows.Win32.Foundation;
 
 namespace Vantage.Host.Windows.Service;
 
 /// <summary>
 /// The Windows service (LocalSystem). It keeps one desktop helper running, as SYSTEM, in the
-/// console session while someone is signed in to it, and none otherwise: nothing runs at the
-/// sign-in screen after a restart, so the PC still has to be signed in to once at the PC. A
-/// helper that exits is started again, with a growing wait if it keeps failing.
+/// console session while someone is signed in to it, or in a session Remote Desktop has parked
+/// while Casement Host runs there (so the host can ask for it back on the PC's screen), and none
+/// otherwise: nothing runs at the sign-in screen after a restart, so the PC still has to be
+/// signed in to once at the PC. A helper that exits is started again, with a growing wait if it
+/// keeps failing.
 /// </summary>
 internal sealed class HostService : ServiceBase
 {
@@ -63,7 +63,7 @@ internal sealed class HostService : ServiceBase
         {
             while (!_stop.WaitOne(0))
             {
-                var wanted = SignedInConsoleSession();
+                var wanted = DesktopHelper.SessionPlacements.SessionToServe();
                 if (helper is not null && (helper.HasExited || helperSession != wanted))
                 {
                     if (!helper.HasExited)
@@ -112,16 +112,5 @@ internal sealed class HostService : ServiceBase
             }
             helper?.Dispose();
         }
-    }
-
-    /// <summary>The console session if someone is signed in to it, else null.</summary>
-    private static uint? SignedInConsoleSession()
-    {
-        var session = PInvoke.WTSGetActiveConsoleSessionId();
-        if (session is 0 or 0xFFFFFFFF) return null;
-        HANDLE token = default;
-        if (!PInvoke.WTSQueryUserToken(session, ref token)) return null;
-        PInvoke.CloseHandle(token);
-        return session;
     }
 }

@@ -106,6 +106,8 @@ BITMAPINFOHEADER
 WTSRegisterSessionNotification
 WTSUnRegisterSessionNotification
 WTSQuerySessionInformationW
+WTSConnectSessionW
+WTS_CONNECTSTATE_CLASS
 WTSFreeMemory
 WTSINFOEXW
 ProcessIdToSessionId

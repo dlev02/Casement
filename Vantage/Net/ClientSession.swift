@@ -973,6 +973,9 @@ final class ClientSession {
             #if DEBUG
             switch ClientOptions.hostStatusFixture {
             case "locked"?: status.isScreenLocked = true
+            case "lockscreen"?: // a PC whose Casement Host Service reaches its lock screen
+                status.isScreenLocked = true
+                status.controlsSecureDesktop = true
             case "secure"?: status.isSecureInputActive = true
             default: break
             }

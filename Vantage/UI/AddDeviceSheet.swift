@@ -5,8 +5,8 @@ import VantageCore
 /// where it answers on the person's own VPN or home network (tested on Save).
 ///
 /// A PC (known once its host has answered) gets "⌘ Acts as Ctrl" instead of the Mac-only
-/// settings: the codec (its host sends H.264) and the saved password, which types through macOS
-/// Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a virtual
+/// codec setting (its host sends H.264), and a PIN or password alone where a Mac has an account
+/// name, password and home address for Screen Sharing. Both get the display toggle (`useVirtualDisplay`): a virtual
 /// display on a Mac, a matching display mode on a PC.
 struct AddDeviceSheet: View {
     @Environment(DeviceStore.self) private var store
@@ -385,7 +385,9 @@ struct AddDeviceSheet: View {
                 }
             }
 
-            if !isPC {
+            if isPC {
+                pcSignInSection
+            } else {
                 macSignInSection
             }
 
@@ -579,6 +581,19 @@ struct AddDeviceSheet: View {
         }
     }
 
+    /// A PC's PIN or password, typed at its lock screen through Casement Host: no account name
+    /// (Windows knows who is signed in) and no Screen Sharing.
+    @ViewBuilder private var pcSignInSection: some View {
+        Section {
+            PasswordField(title: "PIN or Password", text: $password,
+                          revealReason: !password.isEmpty && password == savedPassword ? "Show the PIN or password for \(name)" : nil)
+        } header: {
+            Text("PC Sign-In")
+        } footer: {
+            Text("Kept in \(LocalDevice.this)'s Keychain and typed at the PC's lock screen. That needs Control administrator prompts and apps turned on in Casement Host on the PC.")
+        }
+    }
+
     /// The computer being edited as the store has it now (a session may have changed it).
     private var savedNow: SavedDevice? {
         existing.flatMap { existing in store.devices.first { $0.id == existing.id } }
@@ -703,15 +718,13 @@ struct AddDeviceSheet: View {
         if connectsAtLaunch || existing.map({ ConnectAtLaunch.isChosen($0.id) }) == true {
             ConnectAtLaunch.set(connectsAtLaunch, for: device.id)
         }
-        if !isPC { // a PC's section is hidden, so nothing typed here to save or clear
-            do {
-                try DeviceSecrets.setPassword(password, for: device)
-                if !password.isEmpty { try DeviceSecrets.setUsername(username, for: device) }
-            } catch {
-                // The rest is saved; the sheet stays so Save can try the Keychain again.
-                saveError = error.localizedDescription
-                return
-            }
+        do {
+            try DeviceSecrets.setPassword(password, for: device)
+            if !isPC, !password.isEmpty { try DeviceSecrets.setUsername(username, for: device) } // a PC has no account name
+        } catch {
+            // The rest is saved; the sheet stays so Save can try the Keychain again.
+            saveError = error.localizedDescription
+            return
         }
         dismiss()
     }
@@ -745,10 +758,10 @@ extension AddDeviceSheet {
             device.homeAddress = home.isEmpty ? nil : home
             device = store.add(device)
             if connectsAtLaunch { ConnectAtLaunch.set(true, for: device.id) }
-            if !isPC, !password.isEmpty {
+            if !password.isEmpty {
                 // Pairing goes ahead whatever the Keychain says; Edit Computer can save them again.
                 try? DeviceSecrets.setPassword(password, for: device)
-                try? DeviceSecrets.setUsername(username, for: device)
+                if !isPC { try? DeviceSecrets.setUsername(username, for: device) }
             }
             // Saved before at this address but never connected: it had no key, so it takes the
             // link's (one with another key is `PairingLinkMatch.identityChanged`, never here).

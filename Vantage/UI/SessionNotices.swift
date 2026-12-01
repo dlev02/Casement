@@ -4,11 +4,12 @@ import VantageCore
 // The screen session's banners, badges and the password sheet (`RemoteSessionLayout` places them).
 
 /// Explains why input may be ignored: the host is locked, a secure field has focus, or (on a PC)
-/// the app in front runs as administrator. On a Mac its button types the saved password through
-/// Screen Sharing after Face ID (`HostUnlockOffer`), or saves one first; while that runs the
-/// button turns into its progress ("Unlocking…", then "Password sent") in the same capsule, so
-/// no second badge stacks under it. A locked PC can't be unlocked from here (there's no saved
-/// password to type), so it says where to go.
+/// the app in front runs as administrator. Its button types the saved password after Face ID
+/// (`HostUnlockOffer`: through Screen Sharing on a Mac, through Casement Host at a PC's lock
+/// screen), or saves one first; while that runs the button turns into its progress
+/// ("Unlocking…", then "Password sent") in the same capsule, so no second badge stacks under it.
+/// A locked PC whose Casement Host can't reach the lock screen (no Casement Host Service, or a
+/// session it is still bringing back) has no button, and says where to go.
 struct HostStatusBanner: View {
     let status: HostStatus
     var host = HostNoun.mac
@@ -18,16 +19,16 @@ struct HostStatusBanner: View {
     var onUnlock: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Whether there's anything to explain. A PC whose host controls the secure desktop shows its
-    /// lock screen in the picture and takes the PIN from here, so its lock needs no banner.
+    /// Whether there's anything to explain. A locked PC whose host controls the secure desktop
+    /// shows its lock screen in the picture; the banner is there for its Unlock button.
     static func isShown(for status: HostStatus) -> Bool {
-        (status.isScreenLocked && status.controlsSecureDesktop != true) || status.isSecureInputActive || status.blockedAdminApp != nil
+        status.isScreenLocked || status.isSecureInputActive || status.blockedAdminApp != nil
     }
 
     private var text: String {
         if host.isWindows {
-            if status.isScreenLocked && status.controlsSecureDesktop != true {
-                return "The PC is locked. Unlock it at the PC, or sign in with Remote Desktop."
+            if status.isScreenLocked {
+                return status.controlsSecureDesktop == true ? "The PC is locked" : "The PC is locked. Unlock it at the PC."
             }
             if !status.isSecureInputActive, let app = status.blockedAdminApp { return AdminAppText.banner(app: app) }
             return status.message ?? "Typing is blocked by a Windows security prompt"
@@ -36,7 +37,7 @@ struct HostStatusBanner: View {
     }
 
     private var symbol: String {
-        if status.isScreenLocked && status.controlsSecureDesktop != true { return "lock.fill" }
+        if status.isScreenLocked { return "lock.fill" }
         if !status.isSecureInputActive, status.blockedAdminApp != nil { return "exclamationmark.shield.fill" }
         return "key.fill"
     }
@@ -254,12 +255,18 @@ struct SessionHintNotice: View {
 /// display hides the banner); otherwise the banner shows it in place of its button.
 struct ScreenSharingTypingBadge: View {
     let state: ScreenSharingTypingState
+    /// A lock screen the session is unlocking by itself (`AutoUnlock`), in place of the banner.
+    var isUnlocking = false
+
+    private var typingText: String {
+        isUnlocking ? String(localized: "Unlocking…") : String(localized: "Typing password with Screen Sharing…")
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             if state == .typing {
                 ProgressView().controlSize(.small)
-                Text("Typing password with Screen Sharing…")
+                Text(typingText)
             } else {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     .accessibilityHidden(true)
@@ -271,7 +278,8 @@ struct ScreenSharingTypingBadge: View {
         .padding(.vertical, 9)
         .platformGlass(in: .capsule)
         .accessibilityElement(children: .combine)
-        .announcing(state == .typing ? "Typing password with Screen Sharing" : "Password sent")
+        .announcing(state == .typing ? typingText : "Password sent")
+        .accessibilityIdentifier(isUnlocking ? "session.unlock.automatic" : "session.passwordTyping")
     }
 }
 
@@ -289,6 +297,8 @@ extension View {
 /// are its own, so the password never sits in the session's state.
 struct PasswordPromptSheet: View {
     let prompt: PasswordPrompt
+    /// A PC is signed in to with a PIN or password alone: no account name, no Screen Sharing.
+    var host = HostNoun.mac
     let onCancel: () -> Void
     /// Save & Type: the password (for `.missing`) and the account name, empty when not given.
     /// Returns why the Keychain didn't take them (the sheet stays and says so), or nil.
@@ -316,17 +326,21 @@ struct PasswordPromptSheet: View {
                     }
                 }
                 Section {
-                    TextField("Account Name", text: $username)
-                        .textContentType(.username)
-                        #if !os(macOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
+                    if !host.isWindows {
+                        TextField("Account Name", text: $username)
+                            .textContentType(.username)
+                            #if !os(macOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                    }
                     if prompt != .needsAccount {
-                        PasswordField(title: "Mac Password", text: $password)
+                        PasswordField(title: host.isWindows ? "PIN or Password" : "Mac Password", text: $password)
                     }
                 } footer: {
                     switch prompt {
+                    case .missing where host.isWindows:
+                        Text("What you sign in to the PC with. Kept in the Keychain and typed at the PC's lock screen.")
                     case .missing:
                         Text("Kept in the Keychain; Type Password types the password. With the account name, it also works in password fields and at the lock screen.")
                     case .needsAccount:

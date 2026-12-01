@@ -28,6 +28,10 @@ public sealed class HelperClient : IDisposable
     private Channel<HelperMessage>? _outgoing;
     private HelperDesktopKind _desktop = HelperDesktopKind.Default;
     private bool _connected;
+    private uint _version;
+    /// <summary>What to say hello with: the newest version, or the helper's own once it has answered with an older one.</summary>
+    private uint _helloVersion = HelperPipe.Version;
+    private bool _retryNow;
     private Action<HelperFrame>? _onFrame;
     private Action<string>? _onCaptureStopped;
     private bool _loggedWaiting;
@@ -54,6 +58,18 @@ public sealed class HelperClient : IDisposable
     public bool IsSecureDesktopUp
     {
         get { lock (_lock) return _connected && _desktop != HelperDesktopKind.Default; }
+    }
+
+    /// <summary>
+    /// Asks the helper to put this session, parked by Remote Desktop, back on the PC's screen,
+    /// locked (<see cref="SessionPlacements.BringToConsole"/>). False when no helper is connected or
+    /// the installed one is too old to know how (Host 1.8 to 1.11's).
+    /// </summary>
+    public bool BringToConsole()
+    {
+        Channel<HelperMessage>? outgoing;
+        lock (_lock) outgoing = _connected && _version >= HelperPipe.ConsoleReturnVersion ? _outgoing : null;
+        return outgoing is not null && outgoing.Writer.TryWrite(new HelperBringToConsole());
     }
 
     /// <summary>Has the helper inject <paramref name="actions"/> (queued in order; dropped if it isn't connected).</summary>
@@ -116,6 +132,11 @@ public sealed class HelperClient : IDisposable
                     SetDisconnected();
                 }
             }
+            if (_retryNow)
+            {
+                _retryNow = false;
+                continue;
+            }
             try { await Task.Delay(s_retry, stop).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
@@ -129,7 +150,8 @@ public sealed class HelperClient : IDisposable
         using var channel = new HelperChannel(pipe);
 
         var nonce = RandomNumberGenerator.GetBytes(32);
-        await channel.SendAsync(new HelperHello(HelperPipe.Version, nonce), stop).ConfigureAwait(false);
+        await channel.SendAsync(new HelperHello(_helloVersion, nonce), stop).ConfigureAwait(false);
+        uint version;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
         {
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -140,14 +162,24 @@ public sealed class HelperClient : IDisposable
                 _log.LogWarning("something without the helper's key answered on its pipe; not using it");
                 throw new InvalidDataException("the helper's signature didn't check out");
             }
-            if (welcome.Version != HelperPipe.Version)
+            if (welcome.Version < HelperPipe.MinVersion || welcome.Version > _helloVersion)
             {
-                _log.LogWarning("the desktop helper ({Build}) speaks version {Theirs}, this host {Ours}: turn Control administrator prompts and apps off and on to update it",
-                                welcome.Build, welcome.Version, HelperPipe.Version);
+                _log.LogWarning("the desktop helper ({Build}) speaks version {Theirs}, this host {Oldest} to {Ours}: turn Control administrator prompts and apps off and on to update it",
+                                welcome.Build, welcome.Version, HelperPipe.MinVersion, HelperPipe.Version);
                 await Task.Delay(Timeout.InfiniteTimeSpan, stop).ConfigureAwait(false);
                 return;
             }
-            _log.LogInformation("desktop helper {Build} connected", welcome.Build);
+            if (welcome.Version < _helloVersion)
+            {
+                // An older helper answers and hangs up on a newer hello: say its version next time.
+                _log.LogInformation("the desktop helper ({Build}) is an older one (version {Theirs}): it can't bring the session back after Remote Desktop until Control administrator prompts and apps is turned off and on",
+                                    welcome.Build, welcome.Version);
+                _helloVersion = welcome.Version;
+                _retryNow = true;
+                return;
+            }
+            version = welcome.Version;
+            _log.LogInformation("desktop helper {Build} connected (version {Version})", welcome.Build, version);
         }
         _loggedWaiting = false;
 
@@ -156,6 +188,7 @@ public sealed class HelperClient : IDisposable
         lock (_lock)
         {
             _outgoing = outgoing;
+            _version = version;
             capturing = _onFrame;
         }
         var writer = Task.Run(async () =>

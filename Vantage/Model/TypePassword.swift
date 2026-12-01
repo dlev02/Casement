@@ -15,9 +15,11 @@ nonisolated enum PasswordPrompt: String, Identifiable, Sendable {
 /// What Type Password does, decided from what is saved and what the host reports. macOS drops
 /// Casement Host's keystrokes while a password field, auth dialog, or the lock screen holds
 /// Secure Event Input, so then the password goes through the Mac's own Screen Sharing server
-/// instead (which signs in, so it needs the account name).
+/// instead (which signs in, so it needs the account name). A PC's saved PIN or password goes
+/// through Casement Host as keys: at its lock screen that needs Casement Host Service
+/// (`HostStatus.controlsSecureDesktop`), and it's typed the way a lock screen needs (`lockScreen`).
 nonisolated enum TypePasswordDecision: Equatable, Sendable {
-    /// A PC has no saved password to type (Macs only).
+    /// Nowhere to type it: a PC whose lock screen or security prompt Casement Host can't reach.
     case nothing
     /// Ask for one of the two things Type Password still needs.
     case ask(PasswordPrompt)
@@ -25,10 +27,16 @@ nonisolated enum TypePasswordDecision: Equatable, Sendable {
     case type(String)
     /// Type it through the Mac's Screen Sharing server.
     case screenSharing
+    /// Type it at a PC's lock screen through Casement Host (`LockScreenTyping`).
+    case lockScreen(String)
 
     static func decide(host: HostNoun, password: String?, hasAccountName: Bool, status: HostStatus?) -> TypePasswordDecision {
-        guard !host.isWindows else { return .nothing }
         guard let password else { return .ask(.missing) }
+        if host.isWindows {
+            guard let status else { return .type(password) }
+            if status.isScreenLocked { return status.controlsSecureDesktop == true ? .lockScreen(password) : .nothing }
+            return status.isSecureInputActive ? .nothing : .type(password)
+        }
         let blocked = status.map { $0.isSecureInputActive || $0.isScreenLocked } ?? false
         guard blocked else { return .type(password) }
         return hasAccountName ? .screenSharing : .ask(.needsAccount)
@@ -40,10 +48,33 @@ nonisolated enum ScreenSharingTypingState: Equatable, Sendable {
     case typing, sent
 }
 
-/// The button in the status banner while a Mac's lock screen or a secure field blocks typing:
-/// Unlock or Approve types the saved password through Screen Sharing, after Face ID. Without a
-/// saved password and account name it offers to save them first. Nothing for a PC, which has no
-/// saved password.
+/// How a PC's saved PIN or password is typed at its lock screen. The keys go through Casement
+/// Host like any others (its service puts them on the secure desktop), so the lock screen has to
+/// be brought to its field first and never given a key it would pass on to the desktop.
+nonisolated enum LockScreenTyping {
+    /// Backspace: any key slides the lock screen's picture away, and in a field that is already
+    /// up this one only deletes.
+    static let wakeKey: UInt16 = 0x33
+    /// The picture sliding away and the field taking the keyboard.
+    static let wake: Duration = .milliseconds(900)
+    /// After Ctrl A and Backspace, which clear what an earlier try left.
+    static let afterClearing: Duration = .milliseconds(80)
+    /// Between characters: a burst can drop keys.
+    static let betweenKeys: Duration = .milliseconds(30)
+
+    /// How long to wait for the PC to unlock before pressing Return. A PIN of digits signs in at
+    /// its last digit, and a Return sent after that would land on the desktop, so it's given time
+    /// and Return goes only if the PC still says locked. Anything else needs Return at once.
+    static func waitBeforeReturn(for secret: String) -> Duration {
+        secret.allSatisfy { $0.isASCII && $0.isNumber } ? .milliseconds(2500) : .milliseconds(150)
+    }
+}
+
+/// The button in the status banner while a lock screen or a secure field blocks typing: Unlock
+/// or Approve types the saved password after Face ID, through Screen Sharing on a Mac and through
+/// Casement Host at a PC's lock screen. Without what it needs saved (a Mac: password and account
+/// name; a PC: its PIN or password) it offers to save that first. Nothing for a PC whose lock
+/// screen Casement Host can't reach, or for a PC's security prompts.
 nonisolated struct HostUnlockOffer: Equatable, Sendable {
     enum Purpose: Equatable, Sendable {
         /// The lock screen (a hot corner, the Mac's own timer, ⌃⌘Q).
@@ -59,7 +90,11 @@ nonisolated struct HostUnlockOffer: Equatable, Sendable {
     var isBusy: Bool
 
     static func make(host: HostNoun, status: HostStatus?, hasPassword: Bool, hasAccountName: Bool, isTyping: Bool) -> HostUnlockOffer? {
-        guard !host.isWindows, let status else { return nil }
+        guard let status else { return nil }
+        if host.isWindows {
+            guard status.isScreenLocked, status.controlsSecureDesktop == true else { return nil }
+            return HostUnlockOffer(purpose: .unlock, hasPassword: hasPassword, hasAccountName: true, isBusy: isTyping)
+        }
         let purpose: Purpose
         if status.isScreenLocked { purpose = .unlock } else if status.isSecureInputActive { purpose = .approve } else { return nil }
         return HostUnlockOffer(purpose: purpose, hasPassword: hasPassword, hasAccountName: hasAccountName, isBusy: isTyping)
@@ -77,5 +112,91 @@ nonisolated struct HostUnlockOffer: Equatable, Sendable {
     var symbol: String {
         guard hasPassword, hasAccountName else { return "key" }
         return purpose == .unlock ? "lock.open" : "checkmark.shield"
+    }
+}
+
+/// Unlocking by itself: a session that finds its computer locked types the saved password
+/// without waiting for the banner's button (Settings → Privacy & Security → Unlock Computers
+/// Automatically, on unless turned off), through Screen Sharing on a Mac and through Casement
+/// Host at a PC's lock screen. Face ID still comes first where it's required.
+///
+/// Once per lock. A try that doesn't unlock (Face ID cancelled, a wrong password) leaves the
+/// banner and its button, and nothing fires again until the computer has been seen unlocked. A
+/// lock that begins while the session is in front is the person's own (Lock in the session menu,
+/// a hot corner, Windows L) and stays locked.
+nonisolated struct AutoUnlock: Equatable, Sendable {
+    static let settingKey = "vantage.unlockAutomatically"
+    static var isOn: Bool { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
+
+    /// How long a lock must hold before the try starts. On some Macs display sleep posts a lock
+    /// that the next one-second poll takes back (Display sleep in connection.md), and a password
+    /// typed at a Mac that isn't locked would land in whatever has the keyboard.
+    static let settle: Duration = .milliseconds(1200)
+
+    /// App Lock is up, so its own Face ID comes first (set by `AppLock`, which the session
+    /// model's test target doesn't build).
+    @MainActor static var isAppLocked: @MainActor () -> Bool = { false }
+
+    enum Phase: Equatable, Sendable {
+        /// Not locked.
+        case idle
+        /// Found locked: the try starts once the lock has held for `settle`.
+        case due
+        /// Face ID is up, or Screen Sharing is typing.
+        case trying
+        /// Tried, or not this lock's business: the banner's button is the way until the Mac unlocks.
+        case left
+    }
+
+    /// What the computer's status says about its lock.
+    enum Lock: Equatable, Sendable {
+        /// No connection, so no status.
+        case none
+        case unlocked
+        /// Locked, with nowhere to type yet: a PC whose lock screen Casement Host doesn't reach,
+        /// as while its service brings a session Remote Desktop parked back to the PC's screen.
+        case unreachable
+        case locked
+    }
+
+    private(set) var phase = Phase.idle
+    /// The computer has reported a lock or its absence on this connection, so a lock that comes
+    /// now began during the session rather than before it.
+    private var hasStatus = false
+
+    /// The banner steps aside for a slim "Unlocking…" while this is true.
+    var isInProgress: Bool { phase == .due || phase == .trying }
+
+    /// The computer's status arrived or changed. `inFront`: the session was on screen, not held
+    /// in the background. `canUnlock`: the setting is on and what the computer needs is saved.
+    mutating func statusChanged(_ lock: Lock, inFront: Bool, canUnlock: Bool) {
+        switch lock {
+        case .none:
+            hasStatus = false
+            if phase == .due { phase = .idle } // the next connection looks again
+        case .unlocked:
+            hasStatus = true
+            phase = .idle
+        case .unreachable:
+            // Not a lock to act on, and not yet the status that tells found from watched.
+            if phase == .due { phase = .idle }
+        case .locked:
+            defer { hasStatus = true }
+            guard phase == .idle else { return }
+            phase = canUnlock && !(hasStatus && inFront) ? .due : .left
+        }
+    }
+
+    /// The lock held: the try begins. False when there's nothing due.
+    mutating func begin() -> Bool {
+        guard phase == .due else { return false }
+        phase = .trying
+        return true
+    }
+
+    /// The try is over, whatever came of it. A Mac that took the password says so itself
+    /// (`statusChanged`).
+    mutating func ended() {
+        if phase == .trying { phase = .left }
     }
 }

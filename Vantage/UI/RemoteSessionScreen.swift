@@ -236,7 +236,7 @@ struct RemoteSessionLayout: View {
                 }
                 #endif
                 // A sleeping Mac also reports its lock screen; the asleep note says enough.
-                if let status = shownHostStatus {
+                if let status = shownHostStatus, !model.isUnlockingAutomatically {
                     HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
                                      typingState: model.screenSharingTyping) { model.typePassword() }
                         .padding(.top, 12)
@@ -252,8 +252,13 @@ struct RemoteSessionLayout: View {
                         .onDisappear { agentBannerBottom = nil }
                         #endif
                 }
-                // The status banner shows the typing itself when it's up.
-                if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
+                // The status banner shows the typing itself when it's up. A lock the session is
+                // unlocking by itself gets only this, from before Face ID until the Mac answers.
+                if model.isUnlockingAutomatically {
+                    ScreenSharingTypingBadge(state: model.screenSharingTyping ?? .typing, isUnlocking: true)
+                        .padding(.top, 12)
+                        .transition(bannerTransition)
+                } else if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
                     ScreenSharingTypingBadge(state: screenSharingTyping)
                         .padding(.top, 8)
                         .transition(bannerTransition)
@@ -484,7 +489,7 @@ struct RemoteSessionLayout: View {
         .modifier(SharedFileConfirmation(destination: device.name, isActive: true, onSend: {}))
         #endif
         .sheet(item: $model.passwordPrompt) { prompt in
-            PasswordPromptSheet(prompt: prompt, onCancel: { model.passwordPrompt = nil }) { password, accountName in
+            PasswordPromptSheet(prompt: prompt, host: host, onCancel: { model.passwordPrompt = nil }) { password, accountName in
                 prompt == .logIn
                     ? model.savePasswordAndLogIn(password: password, accountName: accountName)
                     : model.savePasswordAndType(password: password, accountName: accountName)

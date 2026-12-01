@@ -61,6 +61,8 @@ final class AppLock {
         #if os(macOS)
         watchThisMac()
         #endif
+        // A session doesn't unlock its Mac by itself (a second Face ID) while this lock is still up.
+        AutoUnlock.isAppLocked = { AppLock.shared.isLocked }
     }
 
     /// Settings → Privacy & Security → Require Face ID / Touch ID.

@@ -557,6 +557,7 @@ struct SecuritySettings: View {
     @AppStorage("vantage.requireBiometrics") private var requireBiometrics = false
     @AppStorage(AppLockDelay.settingKey) private var lockDelay = AppLockDelay.standard.rawValue
     @AppStorage(PasswordConfirmation.settingKey) private var confirmPasswords = true
+    @AppStorage(AutoUnlock.settingKey) private var unlocksAutomatically = true
     @Environment(DeviceStore.self) private var store
     private let previews = LastScreenStore.shared
 
@@ -594,6 +595,9 @@ struct SecuritySettings: View {
                 Toggle("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", isOn: $confirmPasswords)
                     .accessibilityIdentifier("settings.confirmPasswords")
                     .settingsAnchor("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords")
+                Toggle("Unlock Computers Automatically", isOn: $unlocksAutomatically)
+                    .accessibilityIdentifier("settings.unlockAutomatically")
+                    .settingsAnchor("Unlock Computers Automatically")
             }
 
             Section {
@@ -774,7 +778,7 @@ struct HelpScreen: View {
             FAQEntry("Why is my iPad called localhost on the PC?",
                      "Older versions of Casement Host for Windows used the generic name reported by Tailscale on some iPads. The updated one uses the device's Tailscale name instead. For an existing pairing, open Casement Host → Devices → the three dots → Rename device. The label changes on that PC only, without re-pairing."),
             FAQEntry("Can I unlock Windows or connect after a restart?",
-                     "With Control administrator prompts and apps on in Casement Host, you can see the PC's lock screen and type its PIN or password from here. Without it, unlock it at the PC or sign in with Remote Desktop. Either way, after a restart someone must sign in at the PC before Casement Host starts. Type Password is Mac-only."),
+                     "With Control administrator prompts and apps on in Casement Host, Casement shows the PC's lock screen and can unlock it: save the PIN or password you sign in with (Save Password… on the lock banner, or Edit Computer) and it's typed after \(PasswordConfirmation.biometryName ?? "your passcode"), by itself when you connect to a locked PC. If Remote Desktop left your session off the PC's screen, Casement Host brings it back to the lock screen first. Without that setting, unlock it at the PC. Either way, after a restart someone must sign in at the PC before Casement Host starts."),
             FAQEntry("Where is help for Casement Host for Windows?",
                      "The updated Casement Host for Windows includes Help & FAQ in its settings sidebar, covering pairing, devices, administrator access, files, audio, display fitting and updates. About offers logs and Report a problem."),
         ]),
@@ -829,7 +833,7 @@ struct HelpScreen: View {
             FAQEntry("Can someone else connect to my Mac or PC?",
                      "Only a device you've paired, using a key the computer has already trusted. Casement Host refuses connections from the internet; with Local and VPN Connections on (Mac only), it also takes your home network and your own VPN, always encrypted by Casement."),
             FAQEntry("What does Casement store on this device?",
-                     "Your saved computers (with any private address you added, and the model each one reported, such as MacBook Pro), the shortcuts you made (synced with your computers when iCloud sync is on) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key and Mac account names and passwords, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Dictation) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
+                     "Your saved computers (with any private address you added, and the model each one reported, such as MacBook Pro), the shortcuts you made (synced with your computers when iCloud sync is on) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key, Mac account names and passwords, and PC PINs or passwords, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Dictation) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced."),
             FAQEntry("Does Casement keep logs?",
                      "A short one, on \(LocalDevice.this) only: what Casement did, such as connecting, the route it took, and errors with their codes, without names, addresses, file names, clipboard or dictation text, codes or keys. It's at most 512 KB, never synced or backed up, and only leaves \(LocalDevice.this) in a report you send yourself (Settings → Report a Problem, where Show Report shows every line first). Clear Logs in Settings → Privacy & Security deletes it."),
             FAQEntry("What does iCloud sync share?",

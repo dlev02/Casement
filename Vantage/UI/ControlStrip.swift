@@ -626,7 +626,7 @@ struct ControlStrip: View {
                 fitDisplayRow
                 qualityPicker
                 connectionRow
-                if !noun.isWindows { passwordRow }
+                passwordRow
                 hostRows
             } label: {
                 Label(noun.name, systemImage: noun.symbol)
@@ -662,7 +662,7 @@ struct ControlStrip: View {
             qualityPicker
             connectionRow
             fileRows
-            if !noun.isWindows { passwordRow }
+            passwordRow
         }
 
         Section(noun.name) { hostRows }
@@ -756,7 +756,7 @@ struct ControlStrip: View {
         }
     }
 
-    /// Saved-password typing is for a Mac.
+    /// The saved password: a Mac's, or a PC's PIN or password.
     private var passwordRow: some View {
         Button(action: onSendPassword) {
             Label("Type Password", systemImage: "key.radiowaves.forward")
