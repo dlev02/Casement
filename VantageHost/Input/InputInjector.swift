@@ -63,11 +63,26 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// Log the path each event takes (DEBUG `--log-input-events`).
     private let logsPaths: Bool
 
+    /// Fingers as real touches (`VirtualTouchscreen`), when this session may have them.
+    private let allowsTouch: Bool
+    /// The touchscreen for the streamed display, once made; nil before then and when there's none.
+    private var touchscreen: VirtualTouchscreen?
+    /// The display the touchscreen is (being) made for, and which making is current: a display
+    /// change while one is still being made drops the late one.
+    private var touchDisplayID: CGDirectDisplayID?
+    private var touchGeneration = 0
+    /// Modifiers held on the virtual keyboard while fingers carry them (a sticky ⌘ from the strip).
+    private var touchModifiers: UInt8 = 0
+    private var touchesDropped = 0
+
     /// `allowsVirtualHID` false keeps everything on CGEvents (a client on this same Mac: its
     /// echo guard needs the stamp only CGEvents carry).
-    init(displayFrame: CGRect, naturalScroll: Bool = false, allowsVirtualHID: Bool = true) {
+    /// `allowsTouch` lets the session make a touchscreen for the display it streams
+    /// (`updateDisplay(id:frame:)`).
+    init(displayFrame: CGRect, naturalScroll: Bool = false, allowsVirtualHID: Bool = true, allowsTouch: Bool = false) {
         self.displayFrame = displayFrame
         self.naturalScroll = naturalScroll
+        self.allowsTouch = allowsTouch
         // Real (and virtual HID) input keeps working in the moment after each posted event.
         source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents], state: .eventSuppressionStateSuppressionInterval)
         let choice = InputPathChoice.current
@@ -116,6 +131,27 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
     func updateDisplayFrame(_ frame: CGRect) {
         queue.async { self.displayFrame = frame }
+    }
+
+    /// The streamed display, by id: its touchscreen is made again only when the display itself
+    /// changes (its `displayUUID` is fixed), not for a new size or mode of the same one.
+    func updateDisplay(id: UInt32, frame: CGRect) {
+        queue.async {
+            self.displayFrame = frame
+            guard self.allowsTouch, id != self.touchDisplayID else { return }
+            self.touchscreen?.liftAll(size: frame.size)
+            self.touchscreen = nil
+            self.touchDisplayID = id
+            self.touchGeneration += 1
+            let generation = self.touchGeneration
+            Task { [weak self] in
+                let made = await VirtualTouchscreen.make(displayID: id)
+                self?.queue.async {
+                    guard let self, generation == self.touchGeneration else { return } // another display since
+                    self.touchscreen = made
+                }
+            }
+        }
     }
 
     func setNaturalScroll(_ enabled: Bool) {
@@ -216,14 +252,14 @@ nonisolated final class InputInjector: @unchecked Sendable {
             let wanted = HIDKeyboardReport.modifierBits(for: event.modifiers) & ~hidKeys.modifiers & ~hidClickModifiers
             if wanted != 0 {
                 hidClickModifiers |= wanted
-                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
+                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers | touchModifiers, keys: hidKeys.keys)
             }
             hid.setButtons(hid.buttons | bit)
         } else {
             hid.setButtons(hid.buttons & ~bit)
             if hid.buttons == 0, hidClickModifiers != 0 {
                 hidClickModifiers = 0
-                hid.setKeyboard(modifiers: hidKeys.modifiers, keys: hidKeys.keys)
+                hid.setKeyboard(modifiers: hidKeys.modifiers | touchModifiers, keys: hidKeys.keys)
             }
         }
         pointerEventCount += 1
@@ -378,7 +414,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
         for stroke in strokes {
             switch hidKeys.apply(stroke) {
             case .changed:
-                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
+                hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers | touchModifiers, keys: hidKeys.keys)
                 if logsPaths { log.info("key \(stroke.description, privacy: .public) path hid") }
             case .unchanged:
                 break
@@ -427,12 +463,46 @@ nonisolated final class InputInjector: @unchecked Sendable {
         }
     }
 
+    // MARK: Touch
+
+    func handle(_ event: TouchEvent) {
+        queue.async { self.injectTouch(event) }
+    }
+
+    /// Fingers on the touchscreen, with the event's modifiers held on the virtual keyboard while
+    /// any finger is down.
+    private func injectTouch(_ event: TouchEvent) {
+        guard let touchscreen else {
+            touchesDropped += 1
+            if touchesDropped == 1 { log.error("touch arrived before the touchscreen was ready; dropped") }
+            return
+        }
+        stopMomentum()
+        let wanted = HIDKeyboardReport.modifierBits(for: event.modifiers)
+        let landing = event.contacts.contains { $0.phase == .down || $0.phase == .move }
+        if let hid, landing, wanted & ~touchModifiers & ~hidKeys.modifiers != 0 {
+            touchModifiers |= wanted & ~hidKeys.modifiers
+            hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers | touchModifiers, keys: hidKeys.keys)
+        }
+        touchscreen.apply(event, size: displayFrame.size)
+        if !touchscreen.hasContacts, touchModifiers != 0 {
+            touchModifiers = 0
+            hid?.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
+        }
+        if logsPaths || event.contacts.contains(where: { $0.phase != .move }) {
+            let summary = event.contacts.map { "\($0.id):\($0.phase)@\(Int($0.x)),\(Int($0.y))" }.joined(separator: " ")
+            log.info("touch \(summary, privacy: .public) path touchscreen")
+        }
+    }
+
     // MARK: Cleanup
 
     /// Releases every held key and button and clears modifier state. Call on disconnect/focus loss.
     func releaseAll() {
         queue.async {
             self.stopMomentum()
+            self.touchscreen?.liftAll(size: self.displayFrame.size)
+            self.touchModifiers = 0
             var keyStrokes = self.keyboard.releaseAll()
             if let hid = self.hid {
                 // The virtual devices let go of everything at once; what CGEvents hold follows

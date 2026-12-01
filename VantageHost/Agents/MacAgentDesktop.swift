@@ -423,9 +423,11 @@ nonisolated final class MacAgentDesktop: AgentDesktop, @unchecked Sendable {
 
     private final class NoInput: InputSink, @unchecked Sendable {
         func updateDisplayFrame(_ frame: CGRect) {}
+        func updateDisplay(id: UInt32, frame: CGRect) {}
         func followPointer() {}
         func handle(_ event: PointerEvent) {}
         func handle(_ event: StylusEvent) {}
+        func handle(_ event: TouchEvent) {}
         func handle(_ event: ScrollEvent) {}
         func handle(_ event: KeyEvent) {}
         func typeText(_ text: String) {}

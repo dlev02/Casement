@@ -127,6 +127,11 @@ nonisolated final class VirtualHIDInput: @unchecked Sendable {
     /// Senders of every live session's devices (the curtain lets their events through).
     private static let liveSenders = OSAllocatedUnfairLock(initialState: Set<UInt64>())
 
+    /// Another of Casement's devices (a session's touchscreen) joins or leaves the senders the
+    /// curtain lets through.
+    static func register(senders: Set<UInt64>) { liveSenders.withLock { $0.formUnion(senders) } }
+    static func unregister(senders: Set<UInt64>) { liveSenders.withLock { $0.subtract(senders) } }
+
     /// The CGEvent field holding the registry ID of the service that produced a hardware event
     /// (undocumented; measured on macOS 27.2: the event service under each virtual device, the
     /// same ID `hidutil list` shows).
@@ -141,7 +146,7 @@ nonisolated final class VirtualHIDInput: @unchecked Sendable {
     /// system has opened it: reports sent before then are dropped without an error (measured:
     /// clicks 0.6 s after creation never arrived). Returns the services' registry IDs, the
     /// "sender" of every event they produce, or nil if they never came.
-    private static func eventServices(of deviceIDs: [UInt64]) async -> Set<UInt64>? {
+    static func eventServices(of deviceIDs: [UInt64]) async -> Set<UInt64>? {
         for _ in 0 ..< 200 {
             let services = deviceIDs.map { openEventService(under: $0) }
             if services.allSatisfy({ $0 != nil }) { return Set(services.compactMap { $0 }) }
