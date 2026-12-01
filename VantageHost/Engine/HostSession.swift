@@ -570,7 +570,12 @@ actor HostSession {
         _ = lifecycle.handle(.captureAttemptBegan, now: now)
         if let captureFailsUntil, now < captureFailsUntil { throw CaptureError.displayNotFound }
         let chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
-        guard state == .streaming else { throw SessionError.closed } // ended while displays were listed
+        guard state == .streaming else {
+            // Ended while displays were listed: the teardown's release ran before this session
+            // took the virtual display, so let it go here, or it outlives every session.
+            await env.screen.sessionEnded(ObjectIdentifier(self))
+            throw SessionError.closed
+        }
 
         let codec: VideoCodec = select.preferredCodec ?? .hevc
         let fpsCap = AdaptiveController.fpsCap(requested: select.targetFPS, displayRefresh: chosen.refreshRate)
@@ -1123,6 +1128,9 @@ actor HostSession {
                 await dispatch(.statusChanged(lockMonitor.currentStatus()))
             case .requestKeyframe:
                 requestKeyframe()
+            case .abandonVirtualDisplay(let reason):
+                log.error("giving up on the virtual display for this session (\(reason, privacy: .public)); streaming the main display")
+                await env.screen.restoreDisplays()
             case .applyQuality(let preset):
                 let before = pacer?.bitrateKbps
                 if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }

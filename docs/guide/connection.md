@@ -370,7 +370,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     place; any other shape (a rotation, More Space) starts a new helper and stops the old one only
     once the new display is main, so the windows on it land on the new display, not the built-in.
     The display goes `releaseGrace` (60 s) after the last session using it ends (`HostScreen.
-    sessionEnded`), and the display that was main before is main again. `DisplayEnumerator`
+    sessionEnded`), and the display that was main before is main again. A session that ends while
+    its display is still being chosen releases it again once `resolve` returns: the teardown's
+    release ran before the session held the display, and without the second one the display
+    outlived every session (seen 2026-11-30, a display still main long after its session). `DisplayEnumerator`
     marks it virtual and names it "Casement Virtual". Measured on this Mac (macOS 27.2): the
     helper's display is up in 0.4–1.2 s; 1210 × 834 came up at 2× on its own, 560 × 1218 at 1×
     with its 2× twin listed; a parent-side switch to the twin worked; the display was gone when the
@@ -384,8 +387,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     on) and `set -type=Display -resolution=W×H -hiDPI=on`; earlier builds passed 2× pixels as the
     resolution, which made a 16:9 default screen. Every CLI call has a 3 s limit (it hangs on
     arguments it doesn't like); on the development Mac it answered "Failed." to everything and the
-    old 15 s poll made every connect take 16 s. A BetterDisplay display stays connected when a
-    session ends.
+    old 15 s poll made every connect take 16 s. A BetterDisplay screen Casement turned on is turned
+    off with the native display (`releaseGrace` after the last session, or Virtual Display off);
+    until 2026-11-30 it stayed connected, and three were left from one morning's fallback.
+  **Virtual displays that give no picture**: with the lid closed at the lock screen and only
+  virtual displays online, WindowServer streamed none of them (`WSDisplayStreamGetDisplay:
+  display = NULL`, zero ScreenCaptureKit frames, Screen Sharing black too) while a screenshot
+  still worked; removing them let macOS put in its own 1920 × 1080 stand-in, which streamed at
+  once. So after `silentVirtualStartLimit` (2) starts in a row on a virtual display that sent no
+  frames, `CaptureLifecycle` decides `abandonVirtualDisplay`: the session calls `restoreDisplays`
+  (removing Casement's native and BetterDisplay displays) and streams the main display for the
+  rest of the session, later requests (a rotation) included. A new session tries a virtual display
+  again. Test: `CaptureLifecycleTests.silentVirtualDisplaysAreGivenUpForTheMainDisplay`.
   A connected physical display whose point size already matches the normalized shape is used as it
   is. Capture is stopped across the whole switch, so the device sees the old picture or the
   connecting overlay, never the layout shifting; the screen-parameter changes the switch causes

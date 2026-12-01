@@ -63,6 +63,9 @@ nonisolated struct CaptureLifecycle: Sendable {
         case beginMonitoring
         /// The next frame should be a keyframe (a wake with capture still running).
         case requestKeyframe
+        /// Virtual displays gave no picture: remove the one Casement made (the start that follows
+        /// streams the main display instead).
+        case abandonVirtualDisplay(reason: String)
         /// The device asked for the stream it already has at another quality: apply it to the
         /// running stream instead of starting capture again.
         case applyQuality(QualityPreset)
@@ -89,6 +92,9 @@ nonisolated struct CaptureLifecycle: Sendable {
         var sleepGrace: Duration = .seconds(2)
         /// A restart within this long of a start is the same wake, not a second one.
         var restartDebounce: Duration = .seconds(2)
+        /// Starts in a row on a virtual display that sent no frames before the session gives up
+        /// on virtual displays and streams the main display.
+        var silentVirtualStartLimit = 2
     }
 
     private struct Running: Sendable {
@@ -121,6 +127,11 @@ nonisolated struct CaptureLifecycle: Sendable {
     /// seconds to fail doesn't use the wait up, and a deadline set before it can't retry at once.
     private var retrying = false
     private var screenUnavailable = false
+    /// Starts in a row that came up on a virtual display and never sent a frame.
+    private var silentVirtualStarts = 0
+    /// Virtual displays gave no picture (seen with the lid closed at the lock screen, where
+    /// WindowServer streams none of them): the rest of the session streams the main display.
+    private(set) var virtualDisplayAbandoned = false
     private var monitoring = false
     private var displayAsleep = false
     private var sleptAt: ContinuousClock.Instant?
@@ -182,7 +193,8 @@ nonisolated struct CaptureLifecycle: Sendable {
                 monitoring = true
                 decisions.append(.beginMonitoring)
             }
-            decisions += start(targets: [select], reason: "device asked for a display", wakesSleepingDisplay: true, pendingIfBusy: select)
+            decisions += start(targets: [effective(select)], reason: "device asked for a display", wakesSleepingDisplay: true,
+                               pendingIfBusy: effective(select))
             return decisions
 
         case .captureAttemptBegan:
@@ -216,6 +228,7 @@ nonisolated struct CaptureLifecycle: Sendable {
         case .frameArrived:
             // From the capture being started (the session fences frames of a stopped one), or the
             // running one.
+            silentVirtualStarts = 0
             if starting, running == nil { framedWhileStarting = true }
             running?.hasFramed = true
             return recovered(now: now)
@@ -329,12 +342,21 @@ nonisolated struct CaptureLifecycle: Sendable {
         guard let wanted else { return [] }
         var targets: [SelectDisplay] = []
         // Synthetic displays are made to the viewport, so only the original request rebuilds one.
-        if let lastDisplay, restartsByDisplayID {
+        // A virtual display given up on isn't asked for again by id either.
+        if let lastDisplay, restartsByDisplayID, !(virtualDisplayAbandoned && lastDisplay.isVirtual) {
             targets.append(SelectDisplay(selection: .display(lastDisplay.id), targetFPS: wanted.targetFPS, quality: wanted.quality,
                                          preferredCodec: lastCodec ?? wanted.preferredCodec))
         }
-        targets.append(wanted)
+        targets.append(effective(wanted))
         return targets
+    }
+
+    /// The device's request, without the virtual display once it's been given up on.
+    private func effective(_ select: SelectDisplay) -> SelectDisplay {
+        guard virtualDisplayAbandoned, select.useVirtualDisplay == true else { return select }
+        var plain = select
+        plain.useVirtualDisplay = false
+        return plain
     }
 
     // MARK: Awake but no picture
@@ -361,6 +383,16 @@ nonisolated struct CaptureLifecycle: Sendable {
             self.running = nil
             lossReason = "capture started but sent no frames"
             decisions.append(.stopCapture(reason: lossReason))
+            if running.display.isVirtual, !virtualDisplayAbandoned {
+                silentVirtualStarts += 1
+                if silentVirtualStarts >= timing.silentVirtualStartLimit {
+                    virtualDisplayAbandoned = true
+                    lastDisplay = nil
+                    decisions.append(.abandonVirtualDisplay(reason: "\(silentVirtualStarts) starts on a virtual display sent no frames"))
+                    // Straight to the main display, rather than after the backoff.
+                    nextRetry = now
+                }
+            }
             decisions += unavailable(now: now)
         }
         guard let lostAt else { return decisions }
