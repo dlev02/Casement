@@ -1128,6 +1128,9 @@ actor HostSession {
                 await dispatch(.statusChanged(lockMonitor.currentStatus()))
             case .requestKeyframe:
                 requestKeyframe()
+            case .abandonVirtualDisplay(let reason):
+                log.error("giving up on the virtual display for this session (\(reason, privacy: .public)); streaming the main display")
+                await env.screen.restoreDisplays()
             case .applyQuality(let preset):
                 let before = pacer?.bitrateKbps
                 if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }

@@ -51,6 +51,42 @@ struct CaptureLifecycleTests {
         #expect(!lifecycle.wantsTicks)
     }
 
+    /// Seen 2026-11-30 with the lid closed at the lock screen: every virtual display started and
+    /// sent nothing. After two silent starts the session drops the virtual display for the main one.
+    @Test func silentVirtualDisplaysAreGivenUpForTheMainDisplay() {
+        var virtualSelect = select
+        virtualSelect.useVirtualDisplay = true
+        let virtual = DisplayInfo(id: 76, name: "Casement Virtual", pixelWidth: 2420, pixelHeight: 1668, pointWidth: 1210, pointHeight: 834,
+                                  scale: 2, originX: 0, originY: 0, isMain: true, isBuiltIn: false, isVirtual: true, refreshRate: 60)
+        var lifecycle = CaptureLifecycle(restartsByDisplayID: true)
+        _ = lifecycle.handle(.selectionRequested(virtualSelect), now: t0)
+        _ = lifecycle.handle(.statusChanged(awake), now: t0)
+        var clock = t0
+        var all: [CaptureLifecycle.Decision] = []
+        var lastStart: CaptureLifecycle.StartRequest?
+        // Each start comes up on the virtual display and frames nothing; tick until two are given up.
+        for _ in 0..<200 where !lifecycle.virtualDisplayAbandoned || lastStart == nil || lastStart!.targets.contains(where: { $0.useVirtualDisplay == true }) {
+            if !lifecycle.isCapturing, lifecycle.isStarting {
+                _ = lifecycle.handle(.captureStarted(display: virtual, codec: .h264), now: clock)
+            }
+            clock += .milliseconds(250)
+            let decisions = lifecycle.handle(.tick, now: clock)
+            all += decisions
+            if let start = starts(decisions).last { lastStart = start }
+        }
+        #expect(lifecycle.virtualDisplayAbandoned)
+        #expect(all.contains { if case .abandonVirtualDisplay = $0 { true } else { false } })
+        // The start after giving up asks for the plain request, and not the dead display by id.
+        let targets = lastStart?.targets ?? []
+        #expect(!targets.isEmpty && targets.allSatisfy { $0.useVirtualDisplay != true })
+        #expect(!targets.contains { $0.selection == .display(76) })
+        // A later request from the device (a rotation) doesn't bring the virtual display back.
+        _ = lifecycle.handle(.captureStarted(display: display, codec: .h264), now: clock)
+        _ = lifecycle.handle(.frameArrived, now: clock)
+        let rotated = lifecycle.handle(.selectionRequested(virtualSelect), now: clock + .seconds(10))
+        #expect(starts(rotated).flatMap(\.targets).allSatisfy { $0.useVirtualDisplay != true })
+    }
+
     @Test func sleepStopsCaptureAndWakeRestartsItWithTheSameCodec() {
         var lifecycle = streaming()
         let slept = lifecycle.handle(.statusChanged(asleep), now: t0 + .seconds(10))
