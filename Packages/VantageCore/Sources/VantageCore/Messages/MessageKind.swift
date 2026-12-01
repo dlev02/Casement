@@ -81,6 +81,8 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case fileChunkToHost = 124
     /// Capability-gated: only sent to hosts whose capabilities say `stylus`.
     case stylusEvent = 125
+    /// Capability-gated: only sent to hosts whose capabilities say `touch`.
+    case touchEvent = 126
 
     public var isBinary: Bool { rawValue >= 100 }
 }

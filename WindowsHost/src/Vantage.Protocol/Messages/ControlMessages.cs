@@ -260,6 +260,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("cursorVisibility")] public bool? CursorVisibility { get; init; }
     /// <summary>Sends a full-RGB <see cref="StillFrame"/> of a still screen (the Mac host only).</summary>
     [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
+    /// <summary>The host takes <see cref="TouchEvent"/> (the Mac host on macOS 27 only; never set here).</summary>
+    [JsonPropertyName("touch")] public bool? Touch { get; init; }
 }
 
 public sealed record HostReadiness

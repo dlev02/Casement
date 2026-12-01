@@ -224,3 +224,10 @@ import Testing
     #expect(decoded.capabilities == capabilities)
     #expect(decoded.capabilities?.platform == .macOS)
 }
+
+/// A touch event can't claim more fingers than the wire allows (a host sizes a report from it).
+@Test func touchEventRefusesTooManyContacts() throws {
+    var payload = Data([UInt8(TouchEvent.maxContacts + 1)])
+    payload.append(Data(repeating: 0, count: 10 * (TouchEvent.maxContacts + 1) + 4))
+    #expect(throws: BinaryDecodingError.self) { try Message.decode(kind: .touchEvent, payload: payload) }
+}

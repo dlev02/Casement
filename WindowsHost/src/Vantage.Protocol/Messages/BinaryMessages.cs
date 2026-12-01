@@ -333,6 +333,61 @@ public sealed record StylusEvent : IBinaryMessage
     }
 }
 
+public enum TouchPhase : byte
+{
+    Down = 0,
+    Move = 1,
+    Up = 2,
+    Cancel = 3,
+}
+
+/// <summary>One finger in a <see cref="TouchEvent"/>, in display points (top-left origin).</summary>
+public readonly record struct TouchContact(byte Id, TouchPhase Phase, float X, float Y);
+
+/// <summary>
+/// Kind 126, 5 + 10 × count bytes: every finger down on the picture, each with its phase, then the
+/// modifiers. Only sent to hosts with <see cref="HostCapabilities.Touch"/>, which this one doesn't offer.
+/// </summary>
+public sealed record TouchEvent : IBinaryMessage
+{
+    /// <summary>More fingers than this in one event is refused as malformed.</summary>
+    public const int MaxContacts = 10;
+
+    MessageKind IMessage.Kind => MessageKind.TouchEvent;
+    public required IReadOnlyList<TouchContact> Contacts { get; init; }
+    public KeyModifiers Modifiers { get; init; }
+
+    private int Listed => Math.Min(Contacts.Count, MaxContacts);
+
+    public int EncodedLength => 5 + 10 * Listed;
+
+    public void Encode(Span<byte> destination)
+    {
+        var writer = new LittleEndianWriter(destination);
+        writer.Write((byte)Listed);
+        for (var index = 0; index < Listed; index++)
+        {
+            var contact = Contacts[index];
+            writer.Write(contact.Id);
+            writer.Write((byte)contact.Phase);
+            writer.Write(contact.X);
+            writer.Write(contact.Y);
+        }
+        writer.Write((uint)Modifiers);
+    }
+
+    public static TouchEvent Decode(ReadOnlySpan<byte> payload)
+    {
+        var reader = new LittleEndianReader(payload);
+        var count = reader.ReadByte();
+        if (count > MaxContacts) throw new WireFormatException($"TouchEvent lists {count} contacts; at most {MaxContacts}.");
+        var contacts = new TouchContact[count];
+        for (var index = 0; index < count; index++)
+            contacts[index] = new TouchContact(reader.ReadByte(), reader.ReadEnum<TouchPhase>(), reader.ReadSingle(), reader.ReadSingle());
+        return new TouchEvent { Contacts = contacts, Modifiers = (KeyModifiers)reader.ReadUInt32() };
+    }
+}
+
 /// <summary>Kind 122, 8 bytes. <see cref="KeyCode"/> is a <b>macOS virtual key code (kVK)</b>, not a HID usage.</summary>
 public sealed record KeyEvent : IBinaryMessage
 {

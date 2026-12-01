@@ -322,6 +322,81 @@ public struct StylusEvent: Sendable, Equatable {
     }
 }
 
+public enum TouchPhase: UInt8, Sendable {
+    /// The finger landed in this event.
+    case down = 0
+    /// Still down (moved or not).
+    case move = 1
+    /// Lifted in this event: listed once more, then gone.
+    case up = 2
+    /// Taken by the system (a Home swipe, an alert) rather than lifted: the host lets go without
+    /// letting it count as a tap.
+    case cancel = 3
+}
+
+/// One finger in a `TouchEvent`, in display points of the streamed display (top-left origin, as
+/// `PointerEvent`).
+public struct TouchContact: Sendable, Equatable {
+    /// Stable while the finger is down (0…15; the device reuses the lowest free one).
+    public var id: UInt8
+    public var phase: TouchPhase
+    public var x: Float
+    public var y: Float
+
+    public init(id: UInt8, phase: TouchPhase, x: Float, y: Float) {
+        self.id = id
+        self.phase = phase
+        self.x = x
+        self.y = y
+    }
+}
+
+/// Client → host fingers as real touches (`HostCapabilities.touch`): every finger down on the
+/// picture, each with its phase, sent whenever any of them changes. A lifted or cancelled finger
+/// appears once with that phase and not again. The modifiers are held on the computer while
+/// any finger is down (a sticky ⌘ from the control strip). `count u8`, then per contact
+/// `id u8 | phase u8 | x f32 | y f32`, then `modifiers u32`: 5 + 10 × count bytes.
+public struct TouchEvent: Sendable, Equatable {
+    /// More fingers than this in one event is refused as malformed.
+    public static let maxContacts = 10
+
+    public var contacts: [TouchContact]
+    public var modifiers: KeyModifiers
+
+    public init(contacts: [TouchContact], modifiers: KeyModifiers = []) {
+        self.contacts = contacts
+        self.modifiers = modifiers
+    }
+
+    func encode() -> Data {
+        let listed = contacts.prefix(Self.maxContacts)
+        var writer = BinaryWriter(capacity: 5 + 10 * listed.count)
+        writer.write(UInt8(listed.count))
+        for contact in listed {
+            writer.write(contact.id)
+            writer.write(contact.phase.rawValue)
+            writer.write(contact.x)
+            writer.write(contact.y)
+        }
+        writer.write(modifiers.rawValue)
+        return writer.data
+    }
+
+    static func decode(_ payload: Data) throws -> TouchEvent {
+        var reader = BinaryReader(payload)
+        let count = try reader.readUInt8()
+        guard count <= maxContacts else { throw BinaryDecodingError.invalidEnum("TouchEvent.count", UInt64(count)) }
+        var contacts: [TouchContact] = []
+        contacts.reserveCapacity(Int(count))
+        for _ in 0 ..< count {
+            let id = try reader.readUInt8()
+            let phase = try reader.readEnum(TouchPhase.self)
+            contacts.append(TouchContact(id: id, phase: phase, x: try reader.readFloat(), y: try reader.readFloat()))
+        }
+        return TouchEvent(contacts: contacts, modifiers: KeyModifiers(rawValue: try reader.readUInt32()))
+    }
+}
+
 /// Client → host key event using macOS virtual key codes.
 public struct KeyEvent: Sendable, Equatable {
     public var keyCode: UInt16

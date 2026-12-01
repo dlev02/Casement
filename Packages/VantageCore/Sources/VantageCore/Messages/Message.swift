@@ -34,6 +34,8 @@ public enum Message: Sendable {
     case keyEvent(KeyEvent)
     /// Capability-gated: only sent to hosts whose capabilities say `stylus`.
     case stylusEvent(StylusEvent)
+    /// Capability-gated: only sent to hosts whose capabilities say `touch`.
+    case touchEvent(TouchEvent)
     case dictationControl(DictationControl)
     case dictationResult(DictationResult)
     case micAudio(MicAudio)
@@ -93,6 +95,7 @@ public enum Message: Sendable {
         case .scrollEvent: .scrollEvent
         case .keyEvent: .keyEvent
         case .stylusEvent: .stylusEvent
+        case .touchEvent: .touchEvent
         case .dictationControl: .dictationControl
         case .dictationResult: .dictationResult
         case .micAudio: .micAudio
@@ -180,6 +183,7 @@ extension Message {
         case .scrollEvent(let value): value.encode()
         case .keyEvent(let value): value.encode()
         case .stylusEvent(let value): value.encode()
+        case .touchEvent(let value): value.encode()
         case .dictationControl(let value): try Self.json(value)
         case .dictationResult(let value): try Self.json(value)
         case .micAudio(let value): value.encode()
@@ -242,6 +246,7 @@ extension Message {
         case .scrollEvent: .scrollEvent(try ScrollEvent.decode(payload))
         case .keyEvent: .keyEvent(try KeyEvent.decode(payload))
         case .stylusEvent: .stylusEvent(try StylusEvent.decode(payload))
+        case .touchEvent: .touchEvent(try TouchEvent.decode(payload))
         case .dictationControl: .dictationControl(try decodeJSON(DictationControl.self, payload))
         case .dictationResult: .dictationResult(try decodeJSON(DictationResult.self, payload))
         case .micAudio: .micAudio(try MicAudio.decode(payload))
