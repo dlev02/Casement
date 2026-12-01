@@ -94,14 +94,17 @@ straight away.
   where files from your devices are saved (Downloads unless you choose another folder),
   and whether to show a notification when they arrive. Received files are marked as downloaded
   from the internet, so Windows checks them like any download.
-- **About**: the version, Open Logs Folder (handy for bug reports), and Quit.
+- **Help & FAQ**: answers about pairing, devices, administrator access, sound, display, files and
+  updates, with a search field.
+- **About**: the version, Open logs folder (handy for bug reports), links to the source code, the
+  privacy policy and Report a problem, and Quit.
 
 Closing the window keeps Casement Host running in the notification area; use **Quit** to stop it.
 
 Casement Host can send the PC's sound: everything the PC plays except Casement Host's own sounds
 (or, where Windows won't leave those out, everything its output device plays), only after Casement
-asks for it, and nothing while the PC is quiet. The Casement app doesn't offer it for a PC yet. On
-a PC, Casement can't type a saved password, and dictation runs on your device. With the virtual
+asks for it, and nothing while the PC is quiet. On a PC, Casement types a saved PIN or password only
+at the lock screen, with **Control administrator prompts and apps** on, and dictation runs on your device. With the virtual
 display installed (Settings › Display › Virtual display › Install…, which Windows asks permission
 for once), a device set to match its screen gets a display of its own size, edge to edge, while the
 PC's monitor stays as it is; the display goes away when the device disconnects, and on its own a few
@@ -112,7 +115,7 @@ control strip, and ⌘ acts as Ctrl unless you turn that off for the PC in Casem
 
 ### Curtain
 
-Turn on **Curtain** in Casement on your device (the session menu, or the computer's settings) and this
+Turn on **Curtain** in Casement on your device (the session panel or menu, or the computer's settings) and this
 PC's own screen goes black and its keyboard and mouse stop working, while your device still sees the
 desktop. It stays up after you disconnect, ready for your next connection, because a locked PC can't be
 unlocked from your device. To use the PC in person, press **Windows-L**: it locks, the curtain lifts,
@@ -122,8 +125,8 @@ and you sign in as usual.
 
 It updates itself, and running a newer Setup does the same by hand. To remove it, use Windows'
 Settings › Apps › Installed apps. It asks whether to remove your settings and paired devices too
-(they're in `%LOCALAPPDATA%\Vantage Host`), and Windows asks for permission if **Control apps running
-as administrator** is on. If that setting is on and the host is running, choose **Quit** first.
+(they're in `%LOCALAPPDATA%\Vantage Host`), and Windows asks for permission if **Control administrator
+prompts and apps** is on. If that setting is on and the host is running, choose **Quit** first.
 
 The zip attached to each release is what the updater downloads. A copy run from it works the same but
 has no entry in Installed apps: quit it and delete its folder to remove it.
