@@ -162,3 +162,34 @@ a test port, with nothing sent to the touchscreen.
   down/up and see whether the window gets a touch, then measure the same on a Mac whose only screen
   is its built-in one. If touches arrive, the plan above (wire `touchEvent`, `VirtualTouchscreen`)
   is buildable.
+
+## Touches delivered (2026-11-30)
+
+`--touch-experiment` (DEBUG host, `TouchExperiment.swift`; sign a copy with
+`scripts/sign-host-with-profile.sh` first) makes a 1280 × 800 virtual display through the helper, puts
+a titled test window on it at the highest window level, ties a touchscreen (`touchscreenDescriptor`,
+`displayUUID` of that display) to it, sends contacts as reports, and logs what the window gets and its
+frame after each step. Run on macOS 27.2 with the lid closed (so the test display became the main
+one), three times:
+
+- **The touchscreen works.** `NSScreen.touchCapabilities` went from 0 to `.multiTouch` once it
+  existed; BackBoard logged `digitizer attached` and every contact (`contact 0 presence: touching`,
+  `touchstats` down/up per gesture). The pointer never moved: touches are separate from the mouse.
+- **macOS's own touch handling applies to ordinary windows:** a one-finger drag on the title bar moved
+  the window (+191, −95 for a +200, −100 drag), a drag from the right edge resized it (600 → 740 wide),
+  a one-finger swipe in the content reached the view's `NSPanGestureRecognizer` as a direct touch, a
+  tap reached its `NSClickGestureRecognizer`, and a tap on the green window button zoomed the window.
+  A window made before the touchscreen existed behaved the same, so a session's touchscreen works on
+  windows already open.
+- **Not seen:** the window buttons growing (neither on a 0.7 s hold, pictured mid-hold, nor on a tap,
+  which acted at once); `NSPressGestureRecognizer` never fired on 1.2 s holds; the first tap after the
+  window appeared did nothing (later ones worked). WindowServer marks the touchscreen `authenticated: NO`
+  (`BKDirectTouchState`), which may be what withholds the enlarged controls; unproven.
+- **Something above a window takes its touches.** In the first run the window was at the normal level
+  and nothing reached it: BackBoard routed the touches to other contexts (`touchstats` destinations with
+  no process). At the highest level everything arrived. Some window in front, perhaps an invisible one
+  that a mouse passes through, caught them; which one wasn't found. Worth finding before shipping.
+
+So the plan above (`touchEvent`, `VirtualTouchscreen`) is buildable and brings real touch behaviour
+(title bar drags, edge resizing, touch scrolling, gesture recognizers) to Macs on macOS 27.
+
