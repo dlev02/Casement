@@ -98,6 +98,27 @@ struct HostSessionTests {
         await files.close()
     }
 
+    /// The same device's older screen session (left behind by a relaunched app) ends when its new
+    /// one signs in, so the menu never lists the device twice or keeps its Curtain holder.
+    @Test func theSameDevicesOlderSessionEndsWhenItComesBack() async throws {
+        let host = try await TestHost()
+        defer { host.stop() }
+        let device = TestClient()
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: device.identity.publicKeyData))
+        let (old, _) = try await device.connect(to: host.port, pairingCode: nil)
+        try await old.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: old)
+
+        let (new, result) = try await device.connect(to: host.port, pairingCode: nil)
+        #expect(result.status == .ok)
+        guard case .disconnect = try await next(.disconnect, on: old) else { throw Failure.unexpected }
+        try await new.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        guard case .videoFrame(let frame) = try await next(.videoFrame, on: new) else { throw Failure.unexpected }
+        #expect(frame.isKeyframe)
+        await old.close()
+        await new.close()
+    }
+
     @Test func sleepingDisplayIsReportedAndWakeBringsThePictureBack() async throws {
         let host = try await TestHost(displayAsleep: true)
         defer { host.stop() }

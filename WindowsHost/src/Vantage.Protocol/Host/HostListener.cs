@@ -198,20 +198,22 @@ public sealed class HostListener : IAsyncDisposable
 
     /// <summary>
     /// One screen at a time: a screen session from <paramref name="incoming"/>'s device is signing in,
-    /// so every other device's screen session is told where the screen went
+    /// so every other screen session (the same device's older one included) is told where the screen went
     /// (<c>disconnect{movedToName, movedToModel}</c>) and closed, and this waits (up to
     /// <see cref="HandOffWait"/>) for them to tear down, so a display one of them fitted is back
-    /// before the new device fits its own. Files-only sessions, probes and the same device's own
-    /// sessions are left alone; file channels carry on.
+    /// before the new device fits its own. Files-only sessions and probes are left alone; file
+    /// channels carry on.
     /// </summary>
     internal async Task TakeOverScreenAsync(HostSessionCore incoming, string name, string model)
     {
         var displaced = _sessions.Values
-            .Where(s => !ReferenceEquals(s, incoming) && s.State == SessionState.Streaming && s.Fingerprint != incoming.Fingerprint)
+            // The same device's older session goes too: one left behind by a quit or relaunched
+            // app would otherwise linger as a second device and keep holding Curtain.
+            .Where(s => !ReferenceEquals(s, incoming) && s.State == SessionState.Streaming)
             .ToList();
         if (displaced.Count == 0) return;
         var started = Environment.Time.GetTimestamp();
-        _log.LogInformation("handing the screen to {Client}: ending {Count} session(s) of other devices", name, displaced.Count);
+        _log.LogInformation("handing the screen to {Client}: ending {Count} older session(s)", name, displaced.Count);
         await Task.WhenAll(displaced.Select(s => s.DisconnectAsync($"Now on {name}.", name, model))).ConfigureAwait(false);
         try
         {
