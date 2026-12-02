@@ -456,7 +456,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -514,7 +514,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -572,7 +572,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -589,7 +589,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -607,7 +607,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -624,7 +624,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -640,7 +640,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
@@ -669,7 +669,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
