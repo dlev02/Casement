@@ -272,18 +272,26 @@ struct HostStatusSummary {
         }
     }
 
+    /// The status word in its colour, then the rest. One attributed string rather than a Text
+    /// interpolated into another, which a Mac in the field drew as "ConnectedConnected".
     var line: Text {
-        let tint = tint
-        return switch readiness {
-        case .ready: Text("\(Text("Ready").foregroundStyle(tint)) for connections")
+        switch readiness {
+        case .ready: styled("Ready", " for connections")
         case .connected:
             controller.connectedDevices.count == 1
-                ? Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices[0].name)")
-                : Text("\(Text("Connected").foregroundStyle(tint)) to \(controller.connectedDevices.count) devices")
-        case .offline: Text("\(Text("Offline").foregroundStyle(tint)) until Tailscale is running")
+                ? styled("Connected", " to \(controller.connectedDevices[0].name)")
+                : styled("Connected", " to \(controller.connectedDevices.count) devices")
+        case .offline: styled("Offline", " until Tailscale is running")
         case .off: Text("Not accepting connections")
-        case .error: Text("\(Text("Can't accept connections").foregroundStyle(tint))")
+        case .error: styled("Can't accept connections", "")
         }
+    }
+
+    private func styled(_ word: String, _ rest: String) -> Text {
+        var line = AttributedString(word)
+        line.foregroundColor = tint
+        line.append(AttributedString(rest))
+        return Text(line)
     }
 }
 
