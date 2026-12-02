@@ -1080,12 +1080,13 @@ struct RemoteSessionLayout: View {
 
     private func sessionPanel(floats: Bool) -> some View {
         SessionPanel(model: model, floats: floats, dock: $toolbarDock, isKeyboardShown: showKeyboard || keyboardDownForPanel,
+                     isControlsCollapsed: toolbarCollapsed,
                      onToggleKeyboard: {
                          // Lowered for the panel: turning Keyboard off keeps it down when the panel closes.
                          if keyboardDownForPanel { keyboardDownForPanel = false } else { showKeyboard.toggle() }
                      },
-                     onCollapseControls: {
-                         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) { toolbarCollapsed = true }
+                     onToggleControlsCollapsed: {
+                         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) { toolbarCollapsed.toggle() }
                      },
                      connectionFacts: connectionFacts)
     }

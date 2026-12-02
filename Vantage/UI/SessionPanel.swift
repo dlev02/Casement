@@ -13,8 +13,9 @@ struct SessionPanel: View {
     var floats = true
     @Binding var dock: ToolbarDock
     let isKeyboardShown: Bool
+    let isControlsCollapsed: Bool
     let onToggleKeyboard: () -> Void
-    let onCollapseControls: () -> Void
+    let onToggleControlsCollapsed: () -> Void
     let connectionFacts: ConnectionCard.Facts
 
     @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
@@ -437,9 +438,10 @@ struct SessionPanel: View {
                 row("Customize Control Strip…", symbol: "slider.horizontal.3") {
                     closeThen { model.isEditingControls = true }
                 }
-                row("Collapse Controls", symbol: "rectangle.compress.vertical") {
+                row(isControlsCollapsed ? "Expand Controls" : "Collapse Controls",
+                    symbol: isControlsCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical") {
                     close()
-                    onCollapseControls()
+                    onToggleControlsCollapsed()
                 }
             }
         }

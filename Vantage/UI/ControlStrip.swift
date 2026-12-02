@@ -175,12 +175,13 @@ struct ControlStrip: View {
 
     // MARK: States
 
-    /// Dictate and Keyboard stay reachable while collapsed, if the layout has them.
+    /// Dictate, Keyboard and the session menu stay reachable while collapsed.
     private var compact: some View {
         HStack(spacing: 0) {
             ForEach(items.filter { $0 == .dictate || $0 == .keyboard }) { item in
                 itemView(item)
             }
+            sessionMenu
             collapseButton
         }
         .padding(4)
@@ -836,7 +837,8 @@ struct ControlStrip: View {
         }
         #if !os(visionOS)
         Button(action: toggleCollapsed) {
-            Label("Collapse Controls", systemImage: "rectangle.compress.vertical")
+            Label(isCollapsed ? "Expand Controls" : "Collapse Controls",
+                  systemImage: isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
         }
         #endif
     }

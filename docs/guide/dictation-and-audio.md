@@ -63,7 +63,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `dictation`). **Clip end**: the mic stays open `captureTail` (400 ms) after stop while the panel
   already says Transcribing; `MicrophoneCapture.stop()` drains the `AudioResampler`s with
   end-of-stream (a 48→16 kHz converter holds ~30 ms); the host appends 0.5 s of silence before any
-  engine (`HostTranscriber.paddedForTranscription`). Tests:
+  engine (`HostTranscriber.paddedForTranscription`). **Route changes and AirPods handoff**
+  (`MicrophoneCapture`, 2026-12-01): `AVAudioEngine` stops itself on
+  `AVAudioEngineConfigurationChange` (for example when AirPods finish switching from 48 kHz to
+  24 kHz HFP right after `setActive(true)`, or bounce back to an iPhone). `MicrophoneCapture`
+  creates its engine after session activation, observes `AVAudioEngineConfigurationChange` (before
+  `engine.start()`) and `AVAudioSession.routeChangeNotification`, flushes the old resamplers and
+  rebuilds a fresh `AVAudioEngine` on the new input format. A 1.5 s startup tap watchdog catches
+  silent CoreAudio stalls (0 buffers delivered): it restarts once, falls back to the built-in mic
+  if Bluetooth HFP still delivers no audio (resetting `preferredInput` on stop), and otherwise
+  surfaces `CaptureError.noAudio` instead of recording 0 bytes. Tests:
   `Tests/HostDictationTests` (stub `mw`; `VANTAGE_TEST_REAL_MW=1` runs real MacWhisper and Apple on
   `say` speech). Fixtures (`-VantageDictationFixture`) add `sent` (with Undo possible) and
   `sentReturn`.

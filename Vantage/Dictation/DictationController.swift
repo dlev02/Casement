@@ -633,6 +633,12 @@ final class DictationController {
                     guard let self, self.phase == .listening else { return }
                     self.level = level
                 }
+            },
+            onFailure: { [weak self] error in
+                Task { @MainActor in
+                    guard let self, attempt == self.attempt else { return }
+                    self.handleCaptureFailure(error)
+                }
             })
         onMicrophoneActive?(true)
         do {
@@ -650,7 +656,21 @@ final class DictationController {
             throw CancellationError()
         }
         self.capture = capture
-        observeInterruptions(of: capture)
+        observeInterruptions()
+    }
+
+    private func handleCaptureFailure(_ error: any Error) {
+        guard phase == .listening || phase == .paused else { return }
+        let heardSomething = !transcript.display.isEmpty
+            || (localClip?.isEmpty == false)
+            || (packetizer?.sequence ?? 0) > 0
+        if heardSomething {
+            log.info("microphone stopped mid-dictation (\(error.localizedDescription, privacy: .public)); keeping what was heard")
+            stop(then: .review)
+        } else {
+            log.error("microphone failed while listening: \(error.localizedDescription, privacy: .public)")
+            fail(plainFailure(for: error))
+        }
     }
 
     /// 16 kHz audio in capture order: to the Mac, or into this device's clip for Parakeet.
@@ -916,25 +936,24 @@ final class DictationController {
 
     // MARK: Interruptions
 
-    /// A phone call or Siri takes the mic (iOS), or the Mac's input device changes under the
-    /// engine, which stops it (macOS has no audio session to interrupt): stop and keep what was
-    /// heard.
-    private func observeInterruptions(of capture: MicrophoneCapture) {
+    /// A phone call or Siri takes the mic (iOS): stop and keep what was heard. Audio route and
+    /// device changes (`AVAudioEngineConfigurationChange`, `routeChangeNotification`) are handled
+    /// inside `MicrophoneCapture` by restarting the engine on the new format.
+    private func observeInterruptions() {
+        #if !os(macOS)
         guard interruptionObserver == nil else { return }
-        #if os(macOS)
-        let name = Notification.Name.AVAudioEngineConfigurationChange
-        let object: AnyObject? = capture.engine
-        #else
-        let name = AVAudioSession.interruptionNotification
-        let object: AnyObject? = nil
-        #endif
-        interruptionObserver = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard type == .began else { return }
             Task { @MainActor in
                 guard let self, self.phase == .listening else { return }
                 self.log.info("dictation interrupted; stopping with what was heard")
                 self.stop(then: .review)
             }
         }
+        #endif
     }
 
     private func stopObservingInterruptions() {
