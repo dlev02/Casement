@@ -14,6 +14,7 @@ struct HostMenuView: View {
     @Bindable var controller: HostController
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var moreAnchor = MenuAnchor()
     @AppStorage("menu.showsPairedDevices") private var showsPairedDevices = false
 
     var body: some View {
@@ -318,9 +319,8 @@ struct HostMenuView: View {
                     Button(action: showMoreMenu) {
                         Image(systemName: "ellipsis")
                             .frame(width: 18, height: 18)
+                            .background(MenuAnchorView(anchor: moreAnchor))
                     }
-                    .help("More")
-                    .accessibilityLabel("More")
                     .help("More")
                     .accessibilityLabel("More")
                 }
@@ -360,7 +360,13 @@ struct HostMenuView: View {
         let quitItem = closureMenuItem("Quit Casement Host", symbol: "power") { quit() }
         quitItem.keyEquivalent = "q"
         menu.addItem(quitItem)
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        // Anchored to the button: a menu popped at a screen point from the menu bar's panel
+        // could fail to show at all.
+        if let view = moreAnchor.view {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 6 : -6), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
 
     private func open(settingsTab tab: String?) {
@@ -368,6 +374,25 @@ struct HostMenuView: View {
         // A menu bar app isn't active, so its Settings window would open behind everything.
         NSApp.activate()
         openSettings()
+    }
+}
+
+/// The AppKit view under a SwiftUI button, so a native menu can pop up from it.
+private final class MenuAnchor {
+    weak var view: NSView?
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
     }
 }
 
