@@ -28,22 +28,29 @@ final class ScreenCurtain {
     /// A dropped connection usually comes back within seconds (an iPad switching apps, a network
     /// change), so the Mac waits this long before it locks.
     static let reconnectGrace: Duration = .seconds(60)
+    /// Maximum wait for active ScreenCaptureKit streams to exclude the new curtain windows before
+    /// revealing them, so a stalled stream never blocks raising the curtain.
+    static let filterUpdateTimeout: Duration = .milliseconds(500)
 
     /// Capture filters need rebuilding: the curtain's windows came or went.
-    var onWindowsChanged: () -> Void = {}
+    var onWindowsChanged: () async -> Void = {}
 
     private let log = Log(.curtain)
     private var holders: [Holder: @Sendable (CurtainStatus) -> Void] = [:]
     private var windows: [NSWindow] = []
+    private var isActive = false
+    /// Bumped on every `buildWindows` and `lift` so a window reveal whose await was superseded or
+    /// cancelled never flashes on screen.
+    private var windowGeneration: UInt64 = 0
     private var blocker: InputBlocker?
     private var guardProcess: Process?
     private var graceTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
 
-    var isUp: Bool { !windows.isEmpty }
+    var isUp: Bool { isActive }
 
     /// Returns why it couldn't be raised, or nil. Lowering never fails.
-    func set(_ wanted: Bool, for holder: Holder, notify: @escaping @Sendable (CurtainStatus) -> Void) -> String? {
+    func set(_ wanted: Bool, for holder: Holder, notify: @escaping @Sendable (CurtainStatus) -> Void) async -> String? {
         guard wanted else {
             holders[holder] = nil
             if holders.isEmpty { lift() }
@@ -51,7 +58,10 @@ final class ScreenCurtain {
         }
         graceTask?.cancel()
         graceTask = nil
-        if !isUp, let problem = raise() { return problem }
+        if !isUp {
+            if let problem = await raise(holder: holder, notify: notify) { return problem }
+            return nil
+        }
         holders[holder] = notify
         return nil
     }
@@ -104,23 +114,27 @@ final class ScreenCurtain {
         }
     }
 
-    private func raise() -> String? {
+    private func raise(holder: Holder, notify: @escaping @Sendable (CurtainStatus) -> Void) async -> String? {
         guard let blocker = InputBlocker(onEscape: { Task { @MainActor in ScreenCurtain.shared.localEscape() } }) else {
             log.error("couldn't install the input tap (Accessibility)")
             return "Casement Host needs Accessibility permission to keep this Mac's keyboard and mouse out."
         }
         self.blocker = blocker
         guardProcess = CurtainGuard.start()
-        buildWindows()
+        isActive = true
+        holders[holder] = notify
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in ScreenCurtain.shared.buildWindows() }
+            Task { @MainActor in await ScreenCurtain.shared.buildWindows() }
         }
-        log.info("curtain up on \(self.windows.count) display(s)")
+        await buildWindows()
+        if isActive { log.info("curtain up on \(self.windows.count) display(s)") }
         return nil
     }
 
     private func lift() {
         guard isUp else { return }
+        isActive = false
+        windowGeneration &+= 1
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
         windows.forEach { $0.orderOut(nil) }
@@ -130,16 +144,60 @@ final class ScreenCurtain {
         blocker = nil
         guardProcess?.terminate()
         guardProcess = nil
-        onWindowsChanged()
+        let notify = onWindowsChanged
+        Task { await notify() }
         log.info("curtain down")
     }
 
-    private func buildWindows() {
+    /// Creates new curtain windows invisible (`alphaValue = 0`) so they register valid `CGWindowID`s
+    /// with WindowServer without darkening the capture, awaits ScreenCaptureKit's content-filter
+    /// update (bounded by `filterUpdateTimeout`), and only then reveals them and retires any old ones.
+    private func buildWindows() async {
+        guard isActive else { return }
+        windowGeneration &+= 1
+        let generation = windowGeneration
         let old = windows
-        windows = NSScreen.screens.map(Self.window(for:))
-        old.forEach { $0.orderOut(nil) } // the new ones are up first, so nothing shows in between
-        CurtainWindows.set(windows.map { CGWindowID($0.windowNumber) })
-        onWindowsChanged()
+        let oldIDs = old.map { CGWindowID($0.windowNumber) }
+        let newWindows = NSScreen.screens.map(Self.window(for:))
+        let newIDs = newWindows.map { CGWindowID($0.windowNumber) }
+        CurtainWindows.set(oldIDs + newIDs)
+        await waitForCaptureFilterUpdate()
+        guard isActive, generation == windowGeneration else {
+            newWindows.forEach { $0.orderOut(nil) }
+            return
+        }
+        newWindows.forEach { $0.alphaValue = 1 }
+        old.forEach { $0.orderOut(nil) } // the new ones are opaque first, so nothing shows in between
+        windows = newWindows
+        CurtainWindows.set(newIDs)
+    }
+
+    private func waitForCaptureFilterUpdate() async {
+        let notify = onWindowsChanged
+        let started = ContinuousClock.now
+        let once = OSAllocatedUnfairLock(initialState: false)
+        let timedOut = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let finish: @Sendable (Bool) -> Void = { didTimeOut in
+                if once.withLock({ let first = !$0; $0 = true; return first }) {
+                    continuation.resume(returning: didTimeOut)
+                }
+            }
+            Task {
+                await notify()
+                finish(false)
+            }
+            Task {
+                try? await Task.sleep(for: Self.filterUpdateTimeout)
+                finish(true)
+            }
+        }
+        let elapsed = ContinuousClock.now - started
+        let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+        if timedOut {
+            log.warning("curtain filter update timed out after \(millis) ms; revealing curtain anyway")
+        } else {
+            log.info("curtain filter update finished in \(millis) ms")
+        }
     }
 
     private static func window(for screen: NSScreen) -> NSWindow {
@@ -147,6 +205,7 @@ final class ScreenCurtain {
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
         window.isOpaque = true
+        window.alphaValue = 0
         window.hasShadow = false
         window.ignoresMouseEvents = true // the host's own clicks go through to what's underneath
         window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))

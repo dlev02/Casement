@@ -78,7 +78,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Mac menu ⌃⌥⌘B); a failure comes back as `unavailable`. **Mac**: `ScreenCurtain` (one per Mac, up
   while any session wants it): a shielding-level black window per screen, left out of the picture
   by window ID (`CurtainWindows`, `ScreenCapture.makeFilter`, `refreshFilter`; measured: luma 0.90
-  excluded, 0 included), and `InputBlocker`, an active tap at `.cghidEventTap` on its own thread,
+  excluded, 0 included). To avoid a brief black flash on the client when raising or rebuilding the
+  curtain, new windows are ordered front invisible (`alphaValue = 0`) so they register `CGWindowID`s
+  without darkening capture, `CurtainWindows` is updated, `ScreenCurtain` awaits `onWindowsChanged`
+  across active sessions (`filterUpdateTimeout` 500 ms fallback so a stalled stream never blocks it),
+  and only then reveals them (`alphaValue = 1`) and orders out any replaced windows. `InputBlocker`,
+  an active tap at `.cghidEventTap` on its own thread,
   which drops everything physical; the host posts its CGEvents at the session tap, past it. The
   session's virtual mouse and keyboard (`VirtualHIDInput`, see Virtual HID in [input.md](input.md))
   do pass through it and look like hardware (pid 0, state 1), so it lets through any event whose

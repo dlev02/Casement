@@ -210,8 +210,11 @@ final class HostController {
         monitorPermissions()
         observeDisplayChanges()
         ScreenCurtain.shared.onWindowsChanged = { [weak self] in
-            for session in self?.sessions ?? [] {
-                Task { await session.curtainWindowsChanged() }
+            let sessions = self?.sessions ?? []
+            await withTaskGroup(of: Void.self) { group in
+                for session in sessions {
+                    group.addTask { await session.curtainWindowsChanged() }
+                }
             }
         }
         listener.onAccept = { [weak self] connection in
