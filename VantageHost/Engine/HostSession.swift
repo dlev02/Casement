@@ -134,6 +134,11 @@ actor HostSession {
     private var iconSender: Task<Void, Never>?
     /// The device hears about agents (`agentState`).
     private var agentsSubscribed = false
+    /// When the next key press may go out after a `textInput`: typed text travels on CGEvents while
+    /// keys can travel on Virtual HID, and pasted text triggers an async ⌘V read in Electron apps.
+    private var textSettleDeadline: ContinuousClock.Instant?
+    static let typeTextSettleDelay: Duration = .milliseconds(60)
+    static let pasteSettleDelay: Duration = .milliseconds(150)
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -383,6 +388,13 @@ actor HostSession {
                 pacer?.noteInput()
                 interruptStill()
                 env.agents?.humanInput()
+                if event.isDown, let deadline = textSettleDeadline {
+                    textSettleDeadline = nil
+                    if deadline > now {
+                        try? await env.clock.sleep(for: deadline - now)
+                        guard state == .streaming else { return }
+                    }
+                }
                 if admitsInput(isRelease: !event.isDown) {
                     injector?.handle(event)
                     if event.mayMoveFocus, usesWindowAssist {
@@ -427,8 +439,10 @@ actor HostSession {
                 // Chromium and Electron apps drop keys from a fast burst of typed text.
                 if input.text.utf16.count > 16, let clipboard {
                     await clipboard.paste(input.text) { injector.pressPaste() }
+                    textSettleDeadline = now + Self.pasteSettleDelay
                 } else {
                     injector.typeText(input.text)
+                    textSettleDeadline = now + Self.typeTextSettleDelay
                 }
             case .clipboard(let payload):
                 // Awaited, so a ⌘V the client sends right behind its clipboard pastes this one.

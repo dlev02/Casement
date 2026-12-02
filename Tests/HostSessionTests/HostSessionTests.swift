@@ -326,13 +326,17 @@ final class TestHost: Sendable {
     /// many frames and then goes quiet, a still screen. `lostAnswer`: the encoder's answer to the
     /// encode with that number never arrives.
     init(displayAsleep: Bool = false, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
-         frameLimit: Int? = nil, lostAnswer: UInt64? = nil) async throws {
+         frameLimit: Int? = nil, lostAnswer: UInt64? = nil,
+         makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
+         makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
         self.display = display
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "HostSessionTests-\(UUID().uuidString)")
         var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, fileDestination: {
             FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
         }, captureFailsFor: captureFailsFor)
+        if let makeInputSink { made.makeInputSink = makeInputSink }
+        if let makeClipboard { made.makeClipboard = makeClipboard }
         if stopDelay != nil || startDelay != nil || frameLimit != nil {
             made.screen = TestScreen(inner: made.screen, stopDelay: stopDelay, startDelay: startDelay, frameLimit: frameLimit, ledger: captures)
         }
@@ -592,5 +596,82 @@ nonisolated final class TestClient: Sendable {
         try await channel.send(.authenticate(Authenticate(signature: signature, pairingCode: pairingCode)))
         guard case .authResult(let result)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         return (channel, result)
+    }
+}
+
+/// Records typed text, paste chords, and key presses with timestamps so tests can verify settle delays.
+private nonisolated final class RecordingInputSink: InputSink, @unchecked Sendable {
+    enum Entry: Sendable {
+        case text(String, ContinuousClock.Instant)
+        case paste(ContinuousClock.Instant)
+        case key(KeyEvent, ContinuousClock.Instant)
+    }
+
+    private let entries = Mutex<[Entry]>([])
+    var recorded: [Entry] { entries.withLock { $0 } }
+
+    func updateDisplayFrame(_ frame: CGRect) {}
+    func updateDisplay(id: UInt32, frame: CGRect) {}
+    func followPointer() {}
+    func handle(_ event: PointerEvent) {}
+    func handle(_ event: StylusEvent) {}
+    func handle(_ event: TouchEvent) {}
+    func handle(_ event: ScrollEvent) {}
+    func handle(_ event: KeyEvent) { entries.withLock { $0.append(.key(event, .now)) } }
+    func typeText(_ text: String) { entries.withLock { $0.append(.text(text, .now)) } }
+    func pressPaste() { entries.withLock { $0.append(.paste(.now)) } }
+    func releaseAll() {}
+}
+
+private nonisolated final class RecordingClipboard: HostClipboard, @unchecked Sendable {
+    var onLocalChange: (@Sendable (ClipboardPayload) -> Void)?
+    func start() {}
+    func stop() {}
+    func currentPayload() -> ClipboardPayload { ClipboardPayload() }
+    func apply(_ payload: ClipboardPayload) async {}
+    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async { pressPaste() }
+}
+
+extension HostSessionTests {
+    /// A key press arriving right after `textInput` waits for the text (typed or pasted) to settle
+    /// before going out, so a HID Return never overtakes CGEvent Unicode text or an Electron paste.
+    @Test func keyEventAfterTextInputWaitsForTextToSettle() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(makeInputSink: { _, _ in sink }, makeClipboard: { RecordingClipboard() })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+
+        // Short text (typed via CGEvent) followed immediately by Return.
+        try await connection.send(.textInput(TextInput(text: "Hi")))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x24, isDown: true, modifiers: [])))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x24, isDown: false, modifiers: [])))
+
+        // Long text (pasted via clipboard + ⌘V) followed immediately by Return.
+        try await connection.send(.textInput(TextInput(text: "This dictation is longer than sixteen units.")))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x24, isDown: true, modifiers: [])))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x24, isDown: false, modifiers: [])))
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while sink.recorded.count < 6, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let log = sink.recorded
+        #expect(log.count == 6)
+        guard case .text("Hi", let typedAt) = log[0],
+              case .key(let firstReturn, let firstReturnAt) = log[1],
+              case .paste(let pastedAt) = log[3],
+              case .key(let secondReturn, let secondReturnAt) = log[4] else {
+            Issue.record("unexpected injection order: \(log)")
+            await connection.close()
+            return
+        }
+        #expect(firstReturn.keyCode == 0x24 && firstReturn.isDown)
+        #expect(firstReturnAt - typedAt >= HostSession.typeTextSettleDelay - .milliseconds(15))
+        #expect(secondReturn.keyCode == 0x24 && secondReturn.isDown)
+        #expect(secondReturnAt - pastedAt >= HostSession.pasteSettleDelay - .milliseconds(15))
+        await connection.close()
     }
 }
