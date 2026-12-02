@@ -75,6 +75,8 @@ import VantageCore
 ///   (which otherwise never takes it), without writing the setting (`pmset -g assertions` checks).
 /// - `--synthetic-name "Office PC"`: what a synthetic host calls itself instead of "Studio", so two
 ///   test hosts can be told apart on a device.
+/// - `--fresh-identity`: a synthetic host makes a throwaway identity for this launch instead of
+///   reading its key file, so a simulator that saved the shared synthetic host doesn't refuse it.
 /// - `--demo-names`: the menu and Settings call this Mac "Studio" on `studio.tail1234.ts.net`
 ///   instead of its real names (publishable screenshots). Always on for a synthetic host, whose
 ///   local addresses are only 127.0.0.1 (`LocalAddresses`), so its pairing link carries nothing real.
@@ -164,6 +166,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let syntheticModel: String?
     /// What a synthetic host calls itself (`--synthetic-name "Office PC"`; "Studio" without it).
     let syntheticName: String?
+    /// A synthetic host uses a throwaway identity for this launch (`--fresh-identity`).
+    let freshIdentity: Bool
     /// The pretend display's refresh rate (`--synthetic-refresh`, DEBUG only; 60 otherwise).
     let syntheticRefresh: Double
     /// `--synthetic-fits-display` (DEBUG only).
@@ -304,6 +308,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         } else {
             syntheticName = nil
         }
+        freshIdentity = args.contains("--fresh-identity")
         if let index = args.firstIndex(of: "--synthetic-refresh"), index + 1 < args.count, let hz = Double(args[index + 1]), hz >= 1 {
             syntheticRefresh = hz
         } else {

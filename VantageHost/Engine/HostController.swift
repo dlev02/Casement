@@ -191,7 +191,11 @@ final class HostController {
         if (HostOptions.shared.syntheticCapture && HostOptions.shared.updateFeed != nil) || HostOptions.shared.allowsSelfCurtain { return DeviceIdentity() }
         // A synthetic host never touches the Keychain: an unsigned build would raise a prompt and
         // hang on it. Its key lives in a file of its own, the same across launches.
-        if HostOptions.shared.syntheticCapture { return SyntheticHostEnvironment.loadOrCreateIdentity() }
+        // `--fresh-identity` gives this launch a throwaway key, so a device that saved the shared one
+        // meets it as a new computer.
+        if HostOptions.shared.syntheticCapture {
+            return HostOptions.shared.freshIdentity ? DeviceIdentity() : SyntheticHostEnvironment.loadOrCreateIdentity()
+        }
         #endif
         let keychain = KeychainStore(service: "com.benjaminlevinson.vantage.host")
         return (try? keychain.loadOrCreateIdentity()) ?? DeviceIdentity()
