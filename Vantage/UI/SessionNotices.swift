@@ -316,7 +316,7 @@ struct PasswordPromptSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack(prompt == .needsAccount ? "Mac Account" : "Save Password") {
             Form {
                 if prompt == .needsAccount {
                     Section {
@@ -351,7 +351,6 @@ struct PasswordPromptSheet: View {
                 }
             }
             .macGroupedForm()
-            .navigationTitle(prompt == .needsAccount ? "Mac Account" : "Save Password")
             #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

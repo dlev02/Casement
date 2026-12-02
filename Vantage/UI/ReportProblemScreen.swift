@@ -12,6 +12,10 @@ struct ReportProblemScreen: View {
     @State private var whatHappened = ""
     @State private var report: ProblemReport?
     @FocusState private var editing: Bool
+    #if os(macOS)
+    /// Show Report over this screen: it may be in a sheet, which pushes nothing on the Mac.
+    @State private var showsReport = false
+    #endif
 
     var body: some View {
         Form {
@@ -27,12 +31,26 @@ struct ReportProblemScreen: View {
                     ForEach(report.sections) { section in
                         Label(section.summary, systemImage: Self.symbol(for: section.title))
                     }
+                    #if os(macOS)
+                    Button("Show Report…") { showsReport = true }
+                        .accessibilityIdentifier("report.show")
+                        .sheet(isPresented: $showsReport) {
+                            SheetStack("Report") {
+                                ReportTextScreen(report: report, whatHappened: whatHappened)
+                                    .toolbar {
+                                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showsReport = false } }
+                                    }
+                            }
+                            .frame(minWidth: 520, idealWidth: 640, minHeight: 480, idealHeight: 620)
+                        }
+                    #else
                     NavigationLink {
                         ReportTextScreen(report: report, whatHappened: whatHappened)
                     } label: {
                         Text("Show Report")
                     }
                     .accessibilityIdentifier("report.show")
+                    #endif
                 } else {
                     HStack { Spacer(); ProgressView(); Spacer() }
                 }
@@ -154,7 +172,7 @@ struct ReportProblemButton: View {
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("session.reportProblem")
             .sheet(isPresented: $showing) {
-                NavigationStack {
+                SheetStack("Report a Problem") {
                     ReportProblemScreen()
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {

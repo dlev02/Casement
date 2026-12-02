@@ -17,36 +17,65 @@ struct TailscaleDevicesSheet: View {
     @State private var showsUnsupported = false
 
     var body: some View {
-        NavigationStack {
+        stack {
             Group {
-                if !account.isSignedIn && ClientOptions.tailscaleFixture == nil {
+                if !isSignedIn {
                     TailscaleAccountScreen { _ in Task { await load() } }
                 } else {
                     deviceList
                 }
             }
-            .navigationTitle("Add from Tailscale")
             #if canImport(UIKit)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                if account.isSignedIn || ClientOptions.tailscaleFixture != nil {
-                    ToolbarItem(placement: .primaryAction) {
-                        if isLoading {
-                            ProgressView().accessibilityLabel("Refreshing")
-                        } else {
-                            Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                        }
-                    }
+                #if !os(macOS) // the Mac's is in the sheet's header
+                if isSignedIn {
+                    ToolbarItem(placement: .primaryAction) { refreshButton }
                 }
+                #endif
             }
-            .task { if account.isSignedIn || ClientOptions.tailscaleFixture != nil { await load() } }
+            .task { if isSignedIn { await load() } }
         }
         .offersHostDownloadThroughHandoff()
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 540, minHeight: 440, idealHeight: 560)
         #endif
+    }
+
+    private var isSignedIn: Bool { account.isSignedIn || ClientOptions.tailscaleFixture != nil }
+
+    /// The sheet's title and navigation. Signing in pushes its steps, so until then the sheet is a
+    /// navigation stack on the Mac too; the list of devices pushes nothing and has the Mac's own
+    /// header (`SheetStack`), Refresh on its trailing edge.
+    @ViewBuilder private func stack(@ViewBuilder _ content: () -> some View) -> some View {
+        #if os(macOS)
+        if isSignedIn {
+            SheetStack("Add from Tailscale") {
+                refreshButton.labelStyle(.iconOnly).help("Refresh")
+            } content: {
+                content()
+            }
+        } else {
+            NavigationStack { content().navigationTitle("Add from Tailscale") }
+        }
+        #else
+        NavigationStack { content().navigationTitle("Add from Tailscale") }
+        #endif
+    }
+
+    @ViewBuilder private var refreshButton: some View {
+        if isLoading {
+            ProgressView()
+                #if os(macOS)
+                .controlSize(.small)
+                .frame(width: 28, height: 28)
+                #endif
+                .accessibilityLabel("Refreshing")
+        } else {
+            Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+        }
     }
 
     @ViewBuilder private var deviceList: some View {
@@ -68,7 +97,7 @@ struct TailscaleDevicesSheet: View {
                 Button("Sign Out") { account.signOut() }
             }
         } else {
-            List {
+            rows {
                 if isChecking {
                     Section {
                         VStack(spacing: 12) {
@@ -108,20 +137,51 @@ struct TailscaleDevicesSheet: View {
                     }
                 }
                 if !unsupported.isEmpty {
+                    // A row that opens the rest below it in the same section, rather than a
+                    // disclosure group: a Mac list indents a group's label past its triangle and
+                    // its rows past that, so neither lined up with the computers above.
                     Section {
-                        DisclosureGroup(isExpanded: $showsUnsupported) {
+                        unsupportedToggle
+                        if showsUnsupported {
                             ForEach(unsupported) { device in unsupportedRow(device) }
-                        } label: {
-                            Text(unsupported.count == 1 ? "1 device can't be controlled" : "\(unsupported.count) devices can't be controlled")
-                                .foregroundStyle(.secondary)
                         }
-                        .accessibilityIdentifier("tailscale.unsupported")
                     }
                 }
             }
             .refreshable { await load() }
             .animation(.smooth(duration: 0.35), value: isChecking)
+            .animation(.smooth(duration: 0.3), value: showsUnsupported)
         }
+    }
+
+    /// A grouped form on the Mac, like Add Computer and Info; a list elsewhere.
+    @ViewBuilder private func rows(@ViewBuilder _ content: () -> some View) -> some View {
+        #if os(macOS)
+        Form { content() }.formStyle(.grouped)
+        #else
+        List { content() }
+        #endif
+    }
+
+    private var unsupportedToggle: some View {
+        Button {
+            showsUnsupported.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(unsupported.count == 1 ? "1 device can't be controlled" : "\(unsupported.count) devices can't be controlled")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(showsUnsupported ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(showsUnsupported ? Text("Expanded") : Text("Collapsed"))
+        .accessibilityIdentifier("tailscale.unsupported")
     }
 
     private func macRow(_ device: TailscaleDevice) -> some View {
@@ -301,6 +361,9 @@ struct TailscaleDevicesSheet: View {
     }
 
     private func load() async {
+        // Signing in on the Mac swaps the sheet's navigation stack for its header, which starts
+        // the list's own load beside the one the sign-in asked for.
+        guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }

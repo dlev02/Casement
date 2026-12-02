@@ -64,9 +64,11 @@ struct AddDeviceSheet: View {
     @State private var filledFrom: SavedDevice?
     /// The cover picker over this sheet (an existing computer only; it saves on its own Done).
     @State private var choosingCover = false
+    /// The Mac's Customize Control Strip sheet over this one (where iOS pushes it).
+    @State private var editingControls = false
 
     var body: some View {
-        NavigationStack {
+        SheetStack(verbatim: title) {
             Group {
                 switch linkMatch {
                 case .known(let device) where existing == nil: knownComputerForm(device)
@@ -75,7 +77,6 @@ struct AddDeviceSheet: View {
                 default: computerForm
                 }
             }
-            .navigationTitle(title)
             #if os(iOS)
             .navigationSubtitle(sessionEndingNote)
             .sheet(isPresented: $scanning) {
@@ -99,6 +100,18 @@ struct AddDeviceSheet: View {
             .sheet(isPresented: $choosingCover) {
                 if let device = savedNow ?? existing { ComputerCoverPicker(device: device) }
             }
+            #if os(macOS)
+            // A Mac sheet pushes nothing (`SheetStack`): the controls come up over this one.
+            .sheet(isPresented: $editingControls) {
+                SheetStack("Customize Control Strip", subtitle: controlStripName) {
+                    ControlStripEditor(macName: controlStripName, platform: platform, layout: $controlStrip)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { editingControls = false } }
+                        }
+                }
+                .frame(minWidth: 460, idealWidth: 520, minHeight: 520, idealHeight: 640)
+            }
+            #endif
             .offersHostDownloadThroughHandoff(existing == nil)
             .alert("Couldn't Save the Password", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -110,6 +123,9 @@ struct AddDeviceSheet: View {
         .frame(minWidth: 480, idealWidth: 520, minHeight: 520, idealHeight: 640)
         #endif
     }
+
+    /// Who the controls are for, in Customize Control Strip.
+    private var controlStripName: String { name.isEmpty ? "This \(hostNoun.name)" : name }
 
     private var title: String {
         if existing != nil { return "Edit Computer" }
@@ -370,11 +386,22 @@ struct AddDeviceSheet: View {
                 if isPC {
                     Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
                 }
+                #if os(macOS)
+                LabeledContent("Control Strip") {
+                    HStack(spacing: 10) {
+                        Text(controlStrip == nil ? "Default" : "Custom")
+                            .foregroundStyle(.secondary)
+                        Button("Customize…") { editingControls = true }
+                            .accessibilityIdentifier("editComputer.controlStrip")
+                    }
+                }
+                #else
                 NavigationLink {
-                    ControlStripEditor(macName: name.isEmpty ? "This \(hostNoun.name)" : name, platform: platform, layout: $controlStrip)
+                    ControlStripEditor(macName: controlStripName, platform: platform, layout: $controlStrip)
                 } label: {
                     LabeledContent("Control Strip", value: controlStrip == nil ? "Default" : "Custom")
                 }
+                #endif
             } header: {
                 Text("Controls")
             } footer: {

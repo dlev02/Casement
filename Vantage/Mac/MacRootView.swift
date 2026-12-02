@@ -44,15 +44,20 @@ struct MacRootView: View {
             // Runs before the window root's onAppear hands the router its openWindow.
             MacWindowRouter.shared.attach(openWindow)
             FileTransferCenter.shared.onHostKeyVerified = { id, key in DeviceStore.shared.recordHostKey(key, for: id) }
-            if let host = ClientOptions.takeAutoConnectHost(), let device = ClientOptions.savedDevice(host, in: store.devices) {
+            if let host = ClientOptions.takeAutoConnectHost(), let device = ClientOptions.savedDevice(host, in: listedDevices) {
                 selectionID = device.id.uuidString
                 MacWindowRouter.shared.connect(to: device)
             }
-            // Edit Computer → Connect When Casement Opens, on a cold launch only.
-            Task { await ConnectAtLaunch.requestOnce() }
+            // Edit Computer → Connect When Casement Opens, on a cold launch only; never this Mac,
+            // which an iPhone or iPad may have chosen for itself and synced here.
+            Task {
+                await ConnectAtLaunch.requestOnce(skipping: { id in
+                    DeviceStore.shared.devices.first { $0.id == id }.map(ThisMac.isSavedDevice) ?? false
+                })
+            }
             #if DEBUG
             if ClientOptions.autoConnectHost == nil, let bytes = ClientOptions.takeSendTestFileBytes(),
-               let device = store.devices.first {
+               let device = listedDevices.first {
                 transfers.link(for: device).files.queueTestFile(bytes: bytes)
             }
             if ClientOptions.openScreen == .settings {
@@ -62,11 +67,11 @@ struct MacRootView: View {
             }
             #endif
             if ClientOptions.openTailscaleDevices { actions.showTailscaleDevices = true }
-            if selectedDevice == nil { selectionID = store.sortedDevices.first?.id.uuidString }
+            if selectedDevice == nil { selectionID = sortedDevices.first?.id.uuidString }
         }
         .task(id: availabilityKey) {
             guard availabilityKey != "paused" else { return }
-            await availability.monitor(store.devices)
+            await availability.monitor(listedDevices)
         }
         .onChange(of: availability.platforms) { _, platforms in store.recordPlatforms(platforms) }
         .onChange(of: availability.models) { _, models in store.recordModels(models) }
@@ -89,7 +94,7 @@ struct MacRootView: View {
 
     private var sidebar: some View {
         List(selection: selection) {
-            ForEach(store.sortedDevices) { device in
+            ForEach(sortedDevices) { device in
                 MacSidebarRow(device: device, availability: status(of: device),
                               files: transfers.files(for: device.id),
                               onShowTransfers: { actions.transfersDevice = device })
@@ -111,7 +116,7 @@ struct MacRootView: View {
             if let selectedDevice { actions.deviceToDelete = selectedDevice }
         }
         .overlay {
-            if !store.devices.isEmpty && store.sortedDevices.isEmpty {
+            if !listedDevices.isEmpty && sortedDevices.isEmpty {
                 ContentUnavailableView.search(text: store.searchText)
             }
         }
@@ -139,7 +144,7 @@ struct MacRootView: View {
     // MARK: Detail
 
     @ViewBuilder private var detail: some View {
-        if store.devices.isEmpty {
+        if listedDevices.isEmpty {
             DeviceListEmptyState(actions: actions)
         } else if let device = selectedDevice {
             MacDeviceDetail(device: device, availability: status(of: device),
@@ -160,13 +165,21 @@ struct MacRootView: View {
     private var selectedDevice: SavedDevice? { device(selection.wrappedValue) }
 
     private func device(_ id: UUID?) -> SavedDevice? {
-        id.flatMap { id in store.devices.first { $0.id == id } }
+        id.flatMap { id in listedDevices.first { $0.id == id } }
     }
+
+    /// Every saved computer but this Mac (`ThisMac.isSavedDevice`): iCloud brings this Mac's own
+    /// entry over from the iPhone or iPad that added it, and it stays saved for them, but here it
+    /// could only show this Mac to itself.
+    private var listedDevices: [SavedDevice] { ThisMac.others(in: store.devices) }
+
+    /// The list as sorted and searched, without this Mac.
+    private var sortedDevices: [SavedDevice] { ThisMac.others(in: store.sortedDevices) }
 
     /// Checks run while the device list is open and they're on (Settings › Connection).
     private var availabilityKey: String {
         guard availabilityChecks else { return "paused" }
-        return store.devices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
+        return listedDevices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 
     /// Nothing at all while checks are off, rather than a "Checking…" that never ends.
@@ -429,8 +442,7 @@ final class MacWindowRouter {
     func sendSharedFiles() {
         let inbox = SharedFileInbox.shared
         guard !inbox.pending.isEmpty, !AppLock.shared.isLocked, openSessions == 0 else { return }
-        let store = DeviceStore.shared
-        guard let device = store.devices.max(by: { ($0.lastConnected ?? .distantPast) < ($1.lastConnected ?? .distantPast) }) else { return }
+        guard let device = mostRecentComputer else { return }
         let link = FileTransferCenter.shared.link(for: device)
         guard link.canSendWithoutScreen else {
             connect(to: device)
@@ -443,7 +455,13 @@ final class MacWindowRouter {
     /// takes them, else the Mac used most recently.
     var sharedFilesDestination: String? {
         if openSessions > 0 { return "the computer you're connected to" }
-        return DeviceStore.shared.devices.max(by: { ($0.lastConnected ?? .distantPast) < ($1.lastConnected ?? .distantPast) })?.name
+        return mostRecentComputer?.name
+    }
+
+    /// The computer used most recently, never this Mac itself.
+    private var mostRecentComputer: SavedDevice? {
+        ThisMac.others(in: DeviceStore.shared.devices)
+            .max(by: { ($0.lastConnected ?? .distantPast) < ($1.lastConnected ?? .distantPast) })
     }
 
     func sessionWindowOpened() { openSessions += 1 }

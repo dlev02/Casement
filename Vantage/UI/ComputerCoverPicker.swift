@@ -24,7 +24,7 @@ struct ComputerCoverPicker: View {
     private let covers = ComputerCoverStore.shared
 
     var body: some View {
-        NavigationStack {
+        SheetStack("Cover") {
             Form {
                 Section {
                     preview
@@ -74,7 +74,6 @@ struct ComputerCoverPicker: View {
             #if os(macOS)
             .formStyle(.grouped)
             #endif
-            .navigationTitle("Cover")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

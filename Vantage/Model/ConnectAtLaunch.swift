@@ -29,9 +29,10 @@ enum ConnectAtLaunch {
 
     /// At launch: hands the chosen computer to `PendingConnection`, which opens it once App Lock
     /// clears, unless a widget, Siri, a link or a file asked for something first (they get half a
-    /// second to arrive, as a cold launch delivers them just after the first screen).
-    static func requestOnce() async {
-        guard let id = take() else { return }
+    /// second to arrive, as a cold launch delivers them just after the first screen). `skipping`
+    /// leaves out a computer this device can't open (on the Mac, the Mac itself).
+    static func requestOnce(skipping: (UUID) -> Bool = { _ in false }) async {
+        guard let id = take(), !skipping(id) else { return }
         try? await Task.sleep(for: .milliseconds(500))
         let pending = PendingConnection.shared
         guard pending.requestedMacID == nil, SharedFileInbox.shared.pending.isEmpty else { return }
