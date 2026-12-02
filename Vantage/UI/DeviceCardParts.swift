@@ -318,32 +318,44 @@ struct RoundActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary))
-                    if isBusy {
-                        ProgressView()
-                    } else {
-                        Image(systemName: symbol)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(isProminent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
-                    }
-                }
-                .frame(width: 56, height: 56)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
+            RoundActionLabel(title: title, symbol: symbol, isProminent: isProminent, isBusy: isBusy)
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
         .accessibilityLabel(title)
+    }
+}
+
+/// The 56 pt circle and caption shared by `RoundActionButton` and round action menus on Info.
+struct RoundActionLabel: View {
+    let title: String
+    let symbol: String
+    var isProminent = false
+    var isBusy = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary))
+                if isBusy {
+                    ProgressView()
+                } else {
+                    Image(systemName: symbol)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isProminent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+                }
+            }
+            .frame(width: 56, height: 56)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
     }
 }
 

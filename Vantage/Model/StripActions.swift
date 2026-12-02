@@ -132,5 +132,6 @@ struct SendFileAction {
     /// Something has moved (or is moving) this session, so Transfers… is worth offering.
     var hasTransfers = false
     var onSend: () -> Void = {}
+    var onSendPhotos: () -> Void = {}
     var onShowTransfers: () -> Void = {}
 }

@@ -72,8 +72,16 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `Documents/Received` (`UIFileSharingEnabled` +
   `LSSupportsOpeningDocumentsInPlace`: Files › On My iPad › Casement). Entry points: strip item
   `sendFile` (standard, before Mac Audio; a hairline ring shows progress; dimmed on older hosts;
-  long-press for Send Files… / Transfers…), session menu "Send Files to Mac…" / "Transfers…"
-  (always there), **`TransferCapsule`** (`TransferProgressViews.swift`): a glass capsule that appears
+  on iPhone and iPad tapping opens `SendSourcePopover` with Choose Files…, Choose Photos…, and
+  Transfers… when transfers exist — never a system `Menu`, which raises the keyboard in an iOS
+  session; on Mac and visionOS tapping opens Files and long-press offers Send Files… / Transfers…),
+  session panel/menu "Send Files to ⟨computer⟩…" / "Send Photos to ⟨computer⟩…" (iOS/iPadOS) /
+  "Transfers…" (always there), **`PhotoTransferPicker`** (iOS/iPadOS; multi-select `PhotosPicker`
+  for images, screenshots and videos with `preferredItemEncoding: .current`, streamed via
+  `FileRepresentation` into `FileTransferController.outboxDirectory` with clean sanitized filenames
+  via `photoTransferName` and handed to `sendOutboxCopy` so it shares the same resumable transfer
+  pipeline and auto-cleanup; also offered in the device list context menu as Send Photos…, Info's
+  Send Files menu, and Transfers' empty state and toolbar menu), **`TransferCapsule`** (`TransferProgressViews.swift`): a glass capsule that appears
   by itself in the session as soon as a run of files starts ("Report.pdf" / "Sending 3 of 12",
   percent, what's left, time; tap → Transfers), turns into a checkmark (or "2 of 3 files moved")
   when the run ends, and leaves after 2.6 s (8 s with VoiceOver); a run of only received files

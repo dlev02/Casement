@@ -492,6 +492,9 @@ struct RemoteSessionLayout: View {
         .fileImporter(isPresented: $model.isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { session.files.send(urls, securityScoped: true) }
         }
+        #if os(iOS)
+        .photoTransferPicker(isPresented: $model.isPickingPhotos) { session.files }
+        #endif
         .sheet(isPresented: $model.isShowingTransfers) {
             TransfersSheet(files: session.files, macName: device.name, host: host, canSend: model.canSendFiles)
                 .appLockCurtain()

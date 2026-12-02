@@ -19,6 +19,9 @@ struct TransfersView: View {
     var canSend = true
     @Environment(\.dismiss) private var dismiss
     @State private var showImporter = false
+    #if os(iOS)
+    @State private var showPhotoPicker = false
+    #endif
 
     private var active: [FileTransferController.Transfer] { files.transfers.filter(\.isActive) }
     private var finished: [FileTransferController.Transfer] { files.transfers.filter { !$0.isActive }.reversed() }
@@ -32,9 +35,16 @@ struct TransfersView: View {
                     Text("Send files to \(macName), or drop them onto its screen.")
                 } actions: {
                     if canSend {
+                        #if os(iOS)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) { emptySendButtons }
+                            VStack(spacing: 10) { emptySendButtons }
+                        }
+                        #else
                         Button("Send Files…") { showImporter = true }
                             .buttonStyle(.onCardProminent)
                             .prominentFill()
+                        #endif
                     }
                 }
             } else {
@@ -96,14 +106,43 @@ struct TransfersView: View {
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { files.send(urls, securityScoped: true) }
         }
+        #if os(iOS)
+        .photoTransferPicker(isPresented: $showPhotoPicker) { files }
+        #endif
     }
 
+    #if os(iOS)
+    @ViewBuilder private var emptySendButtons: some View {
+        Button("Send Files…") { showImporter = true }
+            .buttonStyle(.onCardProminent)
+            .prominentFill()
+            .accessibilityIdentifier("transfers.sendFile")
+        Button("Send Photos…") { showPhotoPicker = true }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("transfers.sendPhotos")
+    }
+
+    private var sendFilesButton: some View {
+        Menu {
+            Button { showImporter = true } label: {
+                Label("Choose Files…", systemImage: StripItem.sendFile.symbol)
+            }
+            Button { showPhotoPicker = true } label: {
+                Label("Choose Photos…", systemImage: "photo.on.rectangle")
+            }
+        } label: {
+            Label("Send Files…", systemImage: StripItem.sendFile.symbol)
+        }
+        .accessibilityIdentifier("transfers.sendFile")
+    }
+    #else
     private var sendFilesButton: some View {
         Button { showImporter = true } label: {
             Label("Send Files…", systemImage: StripItem.sendFile.symbol)
         }
         .accessibilityIdentifier("transfers.sendFile")
     }
+    #endif
 }
 
 /// Transfers in a sheet: its title, and on the Mac Send Files… on the header's trailing edge

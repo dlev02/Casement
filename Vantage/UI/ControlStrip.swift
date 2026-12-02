@@ -73,6 +73,11 @@ struct ControlStrip: View {
     /// The last modifier the user tapped, for its haptic. Modifiers that clear themselves after a
     /// key press stay quiet; only your own tap latches or releases one.
     @State private var modifierTap = ModifierTap()
+    #if os(iOS)
+    /// The strip's Send Files popover: Choose Files… or Choose Photos… (never a system `Menu`,
+    /// which raises the software keyboard in an iOS session).
+    @State private var isChoosingSendSource = false
+    #endif
 
     private var noun: HostNoun { HostNoun(host) }
     private var items: [StripItem] { entries.compactMap(\.item) }
@@ -473,10 +478,20 @@ struct ControlStrip: View {
         .accessibilityIdentifier("session.toolbar.macAudio")
     }
 
-    /// Opens the Files picker. While files are moving, a thin ring round the glyph fills with
-    /// their progress. Dimmed, with the reason as its VoiceOver hint, when the Mac can't take files.
+    /// Opens the Files picker (on iPhone and iPad, a compact popover choosing Files or Photos).
+    /// While files are moving, a thin ring round the glyph fills with their progress. Dimmed, with
+    /// the reason as its VoiceOver hint, when the computer can't take files.
     private var sendFileButton: some View {
-        Button { guarded { files.onSend(); afterAction(.sendFile) } } label: {
+        Button {
+            guarded {
+                #if os(iOS)
+                isChoosingSendSource = true
+                #else
+                files.onSend()
+                afterAction(.sendFile)
+                #endif
+            }
+        } label: {
             Image(systemName: StripItem.sendFile.symbol)
                 .overlay {
                     if let fraction = files.progress {
@@ -491,9 +506,17 @@ struct ControlStrip: View {
         .help(StripItem.sendFile.label)
         .accessibilityLabel(StripItem.sendFile.label)
         .accessibilityValue(files.progress.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
+        #if os(iOS)
+        .accessibilityHint(files.unavailableReason ?? "Choose files or photos on \(LocalDevice.this) to send to \(noun.the).")
+        .popover(isPresented: $isChoosingSendSource) {
+            SendSourcePopover(hasTransfers: files.hasTransfers,
+                              onChooseFiles: { pickSendSource { files.onSend() } },
+                              onChoosePhotos: { pickSendSource { files.onSendPhotos() } },
+                              onShowTransfers: { pickSendSource { files.onShowTransfers() } })
+                .presentationCompactAdaptation(.popover)
+        }
+        #else
         .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.the).")
-        .accessibilityIdentifier("session.toolbar.sendFile")
-        #if !os(iOS) // see `liveSurface`: a system menu raises the keyboard in an iOS session
         .contextMenu {
             Button(action: files.onSend) {
                 Label("Send Files…", systemImage: StripItem.sendFile.symbol)
@@ -504,7 +527,21 @@ struct ControlStrip: View {
             }
         }
         #endif
+        .accessibilityIdentifier("session.toolbar.sendFile")
     }
+
+    #if os(iOS)
+    /// Closes the popover first, then opens the chosen picker once it has gone so the system sheet
+    /// never fights the popover's dismissal.
+    private func pickSendSource(_ action: @escaping @MainActor () -> Void) {
+        isChoosingSendSource = false
+        afterAction(.sendFile)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            action()
+        }
+    }
+    #endif
 
     private func toggleCurtain() {
         withAnimation(.snappy(duration: 0.2)) { curtain.onToggle() }
@@ -773,6 +810,13 @@ struct ControlStrip: View {
         }
         .disabled(files.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.sendFile")
+        #if os(iOS)
+        Button(action: files.onSendPhotos) {
+            Label("Send Photos to \(noun.name)…", systemImage: "photo.on.rectangle")
+        }
+        .disabled(files.unavailableReason != nil)
+        .accessibilityIdentifier("session.menu.sendPhotos")
+        #endif
         Button(action: files.onShowTransfers) {
             Label("Transfers…", systemImage: "arrow.up.arrow.down")
         }

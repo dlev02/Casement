@@ -162,6 +162,7 @@ final class ScreenSessionModel {
     @ObservationIgnored private var connectionMeter = ConnectionMeter()
     var passwordPrompt: PasswordPrompt?
     var isPickingFiles = false
+    var isPickingPhotos = false
     var isShowingTransfers = false
     var isShowingDictationHistory = false
     var isEditingControls = false
@@ -1068,6 +1069,7 @@ final class ScreenSessionModel {
             progress: progress,
             hasTransfers: session.files.hasTransfers,
             onSend: { [weak self] in self?.isPickingFiles = true },
+            onSendPhotos: { [weak self] in self?.isPickingPhotos = true },
             onShowTransfers: { [weak self] in self?.isShowingTransfers = true })
     }
 
