@@ -1,0 +1,21 @@
+Casement 1.4 (16): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.14 on Mac and PC: https://github.com/dlev02/Casement/releases/tag/host-1.14
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.4.md
+
+FIXED IN THIS BUILD
+- A phone could get stuck on Connecting to a Mac on a slow or busy connection (needs Host 1.14).
+- Unlocking a Mac failed the first time when Screen Sharing had just started (needs Host 1.14).
+- Dictation keeps working when you switch to AirPods or another Bluetooth microphone, and falls back to the device's microphone if the headset sends no sound.
+- The keyboard opens as soon as Spotlight, Raycast, PC Search or Start opens, and after shortcuts like Command-L.
+- The collapsed control strip always keeps the session menu, and on iPhone an expanded strip folds up after a launcher or desktop switch.
+
+Everything new in 1.4 (Mac Touchscreen, Select Text, one device at a time, the connecting card) is still worth a try.
+
+WHAT TO TEST
+1. Connect from an iPhone to a Mac on a weak connection (cellular or far from Wi-Fi). The picture should arrive instead of staying on Connecting.
+2. Lock the Mac, then connect: it should unlock on the first try.
+3. Start dictation with AirPods, then take them out or switch the microphone. Dictation should carry on.
+4. Open Spotlight or Raycast from the control strip: the keyboard should open at once.
+
+Report anything broken from Settings > Report a Problem.
