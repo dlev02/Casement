@@ -55,7 +55,8 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             log.error("display \(self.displayID) isn't shareable (listed: \(content.displays.map(\.displayID), privacy: .public))")
             throw CaptureError.displayNotFound
         }
-        let filter = makeFilter(display: display, content: content)
+        let curtainAtStart = CurtainWindows.current
+        let filter = makeFilter(display: display, content: content, curtain: curtainAtStart)
         // Whatever was asked before the start (the pointer's visibility) is in the first frame.
         let settings = configLock.withLock {
             applied = wanted
@@ -69,13 +70,14 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             self.filter = filter
         }
         log.info("capture started for display \(self.displayID) at \(self.pixelWidth)x\(self.pixelHeight)@\(settings.fps)\(settings.showsCursor ? "" : ", no pointer", privacy: .public)")
+        // If curtain windows changed while the stream was starting, apply the new exclusion now.
+        if CurtainWindows.current != curtainAtStart { await refreshFilter() }
         // A change asked while the stream was starting.
         applyWantedSoon()
     }
 
-    private func makeFilter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+    private func makeFilter(display: SCDisplay, content: SCShareableContent, curtain: [CGWindowID]) -> SCContentFilter {
         // The curtain is on this Mac's panels, never in the picture.
-        let curtain = CurtainWindows.current
         let excluded = content.applications.filter { excludedBundleIDs.contains($0.bundleIdentifier) }
         guard !excluded.isEmpty else {
             return SCContentFilter(display: display, excludingWindows: content.windows.filter { curtain.contains($0.windowID) })
@@ -86,14 +88,30 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     }
 
     /// The curtain's windows came or went: the running stream follows without restarting.
+    /// Waits briefly if a newly ordered curtain window hasn't appeared in `SCShareableContent` yet,
+    /// so the filter already excludes it before `ScreenCurtain` turns its alpha to 1.
     func refreshFilter() async {
-        guard let stream else { return }
+        guard let stream = configLock.withLock({ self.stream }) else { return }
+        let started = ContinuousClock.now
+        let wantedCurtain = CurtainWindows.current
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            if !wantedCurtain.isEmpty, excludedBundleIDs.isEmpty {
+                for _ in 0 ..< 5 {
+                    let listed = Set(content.windows.map(\.windowID))
+                    if wantedCurtain.allSatisfy({ listed.contains($0) }) { break }
+                    try? await Task.sleep(for: .milliseconds(15))
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                }
+            }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-            let filter = makeFilter(display: display, content: content)
+            let filter = makeFilter(display: display, content: content, curtain: wantedCurtain)
             try await stream.updateContentFilter(filter)
             configLock.withLock { self.filter = filter }
+            let elapsed = ContinuousClock.now - started
+            let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            let matched = content.windows.filter { wantedCurtain.contains($0.windowID) }.count
+            log.info("capture filter updated in \(millis) ms (excluding \(matched)/\(wantedCurtain.count) curtain window(s))")
         } catch {
             log.error("couldn't update the capture filter: \(error.localizedDescription, privacy: .public)")
         }

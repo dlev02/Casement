@@ -27,7 +27,8 @@ above), answer the prompt. A synthetic host never touches the Keychain: its iden
 of its own, `~/Library/Application Support/Vantage Host/Synthetic/device-identity`
 (`SyntheticHostEnvironment.loadOrCreateIdentity`, mode 0600 in a 0700 folder, made on the first
 launch and kept, so a device that saved a synthetic host keeps matching it; delete the file to give
-it a new identity), so an unsigned synthetic host streams with no prompt. Hosts launched together
+it a new identity, or launch with `--fresh-identity` for a throwaway one that a simulator which
+already saved the shared host meets as a new computer instead of refusing it), so an unsigned synthetic host streams with no prompt. Hosts launched together
 (the UI tests start several) take turns through `device-identity.lock` beside it and link a
 privately written temporary file into place, so they all come up with the one identity and none
 overwrites another's; an existing file is checked before it's trusted (a regular file of the

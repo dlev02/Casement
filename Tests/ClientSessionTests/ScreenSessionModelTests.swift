@@ -39,6 +39,7 @@ private final class MockScreenHost: @unchecked Sendable {
     private var dropped = false
     private var engines: [FileTransferEngine] = []
     private var displayEvents: [DisplayEvent] = []
+    private var inputEvents: [(message: Message, at: ContinuousClock.Instant)] = []
     private var screenChannel: MessageChannel?
 
     /// Answers the last stream request, as a host does once its display is fitted.
@@ -51,6 +52,7 @@ private final class MockScreenHost: @unchecked Sendable {
     var port: UInt16 { listener.port!.rawValue }
     var screenCount: Int { lock.withLock { screens } }
     var receivedDisplayEvents: [DisplayEvent] { lock.withLock { displayEvents } }
+    var receivedInputEvents: [(message: Message, at: ContinuousClock.Instant)] { lock.withLock { inputEvents } }
 
     init(keepsFiles: Bool, behaviour: ScreenBehaviour = .stay, curtainRefusal: String? = nil,
          canManageVirtualDisplay: Bool = false, platform: HostPlatform? = nil) async throws {
@@ -126,6 +128,8 @@ private final class MockScreenHost: @unchecked Sendable {
                 lock.withLock { displayEvents.append(.select(select)) }
             case .hostCommand(let command) where command.command == .restoreDisplays:
                 lock.withLock { displayEvents.append(.restoreDisplays) }
+            case .textInput, .keyEvent:
+                lock.withLock { inputEvents.append((message, .now)) }
             default:
                 break
             }
@@ -486,5 +490,41 @@ struct ScreenSessionModelTests {
             #expect(host.receivedDisplayEvents[2] == .restoreDisplays)
             model.stop()
         }
+    }
+
+    /// Dictation Send + Return waits after `textInput` before sending Return so Electron and
+    /// Chromium apps finish committing the text first, while keeping the `.sent(pressedReturn: true)`
+    /// state and disabled Undo intact.
+    @Test @MainActor func dictationSendAndReturnWaitsBeforePressingReturn() async throws {
+        let host = try await MockScreenHost(keepsFiles: true, platform: .macOS)
+        defer { host.stop() }
+        let store = FakeStore(device: SavedDevice(name: "Studio Mac", host: "127.0.0.1", port: host.port, os: "macOS"))
+        let model = try makeModel(host: host, store: store)
+        model.start(viewport: viewport)
+        try await waitUntil("connected") { model.isConnected }
+
+        model.dictation.text = "Ship it"
+        model.dictation.sendText(pressReturn: true)
+
+        #expect(model.dictation.phase == .sent(pressedReturn: true))
+        #expect(model.sentDictation?.text == "Ship it" && model.sentDictation?.method == nil)
+
+        try await waitUntil("text and Return received") { host.receivedInputEvents.count == 3 }
+        let events = host.receivedInputEvents
+        guard case .textInput(let typed) = events[0].message,
+              case .keyEvent(let down) = events[1].message,
+              case .keyEvent(let up) = events[2].message else {
+            Issue.record("unexpected input sequence: \(events.map(\.message))")
+            model.stop()
+            return
+        }
+        #expect(typed.text == "Ship it")
+        #expect(down.keyCode == 0x24 && down.isDown)
+        #expect(up.keyCode == 0x24 && !up.isDown)
+        #expect(events[1].at - events[0].at >= ScreenSessionModel.dictationReturnDelay - .milliseconds(30))
+        // The delayed Return belongs to this dictation and must not dismiss its sent card.
+        #expect(model.dictation.phase == .sent(pressedReturn: true))
+        #expect(model.sentDictation?.method == nil)
+        model.stop()
     }
 }

@@ -84,7 +84,13 @@ struct DeviceListScreen: View {
                                showsPicture: showsPictures, availability: status(of: device), isStale: availability.stale.contains(device.id),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
-                               onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
+                               onSendFiles: { actions.sendFiles(to: device) },
+                               onSendPhotos: {
+                                   #if os(iOS)
+                                   actions.sendPhotos(to: device)
+                                   #endif
+                               },
+                               dropFiles: { transfers.link(for: device).files })
                 .swipeActions {
                     Button(role: .destructive) { actions.deviceToDelete = device } label: { Label("Remove", systemImage: "trash") }
                     Button { actions.editingDevice = device } label: { Label("Edit", systemImage: "pencil") }.tint(.blue)
@@ -111,7 +117,13 @@ struct DeviceListScreen: View {
                                isStale: availability.stale.contains(device.id),
                                files: transfers.files(for: device.id),
                                onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
-                               onSendFiles: { actions.sendFiles(to: device) }, dropFiles: { transfers.link(for: device).files })
+                               onSendFiles: { actions.sendFiles(to: device) },
+                               onSendPhotos: {
+                                   #if os(iOS)
+                                   actions.sendPhotos(to: device)
+                                   #endif
+                               },
+                               dropFiles: { transfers.link(for: device).files })
                     .contextMenu { DeviceMenu(device: device, actions: actions) }
                 }
                 if store.searchText.isEmpty {
@@ -232,9 +244,12 @@ final class DeviceActions {
     var deviceToDelete: SavedDevice?
     var deviceToLogIn: SavedDevice?
     var transfersDevice: SavedDevice?
-    /// Send Files… picks files for this Mac without opening its screen.
+    /// Send Files… / Send Photos… picks items for this computer without opening its screen.
     var sendFilesDevice: SavedDevice?
     var showSendFiles = false
+    #if os(iOS)
+    var showSendPhotos = false
+    #endif
     /// Trackpad & Keyboard: this device as the Mac's trackpad and keyboard, with no picture.
     var inputOnlyDevice: SavedDevice?
     /// Connect from a menu or Info: the list opens this computer's session and clears it.
@@ -269,6 +284,14 @@ final class DeviceActions {
         sendFilesDevice = device
         showSendFiles = true
     }
+
+    #if os(iOS)
+    /// Photos, screenshots and videos from Photos, sent over the same resumable file channel.
+    func sendPhotos(to device: SavedDevice) {
+        sendFilesDevice = device
+        showSendPhotos = true
+    }
+    #endif
 
     /// Log In from a menu or swipe. Where Face ID (or Touch ID, or the passcode) is asked before
     /// the password leaves the Keychain, that prompt is the confirmation; elsewhere a dialog asks.
@@ -342,6 +365,11 @@ private struct DeviceActionPresentations: ViewModifier {
                 guard case .success(let urls) = result, !urls.isEmpty, let device = actions.sendFilesDevice else { return }
                 transfers.link(for: device).files.send(urls, securityScoped: true)
             }
+            #if os(iOS)
+            .photoTransferPicker(isPresented: $actions.showSendPhotos) {
+                actions.sendFilesDevice.map { transfers.link(for: $0).files }
+            }
+            #endif
             .confirmationDialog(
                 actions.deviceToDelete.map { "Remove “\($0.name)”?" } ?? "",
                 isPresented: Binding(get: { actions.deviceToDelete != nil }, set: { if !$0 { actions.deviceToDelete = nil } }),
@@ -399,6 +427,9 @@ struct DeviceMenu: View {
             }
             #endif
             Button { actions.sendFiles(to: device) } label: { Label("Send Files…", systemImage: StripItem.sendFile.symbol) }
+            #if os(iOS)
+            Button { actions.sendPhotos(to: device) } label: { Label("Send Photos…", systemImage: "photo.on.rectangle") }
+            #endif
             if transfers.files(for: device.id)?.hasTransfers == true {
                 Button { actions.transfersDevice = device } label: { Label("Transfers…", systemImage: "arrow.up.arrow.down") }
             }
@@ -601,6 +632,7 @@ private struct DeviceListItem: View {
     let onOpen: () -> Void
     let onShowTransfers: () -> Void
     let onSendFiles: () -> Void
+    var onSendPhotos: () -> Void = {}
     /// Files dropped on the row go to this Mac's queue.
     let dropFiles: () -> FileTransferController
     @State private var isDropTargeted = false
@@ -637,6 +669,9 @@ private struct DeviceListItem: View {
             }
             .rowButtonStyle(in: cellShape)
             .accessibilityAction(named: "Send Files") { onSendFiles() }
+            #if os(iOS)
+            .accessibilityAction(named: "Send Photos") { onSendPhotos() }
+            #endif
             if let files, files.hasActiveTransfers {
                 DeviceTransferBadge(files: files, macName: device.name, onOpen: onShowTransfers)
                     // Under the name, past the icon (or picture) and its spacing.
@@ -680,6 +715,7 @@ struct DeviceCard: View {
     var onOpen: () -> Void = {}
     var onShowTransfers: () -> Void = {}
     var onSendFiles: () -> Void = {}
+    var onSendPhotos: () -> Void = {}
     var dropFiles: (() -> FileTransferController)?
     @State private var isDropTargeted = false
     var body: some View {
@@ -714,6 +750,9 @@ struct DeviceCard: View {
             }
             .rowButtonStyle(in: .rect(cornerRadius: 20, style: .continuous))
             .accessibilityAction(named: "Send Files") { onSendFiles() }
+            #if os(iOS)
+            .accessibilityAction(named: "Send Photos") { onSendPhotos() }
+            #endif
             if let files, files.hasActiveTransfers {
                 DeviceTransferBadge(files: files, macName: device.name, onOpen: onShowTransfers)
                     .padding([.horizontal, .bottom], 16)

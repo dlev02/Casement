@@ -8,10 +8,18 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   on a regular-width iPad), live as recognised with a one-line prompt before the first, editable
   in review; a slim top line (status, the clock, the engine's name once there is text and only
   when it says something, History) and under the words compact round glass buttons: Cancel,
-  the microphone, the language, then Undo, Send + Return and Send. The glass button style pads
-  its label, so `RoundButton.side` is 30 for a ~46 pt circle; the row falls back to tighter
-  spacing (`ViewThatFits`) on a narrow phone (at 46 + 10 it overflowed an upright iPhone and
-  pushed the strip off screen). A tap on the live words stops listening and opens them for
+  the microphone, the language, then Undo, Send + Return and Send. On wider cards (iPad, Mac,
+  Vision Pro, landscape phones) Send + Return (`Send ⏎`) and Send render as labeled Liquid Glass
+  capsule pills matching `RoundButton`'s height; `ViewThatFits` falls back to tighter spacing and
+  compact round buttons on a narrow phone or at large text sizes (at 46 + 10 it overflowed an
+  upright iPhone and pushed the strip off screen). While dictation is active on iPad, the floating
+  viewport minimap hides so it never overlaps the panel. **Send + Return timing**:
+  `ScreenSessionModel.deliverDictation` waits `dictationReturnDelay` (150 ms) after `textInput`
+  before tapping Return (`0x24`), keeping `.sent(pressedReturn: true)` and disabled Undo intact;
+  both hosts (`HostSession`, `HostSessionCore`) also enforce a short settle window (`60 ms` after
+  typed text, `150 ms` after pasted text) before injecting a following key down so a HID Return
+  cannot overtake CGEvent Unicode text or arrive before an Electron/Chromium app commits a paste.
+  A tap on the live words stops listening and opens them for
   editing (also an Edit accessibility action). **Mute** is Pause/Resume as one button where Drew
   drew it: `mic.fill` with a red ring that follows the level while listening (none with Reduce
   Motion), `mic.slash.fill` while paused ("Muted"), `mic` after listening (tap starts again,

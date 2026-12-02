@@ -166,30 +166,84 @@ struct DeviceInfoSheet: View {
             VStack(spacing: 10) {
                 ForEach(items) { item in
                     // Words only: beside a symbol they broke inside the word ("Track-pad", "Senc").
-                    Button(action: item.action) {
-                        Text(item.title)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity)
+                    #if os(iOS)
+                    if item.id == "sendFiles", let actions {
+                        Menu {
+                            sendFilesMenuItems(device, actions: actions)
+                        } label: {
+                            Text(item.title)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.accentColor)
+                        .accessibilityIdentifier(item.identifier)
+                    } else {
+                        accessibilityActionButton(item)
                     }
-                    .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
-                    .tint(item.isProminent ? Color("ProminentFill") : .accentColor)
-                    .accessibilityIdentifier(item.identifier)
+                    #else
+                    accessibilityActionButton(item)
+                    #endif
                 }
             }
             .padding(.horizontal, 16)
         } else {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(items) { item in
+                    #if os(iOS)
+                    if item.id == "sendFiles", let actions {
+                        Menu {
+                            sendFilesMenuItems(device, actions: actions)
+                        } label: {
+                            RoundActionLabel(title: item.title, symbol: item.symbol, isProminent: item.isProminent, isBusy: item.isBusy)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.title)
+                        .accessibilityIdentifier(item.identifier)
+                    } else {
+                        RoundActionButton(title: item.title, symbol: item.symbol, isProminent: item.isProminent,
+                                          isBusy: item.isBusy, action: item.action)
+                            .accessibilityIdentifier(item.identifier)
+                    }
+                    #else
                     RoundActionButton(title: item.title, symbol: item.symbol, isProminent: item.isProminent,
                                       isBusy: item.isBusy, action: item.action)
                         .accessibilityIdentifier(item.identifier)
+                    #endif
                 }
             }
             .frame(maxWidth: 420)
             .padding(.horizontal, 8)
         }
     }
+
+    private func accessibilityActionButton(_ item: ActionItem) -> some View {
+        Button(action: item.action) {
+            Text(item.title)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(item.isProminent ? AnyPrimitiveButtonStyle(.borderedProminent) : AnyPrimitiveButtonStyle(.bordered))
+        .tint(item.isProminent ? Color("ProminentFill") : .accentColor)
+        .accessibilityIdentifier(item.identifier)
+    }
+
+    #if os(iOS)
+    @ViewBuilder private func sendFilesMenuItems(_ device: SavedDevice, actions: DeviceActions) -> some View {
+        Button {
+            actions.closeInfo { actions.sendFiles(to: device) }
+        } label: {
+            Label("Choose Files…", systemImage: StripItem.sendFile.symbol)
+        }
+        Button {
+            actions.closeInfo { actions.sendPhotos(to: device) }
+        } label: {
+            Label("Choose Photos…", systemImage: "photo.on.rectangle")
+        }
+    }
+    #endif
 
     private struct ActionItem: Identifiable {
         let id: String

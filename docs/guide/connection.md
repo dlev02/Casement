@@ -94,8 +94,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `ScreenHandoff`, claimed in `HostSession.handshake`; PC `HostListener.TakeOverScreenAsync`).
   Availability checks and files-only sessions never claim, so they displace nothing and are never
   displaced, and a file channel carries on as always; a Mac's Trackpad & Keyboard session neither
-  takes nor loses the screen (no picture to fight over); the same device's older session is left to
-  the usual reconnect. The displaced client goes to `ClientSession.State.handedOff` (also when the
+  takes nor loses the screen (no picture to fight over). The same device's older screen session is
+  ended the same way (2026-12-02): one a quit or relaunched app left behind showed in the Mac menu as
+  a second device with "No picture right now" and kept holding Curtain after the new session turned
+  it off (`HostSessionTests.theSameDevicesOlderSessionEndsWhenItComesBack`). The displaced client goes to `ClientSession.State.handedOff` (also when the
   goodbye arrives mid-handshake): nothing reconnects by itself, coming back to the app included
   (`retryNow` skips it), so two devices never take it back and forth; the card's Use Here connects
   on purpose. An older client ignores the two fields and shows the session as ended. Tests:

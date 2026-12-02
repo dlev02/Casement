@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Network
 import Testing
+import UniformTypeIdentifiers
 import VantageCore
 @testable import VantageClientLogic
 
@@ -688,6 +689,16 @@ struct FileTransferSessionTests {
         inbox.decline()
         #expect(inbox.offered.isEmpty && inbox.take().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    /// Picked Photos assets keep meaningful filenames (`IMG_4821.HEIC`), replace bare UUID temp
+    /// names from PhotosUI with `Photo` / `Video`, and preserve original extensions.
+    @Test func photoTransferNamePreservesCleanNamesAndCleansUUIDs() {
+        #expect(FileTransferController.photoTransferName(for: "IMG_4821.HEIC", types: [.heic], index: 1, total: 1) == "IMG_4821.HEIC")
+        #expect(FileTransferController.photoTransferName(for: "F3A1B2C4-1234-5678-90AB-CDEF12345678.png", types: [.png], index: 1, total: 1) == "Photo.png")
+        #expect(FileTransferController.photoTransferName(for: "F3A1B2C4-1234-5678-90AB-CDEF12345678.heic", types: [.heic], index: 2, total: 3) == "Photo 2.heic")
+        #expect(FileTransferController.photoTransferName(for: "F3A1B2C4-1234-5678-90AB-CDEF12345678.mov", types: [.quickTimeMovie], index: 1, total: 1) == "Video.mov")
+        #expect(FileTransferController.photoTransferName(for: "", types: [.mpeg4Movie], index: 3, total: 4) == "Video 3.mp4")
     }
 }
 

@@ -162,6 +162,7 @@ final class ScreenSessionModel {
     @ObservationIgnored private var connectionMeter = ConnectionMeter()
     var passwordPrompt: PasswordPrompt?
     var isPickingFiles = false
+    var isPickingPhotos = false
     var isShowingTransfers = false
     var isShowingDictationHistory = false
     var isEditingControls = false
@@ -273,6 +274,13 @@ final class ScreenSessionModel {
     private var screenSharingTask: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var autoUnlockTask: Task<Void, Never>?
+    private var dictationReturnTask: Task<Void, Never>?
+    /// Suppresses clearing the `.sent(pressedReturn: true)` card when the dictation's own delayed
+    /// Return fires through `input.send`.
+    private var sendingDictationReturn = false
+    /// How long Send + Return waits after `textInput` before pressing Return, so Electron and
+    /// Chromium apps finish committing typed or pasted text before Return submits it.
+    static let dictationReturnDelay: Duration = .milliseconds(150)
     private var watchers: [Task<Void, Never>] = []
     /// Keeps the computer's last screen for the list while the picture is live (`LastScreenStore`).
     @ObservationIgnored private var lastScreen: LastScreenRecorder?
@@ -474,6 +482,8 @@ final class ScreenSessionModel {
         confirmationTask = nil
         autoUnlockTask?.cancel()
         autoUnlockTask = nil
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
         for watcher in watchers { watcher.cancel() }
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -554,6 +564,8 @@ final class ScreenSessionModel {
     /// The app left the screen (background, the Mac going to sleep): let go of the connection
     /// and anything held, keeping the intent to come back.
     func suspend() {
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
         noteLeaving()
@@ -588,6 +600,8 @@ final class ScreenSessionModel {
             suspend()
             return
         }
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
         noteLeaving()
@@ -1068,6 +1082,7 @@ final class ScreenSessionModel {
             progress: progress,
             hasTransfers: session.files.hasTransfers,
             onSend: { [weak self] in self?.isPickingFiles = true },
+            onSendPhotos: { [weak self] in self?.isPickingPhotos = true },
             onShowTransfers: { [weak self] in self?.isShowingTransfers = true })
     }
 
@@ -1229,6 +1244,8 @@ final class ScreenSessionModel {
         guard !isSelectingText, canSelectText else { return }
         sendHostCommand(.releaseAllInput)
         stickyModifiers = []
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
         if dictation.isListening { dictation.stop(then: .review) }
         isShowingSessionPanel = false
         isShowingAppKeys = false
@@ -1581,9 +1598,32 @@ final class ScreenSessionModel {
         }
         if case .pointerEvent(let event) = message, event.action != .down { return }
         if case .touchEvent(let event) = message, !event.contacts.contains(where: { $0.phase == .down }) { return }
+        guard !sendingDictationReturn else { return }
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
         if sentDictation != nil { sentDictation = nil }
         dictation.closeSent()
         clipboardOffer.clear()
+    }
+
+    /// Sends dictated text and, when asked, presses Return after a short settle pause so Electron
+    /// and Chromium apps finish committing typed or pasted text before Return submits it.
+    private func deliverDictation(_ text: String, pressReturn: Bool) {
+        dictationReturnTask?.cancel()
+        dictationReturnTask = nil
+        input.typeText(text)
+        DictationHistory.shared.add(text, computer: savedDevice.name)
+        // After the send above, which clears the last one.
+        sentDictation = DictationUndo(text: text, pressedReturn: pressReturn, host: hostPlatform)
+        guard pressReturn else { return }
+        dictationReturnTask = Task { [weak self] in
+            do { try await Task.sleep(for: Self.dictationReturnDelay) } catch { return }
+            guard let self, isConnected, !isSelectingText else { return }
+            dictationReturnTask = nil
+            sendingDictationReturn = true
+            input.tapChord(keyCode: 0x24, modifiers: [])
+            sendingDictationReturn = false
+        }
     }
 
     /// Dictated text copied rather than typed (a secure field on the Mac was in the way).
@@ -1623,12 +1663,8 @@ final class ScreenSessionModel {
         dictation.computerTranscribes = { [weak self] in
             self?.session.dictationEngines?.contains { $0 == .macWhisper || $0 == .parakeet } == true
         }
-        dictation.deliver = { [weak self, input] text, pressReturn in
-            input.typeText(text)
-            if pressReturn { input.tapChord(keyCode: 0x24, modifiers: []) }
-            DictationHistory.shared.add(text, computer: self?.savedDevice.name)
-            // After the sends above, which clear the last one.
-            if let self { sentDictation = DictationUndo(text: text, pressedReturn: pressReturn, host: hostPlatform) }
+        dictation.deliver = { [weak self] text, pressReturn in
+            self?.deliverDictation(text, pressReturn: pressReturn)
         }
         dictation.onMicrophoneActive = { [macAudio] active in macAudio.setMicrophoneActive(active) }
     }

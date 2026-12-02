@@ -46,6 +46,13 @@ public sealed class HostSessionCore
     /// </summary>
     public const double IdleDirtyRatio = 0.0001;
 
+    /// <summary>
+    /// How long a key press waits after a typed or pasted <c>textInput</c>, so Chromium and Electron
+    /// apps finish committing the text before a trailing Return submits it.
+    /// </summary>
+    public static readonly TimeSpan TypeTextSettleDelay = TimeSpan.FromMilliseconds(60);
+    public static readonly TimeSpan PasteSettleDelay = TimeSpan.FromMilliseconds(150);
+
     private readonly HostListener _listener;
     private readonly HostEnvironment _env;
     private readonly FramedConnection _connection;
@@ -73,6 +80,7 @@ public sealed class HostSessionCore
     private DateTimeOffset? _captureFailsUntil;
     private bool _monitoring;
     private IInputSink? _input;
+    private DateTimeOffset? _textSettleUntil;
     private IDisposable? _clipboardWatch;
     /// <summary>The clipboard as the session started has gone to the device (once; capture restarts don't resend it).</summary>
     private bool _sentInitialClipboard;
@@ -341,6 +349,17 @@ public sealed class HostSessionCore
                 break;
             case KeyEvent key:
                 _video?.NoteInput();
+                if (key.IsDown && _textSettleUntil is { } settleUntil)
+                {
+                    _textSettleUntil = null;
+                    var remaining = settleUntil - _env.Time.GetUtcNow();
+                    if (remaining > TimeSpan.Zero)
+                    {
+                        try { await Task.Delay(remaining, _env.Time, _ended.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) { return; }
+                        if (State != SessionState.Streaming) return;
+                    }
+                }
                 if (AdmitsInput(!key.IsDown)) _input?.Key(key);
                 break;
             case TextInput text:
@@ -349,7 +368,9 @@ public sealed class HostSessionCore
                     // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
                     // Chromium and Electron apps drop keys from a fast burst of typed text. A
                     // clipboard another app is holding falls back to typing, so nothing is lost.
-                    if (!ClipboardPaster.ShouldPaste(text.Text) || !_listener.Paster.Paste(text.Text, input)) input.Text(text.Text);
+                    var pasted = ClipboardPaster.ShouldPaste(text.Text) && _listener.Paster.Paste(text.Text, input);
+                    if (!pasted) input.Text(text.Text);
+                    _textSettleUntil = _env.Time.GetUtcNow() + (pasted ? PasteSettleDelay : TypeTextSettleDelay);
                 }
                 break;
             case ClipboardPayload clipboard:

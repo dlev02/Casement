@@ -492,6 +492,9 @@ struct RemoteSessionLayout: View {
         .fileImporter(isPresented: $model.isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { session.files.send(urls, securityScoped: true) }
         }
+        #if os(iOS)
+        .photoTransferPicker(isPresented: $model.isPickingPhotos) { session.files }
+        #endif
         .sheet(isPresented: $model.isShowingTransfers) {
             TransfersSheet(files: session.files, macName: device.name, host: host, canSend: model.canSendFiles)
                 .appLockCurtain()
@@ -935,10 +938,11 @@ struct RemoteSessionLayout: View {
 
     /// Full-width iPad: the viewport minimap floats on glass at the trailing edge just above the
     /// keyboard, while the keyboard hides part of the picture, and steps up above the strip when
-    /// the strip sits there, so it never covers it. It takes no focus, so the keyboard stays up.
+    /// the strip sits there, so it never covers it. Steps aside while dictation is active so it
+    /// never overlaps the dictation panel. It takes no focus, so the keyboard stays up.
     /// Compact screens have it in the key row instead.
     private var floatingViewportMinimap: some View {
-        let frame = usesCompactKeyboardBar || !showKeyboard || !model.isConnected || model.input.viewport.visibleRange == nil
+        let frame = usesCompactKeyboardBar || !showKeyboard || !model.isConnected || model.dictation.isActive || model.input.viewport.visibleRange == nil
             ? nil : floatingMinimapFrame
         return GeometryReader { proxy in
             if let frame {

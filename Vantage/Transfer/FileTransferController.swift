@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import VantageCore
 import os
 
@@ -227,6 +228,28 @@ final class FileTransferController {
     /// Queues a file `copyToOutbox` made; it's deleted once the transfer ends.
     func sendOutboxCopy(_ copy: URL) {
         enqueue(copy, name: copy.lastPathComponent, source: Source(url: copy, securityScoped: false, temporary: true))
+    }
+
+    /// Gives an exported Photos asset a clean, sanitized filename while preserving its original
+    /// extension. Meaningful names (`IMG_4821.HEIC`) are kept; bare UUID temp names from PhotosUI
+    /// become `Photo.heic` / `Video.mov` (numbered when multiple items are picked together).
+    nonisolated static func photoTransferName(for filename: String, types: [UTType], index: Int, total: Int) -> String {
+        let isVideo = types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+        let nsName = filename as NSString
+        let rawExtension = nsName.pathExtension
+        let ext = !rawExtension.isEmpty
+            ? rawExtension
+            : (types.compactMap(\.preferredFilenameExtension).first ?? (isVideo ? "mov" : "jpg"))
+        let stem = nsName.deletingPathExtension
+        let hasCleanStem = !stem.isEmpty && UUID(uuidString: stem) == nil
+        let base: String
+        if hasCleanStem {
+            base = stem
+        } else {
+            let noun = isVideo ? "Video" : "Photo"
+            base = total > 1 ? "\(noun) \(index)" : noun
+        }
+        return FileNames.sanitize("\(base).\(ext)")
     }
 
     private func enqueue(_ url: URL, name: String, source: Source) {

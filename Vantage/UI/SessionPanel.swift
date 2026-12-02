@@ -363,6 +363,10 @@ struct SessionPanel: View {
                     disabledReason: model.sendFileAction.unavailableReason) {
                     closeThen { model.sendFileAction.onSend() }
                 }
+                row("Send Photos to \(host.name)…", symbol: "photo.on.rectangle", identifier: "session.menu.sendPhotos",
+                    disabledReason: model.sendFileAction.unavailableReason) {
+                    closeThen { model.sendFileAction.onSendPhotos() }
+                }
                 row("Transfers…", symbol: "arrow.up.arrow.down", identifier: "session.menu.transfers") {
                     closeThen { model.isShowingTransfers = true }
                 }

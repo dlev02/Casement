@@ -943,7 +943,11 @@ extension HelpScreen {
     private static let receivedFilesPlace = "in the Files app, under On My iPad (or On My iPhone) › Casement › Received"
     private static let listMenuGesture = "long-press"
     #endif
+    #if os(visionOS)
     private static let sendFilesAnswer = "Use Send Files in the control strip, drop files onto the computer's screen, or choose Send Files… when you \(listMenuGesture) a computer in the list, without opening its screen at all. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
+    #else
+    private static let sendFilesAnswer = "Use Send Files in the control strip to choose files or photos, pick Send Files… or Send Photos… in the session panel, in Transfers, or when you \(listMenuGesture) a computer in the list (without opening its screen at all), or drop files onto the computer's screen. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
+    #endif
     #if os(visionOS)
     private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, choose Send Clipboard in the session menu. Text, rich text, and images are supported; files go through Send Files instead."
     #else

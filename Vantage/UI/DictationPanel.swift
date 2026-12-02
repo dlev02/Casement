@@ -269,15 +269,18 @@ struct DictationPanel: View {
         }
     }
 
-    /// The row at its spacing where it fits, tighter on a narrow phone.
+    /// The row with labeled Send pills where they fit (iPad, Mac, Vision Pro, landscape phone),
+    /// falling back to tighter spacing and compact round buttons on a narrow phone or large text.
     private var buttons: some View {
         ViewThatFits(in: .horizontal) {
-            buttonRow(spacing: 10)
-            buttonRow(spacing: 4)
+            buttonRow(spacing: 10, labeledSend: true)
+            buttonRow(spacing: 6, labeledSend: true)
+            buttonRow(spacing: 10, labeledSend: false)
+            buttonRow(spacing: 4, labeledSend: false)
         }
     }
 
-    private func buttonRow(spacing: CGFloat) -> some View {
+    private func buttonRow(spacing: CGFloat, labeledSend: Bool) -> some View {
         HStack(spacing: spacing) {
             RoundButton(title: dictation.isSent ? "Close" : "Cancel", symbol: "xmark") {
                 if dictation.isSent { dictation.closeSent() } else { dictation.cancel() }
@@ -297,28 +300,69 @@ struct DictationPanel: View {
             } else {
                 undoButton
                 if isTypingBlocked || isFailedWithText {
-                    RoundButton(title: "Copy", symbol: "doc.on.doc", isProminent: true) {
-                        onCopy(dictation.text)
-                        dictation.cancel()
+                    if labeledSend {
+                        PillButton(title: "Copy", isProminent: true) {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        } action: {
+                            onCopy(dictation.text)
+                            dictation.cancel()
+                        }
+                        .disabled(dictation.text.isEmpty)
+                    } else {
+                        RoundButton(title: "Copy", symbol: "doc.on.doc", isProminent: true) {
+                            onCopy(dictation.text)
+                            dictation.cancel()
+                        }
+                        .disabled(dictation.text.isEmpty)
                     }
-                    .disabled(dictation.text.isEmpty)
                 } else {
-                    RoundButton(title: "Send + Return", symbol: "return") {
-                        dictation.stop(then: .send(pressReturn: true))
-                    }
-                    .disabled(!canSend)
-                    .accessibilityHint("Types the text on \(host.the), then presses Return.")
-                    .accessibilityIdentifier("dictation.sendReturn")
-                    RoundButton(title: "Send", symbol: "arrow.up", isProminent: true) {
-                        dictation.stop(then: .send(pressReturn: false))
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSend)
-                    .accessibilityHint("Types the text on \(host.the).")
-                    .accessibilityIdentifier("dictation.send")
+                    sendReturnButton(labeled: labeledSend)
+                    sendButton(labeled: labeledSend)
                 }
             }
         }
+    }
+
+    @ViewBuilder private func sendReturnButton(labeled: Bool) -> some View {
+        let action = { dictation.stop(then: .send(pressReturn: true)) }
+        Group {
+            if labeled {
+                PillButton(title: "Send + Return") {
+                    HStack(spacing: 4) {
+                        Text("Send")
+                        Image(systemName: "return")
+                            .font(.footnote.weight(.bold))
+                            .accessibilityHidden(true)
+                    }
+                } action: {
+                    action()
+                }
+            } else {
+                RoundButton(title: "Send + Return", symbol: "return", action: action)
+            }
+        }
+        .disabled(!canSend)
+        .accessibilityHint("Types the text on \(host.the), then presses Return.")
+        .accessibilityIdentifier("dictation.sendReturn")
+    }
+
+    @ViewBuilder private func sendButton(labeled: Bool) -> some View {
+        let action = { dictation.stop(then: .send(pressReturn: false)) }
+        Group {
+            if labeled {
+                PillButton(title: "Send", isProminent: true) {
+                    Text("Send")
+                } action: {
+                    action()
+                }
+            } else {
+                RoundButton(title: "Send", symbol: "arrow.up", isProminent: true, action: action)
+            }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(!canSend)
+        .accessibilityHint("Types the text on \(host.the).")
+        .accessibilityIdentifier("dictation.send")
     }
 
     private var isFailedWithText: Bool {
@@ -444,6 +488,39 @@ private struct RoundButton: View {
                 }
         }
         .buttonBorderShape(.circle)
+        .accessibilityLabel(title)
+        .help(title)
+        return Group {
+            if isProminent {
+                button.buttonStyle(.onCardProminent)
+            } else {
+                button.buttonStyle(.onCard)
+            }
+        }
+    }
+}
+
+/// A labeled Liquid Glass capsule matching `RoundButton`'s height, used for Send and Send + Return
+/// where horizontal space allows (`ViewThatFits` falls back to `RoundButton` on narrow screens).
+private struct PillButton<LabelContent: View>: View {
+    let title: String
+    var isProminent = false
+    @ViewBuilder let label: () -> LabelContent
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let button = Button(action: action) {
+            label()
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isProminent ? Color.white : Color.primary)
+                .opacity(isEnabled ? 1 : 0.3)
+                .padding(.horizontal, 6)
+                .frame(minHeight: RoundButton.side)
+        }
+        .buttonBorderShape(.capsule)
         .accessibilityLabel(title)
         .help(title)
         return Group {
