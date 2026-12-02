@@ -396,7 +396,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Apple Account too, so there's nothing better to offer); locked keeps Try Again for after Allow
   Pairing Again at the Mac. Checked on the iPhone simulator with three wrong codes against a synthetic host. At accessibility sizes
   the card takes the width it's given (at most 560 pt on a wide screen), is as tall as its words while they fit and scrolls inside the
-  height only when they don't (`HuggingScrollView`), and stops growing at accessibility3
+  height only when they don't (`HuggingScrollView`; on the Mac the glass sits on the card's own
+  content at its natural height and a scroll view around the whole card scrolls it only in a window
+  shorter than the card, since the hugging scroll view inside the glass made the card shake from
+  Connect until it settled, 2026-12-02), and stops growing at accessibility3
   (past it "Check Connection" broke inside the word on an iPhone); Info's actions become words-only
   bordered buttons; the session panel's status line puts the route and Encrypted on lines of their
   own; the dictation panel's review field keeps 3 lines and scrolls. Checked on the iPhone 18 Pro
@@ -414,7 +417,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   yesterday, Needs permission, Needs an update), with the long form as the row's VoiceOver label;
   the scan's state shows once under the search animation ("Checking 3 computers…"); computers ready
   to add sort first; the footer is just Get Casement Host and Send Link; devices that can't be
-  controlled sit in one collapsed row ("2 devices can't be controlled").
+  controlled sit in one collapsed row ("2 devices can't be controlled"), a plain row with a turning
+  chevron that opens them as rows of the same section (a disclosure group indented its label and
+  rows on the Mac, so the icons didn't line up with the computers above; 2026-12-02). On the Mac the
+  list is a grouped form like Add Computer and Info, Refresh in the sheet's header.
 - **Connect When Casement Opens** (Edit Computer, first section; `ConnectAtLaunch`,
   `vantage.connectAtLaunch`, this device only): on a cold launch `requestOnce()` waits half a
   second and, if no widget, Siri, link or opened file filled `PendingConnection` and no

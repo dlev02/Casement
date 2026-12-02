@@ -24,7 +24,14 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   Return connect. Detail `MacDeviceDetail`: Connect (`.borderedProminent`, default action), Send
   Files…, Transfers…, Edit…, Log In… (with Screen Sharing; the tooltip and VoiceOver say so) as
   `.bordered` buttons of the same large size, Play Mac/PC Audio, Fit Display / Virtual Display, Curtain (`macDetail.curtain`, `DeviceStore.setCurtain`, 2026-11-29), Quality, what's saved; empty, it says only "Select a Computer". Selection is
-  `@SceneStorage`. Availability checks run while the list is open (none at all, not "Checking…",
+  `@SceneStorage`. This Mac itself is never listed (`ThisMac.isSavedDevice`: its own tailnet
+  address or MagicDNS name, or its computer or local host name, as host, private address or name;
+  never loopback, so `-VantageSeedHost 127.0.0.1:…` hosts still show, and never with
+  `-VantageAllowSelfControl 1`), though its entry stays in `DeviceStore` and keeps syncing: an
+  iPhone or iPad that added it brought it here through iCloud, where it said "Needs pairing" and
+  Connect showed the Mac to itself (2026-12-02). The same filter keeps it out of the selection,
+  the availability checks, the empty state, where opened files go (`MacWindowRouter`) and Connect
+  When Casement Opens. Availability checks run while the list is open (none at all, not "Checking…",
   while Settings › Connection turns them off). `DeviceActions` (in `DeviceListScreen.swift`) holds
   every sheet, picker, and confirmation the list can raise, shared by the iOS list and the Mac
   (`DeviceActions.shared`, so the menu bar reaches it from a session window); `DeviceMenu`,
@@ -129,7 +136,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   `.eventSourceUserData` (`InputInjector.post`) and the client drops those events
   (`NSEvent.isFromVantageHost`). `ThisMac.isHost` (`Mac/ThisMac.swift`; loopback, a local tailnet address, or the
   host's name equal to this Mac's computer name) shows the "You're viewing this Mac from itself"
-  banner and starts in View Only; `-VantageAllowSelfControl 1` keeps input on. DEBUG hosts leave
+  banner and starts in View Only, a safety net now that the list leaves this Mac out (Device list); `-VantageAllowSelfControl 1` keeps input on. DEBUG hosts leave
   the client (`AudioCapture.clientBundleIDs`: `me.drewlevinson.casement`, and the old
   `com.benjaminlevinson.vantage`) out of video capture for a loopback peer. Test:
   `InjectedEventMarkerTests`.
@@ -159,6 +166,21 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   mouse settings apply). Help swaps the touch answers for Mac ones (`HelpScreen.controllingTheMac`).
   About isn't a tab: Casement › About Casement (`CommandGroup(replacing: .appInfo)`) opens
   `Window("About Casement")` (`MacAboutWindow`) showing `AboutScreen`.
+- **Sheets** (`SheetStack`, `UI/SheetStack.swift`, 2026-12-02): a `NavigationStack` in a Mac sheet
+  keeps room for a Back button even at its root, which pushed every sheet's title about 18 pt in
+  past the form below it. Add Computer, Edit Computer, Add from Tailscale (once signed in; the
+  sign-in steps still push), Info, Cover, Transfers, Customize Control Strip, Report a Problem,
+  Dictation History, the password prompt and the shortcut editor use `SheetStack` instead: on the
+  Mac a header of its own (`MacSheetHeader`, `.title3` semibold, 30 pt in to line up with a grouped
+  form's section headers, what acts on the whole sheet such as Refresh or Send Files… on its
+  trailing edge, over the cards' edge) and no navigation stack; on iPhone, iPad and Vision Pro the
+  same `NavigationStack` as before. Cancel, Done, Save and Clear stay `.cancellationAction`,
+  `.confirmationAction` and `.destructiveAction` toolbar items, which macOS puts in the sheet's
+  footer; a `.primaryAction` item vanishes from a Mac sheet without a navigation stack, so header
+  actions go in the header, never the toolbar. A Mac sheet pushes nothing: Add Computer's Control
+  Strip row (Customize…), its Edit Default Layout…, and Report a Problem's Show Report… open
+  sheets of their own. Checked by rendering sheets offscreen in a throwaway app; not yet looked at
+  in a signed Mac build.
 - **Mac look** (HIG pass, 2026-09-30): words that name a gesture use `LocalDevice.tap` ("click" on
   the Mac) and `LocalDevice.this`; "this Mac" always means the local machine, so the remote one is
   named (`device.name`, `HostNoun`). Buttons sitting on a glass card (dictation panel, screen

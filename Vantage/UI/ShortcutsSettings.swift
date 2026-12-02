@@ -55,10 +55,7 @@ struct ShortcutsSettings: View {
         .toolbar { if !library.shortcuts.isEmpty { EditButton() } }
         #endif
         .sheet(item: $editing) { request in
-            NavigationStack { ShortcutEditor(request: request) }
-                #if os(macOS)
-                .frame(minWidth: 440, idealWidth: 480, minHeight: 520, idealHeight: 600)
-                #endif
+            ShortcutEditorSheet(request: request)
                 .appLockCurtain()
         }
     }
@@ -122,6 +119,22 @@ struct ShortcutTile: View {
 
 /// Makes or changes one shortcut: its keys (pressed on a keyboard, or built from the modifier
 /// buttons and a key), its name and symbol, and the app it's for.
+/// A shortcut's editor in a sheet of its own.
+struct ShortcutEditorSheet: View {
+    let request: ShortcutEditorRequest
+
+    var body: some View {
+        SheetStack(isNew ? "New Shortcut" : "Edit Shortcut") {
+            ShortcutEditor(request: request)
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 520, idealHeight: 600)
+        #endif
+    }
+
+    private var isNew: Bool { if case .new = request.kind { true } else { false } }
+}
+
 struct ShortcutEditor: View {
     let request: ShortcutEditorRequest
     @Environment(\.dismiss) private var dismiss

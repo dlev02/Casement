@@ -75,7 +75,20 @@ struct ControlStripEditor: View {
         #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        #if os(macOS)
+        // Every Mac editor for one computer is in a sheet, which pushes nothing (`SheetStack`).
+        .sheet(isPresented: $showDefaultEditor) {
+            SheetStack("Customize Control Strip") {
+                ControlStripEditor()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showDefaultEditor = false } }
+                    }
+            }
+            .frame(minWidth: 460, idealWidth: 520, minHeight: 520, idealHeight: 640)
+        }
+        #else
         .navigationDestination(isPresented: $showDefaultEditor) { ControlStripEditor() }
+        #endif
     }
 
     // MARK: State
@@ -162,12 +175,17 @@ struct ControlStripEditor: View {
                 // A button rather than a NavigationLink: links don't respond while a list is editing.
                 Button { showDefaultEditor = true } label: {
                     HStack {
+                        #if os(macOS)
+                        Text("Edit Default Layout…") // over this sheet, not pushed
+                        Spacer()
+                        #else
                         Text("Edit Default Layout")
                         Spacer()
                         Image(systemName: "chevron.forward")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
+                        #endif
                     }
                     .contentShape(.rect)
                 }

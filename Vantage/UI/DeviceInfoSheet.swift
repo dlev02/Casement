@@ -29,7 +29,7 @@ struct DeviceInfoSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        NavigationStack {
+        SheetStack("Info") {
             Group {
                 if let device = store.devices.first(where: { $0.id == deviceID }) {
                     content(device)
@@ -37,7 +37,6 @@ struct DeviceInfoSheet: View {
                     ContentUnavailableView("Computer Removed", systemImage: "display.trianglebadge.exclamationmark")
                 }
             }
-            .navigationTitle("Info")
             #if canImport(UIKit)
             .navigationBarTitleDisplayMode(.inline)
             #endif

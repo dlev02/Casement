@@ -493,16 +493,11 @@ struct RemoteSessionLayout: View {
             if case .success(let urls) = result { session.files.send(urls, securityScoped: true) }
         }
         .sheet(isPresented: $model.isShowingTransfers) {
-            NavigationStack {
-                TransfersView(files: session.files, macName: device.name, host: host, canSend: model.canSendFiles)
-            }
-            #if os(macOS)
-            .frame(minWidth: 460, idealWidth: 520, minHeight: 360, idealHeight: 480)
-            #endif
-            .appLockCurtain()
+            TransfersSheet(files: session.files, macName: device.name, host: host, canSend: model.canSendFiles)
+                .appLockCurtain()
         }
         .sheet(isPresented: $model.isShowingDictationHistory) {
-            NavigationStack {
+            SheetStack("Dictation History") {
                 DictationHistoryView(canSend: model.isConnected && session.hostStatus?.isSecureInputActive != true,
                                      computer: device.name,
                                      onSend: { model.resendDictation($0) }, onCopy: Self.copyToClipboard)
@@ -533,7 +528,7 @@ struct RemoteSessionLayout: View {
         }
         .logInHomeAddressQuestion(fromSession: true)
         .sheet(isPresented: $model.isEditingControls) {
-            NavigationStack {
+            SheetStack("Customize Control Strip", subtitle: device.name) {
                 MacControlStripEditor(deviceID: device.id)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -549,10 +544,7 @@ struct RemoteSessionLayout: View {
         }
         .modifier(AdminShortcutConfirmation(model: model))
         .sheet(item: $model.shortcutEditor) { request in
-            NavigationStack { ShortcutEditor(request: request) }
-                #if os(macOS)
-                .frame(minWidth: 440, idealWidth: 480, minHeight: 520, idealHeight: 600)
-                #endif
+            ShortcutEditorSheet(request: request)
                 .appLockCurtain()
         }
         #if os(iOS)

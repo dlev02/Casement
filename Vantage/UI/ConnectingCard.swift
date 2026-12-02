@@ -43,21 +43,7 @@ struct ConnectingCard: View {
     private var host: HostNoun { model.host }
 
     var body: some View {
-        // As tall as what it says while that fits; scrolling inside the height only when it
-        // doesn't (accessibility sizes on a phone), always the same scroll view.
-        HuggingScrollView {
-            content
-                .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity)
-        }
-        // At accessibility sizes the card takes the width it's given, and stops growing at
-        // accessibility3: past it "Check Connection" broke inside the word on a phone, and the
-        // title cut off.
-        .frame(maxWidth: maxCardWidth)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-        .platformGlass(in: .rect(cornerRadius: 28))
-        .environment(\.colorScheme, .dark)
+        card
         .animation(motion, value: phase)
         .animation(motion, value: showsCheck)
         .animation(motion, value: check.steps)
@@ -91,7 +77,7 @@ struct ConnectingCard: View {
             Text(forgetIdentityMessage)
         }
         .sheet(isPresented: $showsReport) {
-            NavigationStack {
+            SheetStack("Report a Problem") {
                 ReportProblemScreen()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -111,6 +97,47 @@ struct ConnectingCard: View {
             }
         }
         #endif
+    }
+
+    #if os(macOS)
+    /// On the Mac the glass sits on the card's own content at its natural height, and a scroll
+    /// view around the whole card scrolls it only in a window shorter than the card. With the
+    /// scroll view inside the glass, sized to hug its content (`HuggingScrollView`), the card shook
+    /// from Connect until it settled: each animated change of height re-measured an AppKit scroll
+    /// view under the glass, which redrew its lens on every pass.
+    private var card: some View {
+        ScrollView {
+            paddedContent
+                .frame(maxWidth: maxCardWidth)
+                .platformGlass(in: .rect(cornerRadius: 28))
+                .environment(\.colorScheme, .dark)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
+    #else
+    /// As tall as what it says while that fits; scrolling inside the height only when it doesn't
+    /// (accessibility sizes on a phone), always the same scroll view.
+    private var card: some View {
+        HuggingScrollView { paddedContent }
+            .frame(maxWidth: maxCardWidth)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .platformGlass(in: .rect(cornerRadius: 28))
+            .environment(\.colorScheme, .dark)
+    }
+    #endif
+
+    // At accessibility sizes the card takes the width it's given, and stops growing at
+    // accessibility3: past it "Check Connection" broke inside the word on a phone, and the
+    // title cut off.
+    private var paddedContent: some View {
+        content
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 24)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
     }
 
     private var motion: Animation {

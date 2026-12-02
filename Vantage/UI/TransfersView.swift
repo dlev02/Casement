@@ -8,8 +8,8 @@ import AppKit
 
 /// Files sent to and received from the Mac this session: what's moving (with a ring that fills
 /// as it goes, the rate, and time left), then how the rest ended. Received files can be shared or
-/// shown in Files (in Finder on the Mac). The session presents it in a sheet with its own
-/// navigation stack.
+/// shown in Files (in Finder on the Mac). The session and the device list present it in a sheet
+/// (`TransfersSheet`).
 struct TransfersView: View {
     let files: FileTransferController
     let macName: String
@@ -72,7 +72,6 @@ struct TransfersView: View {
                 .animation(.smooth(duration: 0.25), value: active.map(\.id))
             }
         }
-        .navigationTitle("Transfers")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -80,14 +79,11 @@ struct TransfersView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { dismiss() }
             }
+            #if !os(macOS) // the Mac's is in the sheet's header (`TransfersSheet`)
             if canSend, !files.transfers.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showImporter = true } label: {
-                        Label("Send Files…", systemImage: StripItem.sendFile.symbol)
-                    }
-                    .accessibilityIdentifier("transfers.sendFile")
-                }
+                ToolbarItem(placement: .primaryAction) { sendFilesButton }
             }
+            #endif
             if files.transfers.contains(where: { !$0.isActive }) {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Clear") {
@@ -100,6 +96,46 @@ struct TransfersView: View {
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { files.send(urls, securityScoped: true) }
         }
+    }
+
+    private var sendFilesButton: some View {
+        Button { showImporter = true } label: {
+            Label("Send Files…", systemImage: StripItem.sendFile.symbol)
+        }
+        .accessibilityIdentifier("transfers.sendFile")
+    }
+}
+
+/// Transfers in a sheet: its title, and on the Mac Send Files… on the header's trailing edge
+/// once there's a list (an empty list has its own Send Files… button).
+struct TransfersSheet: View {
+    let files: FileTransferController
+    let macName: String
+    var host = HostNoun.mac
+    var canSend = true
+    #if os(macOS)
+    @State private var showImporter = false
+    #endif
+
+    var body: some View {
+        SheetStack("Transfers") {
+            #if os(macOS)
+            if canSend, !files.transfers.isEmpty {
+                Button { showImporter = true } label: {
+                    Label("Send Files…", systemImage: StripItem.sendFile.symbol)
+                }
+                .accessibilityIdentifier("transfers.sendFile")
+                .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result { files.send(urls, securityScoped: true) }
+                }
+            }
+            #endif
+        } content: {
+            TransfersView(files: files, macName: macName, host: host, canSend: canSend)
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 360, idealHeight: 480)
+        #endif
     }
 }
 
@@ -551,6 +587,7 @@ struct TransfersFixtureScreen: View {
 
     var body: some View {
         TransfersView(files: files, macName: "Studio Mac", canSend: false)
+            .navigationTitle("Transfers")
     }
 }
 #endif

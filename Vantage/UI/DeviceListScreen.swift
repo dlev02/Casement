@@ -335,13 +335,8 @@ private struct DeviceActionPresentations: ViewModifier {
                 DeviceInfoSheet(deviceID: device.id, actions: actions, startsCheck: actions.infoStartsCheck).appLockCurtain()
             }
             .sheet(item: $actions.transfersDevice) { device in
-                NavigationStack {
-                    TransfersView(files: transfers.link(for: device).files, macName: device.name, host: device.hostNoun)
-                }
-                #if os(macOS)
-                .frame(minWidth: 460, idealWidth: 520, minHeight: 360, idealHeight: 480)
-                #endif
-                .appLockCurtain()
+                TransfersSheet(files: transfers.link(for: device).files, macName: device.name, host: device.hostNoun)
+                    .appLockCurtain()
             }
             .fileImporter(isPresented: $actions.showSendFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 guard case .success(let urls) = result, !urls.isEmpty, let device = actions.sendFilesDevice else { return }
