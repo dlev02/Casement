@@ -277,7 +277,9 @@ internal sealed unsafe class LoopbackStream : IDisposable
         };
         var variant = new PropVariant { Type = Wasapi.VT_BLOB, BlobSize = (uint)sizeof(AudioClientActivationParams), BlobData = (nint)(&parameters) };
         var iid = Wasapi.IID_IAudioClient;
-        using var done = new ManualResetEventSlim(false);
+        // TaskCompletionSource has no native handle to dispose, so a late ActivateCompleted callback
+        // after a 5 s timeout can still call TrySetResult without throwing across an unmanaged boundary.
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = ActivationHandler.Create(done);
         nint operation = 0;
         try
@@ -292,7 +294,7 @@ internal sealed unsafe class LoopbackStream : IDisposable
                 throw new COMException($"process loopback isn't available here ({error.Message})", unchecked((int)0x80004001));
             }
             Wasapi.Check(hr, "ActivateAudioInterfaceAsync(process loopback)");
-            if (!done.Wait(TimeSpan.FromSeconds(5))) throw new COMException("process loopback activation didn't finish within 5 s", unchecked((int)0x800705B4));
+            if (!done.Task.Wait(TimeSpan.FromSeconds(5))) throw new COMException("process loopback activation didn't finish within 5 s", unchecked((int)0x800705B4));
             Wasapi.Check(Wasapi.GetActivateResult(operation, out var activated, out var unknown), "GetActivateResult");
             if (activated < 0)
             {
@@ -389,7 +391,7 @@ internal static unsafe class ActivationHandler
 {
     private static readonly nint s_vtbl = MakeVtbl();
 
-    public static nint Create(ManualResetEventSlim done) =>
+    public static nint Create(TaskCompletionSource done) =>
         NativeCallbackObject.Create((void**)s_vtbl, Wasapi.IID_IActivateAudioInterfaceCompletionHandler, done);
 
     private static nint MakeVtbl()
@@ -403,7 +405,8 @@ internal static unsafe class ActivationHandler
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
     private static int ActivateCompleted(nint self, nint operation)
     {
-        NativeCallbackObject.Target<ManualResetEventSlim>(self)?.Set();
+        try { NativeCallbackObject.Target<TaskCompletionSource>(self)?.TrySetResult(); }
+        catch { }
         return 0;
     }
 }
@@ -438,7 +441,11 @@ internal static unsafe class DefaultDeviceWatcher
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
     private static int OnDefaultDeviceChanged(nint self, int flow, int role, char* id)
     {
-        if (flow == Wasapi.eRender && role == Wasapi.eConsole) NativeCallbackObject.Target<Action>(self)?.Invoke();
+        try
+        {
+            if (flow == Wasapi.eRender && role == Wasapi.eConsole) NativeCallbackObject.Target<Action>(self)?.Invoke();
+        }
+        catch { }
         return 0;
     }
 

@@ -52,6 +52,9 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private readonly string _name;
     private readonly VideoCodec _codec;
     private readonly Lock _lock = new();
+    private readonly Lock _stateLock = new();
+    private readonly ManualResetEventSlim _idle = new(true);
+    private int _inFlightCalls;
     private readonly Queue<Pending> _pending = new();
     private readonly SemaphoreSlim _needInput = new(0);
     private readonly Timer _stallTimer;
@@ -295,6 +298,24 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         _stallTimer.Change(TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
     }
 
+    private bool TryEnterApi()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed) return false;
+            if (++_inFlightCalls == 1) _idle.Reset();
+            return true;
+        }
+    }
+
+    private void ExitApi()
+    {
+        lock (_stateLock)
+        {
+            if (--_inFlightCalls == 0) _idle.Set();
+        }
+    }
+
     public async ValueTask EncodeAsync(ICapturedFrame frame, bool forceKeyframe, long encodeId, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -302,104 +323,152 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         if (frame is not CapturedTexture captured) throw new ArgumentException("Not a frame from this host's capture.", nameof(frame));
 
         if (_isAsync) await _needInput.WaitAsync(cancellationToken).ConfigureAwait(false);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        long sampleTime;
-        bool keyframe;
-        lock (_lock)
+        if (!TryEnterApi()) throw new ObjectDisposedException(nameof(MfVideoEncoder));
+        try
         {
-            if (_lastSampleTime < 0) _baseNanos = captured.TimestampNanos;
-            sampleTime = (long)((captured.TimestampNanos - Math.Min(_baseNanos, captured.TimestampNanos)) / 100);
-            if (sampleTime <= _lastSampleTime) sampleTime = _lastSampleTime + 1; // re-encoding the same frame as an IDR
-            _lastSampleTime = sampleTime;
-            keyframe = forceKeyframe || _forceNextKeyframe;
-            _forceNextKeyframe = false;
-        }
-
-        var nv12 = _converter.Convert(captured.Texture);
-        var sample = _isHardware ? GpuSample(nv12) : SystemMemorySample(nv12);
-        sample.SampleTime = sampleTime;
-        sample.SampleDuration = TimeSpan.TicksPerSecond / _fps;
-
-        lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
-
-        if (_isAsync)
-        {
-            try
+            long sampleTime;
+            bool keyframe;
+            lock (_lock)
             {
-                if (keyframe) ForceKeyframe();
-                var hr = ProcessInput(sample);
-                if (hr < 0) FailInput(hr, encodeId);
+                if (_lastSampleTime < 0) _baseNanos = captured.TimestampNanos;
+                sampleTime = (long)((captured.TimestampNanos - Math.Min(_baseNanos, captured.TimestampNanos)) / 100);
+                if (sampleTime <= _lastSampleTime) sampleTime = _lastSampleTime + 1; // re-encoding the same frame as an IDR
+                _lastSampleTime = sampleTime;
+                keyframe = forceKeyframe || _forceNextKeyframe;
+                _forceNextKeyframe = false;
             }
-            finally
-            {
-                sample.Dispose();
-            }
-        }
-        else
-        {
-            _worker!.Post(() =>
+
+            var nv12 = _converter.Convert(captured.Texture);
+            var sample = _isHardware ? GpuSample(nv12) : SystemMemorySample(nv12);
+            sample.SampleTime = sampleTime;
+            sample.SampleDuration = TimeSpan.TicksPerSecond / _fps;
+
+            lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+
+            if (_isAsync)
             {
                 try
                 {
                     if (keyframe) ForceKeyframe();
                     var hr = ProcessInput(sample);
                     if (hr < 0) FailInput(hr, encodeId);
-                    else DrainSync();
-                }
-                catch (Exception ex)
-                {
-                    ReportError(ex);
                 }
                 finally
                 {
                     sample.Dispose();
                 }
-            });
+            }
+            else
+            {
+                _worker!.Post(() =>
+                {
+                    try
+                    {
+                        if (_disposed) return;
+                        if (keyframe) ForceKeyframe();
+                        var hr = ProcessInput(sample);
+                        if (hr < 0) FailInput(hr, encodeId);
+                        else DrainSync();
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportError(ex);
+                    }
+                    finally
+                    {
+                        sample.Dispose();
+                    }
+                });
+            }
+        }
+        finally
+        {
+            ExitApi();
         }
     }
 
     public void SetBitrate(int kbps)
     {
-        if (_disposed || kbps == _kbps) return;
-        _kbps = kbps;
-        ApplyBitrate(kbps);
+        if (kbps == _kbps || !TryEnterApi()) return;
+        try
+        {
+            _kbps = kbps;
+            ApplyBitrate(kbps);
+        }
+        finally
+        {
+            ExitApi();
+        }
     }
 
     public void SetFrameRate(int fps)
     {
-        if (_disposed) return;
-        _fps = Math.Clamp(fps, 1, 240);
-        ApplyBitrate(_kbps); // the VBV size is in frames
+        if (!TryEnterApi()) return;
+        try
+        {
+            _fps = Math.Clamp(fps, 1, 240);
+            ApplyBitrate(_kbps); // the VBV size is in frames
+        }
+        finally
+        {
+            ExitApi();
+        }
     }
 
     public void SetMaxQP(int maxQP)
     {
-        if (_disposed || _codecApi is null || !_codecApi.IsSupported(CodecApiKeys.AVEncVideoMaxQP)) return;
-        var hr = _codecApi.SetValue(CodecApiKeys.AVEncVideoMaxQP, CodecVariant.FromUInt32((uint)Math.Clamp(maxQP, 1, 51)));
-        if (hr < 0) _log.LogDebug("AVEncVideoMaxQP {QP} refused (0x{Hr:X8})", maxQP, hr);
+        if (_codecApi is null || !TryEnterApi()) return;
+        try
+        {
+            if (!_codecApi.IsSupported(CodecApiKeys.AVEncVideoMaxQP)) return;
+            var hr = _codecApi.SetValue(CodecApiKeys.AVEncVideoMaxQP, CodecVariant.FromUInt32((uint)Math.Clamp(maxQP, 1, 51)));
+            if (hr < 0) _log.LogDebug("AVEncVideoMaxQP {QP} refused (0x{Hr:X8})", maxQP, hr);
+        }
+        finally
+        {
+            ExitApi();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         await _stallTimer.DisposeAsync().ConfigureAwait(false);
-        _needInput.Release(64); // wake any EncodeAsync still waiting; it sees _disposed
+        _needInput.Release(64); // wake any EncodeAsync still waiting; it exits before entering the API gate
+        var drained = await Task.Run(() => _idle.Wait(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        if (!drained)
+        {
+            _log.LogWarning("encoder {Name} still had an encode call in flight after 5 s; skipping native release to avoid use-after-free", _name);
+            return;
+        }
+        _worker?.Dispose();
         try { _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0); } catch (SharpGenException) { }
+        var eventThreadStopped = true;
         if (_isAsync)
         {
             Shutdown(_transform.NativePointer);
-            _eventThread?.Join(TimeSpan.FromSeconds(2));
+            if (_eventThread is { } thread)
+            {
+                eventThreadStopped = await Task.Run(() => thread.Join(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+            }
+            if (!eventThreadStopped)
+            {
+                _log.LogWarning("encoder {Name} event thread didn't stop within 5 s; skipping native release to avoid use-after-free", _name);
+                return;
+            }
             _events?.Dispose();
         }
-        _worker?.Dispose();
         _codecApi?.Dispose();
         _transform.Dispose();
         _deviceManager?.Dispose();
         _staging?.Dispose();
         _converter.Dispose();
         _gpu.Dispose();
+        _idle.Dispose();
         _log.LogDebug("encoder {Name} stopped after {Frames} frames", _name, Interlocked.Read(ref _framesOut));
     }
 
@@ -534,29 +603,38 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     {
         _staging ??= _gpu.Device.CreateTexture2D(new Texture2DDescription(Format.NV12, (uint)_width, (uint)_height, 1, 1, BindFlags.None,
                                                                             ResourceUsage.Staging, CpuAccessFlags.Read, 1, 0, ResourceOptionFlags.None));
-        _gpu.Context.CopyResource(_staging, nv12);
-        var mapped = _gpu.Context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
         var length = _width * _height * 3 / 2;
         var buffer = MediaFactory.MFCreateMemoryBuffer(length);
         try
         {
-            buffer.Lock(out var destination, out _, out _);
-            try
+            using (_gpu.LockContext())
             {
-                var source = (byte*)mapped.DataPointer;
-                var target = (byte*)destination;
-                var pitch = (int)mapped.RowPitch;
-                for (var row = 0; row < _height; row++)
-                    Buffer.MemoryCopy(source + (long)row * pitch, target + (long)row * _width, _width, _width);
-                var chroma = source + (long)pitch * _height;
-                var chromaTarget = target + (long)_width * _height;
-                for (var row = 0; row < _height / 2; row++)
-                    Buffer.MemoryCopy(chroma + (long)row * pitch, chromaTarget + (long)row * _width, _width, _width);
-            }
-            finally
-            {
-                buffer.Unlock();
-                _gpu.Context.Unmap(_staging, 0);
+                _gpu.Context.CopyResource(_staging, nv12);
+                var mapped = _gpu.Context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                try
+                {
+                    buffer.Lock(out var destination, out _, out _);
+                    try
+                    {
+                        var source = (byte*)mapped.DataPointer;
+                        var target = (byte*)destination;
+                        var pitch = (int)mapped.RowPitch;
+                        for (var row = 0; row < _height; row++)
+                            Buffer.MemoryCopy(source + (long)row * pitch, target + (long)row * _width, _width, _width);
+                        var chroma = source + (long)pitch * _height;
+                        var chromaTarget = target + (long)_width * _height;
+                        for (var row = 0; row < _height / 2; row++)
+                            Buffer.MemoryCopy(chroma + (long)row * pitch, chromaTarget + (long)row * _width, _width, _width);
+                    }
+                    finally
+                    {
+                        buffer.Unlock();
+                    }
+                }
+                finally
+                {
+                    _gpu.Context.Unmap(_staging, 0);
+                }
             }
             buffer.CurrentLength = length;
             var sample = MediaFactory.MFCreateSample();

@@ -30,6 +30,7 @@ internal sealed class WasapiLoopbackCapture : IAudioCapture
     private static readonly TimeSpan[] s_retryDelays =
         [TimeSpan.Zero, TimeSpan.FromSeconds(0.25), TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
     private static readonly ulong s_maxTimestampAge = 1_000_000_000;
+    private static readonly ulong s_restartLogIntervalNanos = 5_000_000_000;
 
     private readonly AudioLoopback _mode;
     private readonly Action<AudioBlock> _onBlock;
@@ -48,6 +49,9 @@ internal sealed class WasapiLoopbackCapture : IAudioCapture
     private long _discontinuities;
     private long _timestampFallbacks;
     private int _reopens;
+    private ulong _lastFallbackEndNanos;
+    private ulong _lastRestartLogNanos;
+    private long _suppressedRestartLogs;
 
     public WasapiLoopbackCapture(AudioLoopback mode, Action<AudioBlock> onBlock, Action<string> onStopped, ILogger log)
     {
@@ -171,6 +175,7 @@ internal sealed class WasapiLoopbackCapture : IAudioCapture
     {
         _log.LogInformation("audio capture restarting: {Why}", why);
         _repacketizer.Reset();
+        _lastFallbackEndNanos = 0;
         string reason = "";
         foreach (var delay in s_retryDelays)
         {
@@ -221,14 +226,30 @@ internal sealed class WasapiLoopbackCapture : IAudioCapture
         if (frames == 0) return;
         _packets++;
         var now = HostClock.Nanos;
+        var packetDurationNanos = AudioFormat.NanosFor(frames * (long)AudioFormat.SampleRate / stream.Converter.Format.SampleRate);
+        var discontinuity = (flags & Wasapi.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+        if (discontinuity)
+        {
+            _discontinuities++;
+            _lastFallbackEndNanos = 0;
+        }
         var startNanos = qpc * 100;
         if ((flags & Wasapi.AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0 || qpc == 0 || startNanos > now + 1_000_000 || now - startNanos > s_maxTimestampAge)
         {
             _timestampFallbacks++;
-            startNanos = now - Math.Min(now, AudioFormat.NanosFor(frames * (long)AudioFormat.SampleRate / stream.Converter.Format.SampleRate));
+            var estimated = now - Math.Min(now, packetDurationNanos);
+            // Draining a backlog of stale-QPC packets happens in milliseconds: advance monotonically
+            // from the previous fallback packet so consecutive packets don't trip -20 ms restarts.
+            if (_lastFallbackEndNanos > estimated && _lastFallbackEndNanos - estimated <= 200_000_000)
+                startNanos = _lastFallbackEndNanos;
+            else
+                startNanos = estimated;
+            _lastFallbackEndNanos = startNanos + packetDurationNanos;
         }
-        var discontinuity = (flags & Wasapi.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
-        if (discontinuity) _discontinuities++;
+        else
+        {
+            _lastFallbackEndNanos = 0;
+        }
         var silent = (flags & Wasapi.AUDCLNT_BUFFERFLAGS_SILENT) != 0;
         if (discontinuity) stream.Converter.Reset();
         var converter = stream.Converter;
@@ -245,8 +266,20 @@ internal sealed class WasapiLoopbackCapture : IAudioCapture
         _repacketizer.Append(samples, startNanos, _blocks, discontinuity);
         if (_repacketizer.TimelineRestarts != restarts)
         {
-            _log.LogInformation("audio timeline restarted: the packet's timestamp was {Drift:+0.0;-0.0} ms off the sample clock{Flags}",
-                                _repacketizer.LastRestartDriftNanos / 1e6, discontinuity ? " (discontinuity)" : silent ? " (silent)" : "");
+            if (_lastRestartLogNanos == 0 || now - _lastRestartLogNanos >= s_restartLogIntervalNanos)
+            {
+                var suppressed = _suppressedRestartLogs;
+                _suppressedRestartLogs = 0;
+                _lastRestartLogNanos = now;
+                _log.LogInformation("audio timeline restarted: the packet's timestamp was {Drift:+0.0;-0.0} ms off the sample clock{Flags}{Suppressed}",
+                                    _repacketizer.LastRestartDriftNanos / 1e6,
+                                    discontinuity ? " (discontinuity)" : silent ? " (silent)" : "",
+                                    suppressed > 0 ? $" (+{suppressed} suppressed)" : "");
+            }
+            else
+            {
+                _suppressedRestartLogs++;
+            }
         }
         foreach (var block in _blocks) _onBlock(block);
     }

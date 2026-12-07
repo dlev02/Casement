@@ -21,7 +21,7 @@ internal sealed class CapturedTexture : ICapturedFrame
     public CapturedTexture(GpuDevice gpu, ID3D11Texture2D texture, TexturePool pool, ulong timestampNanos, double dirtyRatio,
                            FrameEstimate? estimate = null)
     {
-        Gpu = gpu;
+        Gpu = gpu.AddReference();
         _texture = texture;
         _pool = pool;
         TimestampNanos = timestampNanos;
@@ -47,6 +47,8 @@ internal sealed class CapturedTexture : ICapturedFrame
     public void Dispose()
     {
         var texture = Interlocked.Exchange(ref _texture, null);
-        if (texture is not null) _pool.Return(texture);
+        if (texture is null) return;
+        _pool.Return(texture);
+        Gpu.Dispose();
     }
 }

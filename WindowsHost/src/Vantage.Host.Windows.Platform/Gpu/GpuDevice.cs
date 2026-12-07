@@ -220,11 +220,15 @@ public sealed class GpuDevice : IDisposable
         public void Dispose() => multithread.Leave();
     }
 
-    /// <summary>Takes another reference (capture and the encoder each hold one).</summary>
+    /// <summary>Takes another reference (capture, pooled textures, comparer, converter and the encoder each hold one).</summary>
     public GpuDevice AddReference()
     {
-        Interlocked.Increment(ref _references);
-        return this;
+        while (true)
+        {
+            var current = Volatile.Read(ref _references);
+            if (current <= 0) throw new ObjectDisposedException(nameof(GpuDevice));
+            if (Interlocked.CompareExchange(ref _references, current + 1, current) == current) return this;
+        }
     }
 
     /// <summary>Drops a reference; the device goes when the last one does.</summary>
