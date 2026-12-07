@@ -218,6 +218,16 @@ struct HostRoute: Sendable, CustomStringConvertible {
         }
     }
 
+    /// How long an already-connected route gets to finish signing in: a Mac handing off a prior
+    /// session (`ScreenHandoff`, up to 4 s) or waking a sleeping display (up to 3 s) needs more
+    /// than the 3–4 s local TCP connect timeout.
+    nonisolated var handshakeTimeout: Duration {
+        switch kind {
+        case .bonjour, .privateAddress: .seconds(10)
+        case .saved: .seconds(15)
+        }
+    }
+
     /// The saved address is written as a private or link-local IP (a home-network address rather
     /// than a Tailscale one), before any connection says where it really goes.
     var looksPrivate: Bool {
