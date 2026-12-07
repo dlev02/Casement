@@ -614,6 +614,7 @@ public sealed class AppController
     {
         if (_quitting) return;
         _quitting = true;
+        Program.StopWatchdog();
         _log.LogInformation("quitting");
         _window?.CloseForQuit();
         _panel?.CloseForQuit();

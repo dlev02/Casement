@@ -21,10 +21,19 @@ public static class Program
     /// <summary>Key the running instance registers under.</summary>
     public const string InstanceKey = "VantageHost";
 
+    private static HostWatchdogHandle? s_watchdog;
+
+    /// <summary>Tells the crash watchdog this exit is deliberate (Quit, sign-out, or update swap).</summary>
+    internal static void StopWatchdog()
+    {
+        Interlocked.Exchange(ref s_watchdog, null)?.StopForCleanExit();
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         if (args is [Desktop.CurtainGuard.Flag, var host]) return Desktop.CurtainGuard.Run(host);
+        if (args is [HostWatchdog.Flag, var hostPid, var cleanEvent, var stateRoot]) return HostWatchdog.Run(hostPid, cleanEvent, stateRoot);
         // A staged update running as the swapper: no window, no instance key, no XAML.
         if (args is [UpdateInstaller.FinishFlag, ..]) return FinishUpdate(args);
 #if DEBUG
@@ -58,12 +67,25 @@ public static class Program
             AppInstance.FindOrRegisterForKey(InstanceKey);
         }
 
-        Application.Start(callback =>
+        if (!args.Contains("--synthetic") && !args.Contains(HostWatchdog.DisableFlag) && !args.Contains("--capture")
+            && Environment.ProcessPath is { Length: > 0 } executable)
         {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            _ = new App(args);
-        });
-        return 0;
+            s_watchdog = HostWatchdog.Start(executable, HostPaths.ForCurrentUser(synthetic: false).Root);
+        }
+
+        try
+        {
+            Application.Start(callback =>
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+                _ = new App(args);
+            });
+            return 0;
+        }
+        finally
+        {
+            StopWatchdog();
+        }
     }
 
     /// <summary>
