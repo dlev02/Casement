@@ -21,7 +21,7 @@ internal sealed class TexturePool : IDisposable
 
     public TexturePool(GpuDevice gpu, int width, int height)
     {
-        _gpu = gpu;
+        _gpu = gpu.AddReference();
         Width = width;
         Height = height;
         _description = new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)width, (uint)height, 1, 1,
@@ -60,8 +60,10 @@ internal sealed class TexturePool : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
             _disposed = true;
             while (_idle.TryPop(out var texture)) texture.Dispose();
         }
+        _gpu.Dispose();
     }
 }

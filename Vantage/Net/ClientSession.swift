@@ -627,10 +627,12 @@ final class ClientSession {
                     self.channel = connected
                     guard connectionID == id, !Task.isCancelled else { await connected.close(); return }
                     if progress.reached == nil { progress.reached = .now }
-                    // Also bound the handshake: an accepted socket need not send a challenge.
-                    log.info("trying the \(candidate.description, privacy: .public) route (\(ReportRedactor.addressKind("\(candidate.endpoint)"), privacy: .public), \(index + 1) of \(remaining.count), attempt \(self.reconnectAttempts + 1), timeout \(candidate.connectTimeout.components.seconds) s)")
+                    // Also bound the handshake: an accepted socket need not send a challenge, but give
+                    // an already-connected host enough time to hand off a prior session or wake its display.
+                    let handshakeLimit = candidate.handshakeTimeout
+                    log.info("trying the \(candidate.description, privacy: .public) route (\(ReportRedactor.addressKind("\(candidate.endpoint)"), privacy: .public), \(index + 1) of \(remaining.count), attempt \(self.reconnectAttempts + 1), timeout \(handshakeLimit.components.seconds) s)")
                     timeout = Task {
-                        do { try await Task.sleep(for: candidate.connectTimeout) } catch { return }
+                        do { try await Task.sleep(for: handshakeLimit) } catch { return }
                         await connected.close()
                     }
                     do {

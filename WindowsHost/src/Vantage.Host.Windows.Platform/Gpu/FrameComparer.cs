@@ -45,19 +45,19 @@ internal sealed class FrameComparer : IDisposable
     private bool _hasPrevious;
     private bool _disposed;
 
-    /// <param name="gpu">The capture's device (not owned).</param>
+    /// <param name="gpu">The capture's device (referenced until disposed).</param>
     /// <param name="width">Frame width in pixels.</param>
     /// <param name="height">Frame height in pixels.</param>
     /// <param name="name">The display, for the stats log.</param>
     /// <param name="log">Where stats go every 10 s.</param>
     public FrameComparer(GpuDevice gpu, int width, int height, string name, ILogger log)
     {
-        _gpu = gpu;
+        _gpu = gpu.AddReference();
         _log = log;
         _name = name;
         BlocksAcross = FrameChange.Blocks(width);
         BlocksDown = FrameChange.Blocks(height);
-        var device = gpu.Device;
+        var device = _gpu.Device;
         try
         {
             _shader = device.CreateComputeShader(s_bytecode.Value);
@@ -77,6 +77,7 @@ internal sealed class FrameComparer : IDisposable
         catch
         {
             DisposeResources();
+            _gpu.Dispose();
             throw;
         }
     }
@@ -156,6 +157,7 @@ internal sealed class FrameComparer : IDisposable
             _disposed = true;
             DisposeResources();
         }
+        _gpu.Dispose();
     }
 
     /// <summary>Compiles the embedded HLSL once per process (<c>cs_5_0</c>: feature level 11.0).</summary>

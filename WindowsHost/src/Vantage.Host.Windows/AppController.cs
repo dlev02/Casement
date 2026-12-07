@@ -50,7 +50,7 @@ public sealed class AppController
     private MainWindow? _window;
     private TrayPanel? _panel;
     private bool _notificationsRegistered;
-    private bool _quitting;
+    private volatile bool _quitting;
     private DispatcherQueueTimer? _progressRefresh;
     private DispatcherQueueTimer? _transferTick;
     private DispatcherQueueTimer? _updateTick;
@@ -449,11 +449,25 @@ public sealed class AppController
     }
 #endif
 
-    /// <summary>Runs <paramref name="action"/> on the UI thread.</summary>
+    /// <summary>Runs <paramref name="action"/> on the UI thread unless the app is shutting down.</summary>
     public void RunOnUi(Action action)
     {
-        if (_ui.HasThreadAccess) action();
-        else _ui.TryEnqueue(() => action());
+        if (_quitting) return;
+        if (_ui.HasThreadAccess)
+        {
+            if (!_quitting) action();
+            return;
+        }
+        try
+        {
+            _ui.TryEnqueue(() =>
+            {
+                if (!_quitting) action();
+            });
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
     }
 
     /// <summary>Opens (or focuses) the settings window, optionally on a page ("general", "devices", "files", "display", "about").</summary>
@@ -600,6 +614,7 @@ public sealed class AppController
     {
         if (_quitting) return;
         _quitting = true;
+        Program.StopWatchdog();
         _log.LogInformation("quitting");
         _window?.CloseForQuit();
         _panel?.CloseForQuit();
@@ -630,6 +645,7 @@ public sealed class AppController
     /// <summary>Tells the pages and the tray that something changed.</summary>
     public void Refresh()
     {
+        if (_quitting) return;
         if (Runtime is not null)
         {
             var sessions = Sessions;

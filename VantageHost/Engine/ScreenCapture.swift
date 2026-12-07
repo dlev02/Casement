@@ -2,6 +2,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import ScreenCaptureKit
+import Synchronization
 import VantageCore
 import os
 
@@ -48,8 +49,10 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     @discardableResult static func requestPermission() -> Bool { CGRequestScreenCaptureAccess() }
 
     func start(onFrame: @escaping @Sendable (Frame) -> Void, onStop: @escaping @Sendable ((any Error)?) -> Void) async throws {
-        self.onFrame = onFrame
-        self.onStop = onStop
+        configLock.withLock {
+            self.onFrame = onFrame
+            self.onStop = onStop
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             log.error("display \(self.displayID) isn't shareable (listed: \(content.displays.map(\.displayID), privacy: .public))")
@@ -143,10 +146,18 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         Task { await applyWantedConfiguration(to: stream) }
     }
 
+    /// How long `stop()` waits for ScreenCaptureKit's `stopCapture()` before abandoning it.
+    /// On macOS, `SCStream.stopCapture()` can occasionally never invoke its completion handler;
+    /// bounding it ensures session teardown always finishes and releases the virtual display.
+    static let stopTimeout: Duration = .seconds(2)
+
     private func applyWantedConfiguration(to stream: SCStream) async {
         while true {
             let target: Settings? = configLock.withLock {
-                if wanted == applied { updateRunning = false; return nil }
+                guard self.stream === stream, wanted != applied else {
+                    updateRunning = false
+                    return nil
+                }
                 return wanted
             }
             guard let target else { return }
@@ -189,11 +200,48 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             defer {
                 self.stream = nil
                 filter = nil
+                onFrame = nil
+                onStop = nil
             }
             return self.stream
         }
         guard let stream else { return }
-        try? await stream.stopCapture()
+        try? stream.removeStreamOutput(self, type: .screen)
+        let started = ContinuousClock.now
+        let finished = await Self.stopWithin(Self.stopTimeout, stream: stream)
+        let elapsed = ContinuousClock.now - started
+        let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+        if !finished {
+            log.error("capture stop for display \(self.displayID) timed out after \(millis) ms; continuing teardown")
+        } else if millis >= 500 {
+            log.info("capture stop for display \(self.displayID) took \(millis) ms")
+        }
+    }
+
+    /// Waits for `stream.stopCapture()` up to `limit`, returning false if ScreenCaptureKit didn't answer in time.
+    static func stopWithin(_ limit: Duration, stream: SCStream) async -> Bool {
+        let settled = Mutex(false)
+        let timeout = Mutex<Task<Void, Never>?>(nil)
+        return await withCheckedContinuation { continuation in
+            let resume: @Sendable (Bool) -> Void = { completed in
+                let first = settled.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                guard first else { return }
+                timeout.withLock { $0?.cancel() }
+                continuation.resume(returning: completed)
+            }
+            let timer = Task.detached {
+                try? await Task.sleep(for: limit)
+                resume(false)
+            }
+            timeout.withLock { $0 = timer }
+            stream.stopCapture { _ in
+                resume(true)
+            }
+        }
     }
 
     private func makeConfiguration(_ settings: Settings) -> SCStreamConfiguration {
@@ -233,12 +281,14 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
 
         let displayNanos = (attachment[.displayTime] as? UInt64) ?? MonotonicClock.nanos()
         let dirtyRatio = Self.dirtyRatio(attachment, pixelWidth: pixelWidth, pixelHeight: pixelHeight)
-        onFrame?(Frame(pixelBuffer: pixelBuffer, displayNanos: displayNanos, dirtyRatio: dirtyRatio))
+        let callback = configLock.withLock { onFrame }
+        callback?(Frame(pixelBuffer: pixelBuffer, displayNanos: displayNanos, dirtyRatio: dirtyRatio))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         log.error("stream stopped: \(error.localizedDescription)")
-        onStop?(error)
+        let callback = configLock.withLock { onStop }
+        callback?(error)
     }
 
     private static func dirtyRatio(_ attachment: [SCStreamFrameInfo: Any], pixelWidth: Int, pixelHeight: Int) -> Double {

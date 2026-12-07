@@ -604,3 +604,17 @@ is in the codec and vectors (`hostCommandOpenSiri`, `authResultSiri`), never adv
 so a device leaving for a moment keeps the connection and drops what the PC still sends, then asks
 for a keyframe on return (checked against the synthetic host); `HostSessionCore` would ignore the
 kind. Pausing `VideoPipeline` and the audio source like the Mac's `VideoPacer` is left for later.
+**Crash supervision and GPU/COM lifetime** (2026-12-07): `HostWatchdog` (`Startup/HostWatchdog.cs`,
+launched as `VantageHost.exe --watchdog <pid> <event> <stateRoot>`) watches the host process and
+restarts it with `--background` after unexpected non-zero exits (backing off 2→30 s, capped at 5
+restarts per 5 minutes, logged to `logs/watchdog.log`). Deliberate exits (`AppController.QuitAsync`,
+sign-out, and `UpdateInstaller` swaps) signal the clean-exit event and wait for the watchdog to exit
+first so it never restarts a quit and never holds a file handle in the install folder during a swap;
+`--synthetic`, `--capture`, and `--no-watchdog` skip it. `GpuDevice` references are held by every
+resource that touches the D3D11 device (`TexturePool`, `CapturedTexture`, `FrameComparer`,
+`Nv12Converter`, `MfVideoEncoder`), `WgcCaptureStream.Teardown` re-acquires `_gate` after disposing
+WGC objects before freeing GPU resources, `MfVideoEncoder.DisposeAsync` waits for in-flight
+encode/ICodecAPI calls and the event thread before releasing COM pointers, `WasapiAudioSource` uses
+a `TaskCompletionSource` (never a disposed `ManualResetEventSlim`) across `[UnmanagedCallersOnly]`,
+`WasapiLoopbackCapture` advances stale-QPC drain bursts monotonically and rate-limits timeline
+restart logs, and `AppController.RunOnUi`/`Refresh` stop dispatching once `_quitting` is set.

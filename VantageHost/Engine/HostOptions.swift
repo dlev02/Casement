@@ -386,6 +386,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         syntheticImage = nil
         syntheticModel = nil
         syntheticName = nil
+        freshIdentity = false
         syntheticRefresh = 60
         syntheticFitsDisplay = false
         updateFeed = nil

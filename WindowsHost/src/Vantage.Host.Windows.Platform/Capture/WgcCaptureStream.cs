@@ -226,7 +226,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
                 try
                 {
                     using var source = GpuDevice.TextureFromSurface(frame.Surface);
-                    Gpu.Context.CopyResource(target, source);
+                    using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
                     // Queued behind the copy on the same context; read when the core asks.
                     estimate = _comparer?.Compare(target);
                 }
@@ -269,6 +269,9 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
 
     private void Teardown()
     {
+        // Unsubscribe and dispose WGC objects outside _gate so a callback waiting on _gate cannot
+        // deadlock; then re-acquire _gate before freeing GPU resources so any callback already
+        // inside _gate has exited first.
         try
         {
             _pool.FrameArrived -= OnFrameArrived;
@@ -280,8 +283,11 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         {
             _log.LogDebug("capture teardown: {Message}", ex.Message);
         }
-        _comparer?.Dispose();
-        _textures.Dispose();
+        lock (_gate)
+        {
+            _comparer?.Dispose();
+            _textures.Dispose();
+        }
         Gpu.Dispose();
     }
 }

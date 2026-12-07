@@ -128,11 +128,19 @@ actor VirtualDisplayManager {
     }
 
     /// The session no longer streams the virtual display (it ended, or chose another display).
-    /// The last one out starts `releaseGrace`.
-    func release(_ holder: ObjectIdentifier) {
+    /// On an explicit disconnect (`immediate == true`), the last session out removes the display
+    /// right away so windows return to the Mac's screen at once; an unexpected drop or handoff
+    /// keeps it for `releaseGrace` so a quick reconnect doesn't rebuild it.
+    func release(_ holder: ObjectIdentifier, immediate: Bool = false) async {
         // Not only when a helper is up: a display still being made (or BetterDisplay's) has none yet.
         guard users.remove(holder) != nil, users.isEmpty else { return }
         releaseTask?.cancel()
+        releaseTask = nil
+        if immediate {
+            log.info("session disconnected; removing the virtual display")
+            _ = try? await serially { await self.removeIfUnused() }
+            return
+        }
         releaseTask = Task { [weak self] in
             do { try await Task.sleep(for: Self.releaseGrace) } catch { return }
             await self?.releaseAfterGrace()
