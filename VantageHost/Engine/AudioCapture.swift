@@ -61,14 +61,24 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
         log.info("audio capture started")
     }
 
+    static let stopTimeout: Duration = .seconds(2)
+
     func stop() async {
-        guard let stream else { return }
-        self.stream = nil
-        try? await stream.stopCapture()
         audioQueue.sync {
             onBlock = nil
             onStop = nil
             repacketizer.reset()
+        }
+        guard let stream else { return }
+        self.stream = nil
+        try? stream.removeStreamOutput(self, type: .audio)
+        try? stream.removeStreamOutput(self, type: .screen)
+        let started = ContinuousClock.now
+        let finished = await ScreenCapture.stopWithin(Self.stopTimeout, stream: stream)
+        if !finished {
+            let elapsed = ContinuousClock.now - started
+            let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            log.error("audio capture stop timed out after \(millis) ms; continuing teardown")
         }
     }
 

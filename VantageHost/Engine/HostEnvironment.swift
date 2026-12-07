@@ -88,6 +88,14 @@ nonisolated protocol HostScreen: Sendable {
     func restoreDisplays() async
     /// The session ended: a virtual display it was streaming may go once no session uses it.
     func sessionEnded(_ holder: ObjectIdentifier) async
+    /// The session ended; `immediate` skips the reconnect grace period (explicit disconnect).
+    func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async
+}
+
+extension HostScreen {
+    func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async {
+        await sessionEnded(holder)
+    }
 }
 
 /// Keep-awake, display sleep and wake, and the lock screen, for one session.

@@ -395,8 +395,12 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     id on Casement's own virtual display retain it (`VirtualDisplayManager.retain`) rather than
     releasing it, and `MacScreen.resolve` refreshes `SCShareableContent` after provisioning before
     falling back so a failed provision never tries to capture a vanished display id.
-    The display goes `releaseGrace` (60 s) after the last session using it ends (`HostScreen.
-    sessionEnded`), and the display that was main before is main again. A session that ends while
+    The display goes immediately on an explicit disconnect (`.disconnect`, Disconnect in the menu,
+    or removing the device) and `releaseGrace` (60 s) after an unexpected drop or handoff (`HostScreen.
+    sessionEnded`), and the display that was main before is main again. `ScreenCapture.stop()` and
+    `AudioCapture.stop()` bound `SCStream.stopCapture()` to 2 s (and `VideoEncoder.stop()` invalidates
+    without blocking on `VTCompressionSessionCompleteFrames`) so a stalled ScreenCaptureKit stop can
+    never wedge `HostSession.teardown()` or leave the virtual display stranded as main. A session that ends while
     its display is still being chosen releases it again once `resolve` returns: the teardown's
     release ran before the session held the display, and without the second one the display
     outlived every session (seen 2026-11-30, a display still main long after its session). `DisplayEnumerator`

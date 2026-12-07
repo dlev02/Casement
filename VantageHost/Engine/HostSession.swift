@@ -139,6 +139,9 @@ actor HostSession {
     private var textSettleDeadline: ContinuousClock.Instant?
     static let typeTextSettleDelay: Duration = .milliseconds(60)
     static let pasteSettleDelay: Duration = .milliseconds(150)
+    /// The device or Mac ended this session deliberately (`.disconnect`, Disconnect in the menu,
+    /// or device revoked), so a virtual display goes away immediately instead of holding `releaseGrace`.
+    private var endedDeliberately = false
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -189,7 +192,7 @@ actor HostSession {
             log.error("session error: \(error)")
         }
         log.notice("session ended (\(String(describing: self.state), privacy: .public))")
-        await teardown()
+        await teardown(immediateDisplayRelease: endedDeliberately)
     }
 
     /// How long a connection has from its `hello` to a successful `authResult`.
@@ -489,6 +492,7 @@ actor HostSession {
                 // Pause, Resume and approvals come from the people at their devices, never an agent.
                 if let agents = env.agents, agents.isOn { await agents.control(control, from: clientName) }
             case .disconnect:
+                endedDeliberately = true
                 return
             default:
                 break
@@ -597,6 +601,7 @@ actor HostSession {
             case .ping(let ping):
                 channel.sendDetached(.pong(Pong(echoNanos: ping.sentAtNanos)))
             case .disconnect:
+                endedDeliberately = true
                 return
             default:
                 ignored += 1
@@ -623,7 +628,7 @@ actor HostSession {
         guard state == .streaming else {
             // Ended while displays were listed: the teardown's release ran before this session
             // took the virtual display, so let it go here, or it outlives every session.
-            await env.screen.sessionEnded(ObjectIdentifier(self))
+            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: endedDeliberately)
             throw SessionError.closed
         }
 
@@ -1333,12 +1338,14 @@ actor HostSession {
     private func stopStreaming() async {
         ticker?.cancel()
         ticker = nil
-        await stopCapture()
+        // Release local Mac state (held input, clipboard watcher, lock monitor, power assertion)
+        // before awaiting ScreenCaptureKit teardown so a slow capture stop can never leak them.
         injector?.releaseAll()
         injector = nil
         clipboard?.stop()
         lockMonitor.stop()
         power.releaseKeepAwake()
+        await stopCapture()
     }
 
     nonisolated private static func describe(_ error: any Error) -> String {
@@ -1352,8 +1359,9 @@ actor HostSession {
         // A file channel still being attached isn't on the controller's list yet.
         await fileEngine?.close()
         guard state != .closed else { return }
+        endedDeliberately = true
         try? await channel.send(.disconnect(DisconnectMessage(reason: "This device was removed from the Mac.")))
-        await teardown()
+        await teardown(immediateDisplayRelease: true)
     }
 
     /// Casement Host is on its way out: tell a screen session why, so the device knows whether
@@ -1377,8 +1385,9 @@ actor HostSession {
     /// Disconnect in the menu: tell the device and end the session.
     func endFromThisMac() async {
         guard state != .closed else { return }
+        endedDeliberately = true
         try? await channel.send(.disconnect(DisconnectMessage(reason: "Disconnected from the Mac.")))
-        await teardown()
+        await teardown(immediateDisplayRelease: true)
     }
 
     /// What the menu shows while it's open (`HostController.followSessionStats`, once a second):
@@ -1400,7 +1409,7 @@ actor HostSession {
                                 framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: pacer.bitrateKbps)
     }
 
-    private func teardown() async {
+    private func teardown(immediateDisplayRelease: Bool = false) async {
         guard state != .closed else { return }
         let wasFilesOnly = state == .filesOnly
         state = .closed
@@ -1423,7 +1432,7 @@ actor HostSession {
             dictationClips.removeAll()
             await stopAudio()
             await stopStreaming()
-            await env.screen.sessionEnded(ObjectIdentifier(self))
+            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediateDisplayRelease)
         }
         onEnded(self)
     }

@@ -171,7 +171,11 @@ nonisolated struct MacScreen: HostScreen {
     }
 
     func sessionEnded(_ holder: ObjectIdentifier) async {
-        await VirtualDisplayManager.shared.release(holder)
+        await VirtualDisplayManager.shared.release(holder, immediate: false)
+    }
+
+    func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async {
+        await VirtualDisplayManager.shared.release(holder, immediate: immediate)
     }
 }
 

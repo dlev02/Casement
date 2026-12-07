@@ -70,12 +70,11 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     func stop() {
         queue.sync {
+            onOutcome = nil
             if let session {
-                VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+                self.session = nil
                 VTCompressionSessionInvalidate(session)
             }
-            session = nil
-            onOutcome = nil
         }
     }
 
