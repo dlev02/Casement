@@ -33,6 +33,7 @@ struct HostMenuView: View {
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true) // rows whose subtitle wraps grow instead of clipping
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.pairingCode)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.recentlyPaired)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.connectedDevices.map(\.id))
@@ -192,7 +193,7 @@ struct HostMenuView: View {
                 }
                 if !controller.tailscaleRunning {
                     Button { controller.openTailscale() } label: {
-                        SettingsRow("Tailscale isn't running", subtitle: "Your devices reach this Mac through it.",
+                        SettingsRow("Tailscale isn't running", subtitle: "Devices connect through it.",
                                     symbol: "network.slash", color: .orange) { RowAction("Open") }
                     }
                 }
