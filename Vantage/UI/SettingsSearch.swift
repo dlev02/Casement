@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Settings' front page on iPhone, iPad and Vision Pro: a header saying whether this device syncs
-// with iCloud, each page as a row with a coloured icon tile in the system's manner, and a search
+// with iCloud, each page as a row with a plain SF Symbol, and a search
 // field that finds a setting by name on any page and opens that page at its row.
 
 /// One page of Settings, as the front page lists it.
@@ -39,33 +39,17 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The tile, coloured the way the system's Settings colours its own (Display blue, Privacy
-    /// blue, General grey).
     var symbol: String {
         switch self {
         case .appearance: "circle.lefthalf.filled"
-        case .controls: "hand.tap.fill"
-        case .dictation: "mic.fill"
+        case .controls: "hand.tap"
+        case .dictation: "mic"
         case .externalDisplay: "display"
         case .connection: "network"
-        case .privacy: "hand.raised.fill"
-        case .help: "questionmark"
-        case .report: "exclamationmark.bubble.fill"
-        case .about: "info"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .appearance: .indigo
-        case .controls: .gray
-        case .dictation: .pink
-        case .externalDisplay: .cyan
-        case .connection: .green
-        case .privacy: .blue
-        case .help: .orange
-        case .report: .red
-        case .about: .gray
+        case .privacy: "hand.raised"
+        case .help: "questionmark.circle"
+        case .report: "exclamationmark.bubble"
+        case .about: "info.circle"
         }
     }
 
@@ -91,7 +75,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// A page's row: its tile and its name.
+/// A page's row: its symbol and its name.
 struct SettingsPageLabel: View {
     let page: SettingsPage
 
@@ -99,7 +83,7 @@ struct SettingsPageLabel: View {
         Label {
             Text(page.title)
         } icon: {
-            SettingsIconTile(symbol: page.symbol, color: page.color)
+            SettingsRowIcon(symbol: page.symbol)
         }
         .labelStyle(.settingsRow)
     }
@@ -149,20 +133,13 @@ extension LabelStyle where Self == SettingsRowLabelStyle {
     static var settingsRow: SettingsRowLabelStyle { SettingsRowLabelStyle() }
 }
 
-/// A white symbol on a small coloured rounded square, like the system's Settings.
-struct SettingsIconTile: View {
+/// A plain SF Symbol tinted with the app accent for a Settings row.
+struct SettingsRowIcon: View {
     let symbol: String
-    let color: Color
-    @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 29
-    /// Grows a little with the text, like the system's, but never past a row's height.
-    private var size: CGFloat { min(scaled, 40) }
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.55, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(color.gradient, in: .rect(cornerRadius: size * 0.24, style: .continuous))
+            .foregroundStyle(Color.accentColor)
             .accessibilityHidden(true)
     }
 }
@@ -463,7 +440,7 @@ struct SettingsSearchResults: View {
                             Label {
                                 Text(entry.question)
                             } icon: {
-                                SettingsIconTile(symbol: SettingsPage.help.symbol, color: SettingsPage.help.color)
+                                SettingsRowIcon(symbol: SettingsPage.help.symbol)
                             }
                             .labelStyle(.settingsRow)
                         }
@@ -490,7 +467,7 @@ struct SettingsSearchResults: View {
                 }
             }
         } icon: {
-            SettingsIconTile(symbol: item.page.symbol, color: item.page.color)
+            SettingsRowIcon(symbol: item.page.symbol)
         }
         .labelStyle(.settingsRow)
         .accessibilityElement(children: .combine)

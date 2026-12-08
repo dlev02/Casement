@@ -72,7 +72,7 @@ private struct SetUpComputerRow: View {
             Label {
                 Text("Set Up a Computer")
             } icon: {
-                SettingsIconTile(symbol: "checklist", color: .accentColor)
+                SettingsRowIcon(symbol: "checklist")
             }
             .labelStyle(.settingsRow)
         }
