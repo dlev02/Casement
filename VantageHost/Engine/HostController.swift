@@ -946,8 +946,7 @@ final class HostController {
 
     func refreshTailscale() {
         Task.detached {
-            let running = TailscaleCLI.isRunning()
-            let name = (try? TailscaleCLI.status())?.selfNode?.dnsName ?? ""
+            let (running, name) = TailscaleCLI.selfState()
             await MainActor.run {
                 if running != self.tailscaleRunning { Log(.tailscale).notice("Tailscale \(running ? "running" : "not running", privacy: .public)") }
                 self.tailscaleRunning = running

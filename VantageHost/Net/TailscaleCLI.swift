@@ -55,18 +55,23 @@ nonisolated enum TailscaleCLI {
     /// installed where we look, timed out, or printing a message instead of JSON, as the Mac app's
     /// binary does with "The Tailscale CLI failed to start: …" and exit status 0), a Tailscale
     /// address on one of this Mac's tunnel interfaces says it's running.
-    static func isRunning() -> Bool {
+    static func isRunning() -> Bool { selfState().running }
+
+    /// `isRunning` and this Mac's MagicDNS name from one `tailscale status` call, without the
+    /// peer list (the name is empty when the CLI can't be read).
+    static func selfState() -> (running: Bool, dnsName: String) {
         do {
-            return try status().backendState == "Running"
+            let status = try status(peers: false)
+            return (status.backendState == "Running", status.selfNode?.dnsName ?? "")
         } catch {
             let present = hasTailscaleAddress()
             noteFallback("\(error)", present: present)
-            return present
+            return (present, "")
         }
     }
 
-    static func status() throws -> Status {
-        let data = try run(["status", "--json", "--peers"])
+    static func status(peers: Bool = true) throws -> Status {
+        let data = try run(["status", "--json", peers ? "--peers" : "--peers=false"])
         do {
             return try JSONDecoder().decode(Status.self, from: data)
         } catch {
