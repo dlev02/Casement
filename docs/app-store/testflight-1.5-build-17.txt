@@ -1,0 +1,19 @@
+Casement 1.5 (17): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.15 on Mac and PC: https://github.com/dlev02/Casement/releases/tag/host-1.15
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.5.md
+
+NEW IN THIS BUILD
+- Send Photos: send photos, screenshots and videos straight from Photos, beside Send Files everywhere.
+- Dictation's Send ⏎ submits the message in chat apps like Slack and Discord (needs Host 1.15). On iPad, Mac and Vision Pro the buttons are labelled Send ⏎ and Send.
+- Mac: this Mac no longer lists itself, Sort shows its choices directly, and the sidebar opens and closes smoothly.
+- The "… is ready" banner after Log In can be closed.
+- Reconnecting on your home network right after disconnecting works the first time.
+
+WHAT TO TEST
+1. In a session, tap Send Files in the control strip and choose Photos. Send a few photos and a video; check they arrive with their original names.
+2. Dictate into a chat app on the computer and tap Send ⏎. The whole message should send.
+3. On a Mac: open and close the sidebar a few times, and try the Sort button.
+4. Disconnect from a Mac on your home network and connect again straight away.
+
+Report anything broken from Settings > Report a Problem.
