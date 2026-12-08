@@ -327,7 +327,7 @@ struct SetupGuide: View {
     /// answers, then now and then, so pairing done meanwhile shows up. Stops with the view.
     private func watchComputer() async {
         guard let computer, scenePhase == .active else { return }
-        let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+        let identity = ClientIdentity.current
         while !Task.isCancelled {
             let result = await HostAvailabilityProbe.probe(computer, identity: identity, timeout: .seconds(4))
             guard !Task.isCancelled else { return }

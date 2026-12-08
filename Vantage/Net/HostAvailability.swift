@@ -174,7 +174,7 @@ enum HostAvailability: Hashable, Sendable {
     /// The identity each status was checked against: a status from another identity (forgotten in
     /// Edit Computer, say, or replaced) is dropped rather than shown while the new check runs.
     private var checkedKeys: [UUID: Data?] = [:]
-    private let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+    private let identity = ClientIdentity.current
 
     /// Computers whose status is from an earlier round of checks (the list was away, or a check
     /// started again), shown dimmed until their new check comes back rather than as a spinner.

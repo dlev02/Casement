@@ -418,7 +418,7 @@ struct DeviceInfoSheet: View {
 
     private func refreshStatus() async {
         guard let device = store.devices.first(where: { $0.id == deviceID }) else { return }
-        let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+        let identity = ClientIdentity.current
         let result = await HostAvailabilityProbe.probe(device, identity: identity)
         guard !Task.isCancelled else { return }
         status = result.availability

@@ -80,7 +80,7 @@ final class ConnectionCheck {
             summary = "The saved address isn't valid. Correct it in Edit."
             return
         }
-        let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+        let identity = ClientIdentity.current
         var saved = device
         saved.host = address.host
         let routes = HostRoute.candidates(for: saved, port: port, tailscaleActive: true)

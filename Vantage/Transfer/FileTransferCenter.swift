@@ -25,8 +25,7 @@ final class FileTransferCenter {
 
     init(identity: DeviceIdentity? = nil, receiveDirectory: URL = FileTransferController.defaultReceiveDirectory) {
         self.identity = identity
-            ?? (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity())
-            ?? DeviceIdentity()
+            ?? ClientIdentity.current
         self.receiveDirectory = receiveDirectory
         self.clientName = ClientSession.localDeviceName
         self.clientModel = ClientSession.hardwareModel()

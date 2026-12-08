@@ -53,7 +53,7 @@ final class ScreenSharingLogIn {
 
     private var task: Task<Void, Never>?
     private let log = Log(.login)
-    @ObservationIgnored private lazy var identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+    @ObservationIgnored private lazy var identity = ClientIdentity.current
 
     func progress(for id: UUID) -> Progress? { progress?.deviceID == id ? progress : nil }
 
