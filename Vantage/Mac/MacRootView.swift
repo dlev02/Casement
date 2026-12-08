@@ -271,7 +271,7 @@ private struct MacDeviceDetail: View {
                     qualityPicker(for: device)
                     LabeledContent("⌘ Acts as Ctrl", value: device.keyRemap.swapsCommandAndControl ? "On" : "Off")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
-                    LabeledContent("PC Sign-In", value: DeviceSecrets.password(for: device) == nil ? "Not Saved" : "Saved")
+                    LabeledContent("PC Sign-In", value: DeviceSecrets.hasPassword(for: device) ? "Saved" : "Not Saved")
                 } header: {
                     Text("Session")
                 }
@@ -285,7 +285,7 @@ private struct MacDeviceDetail: View {
                     qualityPicker(for: device)
                     LabeledContent("Video", value: (device.preferredCodec ?? .hevc) == .hevc ? "HEVC" : "H.264")
                     LabeledContent("Controls", value: device.controlStrip == nil ? "Default" : "Custom")
-                    LabeledContent("Mac Sign-In", value: DeviceSecrets.password(for: device) == nil ? "Not Saved" : "Saved")
+                    LabeledContent("Mac Sign-In", value: DeviceSecrets.hasPassword(for: device) ? "Saved" : "Not Saved")
                 } header: {
                     Text("Session")
                 }
@@ -330,20 +330,22 @@ private struct MacDeviceDetail: View {
             // rest under it, and in a narrow pane the rest as icons (each keeps its tooltip).
             // Every button is the same size and shape: one filled push button and plain
             // bordered ones, as in a Mac inspector, rather than a row of glass pills.
+            // Asked once here, not in each of ViewThatFits' three layouts.
+            let canLogIn = ScreenSharingPassword.canLogIn(device)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     connectButton
-                    secondaryButtons
+                    secondaryButtons(canLogIn: canLogIn)
                         .labelStyle(.titleAndIcon)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     connectButton
-                    HStack(spacing: 8) { secondaryButtons }
+                    HStack(spacing: 8) { secondaryButtons(canLogIn: canLogIn) }
                         .labelStyle(.titleAndIcon)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     connectButton
-                    HStack(spacing: 8) { secondaryButtons }
+                    HStack(spacing: 8) { secondaryButtons(canLogIn: canLogIn) }
                         .labelStyle(.iconOnly)
                 }
             }
@@ -369,7 +371,7 @@ private struct MacDeviceDetail: View {
         .accessibilityIdentifier("devices.connect")
     }
 
-    @ViewBuilder private var secondaryButtons: some View {
+    @ViewBuilder private func secondaryButtons(canLogIn: Bool) -> some View {
         Group {
             Button { actions.sendFiles(to: device) } label: {
                 Label("Send Files…", systemImage: StripItem.sendFile.symbol)
@@ -385,7 +387,7 @@ private struct MacDeviceDetail: View {
                 Label("Edit…", systemImage: "pencil")
             }
             .help("Change \(device.name)'s settings")
-            if ScreenSharingPassword.canLogIn(device) {
+            if canLogIn {
                 Button { actions.requestLogIn(to: device) } label: {
                     Label("Log In…", systemImage: "key")
                 }

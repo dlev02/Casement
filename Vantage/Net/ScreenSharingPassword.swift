@@ -23,7 +23,7 @@ enum ScreenSharingPassword {
     /// saved password.
     static func canLogIn(_ device: SavedDevice) -> Bool {
         device.platform != .windows
-            && DeviceSecrets.password(for: device) != nil && DeviceSecrets.username(for: device) != nil
+            && DeviceSecrets.hasPassword(for: device) && DeviceSecrets.hasUsername(for: device)
     }
 
     /// The Mac didn't answer at its Tailscale address, and it has a home-network address to try.
