@@ -382,7 +382,7 @@ struct TailscaleDevicesSheet: View {
 
     /// Probes each Mac and PC for a running Vantage Host using the normal readiness check.
     private func probeMacs() async {
-        let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+        let identity = ClientIdentity.current
         let targets = macs
         for device in targets { probes[device.id] = .checking }
         await withTaskGroup(of: (String, HostAvailability).self) { group in

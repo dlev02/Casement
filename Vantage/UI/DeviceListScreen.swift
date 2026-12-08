@@ -398,6 +398,8 @@ private struct DeviceActionPresentations: ViewModifier {
                     LogInStatusBadge(progress: progress) {
                         logIn.clear(progress.deviceID)
                         PendingConnection.shared.requestedMacID = progress.deviceID
+                    } onDismiss: {
+                        logIn.clear(progress.deviceID)
                     }
                     .padding(.bottom, 24)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -489,6 +491,9 @@ struct DeviceSortPicker: View {
                 Label(sort.label, systemImage: sort.symbol).tag(sort)
             }
         }
+        // The choices sit in the Sort menu itself, not in a "Sort" submenu inside it.
+        .pickerStyle(.inline)
+        .labelsHidden()
     }
 }
 

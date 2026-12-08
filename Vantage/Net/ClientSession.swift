@@ -4,6 +4,25 @@ import Observation
 import VantageCore
 import os
 
+/// This device's own identity: read from the Keychain once a launch and shared, rather than read
+/// again by every session, check and sheet. It never changes while the app runs. A failed read
+/// isn't kept, so the next caller tries the Keychain again.
+nonisolated enum ClientIdentity {
+    static let keychainService = "com.benjaminlevinson.vantage.client"
+    private static let loaded = OSAllocatedUnfairLock<DeviceIdentity?>(initialState: nil)
+
+    static var current: DeviceIdentity {
+        loaded.withLock { cached in
+            if let cached { return cached }
+            guard let identity = try? KeychainStore(service: keychainService).loadOrCreateIdentity() else {
+                return DeviceIdentity()
+            }
+            cached = identity
+            return identity
+        }
+    }
+}
+
 /// Drives a client connection: TCP connect (over the local network when the computer is
 /// advertising there under the key this device paired with, else over Tailscale), Ed25519
 /// handshake/pairing, then the bidirectional message loop. Publishes connection state and hands
@@ -172,8 +191,7 @@ final class ClientSession {
     var hostBlocksAdminApps: Bool { capabilities?.canControlAdminApps == false }
 
     init(identity: DeviceIdentity? = nil, files: FileTransferController? = nil) {
-        let keychain = KeychainStore(service: "com.benjaminlevinson.vantage.client")
-        let identity = identity ?? (try? keychain.loadOrCreateIdentity()) ?? DeviceIdentity()
+        let identity = identity ?? ClientIdentity.current
         self.identity = identity
         self.deviceName = ClientSession.localDeviceName
         self.deviceModel = ClientSession.hardwareModel()

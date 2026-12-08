@@ -32,7 +32,34 @@ enum DeviceSecrets {
 
     static func password(for device: SavedDevice) -> String? { read(.password, for: device) }
     static func username(for device: SavedDevice) -> String? { read(.username, for: device) }
-    static func hasPassword(for device: SavedDevice) -> Bool { password(for: device) != nil }
+
+    /// Whether one is saved, for views: answered from memory for a few seconds after the first
+    /// look, since each read is up to six Keychain round trips on the main thread and a view body
+    /// asks on every pass (the Mac sidebar's resize asked dozens of times a frame). Every change
+    /// made here forgets the answers; the time limit catches one arriving through iCloud Keychain.
+    static func hasPassword(for device: SavedDevice) -> Bool { has(.password, for: device) }
+    static func hasUsername(for device: SavedDevice) -> Bool { has(.username, for: device) }
+
+    private struct Presence: Sendable {
+        let found: Bool
+        let at: ContinuousClock.Instant
+    }
+    private static let presenceLifetime: Duration = .seconds(10)
+    private static let presence = OSAllocatedUnfairLock<[String: Presence]>(initialState: [:])
+
+    private static func has(_ kind: Kind, for device: SavedDevice) -> Bool {
+        let key = accounts(kind, for: device).joined(separator: "|")
+        let now = ContinuousClock.now
+        if let known = presence.withLock({ $0[key] }), now - known.at < presenceLifetime { return known.found }
+        let found = read(kind, for: device) != nil
+        presence.withLock { $0[key] = Presence(found: found, at: now) }
+        return found
+    }
+
+    /// Something was saved or removed: the next `has…` reads the Keychain again.
+    private static func forgetPresence() {
+        presence.withLock { $0.removeAll() }
+    }
 
     /// Saves a password, or removes it (and the account name, useless without it) when `password`
     /// is nil or empty.
@@ -61,6 +88,7 @@ enum DeviceSecrets {
     /// iCloud Keychain but the list doesn't, so another device still keeping the computer doesn't
     /// lose its password.
     static func removeAll(for device: SavedDevice, sharedNames: Bool = true) {
+        defer { forgetPresence() }
         for kind in Kind.allCases {
             let accounts = accounts(kind, for: device)
             for account in sharedNames ? accounts : Array(accounts.suffix(1)) {
@@ -98,6 +126,7 @@ enum DeviceSecrets {
     /// earlier build under the id alone, or under the address before the host key was known, or
     /// moved from an entry this one replaced (`also`). Cheap when nothing is missing.
     static func fillIn(_ device: SavedDevice, from also: SavedDevice? = nil) {
+        defer { forgetPresence() }
         for kind in Kind.allCases {
             let targets = accounts(kind, for: device)
             let sources = targets + (also.map { accounts(kind, for: $0) } ?? [])
@@ -128,6 +157,7 @@ enum DeviceSecrets {
     /// The computer moved to a new address or key: forgets the names it no longer goes by, after
     /// copying the secrets to the new ones.
     static func moved(from old: SavedDevice, to new: SavedDevice) {
+        defer { forgetPresence() }
         fillIn(new, from: old)
         for kind in Kind.allCases {
             let current = Set(accounts(kind, for: new))
@@ -146,6 +176,7 @@ enum DeviceSecrets {
     /// Writes every account. Saved as long as one took it (reading finds it there); throws only
     /// when none did.
     private static func write(_ value: String, _ kind: Kind, for device: SavedDevice) throws {
+        defer { forgetPresence() }
         var saved = false
         var lastStatus: OSStatus?
         for account in accounts(kind, for: device) {
@@ -161,6 +192,7 @@ enum DeviceSecrets {
     }
 
     private static func remove(_ kind: Kind, for device: SavedDevice) {
+        defer { forgetPresence() }
         for account in accounts(kind, for: device) { CloudSync.removeSecret(account, service: keychainService) }
     }
 }

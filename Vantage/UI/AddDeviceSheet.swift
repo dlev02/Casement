@@ -710,7 +710,7 @@ struct AddDeviceSheet: View {
                     return
                 }
                 #endif
-                let identity = (try? KeychainStore(service: "com.benjaminlevinson.vantage.client").loadOrCreateIdentity()) ?? DeviceIdentity()
+                let identity = ClientIdentity.current
                 let result = await PrivateAddressTest.run(privateText, for: probed, identity: identity)
                 guard addressTest == .testing, privateAddress.trimmingCharacters(in: .whitespacesAndNewlines) == privateText else { return }
                 switch result {

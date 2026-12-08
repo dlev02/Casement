@@ -297,7 +297,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   router on the home LAN. `ScreenSharingLogIn` (2026-11-29) carries it to the end: Face ID, typing,
   then the signed availability check every 2 s for up to 90 s until Casement Host answers; one
   log-in at a time, its `progress` read by every view. From the list's menu or swipe the status
-  says Typing…, Logging in…, then "⟨name⟩ is ready" with Connect (`PendingConnection`), clearing
+  says Typing…, Logging in…, then "⟨name⟩ is ready" with Connect (`PendingConnection`) and an × once nothing is being typed, clearing
   itself after 20 s; if the host never answers, "⟨name⟩ hasn't answered. If it logged in, check that
   Casement Host is set to open at login." **On the connecting screen** (`LogInOffer`): after 4 s of
   a Mac not answering, if its Screen Sharing port (5900) answers at the tailnet or home address
