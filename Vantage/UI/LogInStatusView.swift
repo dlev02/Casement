@@ -5,6 +5,7 @@ import SwiftUI
 struct LogInStatusBadge: View {
     let progress: ScreenSharingLogIn.Progress
     let onConnect: () -> Void
+    let onDismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -19,6 +20,14 @@ struct LogInStatusBadge: View {
                     .buttonStyle(.onCardProminent)
                     .prominentFill()
                     .controlSize(.small)
+                    .buttonBorderShape(.capsule)
+            }
+            if !progress.phase.isBusy { // never halfway through typing the password
+                Button("Dismiss", systemImage: "xmark", action: onDismiss)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Dismiss")
             }
         }
         .font(.callout)
