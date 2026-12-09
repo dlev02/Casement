@@ -33,7 +33,7 @@ struct HostStatusBanner: View {
             if !status.isSecureInputActive, let app = status.blockedAdminApp { return AdminAppText.banner(app: app) }
             return status.message ?? "Typing is blocked by a Windows security prompt"
         }
-        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "A password field is blocking typing")
+        return status.message ?? (status.isScreenLocked ? "The Mac is locked" : "A password field is focused")
     }
 
     private var symbol: String {
