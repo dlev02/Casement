@@ -633,6 +633,44 @@ final class HostController {
             log.info("session created for \(peer, privacy: .public)")
         }
         Task { await session.run(hello: hello) }
+        watch(session)
+    }
+
+    /// How often each session is asked whether it still answers, and how long it has to.
+    static let sessionCheckInterval: Duration = .seconds(5)
+    static let sessionAnswerLimit: Duration = .seconds(8)
+
+    /// Gives up on a session that has stopped answering (`HostSession.answers`): one frozen
+    /// session used to stay Connected in the menu, deaf to Disconnect, and keep the virtual
+    /// display as the main display (so the Mac's own screen showed an empty desktop) until
+    /// Casement Host was quit. Ends with the session.
+    private func watch(_ session: HostSession) {
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: Self.sessionCheckInterval, clock: .suspending)
+                guard let self, (self.sessions + self.fileSessions).contains(where: { $0 === session }) else { return }
+                if await session.answers(within: Self.sessionAnswerLimit) { continue }
+                guard (self.sessions + self.fileSessions).contains(where: { $0 === session }) else { return }
+                self.log.error("a session hasn't answered for \(Self.sessionAnswerLimit.components.seconds) s; ending it from outside")
+                Self.sampleThreads()
+                await session.abandon()
+                return
+            }
+        }
+    }
+
+    /// Writes where every thread is to `Diagnostics/session-freeze-….txt` beside the log, so a
+    /// frozen session names the call it is stuck in. Doesn't wait for it.
+    private nonisolated static func sampleThreads() {
+        let folder = HostDiagnostics.logDirectory.appending(path: "Diagnostics", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = Date.now.formatted(.iso8601.timeSeparator(.omitted).dateSeparator(.omitted))
+        let sample = Process()
+        sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sample.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "1", "-file", folder.appending(path: "session-freeze-\(stamp).txt").path]
+        sample.standardOutput = FileHandle.nullDevice
+        sample.standardError = FileHandle.nullDevice
+        try? sample.run()
     }
 
     private func remove(_ session: HostSession) {

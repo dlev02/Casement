@@ -398,9 +398,23 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     The display goes immediately on an explicit disconnect (`.disconnect`, Disconnect in the menu,
     or removing the device) and `releaseGrace` (60 s) after an unexpected drop or handoff (`HostScreen.
     sessionEnded`), and the display that was main before is main again. `ScreenCapture.stop()` and
-    `AudioCapture.stop()` bound `SCStream.stopCapture()` to 2 s (and `VideoEncoder.stop()` invalidates
-    without blocking on `VTCompressionSessionCompleteFrames`) so a stalled ScreenCaptureKit stop can
-    never wedge `HostSession.teardown()` or leave the virtual display stranded as main. A session that ends while
+    `AudioCapture.stop()` bound `SCStream.stopCapture()` to 2 s so a stalled ScreenCaptureKit stop can
+    never wedge `HostSession.teardown()` or leave the virtual display stranded as main.
+    `VideoEncoder.stop()` never waits either: it stops answering at once and invalidates the
+    VideoToolbox session on the encoder's own queue (a line in the log if that hasn't finished in
+    5 s). It used to wait there, on the session's actor, and on 2026-12-08 VideoToolbox never
+    returned (a display change two seconds into a new stream): everything queued on that actor
+    stopped with it, so the session never ended when the iPad was force-quit, sat in the menu as
+    Connected with "Measuring…", ignored the handoff and Disconnect, and kept the virtual display
+    as main, the Mac's own screen an empty desktop, until Casement Host was quit. **Nothing on
+    the session's actor may wait on a system framework without a limit.** Behind that,
+    `HostController.watch` asks every session each 5 s whether its actor still answers
+    (`HostSession.answers(within:)`, 8 s, on the suspending clock so a sleeping Mac isn't
+    counted) and ends one that doesn't from outside, after `sample` has written every thread's stack to
+    `Diagnostics/session-freeze-….txt` beside the log (the 2026-12-08 log showed the actor blocked
+    but couldn't name the call; read that file first next time). `abandon` closes the connection,
+    stops the encoder and capture, and releases held keys, the clipboard watch, the awake assertion, Curtain, filled windows and the virtual
+    display at once, and drops it from the menu. `HostSessionTests` freezes a session to check it. A session that ends while
     its display is still being chosen releases it again once `resolve` returns: the teardown's
     release ran before the session held the display, and without the second one the display
     outlived every session (seen 2026-11-30, a display still main long after its session). `DisplayEnumerator`
