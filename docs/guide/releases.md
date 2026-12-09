@@ -33,7 +33,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   and the external Testers group on all three platforms and submits each for Beta App Review,
   skipping (and printing the command for) any platform where an earlier build of the same version
   is still in beta review, which App Store Connect would refuse and can't withdraw; `--dry-run`
-  only reports. Casement Host ships on GitHub Releases tagged `host-x.y`
+  only reports. Before submitting a version for App Store review, run `asc age-rating view` and
+  answer any question Apple has added since the last submission: an unanswered one fails
+  preflight (1.5 needed `datingAndRelationships` and `sharedLocation`; see
+  `docs/app-store/age-rating.md`). Casement Host ships on GitHub Releases tagged `host-x.y`
   (notarized Mac DMG and zip plus the Windows Setup files and zips, with SHA-256 checksums; `v1.0` was the first). From
   1.4 a Windows release also needs its signed `windows-update.json` and `.sig` (see Updates in [windows-host.md](windows-host.md))
   and a Mac release its signed `appcast.xml`, which `scripts/make-mac-release.sh <version>` makes along with

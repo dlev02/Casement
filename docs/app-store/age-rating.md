@@ -19,6 +19,13 @@ asc age-rating edit --app "$APP_ID" --all-none --age-rating-override-v2 NONE
 `--all-none` sets every frequency to NONE and every Yes/No to false, which matches every answer
 below. Verify with `asc age-rating view --app "$APP_ID" --output table`.
 
+**Check the declaration before every submission.** Apple adds questions to it, and an
+unanswered one fails the review submission's preflight. On 2026-12-08 the 1.5 submission was
+refused because `datingAndRelationships` and `sharedLocation`, added after Casement's last
+answers, were unset; both were set to false on app info `49ef4a42-83b9-4c5d-b0f5-2f74a5243e94`.
+Run `asc age-rating view --app "$APP_ID" --output table` and answer any empty row (here, always
+No or None) before `asc review submit`.
+
 ## Step 1: In-app controls and capabilities
 
 | Question | Answer | Reasoning |
@@ -30,6 +37,8 @@ below. Verify with `asc age-rating view --app "$APP_ID" --output table`.
 | Social Media (`socialMedia`) | **No** | No feed or discovery surface. |
 | Messaging and Chat (`messagingAndChat`) | **No** | Users can't talk to each other. Clipboard and file transfer go between one person's own devices. |
 | Advertising (`advertising`) | **No** | No ads. |
+| Dating and Relationships (`datingAndRelationships`) | **No** | Casement doesn't connect people with each other. |
+| Shared Location (`sharedLocation`) | **No** | Casement never reads or shares a location. |
 
 ### Is a remote-desktop client "Unrestricted Web Access"?
 
