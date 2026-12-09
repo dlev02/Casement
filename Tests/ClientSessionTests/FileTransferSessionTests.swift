@@ -234,7 +234,8 @@ struct FileTransferSessionTests {
         session.connect(to: SavedDevice(name: "Mock Mac", host: "127.0.0.1", port: host.port), viewport: viewport)
         try await waitUntil("file channel") { files.isConnected }
         #expect(session.hostOffersFiles)
-        #expect(host.connectionCount == 2, "the primary connection and the file channel")
+        // The client sees the channel ready before the mock's accept task counts it.
+        try await waitUntil("the primary connection and the file channel") { host.connectionCount == 2 }
 
         let source = try randomFile(bytes: 3 << 20, in: sourceDir, name: "Report.pdf")
         let started = ContinuousClock.now
