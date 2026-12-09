@@ -112,6 +112,16 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.makeKeyAndOrderFront(nil)
         menuWindow = window
+        if let path = HostOptions.shared.menuShot {
+            Task { [weak self] in
+                while let view = self?.menuWindow?.contentView {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+            }
+        }
     }
 
     /// `--open-settings <tab>`: a menu-bar app can't be told to open its Settings scene from the

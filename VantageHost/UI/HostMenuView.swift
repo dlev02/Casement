@@ -69,7 +69,6 @@ struct HostMenuView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .contentTransition(.opacity)
             }
             .accessibilityElement(children: .combine)
         }
