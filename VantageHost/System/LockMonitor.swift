@@ -5,7 +5,9 @@ import VantageCore
 
 /// Tracks whether the Mac's screen is locked, whether Secure Event Input is active (a password
 /// field is focused), and whether the display is asleep, so the host can tell the client when
-/// typing will be silently dropped or there's no picture to show.
+/// the lock screen will drop typing, a password is being asked for, or there's no picture to
+/// show. Secure Event Input in an ordinary app doesn't stop what the host types (Virtual HID in
+/// `input.md`), so its message never says typing is blocked.
 nonisolated final class LockMonitor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "vantage.lockmonitor")
     private var timer: DispatchSourceTimer?
@@ -68,7 +70,7 @@ nonisolated final class LockMonitor: @unchecked Sendable {
     private func status(secure: Bool, asleep: Bool) -> HostStatus {
         var message: String?
         if locked { message = "The Mac is locked" }
-        else if secure { message = "A secure text field is focused; typing is blocked" }
+        else if secure { message = "A password field is focused" }
         return HostStatus(isScreenLocked: locked, isSecureInputActive: secure, inputPath: .native, message: message,
                           isDisplayAsleep: asleep)
     }

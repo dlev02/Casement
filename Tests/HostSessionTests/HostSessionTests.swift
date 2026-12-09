@@ -320,6 +320,36 @@ struct HostSessionTests {
     }
 
     /// The next message of that kind; anything else in between is skipped.
+    @Test func aSessionFrozenInsideACallIsEndedFromOutside() async throws {
+        // VideoToolbox once never returned from an encoder stop, on the session's actor: the
+        // session could no longer end, Disconnect did nothing, and it kept the virtual display
+        // as the Mac's main display until Casement Host was quit. A session in that state says
+        // nothing within the limit, and `abandon` ends it without its actor.
+        let host = try await TestHost(encoderStopFreezes: true)
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+        let session = try #require(host.liveSessions.first)
+        #expect(await session.answers(within: .seconds(2)))
+        // Sleep Display stops capture, and with it the encoder, which never returns.
+        try await connection.send(.hostCommand(HostCommandMessage(command: .sleepDisplay)))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await session.answers(within: .seconds(1)) == false)
+        await session.abandon()
+        #expect(host.liveSessions.isEmpty, "the frozen session is still counted")
+        // The device hears the connection close instead of waiting on a dead session.
+        let closer = Task { try? await Task.sleep(for: .seconds(3)); await connection.close() }
+        let closedAt = ContinuousClock.now
+        while (try? await connection.receive()) != nil {}
+        closer.cancel()
+        #expect(ContinuousClock.now - closedAt < .seconds(2))
+        // The call returning after all ends the session the usual way, with nothing left to undo.
+        host.thawEncoders()
+        #expect(await session.answers(within: .seconds(2)))
+    }
+
     private func next(_ kind: MessageKind, on connection: MessageChannel) async throws -> Message {
         while let message = try await connection.receive() {
             if message.kind == kind { return message }
@@ -340,14 +370,19 @@ final class TestHost: Sendable {
     let captures = CaptureLedger()
     private let listener: NWListener
     private let sessions = SessionKeeper()
+    private let thaw = DispatchSemaphore(value: 0)
+    var liveSessions: [HostSession] { sessions.all }
+    /// Lets every encoder stop that froze (`encoderStopFreezes`) return.
+    func thawEncoders() { for _ in 0 ..< 8 { thaw.signal() } }
 
     /// `stopDelay`: every capture's first `stop` takes this long, as a real ScreenCaptureKit stop
     /// can. `startDelay`: every capture's `start` takes this long, and a stop before it finishes
     /// finds nothing to stop, as ScreenCaptureKit's does. `frameLimit`: each capture delivers that
     /// many frames and then goes quiet, a still screen. `lostAnswer`: the encoder's answer to the
-    /// encode with that number never arrives.
+    /// encode with that number never arrives. `encoderStopFreezes`: an encoder's `stop` doesn't
+    /// return until `thawEncoders`.
     init(displayAsleep: Bool = false, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
-         frameLimit: Int? = nil, lostAnswer: UInt64? = nil,
+         frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
@@ -362,6 +397,7 @@ final class TestHost: Sendable {
             made.screen = TestScreen(inner: made.screen, stopDelay: stopDelay, startDelay: startDelay, frameLimit: frameLimit, ledger: captures)
         }
         if let lostAnswer { made.makeVideoEncoder = { LosingEncoder(inner: VideoEncoder(configuration: $0), lostEncodeID: lostAnswer) } }
+        if encoderStopFreezes { made.makeVideoEncoder = { [thaw] in FreezingEncoder(inner: VideoEncoder(configuration: $0), thaw: thaw) } }
         let environment = made
         let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
         let identity = self.identity, trust = self.trust, sessions = self.sessions
@@ -511,6 +547,29 @@ nonisolated final class LosingEncoder: VideoEncoding {
     func setMaxQP(_ maxQP: Int) { inner.setMaxQP(maxQP) }
     func setExpectedFrameRate(_ fps: Int) { inner.setExpectedFrameRate(fps) }
     func stop() { inner.stop() }
+}
+
+/// An encoder whose `stop` blocks its caller's thread until the test lets it go.
+nonisolated final class FreezingEncoder: VideoEncoding {
+    private let inner: VideoEncoder
+    private let thaw: DispatchSemaphore
+
+    init(inner: VideoEncoder, thaw: DispatchSemaphore) {
+        self.inner = inner
+        self.thaw = thaw
+    }
+
+    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) throws { try inner.start(onOutcome: onOutcome) }
+    func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
+        inner.encode(pixelBuffer, ptsNanos: ptsNanos, forceKeyframe: forceKeyframe, encodeID: encodeID)
+    }
+    func setBitrate(kbps: Int) { inner.setBitrate(kbps: kbps) }
+    func setMaxQP(_ maxQP: Int) { inner.setMaxQP(maxQP) }
+    func setExpectedFrameRate(_ fps: Int) { inner.setExpectedFrameRate(fps) }
+    func stop() {
+        thaw.wait()
+        inner.stop()
+    }
 }
 
 /// Which captures a test host made, which finished starting, which the session stopped, and how

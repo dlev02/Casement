@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import Synchronization
 import VantageCore
 import VideoToolbox
 import os
@@ -53,7 +54,10 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var config: Configuration
     private var sequence: UInt64 = 0
-    private var onOutcome: (@Sendable (Outcome) -> Void)?
+    /// Who hears each frame's outcome; nil once stopped. Read on VideoToolbox's own thread.
+    private let onOutcome = Mutex<(@Sendable (Outcome) -> Void)?>(nil)
+    /// How long the session may take to go before a line in the log says it was left behind.
+    static let stopLimit: TimeInterval = 5
 
     init(configuration: Configuration) {
         self.config = configuration
@@ -63,18 +67,27 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     func start(onOutcome: @escaping @Sendable (Outcome) -> Void) throws {
         try queue.sync {
-            self.onOutcome = onOutcome
+            self.onOutcome.withLock { $0 = onOutcome }
             try createSession()
         }
     }
 
+    /// Stops answering now and lets the session go behind the caller's back. Never waits:
+    /// invalidating waits for the frames VideoToolbox still owes, and an encoder that lost one
+    /// never returns from it. Waited for on the session's actor, that froze the whole session
+    /// (no teardown, no Disconnect, the virtual display kept) until Casement Host was quit.
     func stop() {
-        queue.sync {
-            onOutcome = nil
+        onOutcome.withLock { $0 = nil }
+        let gone = OSAllocatedUnfairLock(initialState: false)
+        queue.async { [self] in
             if let session {
                 self.session = nil
                 VTCompressionSessionInvalidate(session)
             }
+            gone.withLock { $0 = true }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.stopLimit) { [log] in
+            if !gone.withLock({ $0 }) { log.error("the encoder hasn't stopped after \(Int(Self.stopLimit)) s; leaving it behind") }
         }
     }
 
@@ -110,7 +123,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     private func report(_ outcome: Outcome) {
-        guard let onOutcome else { return }
+        guard let onOutcome = onOutcome.withLock({ $0 }) else { return }
         if case .dropped(let reason, _) = outcome { log.error("frame dropped: \(reason, privacy: .public)") }
         onOutcome(outcome)
     }
@@ -212,7 +225,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     // Called from the compression output handler block.
     private func handleEncoded(_ sampleBuffer: CMSampleBuffer, keyframe: Bool, encodeID: UInt64) {
-        guard onOutcome != nil else { return }
+        guard onOutcome.withLock({ $0 != nil }) else { return }
         guard let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return report(.dropped("encoder returned no data", encodeID: encodeID)) }
         var lengthAtOffset = 0
         var totalLength = 0

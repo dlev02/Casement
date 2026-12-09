@@ -488,7 +488,6 @@ private struct SettingsHeader: View {
                 HostStatusSummary(controller: controller).line
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
             }
             Spacer(minLength: 0)
         }

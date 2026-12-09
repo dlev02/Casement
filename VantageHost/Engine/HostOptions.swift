@@ -18,6 +18,9 @@ import VantageCore
 ///   saved (setup isn't marked done, Start at Login isn't changed). Screenshots.
 /// - `--open-menu`: show the menu bar popover's content in a window too (screenshots when the
 ///   menu bar is too crowded to show the item).
+/// - `--menu-shot /path.png`: with `--open-menu`, write that window's content to the file every
+///   two seconds, drawn by the app itself: a look at the menu from a terminal that has no Screen
+///   Recording permission (the glass behind it isn't in the picture).
 /// - `--log-input-events`: log the key and click events reaching the session (`InputEventLog`)
 ///   and the path the injector sent each one by (virtual HID or CGEvent).
 /// - `--input-path hid|cgevent`: send input only through CGEvents, or say loudly when the virtual
@@ -144,6 +147,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let appearance: String?
     /// Also host the menu's content in a window at launch (DEBUG only).
     let openMenu: Bool
+    let menuShot: String?
     /// Show the setup window as a preview at launch (DEBUG only).
     let openSetup: Bool
     /// Log key events with their flags through a listen-only tap (DEBUG only).
@@ -263,6 +267,11 @@ nonisolated final class HostOptions: @unchecked Sendable {
             appearance = nil
         }
         openMenu = args.contains("--open-menu")
+        if let index = args.firstIndex(of: "--menu-shot"), index + 1 < args.count {
+            menuShot = args[index + 1]
+        } else {
+            menuShot = nil
+        }
         openSetup = args.contains("--open-setup")
         logInputEvents = args.contains("--log-input-events")
         if let index = args.firstIndex(of: "--input-path"), index + 1 < args.count {
@@ -375,6 +384,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         previewArrival = []
         appearance = nil
         openMenu = false
+        menuShot = nil
         openSetup = false
         logInputEvents = false
         inputPath = nil

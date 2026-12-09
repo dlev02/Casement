@@ -170,7 +170,7 @@ struct RowAction: View {
     }
 }
 
-/// "● Connected" at the end of a device's row.
+/// "● Connected" at the end of a paired device's row.
 struct ConnectedBadge: View {
     var body: some View {
         HStack(spacing: 5) {
@@ -272,32 +272,27 @@ struct HostStatusSummary {
         }
     }
 
-    /// The status word in its colour, then the rest. One attributed string rather than a Text
-    /// interpolated into another, which a Mac in the field drew as "ConnectedConnected".
+    /// One plain line in one style. Twice a line with the status word in its own colour (a Text
+    /// inside a Text, then an attributed string) was drawn as "ConnectedConnected" on Macs in
+    /// the field, so the colour stays with the picture beside it and only trouble tints the words.
     var line: Text {
         switch readiness {
-        case .ready: styled("Ready", " for connections")
+        case .ready: Text("Ready for connections")
         case .connected:
             controller.connectedDevices.count == 1
-                ? styled("Connected", " to \(controller.connectedDevices[0].name)")
-                : styled("Connected", " to \(controller.connectedDevices.count) devices")
-        case .offline: styled("Offline", " until Tailscale is running")
+                ? Text("Connected to \(controller.connectedDevices[0].name)")
+                : Text("Connected to \(controller.connectedDevices.count) devices")
+        case .offline: Text("Offline until Tailscale is running").foregroundStyle(tint)
         case .off: Text("Not accepting connections")
-        case .error: styled("Can't accept connections", "")
+        case .error: Text("Can't accept connections").foregroundStyle(tint)
         }
-    }
-
-    private func styled(_ word: String, _ rest: String) -> Text {
-        var line = AttributedString(word)
-        line.foregroundColor = tint
-        line.append(AttributedString(rest))
-        return Text(line)
     }
 }
 
 /// A connected device in the menu's Devices section: what it is, its live frame and bit rates
-/// (while the menu is open), and under the pointer Send File and Disconnect, which asks once
-/// more in place (a red Disconnect) like Remove on a paired device.
+/// (while the menu is open), Send Files when it has a file channel, and Disconnect, always in
+/// view: being in this list already says it's connected, and ending a session from the Mac is
+/// the one thing someone walking up to it needs to find.
 struct ConnectedDeviceRow: View {
     let device: ConnectedDevice
     let stats: HostSessionStats?
@@ -306,8 +301,6 @@ struct ConnectedDeviceRow: View {
     /// Send File to this device, when it has a file channel.
     let onSendFile: (() -> Void)?
     let onDisconnect: () -> Void
-    @State private var hovering = false
-    @State private var confirming = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -324,47 +317,27 @@ struct ConnectedDeviceRow: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            if confirming {
-                Button("Disconnect", role: .destructive, action: onDisconnect)
-                    .buttonStyle(.glassProminent)
-                    .tint(.red)
-                    .controlSize(.small)
-                    .help("End \(device.name)'s session now")
-            } else if hovering {
-                HStack(spacing: 6) {
-                    if let onSendFile {
-                        Button(action: onSendFile) {
-                            Image(systemName: "arrow.up.doc")
-                        }
-                        .help("Send Files to \(device.name)…")
-                    }
-                    Button { confirming = true } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .help("Disconnect \(device.name)")
+            if let onSendFile {
+                Button(action: onSendFile) {
+                    Image(systemName: "arrow.up.doc")
                 }
-                .font(.body)
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-            } else {
-                ConnectedBadge()
+                .help("Send Files to \(device.name)…")
+                .accessibilityLabel("Send Files to \(device.name)")
             }
+            Button("Disconnect", action: onDisconnect)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .help("End \(device.name)'s session now")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: MenuMetrics.rowHeight)
-        .contentShape(.rect)
-        .onHover { inside in
-            hovering = inside
-            if !inside { confirming = false }
-        }
         .contextMenu {
             if let onSendFile { Button("Send Files to \(device.name)…", action: onSendFile) }
             Button("Disconnect \(device.name)", role: .destructive, action: onDisconnect)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue("Connected")
-        .accessibilityAction(named: "Disconnect", onDisconnect)
     }
 }
 

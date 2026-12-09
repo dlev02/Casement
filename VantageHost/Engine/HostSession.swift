@@ -41,15 +41,19 @@ actor HostSession {
     private let onEnded: @Sendable (HostSession) -> Void
 
     private var state: State = .handshaking
-    private var capture: (any FrameSource)?
+    private var capture: (any FrameSource)? { didSet { if let capture { held.withLock { $0.capture = capture } } } }
     /// Whether the picture shows the pointer (`WindowOptions.showsCursor`): off while the device
     /// is in Direct Touch, where the finger is the pointer. Every capture starts with it.
     private var wantsShowsCursor = true
-    private var encoder: (any VideoEncoding)?
+    private var encoder: (any VideoEncoding)? { didSet { if let encoder { held.withLock { $0.encoder = encoder } } } }
     /// Bumped by every `stopCapture`; frame, encoder and stall callbacks carry the epoch they were
     /// made in, so a late one from a stopped capture or encoder can't touch its replacement's state.
     private var captureEpoch: UInt64 = 0
-    private var injector: (any InputSink)?
+    private var injector: (any InputSink)? { didSet { held.withLock { $0.injector = injector } } }
+    /// The injector, clipboard, capture and encoder again, where `abandon` reaches them without
+    /// the actor. Capture and encoder stay until `stopCapture` has finished stopping them, so a
+    /// session frozen halfway through a stop can still have them stopped from outside.
+    private let held = Mutex<(injector: (any InputSink)?, clipboard: (any HostClipboard)?, capture: (any FrameSource)?, encoder: (any VideoEncoding)?)>((nil, nil, nil, nil))
     /// From captured frames to wire frames: two encodes in flight, the latest frame wins, idle
     /// suppression, keyframes on demand, the adaptive rate and bitrate. One per capture.
     private var pacer: VideoPacer?
@@ -80,7 +84,7 @@ actor HostSession {
     /// How many times the still now due has waited for the link to clear.
     private var stillLinkWaited = 0
     private let power: any HostPowerControl
-    private var clipboard: (any HostClipboard)?
+    private var clipboard: (any HostClipboard)? { didSet { held.withLock { $0.clipboard = clipboard } } }
     private let lockMonitor: any HostStatusMonitor
     /// What the device wants streamed and how the picture is kept coming: events in, decisions
     /// out (`dispatch`), executed here.
@@ -1333,6 +1337,7 @@ actor HostSession {
         stillGeneration &+= 1
         encoder?.stop()
         await capture?.stop()
+        held.withLock { $0.capture = self.capture; $0.encoder = self.encoder }
     }
 
     private func stopStreaming() async {
@@ -1407,6 +1412,57 @@ actor HostSession {
         }
         return HostSessionStats(display: facts.display, codec: facts.codec, quality: facts.quality, reach: reach,
                                 framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: pacer.bitrateKbps)
+    }
+
+    /// Whether the session's actor answers within `limit`. A call that blocks its thread for good
+    /// (VideoToolbox did, in an encoder stop) takes everything queued on the actor with it: the
+    /// session can't end, and nothing awaited on it returns. Waking from sleep doesn't count
+    /// against it (the suspending clock stops while the Mac sleeps).
+    nonisolated func answers(within limit: Duration) async -> Bool {
+        let once = OSAllocatedUnfairLock(initialState: false)
+        return await withCheckedContinuation { (answered: CheckedContinuation<Bool, Never>) in
+            let answer: @Sendable (Bool) -> Void = { value in
+                if once.withLock({ let first = !$0; $0 = true; return first }) { answered.resume(returning: value) }
+            }
+            Task.detached {
+                await self.touch()
+                answer(true)
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit, clock: .suspending)
+                answer(false)
+            }
+        }
+    }
+
+    private func touch() {}
+
+    /// Ends a session whose actor has stopped answering, from outside it: the connection closes
+    /// and everything it holds on the Mac is let go (held keys, the clipboard watch, the display
+    /// kept awake, Curtain, filled windows, the virtual display), as `teardown` would. Whatever
+    /// only the actor can reach (its capture and encoder) is left behind with it. Safe beside a
+    /// teardown that runs after all: every step here can be done twice.
+    nonisolated func abandon() async {
+        let holder = ObjectIdentifier(self)
+        attachTokens.revoke(owner: self)
+        await handoff?.release(self)
+        await channel.close()
+        let (injector, clipboard, capture, encoder) = held.withLock { ($0.injector, $0.clipboard, $0.capture, $0.encoder) }
+        injector?.releaseAll()
+        clipboard?.stop()
+        // On their own: whatever froze the session may be one of these.
+        Task.detached {
+            encoder?.stop()
+            await capture?.stop()
+        }
+        lockMonitor.stop()
+        power.releaseKeepAwake()
+        await env.curtain?.sessionEnded(holder)
+        await env.apps?.unsubscribe(holder)
+        await env.windows?.sessionEnded(holder)
+        await env.agents?.unsubscribe(holder)
+        await env.screen.sessionEnded(holder, immediate: true)
+        onEnded(self)
     }
 
     private func teardown(immediateDisplayRelease: Bool = false) async {

@@ -6,8 +6,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   language, System Settings' (the "linked devices" pattern: hero, one prominent button, inset
   grouped rows with coloured rounded-square icons). Hero: a laptop glyph on a glow of the status
   colour (the connected device beside it with `ConnectionDots` running between), the computer
-  name, one status line with the state word coloured (Ready / Connected to ⟨name⟩ / Offline /
-  Can't accept connections; Connected only once a screen session has signed in, via
+  name, one plain status line (Ready for connections / Connected to ⟨name⟩ / Offline until Tailscale is
+  running / Can't accept connections; one style, tinted only for Offline and the error: a line
+  with the state word in its own colour was drawn as "ConnectedConnected" on Macs in the field,
+  as nested Text and again as an attributed string; Connected only once a screen session has signed in, via
   `HostSession`'s `onStreaming` → `HostController.connectedDevices`, so availability checks never
   flash it; the line is `HostStatusSummary`, which Settings › General's header shows too). Pair a Device (help/VoiceOver say Show Pairing Code, the name the iPad's prompt and
   the Windows host use) is a full-width `.glass` button under the hero until something has paired,
@@ -17,8 +19,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
   a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
-  its frames a second and bit rate, under the pointer Send Files (when its file channel is up) and
-  Disconnect, which asks again in place and sends `disconnect` (a device opening the screen while
+  its frames a second and bit rate, Send Files (when its file channel is up) and a Disconnect
+  button always in view, with no "Connected" badge (being listed says so); Disconnect sends
+  `disconnect` at once (a device opening the screen while
   another has it takes it over and the list shows only the new one: `ScreenHandoff`, One screen at
   a time in [connection.md](connection.md)), then `LiveSessionDetails`: the route in
   the device's words (`RouteName`: Tailscale; Local Network when the device's address is on one of
@@ -56,7 +59,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `--allow-pairing-again` presses Allow Pairing Again at launch for lockout walk-throughs. Never toggle
   a setting in a Debug host's window to get a shot: it has the release bundle id, so `@AppStorage`
   (`menu.showsPairedDevices`, Install Updates Automatically) and Start at Login write the real host's
-  choices. Unverified: hovering a connected row (Disconnect, Send Files) and the Devices info popover
+  choices. `--menu-shot /path.png` (DEBUG, with `--open-menu`) has the app draw that window into
+  a PNG every two seconds, which is how to look at the menu from a terminal with no Screen
+  Recording permission (text, icons and layout; not the glass). Unverified: a connected row's Disconnect and Send Files and the Devices info popover
   were built but not clicked, and the notifications for a pause or lock were only logged (a synthetic
   host doesn't post them).
 - **Host setup window** (`HostSetup`/`SetupView` in `UI/SetupWindow.swift`): one compact window,
