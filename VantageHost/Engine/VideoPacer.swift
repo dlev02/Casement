@@ -6,8 +6,9 @@ import VantageCore
 /// a recorder or a wrapper that loses an answer in tests. Every encode carries the pacer's number
 /// for it, and the encoder's answer carries it back.
 nonisolated protocol VideoEncoding: AnyObject, Sendable {
-    /// Starts the encoder; every `encode` is answered through `onOutcome` until `stop`.
-    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) throws
+    /// Starts the encoder; every `encode` is answered through `onOutcome` until `stop`. The
+    /// answer never comes back inside the `encode` call that asked for it.
+    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws
     func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64)
     func setBitrate(kbps: Int)
     /// The QP ceiling from the next frame on.
@@ -61,6 +62,11 @@ nonisolated struct VideoPacer {
     /// `sharpenRetryLimit` times: a detailed frame right after scrolling is the one it skips most.
     static let sharpenRetryDelay: Duration = .milliseconds(250)
     static let sharpenRetryLimit = 3
+    /// Encodes in a row that came to nothing (dropped by the encoder, or silent past `encodeLimit`)
+    /// before the encoder counts as broken (`hasFailed`): no more encodes start, and the owner
+    /// replaces it. Each drop is retried at once as a keyframe, so a session VideoToolbox has
+    /// invalidated (after sleep, or a hardware encoder reset) used to spin on it without end.
+    static let failureLimit = 4
 
     private let encoder: any VideoEncoding
     private let isLinkFull: @Sendable () -> Bool
@@ -106,6 +112,13 @@ nonisolated struct VideoPacer {
     /// is encoded or sent, an answer still owed is thrown away, and `resume` starts again with a
     /// keyframe of the screen as it is then.
     private(set) var isPaused = false
+    /// Encodes in a row that came to nothing; any frame the encoder produces or skips resets it.
+    private var failuresInARow = 0
+    /// The encoder has failed `failureLimit` encodes in a row: nothing more is encoded, and the
+    /// owner replaces it (`HostSession`, through the capture lifecycle's encoder backoff).
+    private(set) var hasFailed = false
+    /// Why, for the log and the lifecycle.
+    private(set) var failureReason = ""
 
     init(encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int, maxInFlight: Int = 1,
          isLinkFull: @escaping @Sendable () -> Bool = { false },
@@ -188,6 +201,13 @@ nonisolated struct VideoPacer {
         if index > 0 { markLost(through: inFlight[index - 1].encodeID) }
         let finished = inFlight[index]
         inFlight.removeFirst(index + 1)
+        // The encoder works: it made a frame, or rate control chose to leave one out.
+        switch outcome {
+        case .encoded, .skipped:
+            failuresInARow = 0
+        case .dropped:
+            break
+        }
         var resend = false
         switch outcome {
         case .encoded where isPaused:
@@ -220,9 +240,10 @@ nonisolated struct VideoPacer {
             // still now).
             if finished.forced { needsKeyframe = true }
             resend = true
-        case .dropped:
+        case .dropped(let reason, _):
             // The client's decoder has a hole now; the next frame fills it.
             markLost(through: finished.encodeID)
+            if noteFailure(reason) { return }
         }
         if resend { pendingReencode = true }
         if pendingEncode || pendingReencode || (needsKeyframe && latest != nil) {
@@ -248,7 +269,24 @@ nonisolated struct VideoPacer {
     mutating func encodeTimedOut(_ encodeID: UInt64, now: ContinuousClock.Instant) {
         guard inFlight.first?.encodeID == encodeID else { return }
         guard writeOffIfStalled(now: now) else { return }
+        if hasFailed { return }
         if latest != nil { encodeLatest(now: now, reencoding: true) }
+    }
+
+    /// One more encode came to nothing; true once that makes `failureLimit` in a row, when the
+    /// encoder is given up on.
+    private mutating func noteFailure(_ reason: String) -> Bool {
+        failuresInARow += 1
+        guard failuresInARow >= Self.failureLimit else { return false }
+        if !hasFailed {
+            hasFailed = true
+            failureReason = "\(failuresInARow) encodes in a row failed, the last: \(reason)"
+        }
+        inFlight.removeAll()
+        pendingEncode = false
+        pendingReencode = false
+        sharpenAt = nil
+        return true
     }
 
     /// The client needs an IDR (it has no format description, its renderer failed, its viewport
@@ -323,6 +361,7 @@ nonisolated struct VideoPacer {
         // Everything behind it goes too: its answers would refer to the frame given up on.
         markLost(through: inFlight.last!.encodeID)
         inFlight.removeAll()
+        _ = noteFailure("no answer from the encoder in \(Self.encodeLimit)")
         return true
     }
 
@@ -338,7 +377,7 @@ nonisolated struct VideoPacer {
     /// sets the sharper re-encode's deadline back. A re-encode of the same frame takes a fresh
     /// timestamp, so the encoder never sees two frames at one instant.
     private mutating func encodeLatest(now: ContinuousClock.Instant, reencoding: Bool, sharpening: Bool = false) {
-        guard !isPaused, let latest, canStartEncode, !sharpening || inFlight.isEmpty else { return }
+        guard !isPaused, !hasFailed, let latest, canStartEncode, !sharpening || inFlight.isEmpty else { return }
         pendingEncode = false
         pendingReencode = false
         let force = needsKeyframe

@@ -50,7 +50,13 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     private let log = Log(.encoder)
-    private let queue = DispatchQueue(label: "vantage.encoder", qos: .userInteractive)
+    /// Where every VideoToolbox call for this session runs: one thread of its own with a large
+    /// stack, so creating, encoding with and tearing down a session never runs on the session
+    /// actor's cooperative thread or a dispatch worker (512 KB each). Issue #48: Casement Host
+    /// 1.16 overflowed a thread's stack inside VideoToolbox on an M1 MacBook Air (Low Power Mode,
+    /// external display), when the session was created on the actor's thread (`queue.sync`) and
+    /// encoded on dispatch workers.
+    private let thread = EncoderThread(name: "vantage.encoder")
     private var session: VTCompressionSession?
     private var config: Configuration
     private var sequence: UInt64 = 0
@@ -65,10 +71,29 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     var currentCodec: VideoCodec { config.codec }
 
-    func start(onOutcome: @escaping @Sendable (Outcome) -> Void) throws {
-        try queue.sync {
-            self.onOutcome.withLock { $0 = onOutcome }
-            try createSession()
+    /// Creates the session on the encoder's thread; the caller waits without holding its own
+    /// thread. Throws when VideoToolbox refuses the session or the encoder was stopped first.
+    func start(onOutcome: @escaping @Sendable (Outcome) -> Void) async throws {
+        self.onOutcome.withLock { $0 = onOutcome }
+        try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
+            let accepted = thread.async { [self] in
+                do {
+                    try createSession()
+                    started.resume()
+                } catch {
+                    started.resume(throwing: error)
+                }
+            }
+            if !accepted { started.resume(throwing: EncoderError.stopped) }
+        }
+    }
+
+    deinit {
+        // Never stopped (a start that threw, or an owner that let go): the session and the thread
+        // still go. Nothing else holds the encoder now, so reading `session` here is safe.
+        let session = session
+        thread.finish {
+            if let session { VTCompressionSessionInvalidate(session) }
         }
     }
 
@@ -79,7 +104,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     func stop() {
         onOutcome.withLock { $0 = nil }
         let gone = OSAllocatedUnfairLock(initialState: false)
-        queue.async { [self] in
+        // The last job on the encoder's thread, after the encodes queued before it; the thread
+        // ends once it returns.
+        thread.finish { [self] in
             if let session {
                 self.session = nil
                 VTCompressionSessionInvalidate(session)
@@ -95,7 +122,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// The outcome handler hears back once for every call, encoded or dropped, carrying
     /// `encodeID`, unless the encoder was stopped first.
     func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
-        queue.async { [weak self] in
+        thread.async { [weak self] in
             guard let self, let session = self.session else { return }
             let pts = CMTime(value: CMTimeValue(ptsNanos), timescale: 1_000_000_000)
             var properties: [CFString: Any]?
@@ -116,7 +143,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
             }
             if status != noErr {
                 self.log.error("encode frame failed: \(status)")
-                // The output handler isn't called for a frame EncodeFrame refused.
+                // The output handler isn't called for a frame EncodeFrame refused. (If it was, the
+                // second answer finds nothing in flight under its id and is ignored.) Answers always
+                // reach the session through a task of their own, never back into `encode`.
                 self.report(.dropped("encode call failed \(status)", encodeID: encodeID))
             }
         }
@@ -130,7 +159,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     /// Applies a new average bitrate mid-session (adaptive control loop).
     func setBitrate(kbps: Int) {
-        queue.async { [weak self] in
+        thread.async { [weak self] in
             guard let self, let session = self.session else { return }
             self.config.bitrateKbps = kbps
             let bps = kbps * 1000
@@ -148,7 +177,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// A new QP ceiling, from the next frame on (text or motion mode, or the one sharper
     /// re-encode of a still screen). VideoToolbox takes it mid-session.
     func setMaxQP(_ maxQP: Int) {
-        queue.async { [weak self] in
+        thread.async { [weak self] in
             guard let self, let session = self.session, self.config.maxQP != maxQP else { return }
             self.config.maxQP = maxQP
             let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: maxQP))
@@ -157,7 +186,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     func setExpectedFrameRate(_ fps: Int) {
-        queue.async { [weak self] in
+        thread.async { [weak self] in
             guard let self, let session = self.session else { return }
             self.config.fps = fps
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
@@ -279,4 +308,61 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
 enum EncoderError: Error {
     case sessionCreateFailed(OSStatus)
+    /// `stop` came before the session was made.
+    case stopped
+}
+
+/// A serial queue on one thread with a stack of `stackSize`: VideoToolbox's calls run here, in
+/// the order they were queued, and the thread ends after `finish`'s job.
+nonisolated final class EncoderThread: @unchecked Sendable {
+    /// The main thread's size. Only the pages a call touches are ever committed.
+    static let stackSize = 8 << 20
+
+    private let condition = NSCondition()
+    private var jobs: [() -> Void] = []
+    private var finishing = false
+
+    init(name: String) {
+        let thread = Thread { [self] in run() }
+        thread.name = name
+        thread.stackSize = Self.stackSize
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    /// Queues `job`; false (and `job` is dropped) once `finish` has been called.
+    @discardableResult
+    func async(_ job: @escaping () -> Void) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !finishing else { return false }
+        jobs.append(job)
+        condition.signal()
+        return true
+    }
+
+    /// Queues `last` after everything already queued, takes nothing more, and lets the thread end
+    /// once it has run. A second call does nothing.
+    func finish(_ last: @escaping () -> Void) {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !finishing else { return }
+        jobs.append(last)
+        finishing = true
+        condition.signal()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while jobs.isEmpty, !finishing { condition.wait() }
+            if jobs.isEmpty {
+                condition.unlock()
+                return
+            }
+            let job = jobs.removeFirst()
+            condition.unlock()
+            autoreleasepool { job() }
+        }
+    }
 }

@@ -49,6 +49,10 @@ actor HostSession {
     /// Bumped by every `stopCapture`; frame, encoder and stall callbacks carry the epoch they were
     /// made in, so a late one from a stopped capture or encoder can't touch its replacement's state.
     private var captureEpoch: UInt64 = 0
+    /// The lifecycle has heard that this capture's encoder works (its first frame); once per capture.
+    private var encoderWorkedNoted = false
+    /// The lifecycle has heard that this capture's encoder failed; once per capture.
+    private var encoderFailureNoted = false
     private var injector: (any InputSink)? { didSet { held.withLock { $0.injector = injector } } }
     /// The injector, clipboard, capture and encoder again, where `abandon` reaches them without
     /// the actor. Capture and encoder stay until `stopCapture` has finished stopping them, so a
@@ -645,9 +649,16 @@ actor HostSession {
 
         let epoch = captureEpoch
         let encoder = env.makeVideoEncoder(.init(codec: codec, width: chosen.pixelWidth, height: chosen.pixelHeight, fps: startFPS, bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP))
-        try encoder.start { [weak self] outcome in
+        // VideoToolbox makes the session on the encoder's own thread; this actor waits without
+        // lending it its thread. Answers come back through a task, never inside a call to it.
+        try await encoder.start { [weak self] outcome in
             guard let self else { return }
             Task { await self.emit(outcome, epoch: epoch) }
+        }
+        guard epoch == captureEpoch, state == .streaming else {
+            // Stopped or ended while the encoder was starting: this encoder belongs to nothing.
+            encoder.stop()
+            throw state == .streaming ? CaptureError.stoppedWhileStarting : SessionError.closed
         }
         self.encoder = encoder
         let backlog = videoBacklog
@@ -739,6 +750,7 @@ actor HostSession {
         if !lifecycle.wantsTicks { syncTicker() }
         if frame.dirtyRatio > VideoPacer.idleDirtyRatio { interruptStill() }
         if let fps = pacer?.ingest(frame, now: now) { capture?.updateFPS(fps) }
+        checkEncoder()
         watchStall()
         watchSharpen()
     }
@@ -746,9 +758,28 @@ actor HostSession {
     private func emit(_ outcome: VideoEncoder.Outcome, epoch: UInt64) {
         guard epoch == captureEpoch else { return } // a stopped encoder's late word
         pacer?.encoderReported(outcome, now: now)
+        if case .encoded = outcome, !encoderWorkedNoted {
+            encoderWorkedNoted = true
+            Task { await dispatch(.encoderWorked) }
+        }
+        checkEncoder()
         watchStall()
         watchSharpen()
         armStill()
+    }
+
+    /// The pacer gave up on this capture's encoder (`VideoPacer.failureLimit`): the lifecycle
+    /// replaces it after its backoff, or ends the session after `encoderFailureLimit` in a row.
+    /// Through a task, so nothing that reported the failure is re-entered.
+    private func checkEncoder() {
+        guard let pacer, pacer.hasFailed, !encoderFailureNoted else { return }
+        encoderFailureNoted = true
+        let reason = pacer.failureReason, epoch = captureEpoch
+        log.error("the video encoder failed: \(reason, privacy: .public)")
+        Task {
+            guard epoch == captureEpoch else { return }
+            await dispatch(.encoderFailed(reason: reason))
+        }
     }
 
     private func linkDrained() {
@@ -965,6 +996,7 @@ actor HostSession {
     private func encodeTimedOut(_ encodeID: UInt64, epoch: UInt64) {
         guard epoch == captureEpoch else { return } // a stopped capture's timer
         pacer?.encodeTimedOut(encodeID, now: now)
+        checkEncoder()
     }
 
     /// Holds or brings back the stream for a device that left its screen for a moment. Capture
@@ -1216,6 +1248,9 @@ actor HostSession {
                 log.info("quality \(preset.rawValue, privacy: .public)")
             case .note(let text):
                 log.info("\(text, privacy: .public)")
+            case .endSession(let reason):
+                await endBecause(reason)
+                return
             }
         }
     }
@@ -1235,6 +1270,7 @@ actor HostSession {
             log.info("starting capture: \(request.reason, privacy: .public)")
         }
         var failure = ""
+        var encoderFailed = false
         for target in request.targets {
             guard state == .streaming else { return }
             do {
@@ -1243,10 +1279,11 @@ actor HostSession {
                 return
             } catch {
                 failure = Self.describe(error)
+                encoderFailed = error is EncoderError
                 log.error("capture didn't start: \(failure, privacy: .public)\(self.power.isDisplayAsleep ? " (display asleep)" : "", privacy: .public)")
             }
         }
-        await dispatch(.captureFailed(reason: failure))
+        await dispatch(.captureFailed(reason: failure, encoder: encoderFailed))
     }
 
     /// Runs the lifecycle's ticks (every 250 ms) only while it has something to watch.
@@ -1322,6 +1359,8 @@ actor HostSession {
     /// mistaken for it, and only the detached objects are stopped.
     private func stopCapture() async {
         captureEpoch &+= 1
+        encoderWorkedNoted = false
+        encoderFailureNoted = false
         let capture = self.capture, encoder = self.encoder
         self.capture = nil
         self.encoder = nil
@@ -1385,6 +1424,16 @@ actor HostSession {
         log.info("the screen moved to another device; ending this session")
         try? await channel.send(.disconnect(DisconnectMessage(reason: "Now on \(name).", movedToName: name, movedToModel: model)))
         await teardown()
+    }
+
+    /// Something on this Mac keeps the session from going on (`CaptureLifecycle.Decision.endSession`):
+    /// tell the device why, so it says so and doesn't reconnect by itself, and end the session.
+    private func endBecause(_ reason: String) async {
+        guard state != .closed else { return }
+        log.error("ending the session: \(reason, privacy: .public)")
+        endedDeliberately = true
+        try? await channel.send(.disconnect(DisconnectMessage(reason: reason)))
+        await teardown(immediateDisplayRelease: true)
     }
 
     /// Disconnect in the menu: tell the device and end the session.

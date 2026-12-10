@@ -24,7 +24,7 @@ struct VideoPacerTests {
             return index < encodes.count ? encodes[index] : nil
         }
 
-        func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) throws {}
+        func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws {}
         func stop() {}
         func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
             lock.withLock { _encodes.append((forceKeyframe, ptsNanos, encodeID)) }
@@ -113,6 +113,54 @@ struct VideoPacerTests {
         _ = pacer.ingest(frame(at: 3), now: t0)
         #expect(encoder.encodes.count == 3)
         #expect(encoder.encodes[2].forceKeyframe == true)
+    }
+
+    /// Issue #48: each drop is retried at once as a keyframe, so an encoder that fails every
+    /// frame (a session VideoToolbox invalidated) used to be fed as fast as it could answer, for
+    /// good. A few in a row and the pacer gives up on it; a frame in between starts the count over.
+    @Test func anEncoderThatFailsEveryFrameIsGivenUpAfterAFewInARow() {
+        let encoder = FakeEncoder(), wire = Wire()
+        var pacer = pacer(encoder, wire)
+        _ = pacer.ingest(frame(at: 1), now: t0)
+        for id in 1 ..< UInt64(VideoPacer.failureLimit) {
+            pacer.encoderReported(.dropped("encoder error -12903", encodeID: id), now: t0)
+        }
+        #expect(!pacer.hasFailed)
+        // A frame that comes out starts the count over.
+        let next = UInt64(encoder.encodes.count)
+        pacer.encoderReported(encoded(sequence: 0, keyframe: true, index: Int(next) - 1), now: t0)
+        _ = pacer.ingest(frame(at: 2), now: t0)
+        for _ in 1 ..< VideoPacer.failureLimit {
+            pacer.encoderReported(.dropped("encoder error -12903", encodeID: UInt64(encoder.encodes.count)), now: t0)
+        }
+        #expect(!pacer.hasFailed)
+        let before = encoder.encodes.count
+        pacer.encoderReported(.dropped("encoder error -12903", encodeID: UInt64(before)), now: t0)
+        #expect(pacer.hasFailed)
+        #expect(pacer.failureReason.contains("-12903"))
+        // Nothing more is asked of it: not the drop's keyframe, a new frame, a keyframe request
+        // or the stall watch.
+        _ = pacer.ingest(frame(at: 3), now: t0)
+        pacer.requestKeyframe(now: t0)
+        #expect(pacer.outstanding == nil)
+        #expect(encoder.encodes.count == before)
+    }
+
+    /// An encoder that stops answering at all (a hung hardware session) is given up on too, after
+    /// as many one-second write-offs in a row.
+    @Test func anEncoderThatNeverAnswersIsGivenUpAfterAFewWriteOffs() throws {
+        let encoder = FakeEncoder(), wire = Wire()
+        var pacer = pacer(encoder, wire)
+        _ = pacer.ingest(frame(at: 1), now: t0)
+        var now = t0
+        for _ in 0 ..< VideoPacer.failureLimit {
+            let watch = try #require(pacer.outstanding)
+            now = watch.deadline
+            pacer.encodeTimedOut(watch.encodeID, now: now)
+        }
+        #expect(pacer.hasFailed)
+        #expect(encoder.encodes.count == VideoPacer.failureLimit)
+        #expect(pacer.outstanding == nil)
     }
 
     @Test func anEncoderSilentForOverASecondIsWrittenOff() {
@@ -306,7 +354,7 @@ struct VideoPacerTests {
         // configuration, or the device can't decode anything. Unchanged sets are then not sent again.
         let encoder = VideoEncoder(configuration: .init(codec: .h264, width: 320, height: 240, fps: 30, bitrateKbps: 2_000, maxQP: nil))
         let (outcomes, answers) = AsyncStream<VideoEncoder.Outcome>.makeStream()
-        try encoder.start { answers.yield($0) }
+        try await encoder.start { answers.yield($0) }
         defer { encoder.stop() }
         var iterator = outcomes.makeAsyncIterator()
         let wire = Wire()

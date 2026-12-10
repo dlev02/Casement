@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import VantageCore
 import os
 
@@ -21,7 +22,9 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
 
     private let log = Log(.listener)
     private let port: UInt16
-    private var listener: NWListener?
+    /// The listener running now. Its state reaches `onStateChange`; a replaced one's doesn't, so
+    /// a late word from it can't mark the one that replaced it as failed.
+    private let current = Mutex<NWListener?>(nil)
     private let queue = DispatchQueue(label: "vantage.listener")
     /// Set before `start`; nil keeps the listener on the tailnet only.
     var localAdvertisement: LocalAdvertisement?
@@ -44,20 +47,23 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
             listener.service = NWListener.Service(type: VantageNetwork.bonjourServiceType, txtRecord: txt)
         }
         let acceptsLocal = localAdvertisement != nil
-        listener.stateUpdateHandler = { [weak self] state in
-            self?.onStateChange?(state)
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener, self.current.withLock({ $0 === listener }) else { return }
+            self.onStateChange?(state)
         }
         listener.newConnectionHandler = { [weak self] connection in
             self?.evaluate(connection, acceptsLocal: acceptsLocal)
         }
+        current.withLock { $0 = listener }
         listener.start(queue: queue)
-        self.listener = listener
         log.info("listening on port \(self.port)\(acceptsLocal ? " (tailnet, local and VPN)" : "", privacy: .public)")
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
+        current.withLock { listener in
+            listener?.cancel()
+            listener = nil
+        }
     }
 
     private func evaluate(_ connection: NWConnection, acceptsLocal: Bool) {

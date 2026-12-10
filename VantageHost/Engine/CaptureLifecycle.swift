@@ -31,8 +31,13 @@ nonisolated struct CaptureLifecycle: Sendable {
         case captureAttemptBegan
         /// A start the lifecycle asked for came up on this display with this codec.
         case captureStarted(display: DisplayInfo, codec: VideoCodec)
-        /// Every target of a start the lifecycle asked for failed.
-        case captureFailed(reason: String)
+        /// Every target of a start the lifecycle asked for failed; `encoder` when the last one
+        /// failed because the video encoder couldn't be made (it counts toward `encoderFailureLimit`).
+        case captureFailed(reason: String, encoder: Bool = false)
+        /// The running stream's encoder stopped producing frames (`VideoPacer.hasFailed`).
+        case encoderFailed(reason: String)
+        /// The stream's encoder produced a frame: the encoder failures in a row start over.
+        case encoderWorked
         /// The running capture stopped by itself (ScreenCaptureKit lost the display).
         case captureStopped(reason: String)
         case frameArrived
@@ -71,6 +76,10 @@ nonisolated struct CaptureLifecycle: Sendable {
         case applyQuality(QualityPreset)
         /// Something worth a line in the log.
         case note(String)
+        /// Give up on the session: the encoder failed `encoderFailureLimit` times in a row. The
+        /// device hears `reason` and doesn't reconnect by itself, so a Mac whose encoder can't
+        /// run isn't asked to again and again.
+        case endSession(reason: String)
     }
 
     enum InputVerdict: Equatable, Sendable {
@@ -95,6 +104,9 @@ nonisolated struct CaptureLifecycle: Sendable {
         /// Starts in a row on a virtual display that sent no frames before the session gives up
         /// on virtual displays and streams the main display.
         var silentVirtualStartLimit = 2
+        /// Encoders in a row that failed (wouldn't start, or stopped producing frames) before the
+        /// session ends. Between them the wait doubles from `firstRetry`, up to `maxRetry`.
+        var encoderFailureLimit = 5
     }
 
     private struct Running: Sendable {
@@ -133,6 +145,8 @@ nonisolated struct CaptureLifecycle: Sendable {
     /// WindowServer streams none of them): the rest of the session streams the main display.
     private(set) var virtualDisplayAbandoned = false
     private var monitoring = false
+    /// Encoders in a row that failed; reset by `encoderWorked`.
+    private var encoderFailures = 0
     private var displayAsleep = false
     private var sleptAt: ContinuousClock.Instant?
     /// The monitor's last word, and the last status the device was told.
@@ -210,14 +224,28 @@ nonisolated struct CaptureLifecycle: Sendable {
             retryAttemptEnded(now: now)
             return startPendingIfAny()
 
-        case .captureFailed(let reason):
+        case .captureFailed(let reason, let encoder):
             starting = false
             framedWhileStarting = false
             lossReason = reason
+            if encoder, let end = encoderFailed(now: now) { return end }
             let pending = startPendingIfAny()
             if !pending.isEmpty { return pending }
             retryAttemptEnded(now: now)
-            return unavailable(now: now)
+            var decisions = unavailable(now: now)
+            if encoder { decisions += encoderBackoff(now: now) }
+            return decisions
+
+        case .encoderFailed(let reason):
+            guard running != nil else { return [] }
+            running = nil
+            lossReason = reason
+            if let end = encoderFailed(now: now) { return [.stopCapture(reason: reason)] + end }
+            return [.stopCapture(reason: reason)] + unavailable(now: now) + encoderBackoff(now: now)
+
+        case .encoderWorked:
+            encoderFailures = 0
+            return []
 
         case .captureStopped(let reason):
             guard running != nil else { return [] }
@@ -357,6 +385,33 @@ nonisolated struct CaptureLifecycle: Sendable {
         var plain = select
         plain.useVirtualDisplay = false
         return plain
+    }
+
+    // MARK: A failing encoder
+
+    /// One more encoder failed: past `encoderFailureLimit` in a row the session ends (and nothing
+    /// is started again); otherwise nil.
+    private mutating func encoderFailed(now: ContinuousClock.Instant) -> [Decision]? {
+        encoderFailures += 1
+        guard encoderFailures >= timing.encoderFailureLimit else { return nil }
+        wanted = nil
+        pendingStart = nil
+        running = nil
+        lostAt = nil
+        nextRetry = nil
+        return [.note("the video encoder failed \(encoderFailures) times in a row (\(lossReason)); ending the session"),
+                .endSession(reason: "This Mac's video encoder stopped working.")]
+    }
+
+    /// The next encoder waits twice as long as the one before it (0.5, 1, 2, 4 s): a frame from
+    /// the capture puts the picture back, but not the wait, which only `encoderWorked` resets.
+    private mutating func encoderBackoff(now: ContinuousClock.Instant) -> [Decision] {
+        guard wanted != nil, !displayAsleep else { return [] }
+        var wait = timing.firstRetry
+        for _ in 1 ..< max(1, encoderFailures) { wait = min(wait * 2, timing.maxRetry) }
+        retryDelay = wait
+        nextRetry = now + wait
+        return [.note("the video encoder failed (\(encoderFailures) in a row): \(lossReason); a new one in \(wait.formatted(.units(allowed: [.seconds, .milliseconds])))")]
     }
 
     // MARK: Awake but no picture

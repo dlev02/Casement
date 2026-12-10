@@ -285,6 +285,41 @@ struct HostSessionTests {
         await connection.close()
     }
 
+    /// Issue #48: an encoder that fails every frame, or can't be made at all, is replaced a few
+    /// times with a growing wait and then the session ends with a reason, instead of the host
+    /// re-encoding, or remaking encoders, as fast as it can for as long as the device stays.
+    @Test(arguments: [FailingEncoder.Mode.encode, .start])
+    func anEncoderThatKeepsFailingEndsTheSessionAfterAFewTries(_ mode: FailingEncoder.Mode) async throws {
+        let host = try await TestHost(failingEncoder: mode)
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        let started = ContinuousClock.now
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        let closer = Task { try? await Task.sleep(for: .seconds(30)); await connection.close() }
+        defer { closer.cancel() }
+        var goodbye: DisconnectMessage?
+        while goodbye == nil, let message = try? await connection.receive() {
+            if case .disconnect(let message) = message { goodbye = message }
+        }
+        let elapsed = ContinuousClock.now - started
+        let reason = try #require(goodbye?.reason, "the session never gave up on the encoder")
+        #expect(reason.contains("video encoder"))
+        let limit = CaptureLifecycle.Timing().encoderFailureLimit
+        #expect(host.encoderLedger.made == limit)
+        // Waits of 0.5, 1, 2 and 4 s between the encoders, not a spin.
+        #expect(elapsed >= .seconds(7) && elapsed < .seconds(20), "took \(elapsed)")
+        if mode == .encode {
+            #expect(host.encoderLedger.encodes <= limit * VideoPacer.failureLimit)
+            // An answer given inside `encode` never leads back into `encode` on the same stack.
+            #expect(host.encoderLedger.deepest == 1)
+        }
+        await connection.close()
+        // Nothing is made after the session ended.
+        try await Task.sleep(for: .seconds(1))
+        #expect(host.encoderLedger.made == limit)
+    }
+
     @Test func aPausedStreamSendsNothingAndTheResumeOpensWithAKeyframe() async throws {
         // The device's app went to the background for a moment and kept the connection: no video
         // goes out while it's away (the synthetic pattern changes every frame, so anything sent
@@ -368,6 +403,8 @@ final class TestHost: Sendable {
     let port: UInt16
     /// The captures the session asked for, and what became of each (shaped hosts only).
     let captures = CaptureLedger()
+    /// What the failing encoders (`failingEncoder`) were asked to do.
+    let encoderLedger = FailingEncoder.Ledger()
     private let listener: NWListener
     private let sessions = SessionKeeper()
     private let thaw = DispatchSemaphore(value: 0)
@@ -383,6 +420,7 @@ final class TestHost: Sendable {
     /// return until `thawEncoders`.
     init(displayAsleep: Bool = false, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
+         failingEncoder: FailingEncoder.Mode? = nil,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
@@ -398,6 +436,9 @@ final class TestHost: Sendable {
         }
         if let lostAnswer { made.makeVideoEncoder = { LosingEncoder(inner: VideoEncoder(configuration: $0), lostEncodeID: lostAnswer) } }
         if encoderStopFreezes { made.makeVideoEncoder = { [thaw] in FreezingEncoder(inner: VideoEncoder(configuration: $0), thaw: thaw) } }
+        if let failingEncoder {
+            made.makeVideoEncoder = { [encoderLedger] in FailingEncoder(mode: failingEncoder, configuration: $0, ledger: encoderLedger) }
+        }
         let environment = made
         let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
         let identity = self.identity, trust = self.trust, sessions = self.sessions
@@ -532,9 +573,9 @@ nonisolated final class LosingEncoder: VideoEncoding {
         self.lostEncodeID = lostEncodeID
     }
 
-    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) throws {
+    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws {
         let lost = lostEncodeID
-        try inner.start { outcome in
+        try await inner.start { outcome in
             guard outcome.encodeID != lost else { return }
             onOutcome(outcome)
         }
@@ -549,6 +590,78 @@ nonisolated final class LosingEncoder: VideoEncoding {
     func stop() { inner.stop() }
 }
 
+/// An encoder that never works, as VideoToolbox's doesn't once it has lost its hardware session
+/// (issue #48: an M1 MacBook Air in Low Power Mode with an external display). `.start`: the
+/// session can't be made (the real `VideoEncoder` asked for a 0 × 0 picture). `.encode`: every
+/// frame fails with kVTInvalidSessionErr, answered inside the `encode` call itself, the way
+/// VideoToolbox can call its output handler from inside `EncodeFrame`, so any path that encodes
+/// again synchronously from an answer would recurse until the stack runs out.
+nonisolated final class FailingEncoder: VideoEncoding, @unchecked Sendable {
+    enum Mode: Sendable { case start, encode }
+
+    final class Ledger: Sendable {
+        private let counts = Mutex((made: 0, encodes: 0, deepest: 0))
+        var made: Int { counts.withLock { $0.made } }
+        var encodes: Int { counts.withLock { $0.encodes } }
+        /// The most `encode` calls ever on one thread's stack at once.
+        var deepest: Int { counts.withLock { $0.deepest } }
+        func made(_: AnyObject) { counts.withLock { $0.made += 1 } }
+        func encode(depth: Int) { counts.withLock { $0.encodes += 1; $0.deepest = max($0.deepest, depth) } }
+    }
+
+    private let mode: Mode
+    private let configuration: VideoEncoder.Configuration
+    private let ledger: Ledger
+    private let onOutcome = Mutex<(@Sendable (VideoEncoder.Outcome) -> Void)?>(nil)
+    private static let nesting = ThreadNesting()
+
+    init(mode: Mode, configuration: VideoEncoder.Configuration, ledger: Ledger) {
+        self.mode = mode
+        self.configuration = configuration
+        self.ledger = ledger
+        ledger.made(self)
+    }
+
+    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws {
+        if mode == .start {
+            var refused = configuration
+            refused.width = 0
+            refused.height = 0
+            try await VideoEncoder(configuration: refused).start(onOutcome: onOutcome)
+        }
+        self.onOutcome.withLock { $0 = onOutcome }
+    }
+
+    func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
+        let depth = Self.nesting.enter()
+        defer { Self.nesting.leave() }
+        ledger.encode(depth: depth)
+        onOutcome.withLock { $0 }?(.dropped("encoder error -12903", encodeID: encodeID))
+    }
+    func setBitrate(kbps: Int) {}
+    func setMaxQP(_ maxQP: Int) {}
+    func setExpectedFrameRate(_ fps: Int) {}
+    func stop() { onOutcome.withLock { $0 = nil } }
+}
+
+/// How many calls deep the current thread is inside one function.
+nonisolated final class ThreadNesting: Sendable {
+    private let key: pthread_key_t = {
+        var key = pthread_key_t()
+        pthread_key_create(&key, nil)
+        return key
+    }()
+    func enter() -> Int {
+        let depth = Int(bitPattern: pthread_getspecific(key)) + 1
+        pthread_setspecific(key, UnsafeRawPointer(bitPattern: depth))
+        return depth
+    }
+    func leave() {
+        let depth = Int(bitPattern: pthread_getspecific(key)) - 1
+        pthread_setspecific(key, UnsafeRawPointer(bitPattern: depth))
+    }
+}
+
 /// An encoder whose `stop` blocks its caller's thread until the test lets it go.
 nonisolated final class FreezingEncoder: VideoEncoding {
     private let inner: VideoEncoder
@@ -559,7 +672,7 @@ nonisolated final class FreezingEncoder: VideoEncoding {
         self.thaw = thaw
     }
 
-    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) throws { try inner.start(onOutcome: onOutcome) }
+    func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws { try await inner.start(onOutcome: onOutcome) }
     func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
         inner.encode(pixelBuffer, ptsNanos: ptsNanos, forceKeyframe: forceKeyframe, encodeID: encodeID)
     }
