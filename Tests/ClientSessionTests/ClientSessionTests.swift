@@ -281,6 +281,7 @@ struct SessionLifecycleTests {
     @Test @MainActor func sessionAndProbeLearnTheHostsPlatform() async throws {
         let (listener, channels) = try await listen()
         defer { listener.cancel() }
+        let (asked, askedContinuation) = AsyncStream<Void>.makeStream()
         let server = Task {
             var iterator = channels.makeAsyncIterator()
             // The probe: the challenge alone says what the host runs.
@@ -304,6 +305,7 @@ struct SessionLifecycleTests {
             try await channel.send(.authResult(AuthResult(status: .ok, capabilities: HostCapabilities(codecs: [.hevc],
                 canManageVirtualDisplay: false, clipboard: true, maxFPS: 60, platform: .windows))))
             guard case .selectDisplay? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
+            askedContinuation.finish()
             while try await channel.receive() != nil {}
             await channel.close()
         }
@@ -318,6 +320,8 @@ struct SessionLifecycleTests {
         session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
         try await eventually { session.capabilities != nil }
         #expect(session.hostPlatform == .windows)
+        // Capabilities arrive just before the stream request goes out: leave only once it has.
+        for await _ in asked {}
         session.disconnect()
         try await server.value
     }
