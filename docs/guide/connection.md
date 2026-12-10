@@ -401,7 +401,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     `AudioCapture.stop()` bound `SCStream.stopCapture()` to 2 s so a stalled ScreenCaptureKit stop can
     never wedge `HostSession.teardown()` or leave the virtual display stranded as main.
     `VideoEncoder.stop()` never waits either: it stops answering at once and invalidates the
-    VideoToolbox session on the encoder's own queue (a line in the log if that hasn't finished in
+    VideoToolbox session on the encoder's own thread (a line in the log if that hasn't finished in
     5 s). It used to wait there, on the session's actor, and on 2026-12-08 VideoToolbox never
     returned (a display change two seconds into a new stream): everything queued on that actor
     stopped with it, so the session never ended when the iPad was force-quit, sat in the menu as
@@ -597,6 +597,29 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   decoding a stream with every other frame skipped), so the change is just encoded again; a skipped
   forced keyframe is still owed, and any other failure (`.dropped`) still forces one.
   `VideoPacerTests` cover these on a fake encoder.
+  **Where VideoToolbox runs, and an encoder that stops working** (issue #48, 2026-12-09: Host 1.16
+  overflowed a thread's stack inside VideoToolbox five times in 13 minutes on an M1 MacBook Air in
+  Low Power Mode with an external display; the exact frames were never seen). Every call into
+  VideoToolbox for a session (create, properties, encode, invalidate) runs on that encoder's own
+  thread (`EncoderThread`, 8 MB of stack, in order), never on the session actor's cooperative
+  thread (`start` used `queue.sync` from it) or a dispatch worker (512 KB each); `start` is
+  `async`, the thread ends after `stop`'s invalidate (or the encoder's deinit), and an answer
+  never comes back inside the `encode` that asked for it (the session hears it through a task).
+  On this M3 Max a 4K HEVC session, hardware or software, creates and encodes in 64 KB of stack,
+  so the room is a margin for other Macs and modes, not a measured need. A dropped frame is
+  still retried at once as a keyframe, but `VideoPacer.failureLimit` (4) drops or one-second
+  write-offs in a row and the pacer gives up on the encoder (`hasFailed`: it used to feed a
+  session VideoToolbox had invalidated as fast as it could answer, for good); the session tells
+  the lifecycle (`encoderFailed`), which stops capture and makes a new encoder after 0.5, 1, 2,
+  then 4 s (a frame from the new capture resets the ordinary backoff, not this one; only a frame
+  the encoder produces does, `encoderWorked`). An encoder VideoToolbox won't create
+  (`EncoderError`, reported as `captureFailed(encoder: true)`) counts the same way. The fifth
+  failure in a row ends the session (`endSession`): the device hears "This Mac's video encoder
+  stopped working." as a `disconnect` and doesn't reconnect by itself.
+  `HostSessionTests.anEncoderThatKeepsFailingEndsTheSessionAfterAFewTries` runs both over
+  loopback (a real VideoToolbox session that can't be made, and an encoder that fails every
+  frame from inside `encode`). The Windows host treats an encoder error as a stopped capture
+  (`HostSessionCore`, "encoder failed: …"), with the watchdog's backoff and no limit.
 - **Quality, the sharper still screen, and 4:4:4 full-RGB stills** (`AdaptiveController.Limits(preset:)`, `VideoPacer`, `StillFrameEncoder`; the
   Windows host's `QualityProfile` has the same numbers): `SelectDisplay.quality` picks the limits.
   Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 20, floor

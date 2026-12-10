@@ -160,6 +160,72 @@ struct CaptureLifecycleTests {
         #expect(statuses(lifecycle.handle(.frameArrived, now: now + .seconds(7))).isEmpty)
     }
 
+    private func ends(_ decisions: [CaptureLifecycle.Decision]) -> [String] {
+        decisions.compactMap { if case .endSession(let reason) = $0 { reason } else { nil } }
+    }
+
+    /// Issue #48: a failing encoder is replaced after 0.5, 1, 2 and 4 s, even though each new
+    /// capture frames at once (which resets the ordinary backoff), and the fifth failure in a row
+    /// ends the session. One that works in between starts the count over.
+    @Test func aFailingEncoderIsReplacedWithAGrowingWaitAndTheSessionEndsAfterFive() {
+        var lifecycle = streaming()
+        var now = t0
+        var replacedAfter: [Duration] = []
+        var ended: [String] = []
+        for _ in 0 ..< 10 where ended.isEmpty {
+            let failedAt = now
+            let failed = lifecycle.handle(.encoderFailed(reason: "encoder error -12903"), now: now)
+            #expect(failed.first == .stopCapture(reason: "encoder error -12903"))
+            ended = ends(failed)
+            guard ended.isEmpty else { break }
+            while starts(lifecycle.handle(.tick, now: now + .milliseconds(250))).isEmpty {
+                now += .milliseconds(250)
+                #expect(now - failedAt < .seconds(10))
+            }
+            now += .milliseconds(250)
+            replacedAfter.append(now - failedAt)
+            _ = lifecycle.handle(.captureStarted(display: display, codec: .h264), now: now)
+            _ = lifecycle.handle(.frameArrived, now: now)
+        }
+        #expect(replacedAfter == [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)])
+        #expect(ends(ended.map { CaptureLifecycle.Decision.endSession(reason: $0) }) == ["This Mac's video encoder stopped working."])
+        // Nothing starts again, and the watchdog rests.
+        #expect(!lifecycle.wantsTicks)
+        #expect(starts(lifecycle.handle(.tick, now: now + .seconds(10))).isEmpty)
+        #expect(starts(lifecycle.handle(.displaysChanged, now: now + .seconds(11))).isEmpty)
+
+        // An encoder that works between failures starts the count over.
+        var healthy = streaming()
+        for round in 0 ..< 8 {
+            let at = t0 + .seconds(round * 10)
+            #expect(ends(healthy.handle(.encoderFailed(reason: "dropped"), now: at)).isEmpty)
+            _ = healthy.handle(.tick, now: at + .seconds(1))
+            _ = healthy.handle(.captureStarted(display: display, codec: .h264), now: at + .seconds(1))
+            _ = healthy.handle(.encoderWorked, now: at + .seconds(1))
+        }
+    }
+
+    /// An encoder that can't even be made counts the same way, so a Mac whose VideoToolbox refuses
+    /// every session isn't asked again and again for as long as the device waits.
+    @Test func anEncoderThatWontStartEndsTheSessionAfterFive() {
+        var lifecycle = CaptureLifecycle(restartsByDisplayID: true)
+        _ = lifecycle.handle(.selectionRequested(select), now: t0)
+        _ = lifecycle.handle(.statusChanged(awake), now: t0)
+        var now = t0
+        var attempts = 1
+        var ended = ends(lifecycle.handle(.captureFailed(reason: "sessionCreateFailed(-12902)", encoder: true), now: now))
+        while ended.isEmpty, now - t0 < .seconds(60) {
+            now += .milliseconds(250)
+            if !starts(lifecycle.handle(.tick, now: now)).isEmpty {
+                attempts += 1
+                ended = ends(lifecycle.handle(.captureFailed(reason: "sessionCreateFailed(-12902)", encoder: true), now: now))
+            }
+        }
+        #expect(attempts == CaptureLifecycle.Timing().encoderFailureLimit)
+        #expect(ended == ["This Mac's video encoder stopped working."])
+        #expect(now - t0 == .milliseconds(7500))
+    }
+
     @Test func aCaptureThatStartsButNeverFramesCountsAsFailedAfterFiveSeconds() {
         var lifecycle = CaptureLifecycle(restartsByDisplayID: true)
         _ = lifecycle.handle(.selectionRequested(select), now: t0)
