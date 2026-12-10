@@ -7,7 +7,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   grouped rows with coloured rounded-square icons). Hero: a laptop glyph on a glow of the status
   colour (the connected device beside it with `ConnectionDots` running between), the computer
   name, one plain status line (Ready for connections / Connected to ⟨name⟩ / Offline until Tailscale is
-  running / Can't accept connections; one style, tinted only for Offline and the error: a line
+  running / Can't accept connections (the listener failed: it's started again after 1 s,
+  doubling to 30 s, and the line clears the moment one is ready, with devices connected or not;
+  a replaced listener's late state is ignored); one style, tinted only for Offline and the error: a line
   with the state word in its own colour was drawn as "ConnectedConnected" on Macs in the field,
   as nested Text and again as an attributed string; Connected only once a screen session has signed in, via
   `HostSession`'s `onStreaming` → `HostController.connectedDevices`, so availability checks never

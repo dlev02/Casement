@@ -47,6 +47,13 @@ final class HostController {
     private var displayObservers: [any NSObjectProtocol] = []
 
     private(set) var status: Status = .idle
+    /// Why the listener isn't taking connections, while it isn't; cleared the moment one is ready.
+    private var listenerError: String?
+    /// The one retry of a failed listener waiting to run, and how long the next one waits.
+    private var listenerRetry: Task<Void, Never>?
+    private var listenerRetryDelay: Duration = HostController.firstListenerRetry
+    static let firstListenerRetry: Duration = .seconds(1)
+    static let maxListenerRetry: Duration = .seconds(30)
     private(set) var tailscaleRunning = false
     private(set) var tailscaleSelfName: String = ""
     private(set) var hasScreenPermission = false
@@ -237,10 +244,42 @@ final class HostController {
             : nil
         do {
             try listener.start()
-            if status == .idle || { if case .error = status { true } else { false } }() { status = .listening }
+            if status == .idle { status = .listening }
         } catch {
-            status = .error(error.localizedDescription)
+            listenerError = error.localizedDescription
+            refreshStatus()
             log.error("listener failed: \(error)")
+            retryListener()
+        }
+    }
+
+    /// The menu's status: the listener's failure while there is one, otherwise the devices
+    /// connected or none. Issue #48 saw "Can't accept connections" on a host that was listening:
+    /// a listener that recovered used to clear the error only when no device was connected, and a
+    /// replaced listener's late failure could set it again over the one now listening.
+    private func refreshStatus() {
+        guard status != .idle else { return }
+        if let listenerError {
+            status = .error(listenerError)
+        } else {
+            status = connectedDevices.isEmpty ? .listening : .connected(clientCount: connectedDevices.count)
+        }
+    }
+
+    /// Starts the listener again after a wait that doubles from 1 s to 30 s while it keeps
+    /// failing (a port still held by a host that just quit or crashed frees itself). One at a time.
+    private func retryListener() {
+        guard listenerRetry == nil else { return }
+        let delay = listenerRetryDelay
+        listenerRetryDelay = min(listenerRetryDelay * 2, Self.maxListenerRetry)
+        log.info("starting the listener again in \(delay.components.seconds) s")
+        listenerRetry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.listenerRetry = nil
+            guard self.status != .idle else { return }
+            self.listener.stop()
+            self.startListener()
         }
     }
 
@@ -296,6 +335,8 @@ final class HostController {
         agents.stop()
         keepAwake.release()
         listener.stop()
+        listenerRetry?.cancel()
+        listenerRetry = nil
         sessions.removeAll()
         fileSessions.removeAll()
         for channel in fileChannels { Task { await channel.engine.close() } }
@@ -611,7 +652,7 @@ final class HostController {
                                           let route = RouteName.of(reach, peerHost: peerHost)
                                           self.connectedDevices.append(ConnectedDevice(session: session, name: name, model: model, fingerprint: key,
                                                                                        reach: reach, route: route))
-                                          self.status = .connected(clientCount: self.connectedDevices.count)
+                                          self.refreshStatus()
                                           self.trust.recordConnection(fingerprint: key, route: route)
                                       }
                                   },
@@ -686,7 +727,7 @@ final class HostController {
             fileChannels[index].sessionEnded = true
             watchDetached(fileChannels[index].engine)
         }
-        status = connectedDevices.isEmpty ? .listening : .connected(clientCount: connectedDevices.count)
+        refreshStatus()
     }
 
     // MARK: File transfer
@@ -912,14 +953,20 @@ final class HostController {
     private func handleListenerState(_ state: NWListener.State) {
         switch state {
         case .failed(let error):
-            status = .error(error.localizedDescription)
-            log.error("listener failed: \(error); retrying in 3s")
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
-                self.listener.stop()
-                try? self.listener.start()
-            }
-        case .ready: if connectedDevices.isEmpty { status = .listening }
+            listenerError = error.localizedDescription
+            refreshStatus()
+            log.error("listener failed: \(error)")
+            retryListener()
+        case .waiting(let error):
+            // No network to listen on yet; it becomes ready by itself when there is.
+            listenerError = error.localizedDescription
+            refreshStatus()
+            log.error("listener waiting: \(error)")
+        case .ready:
+            if listenerError != nil { log.info("listener ready again") }
+            listenerError = nil
+            listenerRetryDelay = Self.firstListenerRetry
+            refreshStatus()
         default: break
         }
     }
