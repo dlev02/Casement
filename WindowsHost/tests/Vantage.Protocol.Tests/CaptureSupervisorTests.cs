@@ -24,6 +24,77 @@ public class CaptureSupervisorTests
         new() { Selection = new DisplaySelection.Display(FakeDisplay.Info.Id), TargetFPS = 30, Quality = QualityPreset.Auto, PreferredCodec = VideoCodec.H264 };
 
     [Fact]
+    public void AFailingEncoderIsReplacedWithAGrowingWaitAndTheSessionEndsAfterFive()
+    {
+        var (supervisor, clock) = Running();
+        var waits = new List<TimeSpan>();
+        for (var failure = 1; failure < CaptureSupervisor.EncoderFailureLimit; failure++)
+        {
+            // A frame from each new encoder's capture doesn't reset the count: only an encoded frame does.
+            Assert.Empty(supervisor.FrameArrived());
+            Assert.DoesNotContain(supervisor.EncoderFailed("encoder failed: 0xC00D36B4"), step => step is CaptureStep.EndSession or CaptureStep.Start);
+            var waited = TimeSpan.Zero;
+            while (true)
+            {
+                clock.Advance(CaptureSupervisor.TickInterval);
+                waited += CaptureSupervisor.TickInterval;
+                if (supervisor.Tick().OfType<CaptureStep.Start>().Any()) break;
+                Assert.True(waited < TimeSpan.FromSeconds(10));
+            }
+            waits.Add(waited);
+            Assert.Empty(supervisor.Started(FakeDisplay.Info, VideoCodec.H264));
+        }
+        Assert.Equal([0.5, 1, 2, 4], waits.Select(w => Math.Round(w.TotalSeconds * 2) / 2));
+
+        Assert.Equal([new CaptureStep.EndSession(CaptureSupervisor.EncoderGaveUpReason)], supervisor.EncoderFailed("encoder failed again"));
+        Assert.False(supervisor.WantsTicks);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Empty(supervisor.Tick());
+    }
+
+    [Fact]
+    public void AnEncoderThatWorkedStartsTheCountOver()
+    {
+        var (supervisor, clock) = Running();
+        for (var round = 0; round < 3; round++)
+        {
+            for (var failure = 1; failure < CaptureSupervisor.EncoderFailureLimit; failure++)
+            {
+                supervisor.EncoderFailed("encoder failed");
+                clock.Advance(TimeSpan.FromSeconds(5));
+                Assert.Contains(supervisor.Tick(), step => step is CaptureStep.Start);
+                Assert.Empty(supervisor.Started(FakeDisplay.Info, VideoCodec.H264));
+            }
+            supervisor.EncoderWorked();
+        }
+    }
+
+    [Fact]
+    public void AnEncoderThatWontBeMadeEndsTheSessionAfterFive()
+    {
+        var (supervisor, clock) = Running();
+        supervisor.CaptureStopped("capture lost");
+        var failed = 0;
+        IReadOnlyList<CaptureStep> steps = supervisor.Tick();
+        while (!steps.OfType<CaptureStep.EndSession>().Any())
+        {
+            Assert.True(failed < CaptureSupervisor.EncoderFailureLimit);
+            if (steps.OfType<CaptureStep.Start>().Any())
+            {
+                // Each target the attempt tries (the display it was on, then the device's choice) is one more encoder.
+                steps = supervisor.StartFailed("the video encoder couldn't be made", encoder: true);
+                failed++;
+                continue;
+            }
+            clock.Advance(CaptureSupervisor.TickInterval);
+            steps = supervisor.Tick();
+        }
+        Assert.Equal(CaptureSupervisor.EncoderFailureLimit, failed);
+        Assert.Equal([new CaptureStep.EndSession(CaptureSupervisor.EncoderGaveUpReason)], steps);
+        Assert.False(supervisor.WantsTicks);
+    }
+
+    [Fact]
     public void ASleepingDisplayExplainsTheMissingPictureAndWakingStartsAgain()
     {
         var (supervisor, clock) = Running();

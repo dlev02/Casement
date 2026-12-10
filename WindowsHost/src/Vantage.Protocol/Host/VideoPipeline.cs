@@ -64,6 +64,8 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private ulong _framesSent;
     private ulong _idleSkipped;
     private int _stalls;
+    private int _failuresInARow; // encodes in a row that came to nothing: given up on, or EncodeAsync threw
+    private bool _failed; // FailureLimit reached: nothing more is encoded, and the session replaces the encoder
     private EncodingMode _loggedMode = EncodingMode.Motion;
     private int _currentFps;
     private int _currentMaxQP; // what the encoder was last told
@@ -122,6 +124,16 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// before this ignore the kind, which they have always decoded.
     /// </summary>
     public Action<StreamStats>? BitrateChanged { get; set; }
+
+    /// <summary>
+    /// Encodes in a row that came to nothing (given up on after <see cref="EncodeStallLimit"/>, or
+    /// <c>EncodeAsync</c> threw) before the encoder counts as broken: nothing more is encoded and the
+    /// session hears it as an encoder failure (issue #48: each was retried at once as a keyframe, for good).
+    /// </summary>
+    public const int FailureLimit = 4;
+
+    /// <summary>The first frame this pipeline's encoder produced went out (the supervisor's <c>EncoderWorked</c>).</summary>
+    public Action? FirstFrameSent { get; set; }
 
     private int? _startBitrate;
 
@@ -248,7 +260,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// </summary>
     private async Task EncodeLatestAsync(bool sharpening = false)
     {
-        if (_disposed || _latest is not { } frame || _inFlight is not null) return;
+        if (_disposed || _failed || _latest is not { } frame || _inFlight is not null) return;
         if (_needsKeyframe && _lane.IsVideoBacklogged)
         {
             _pendingEncode = true; // LaneDrainedAsync brings it back
@@ -284,7 +296,28 @@ internal sealed class VideoPipeline : IAsyncDisposable
             if (_inFlight == encodeId) Returned();
             if (force) _needsKeyframe = true;
             _log.LogError("encode failed: {Error}", error.Message);
+            NoteFailure("encode failed: " + error.Message);
         }
+    }
+
+    /// <summary>
+    /// One more encode came to nothing: at <see cref="FailureLimit"/> in a row the encoder is given up
+    /// on and the session told, on the queue after this work (it disposes this pipeline).
+    /// </summary>
+    private bool NoteFailure(string reason)
+    {
+        _failuresInARow++;
+        if (_failuresInARow < FailureLimit) return false;
+        if (_failed) return true;
+        _failed = true;
+        var message = $"{_failuresInARow} encodes in a row failed, the last: {reason}";
+        _log.LogError("giving up on the encoder: {Reason}", message);
+        _queue.Post(async () =>
+        {
+            if (_disposed) return;
+            await _onEncoderFailed(new EncoderFailedException(message)).ConfigureAwait(false);
+        });
+        return true;
     }
 
     /// <summary>Starts the still-picture wait over (or, for a preset without the pass, just cancels it).</summary>
@@ -332,6 +365,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
         var wasForced = _inFlightForced;
         Returned();
+        _failuresInARow = 0; // it answered: a frame, or one rate control left out
         if (output is not null) Send(output);
         else if (wasForced) _needsKeyframe = true; // the IDR it was asked for never came: the next encode is one
         if (_pendingEncode || (_needsKeyframe && _latest is not null)) await EncodeLatestAsync().ConfigureAwait(false);
@@ -358,6 +392,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
                         encodeId, (int)EncodeStallLimit.TotalMilliseconds, _stalls);
         Returned();
         _needsKeyframe = true;
+        if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
         await EncodeLatestAsync().ConfigureAwait(false);
     }
 
@@ -407,6 +442,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         };
         if (_lane.PostVideo(frame, droppable: !unit.IsKeyframe))
         {
+            if (_framesSent == 0) FirstFrameSent?.Invoke();
             _framesSent++;
             return;
         }

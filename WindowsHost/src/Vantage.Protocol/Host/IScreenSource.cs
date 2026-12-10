@@ -118,6 +118,12 @@ public interface ICapturedFrame : IDisposable
 /// <summary>Capture can't start or run right now; the message is logged and capture is retried.</summary>
 public sealed class CaptureUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>
+/// The video encoder couldn't be made, or stopped producing frames (<see cref="VideoPipeline.FailureLimit"/>):
+/// it counts toward <see cref="CaptureSupervisor.EncoderFailureLimit"/>.
+/// </summary>
+public sealed class EncoderFailedException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>The host's monotonic clock in nanoseconds, shared by capture timestamps and the core.</summary>
 public static class HostClock
 {

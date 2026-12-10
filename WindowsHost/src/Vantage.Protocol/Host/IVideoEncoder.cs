@@ -93,7 +93,7 @@ public interface IEncodedFrameSink
     /// <param name="encodeId">The <c>encodeId</c> of the <see cref="IVideoEncoder.EncodeAsync"/> this answers.</param>
     void OnFrameSkipped(long encodeId);
 
-    /// <summary>The encoder failed; the core logs it and restarts capture and encoding.</summary>
+    /// <summary>The encoder failed; the core replaces it with a growing wait, and ends the session after <see cref="CaptureSupervisor.EncoderFailureLimit"/> in a row.</summary>
     void OnError(Exception error);
 }
 

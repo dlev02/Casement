@@ -22,14 +22,14 @@ public class VideoPipelineTests
     }
 
     /// <summary>Fluid by default: it has no idle pass, so the stall tests see only the encodes they make.</summary>
-    private static (VideoPipeline Pipeline, ScriptedEncoder Encoder, RecordingLane Lane, SerialQueue Queue, FakeTimeProvider Clock) Started(QualityPreset preset = QualityPreset.Motion)
+    private static (VideoPipeline Pipeline, ScriptedEncoder Encoder, RecordingLane Lane, SerialQueue Queue, FakeTimeProvider Clock) Started(QualityPreset preset = QualityPreset.Motion, Func<Exception, Task>? onEncoderFailed = null)
     {
         var clock = new FakeTimeProvider();
         var queue = new SerialQueue(NullLogger.Instance);
         var encoder = new ScriptedEncoder();
         var lane = new RecordingLane();
         var pipeline = new VideoPipeline(encoder, new FakeCapture(), VideoCodec.H264, targetFps: 60, new AdaptiveController(20_000, clock, preset), lane, queue, clock,
-                                         firstSequence: 7, _ => Task.CompletedTask, NullLogger.Instance);
+                                         firstSequence: 7, onEncoderFailed ?? (_ => Task.CompletedTask), NullLogger.Instance);
         pipeline.Start();
         return (pipeline, encoder, lane, queue, clock);
     }
@@ -75,6 +75,83 @@ public class VideoPipelineTests
             await DrainAsync(queue);
             Assert.Equal([true, false, true, false], encoder.Forced);
             Assert.False(Assert.IsType<VideoFrame>(lane.Posted[^1]).IsKeyframe);
+        }
+        finally
+        {
+            await StopAsync(pipeline, queue);
+        }
+    }
+
+    [Fact]
+    public async Task AnEncoderThatNeverAnswersIsGivenUpAfterAFewStallsInARow()
+    {
+        var failures = new List<Exception>();
+        var (pipeline, encoder, lane, queue, clock) = Started(onEncoderFailed: error =>
+        {
+            failures.Add(error);
+            return Task.CompletedTask;
+        });
+        encoder.HoldAll = true;
+        try
+        {
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(1)));
+            await DrainAsync(queue);
+            // Issue #48: each stall was retried at once as an IDR, for good. Now the encoder gets FailureLimit tries.
+            for (var stall = 1; stall < VideoPipeline.FailureLimit; stall++)
+            {
+                clock.Advance(VideoPipeline.EncodeStallLimit);
+                await DrainAsync(queue);
+                Assert.Equal(stall + 1, encoder.Forced.Count);
+                Assert.Empty(failures);
+            }
+            clock.Advance(VideoPipeline.EncodeStallLimit);
+            await DrainAsync(queue);
+            Assert.IsType<EncoderFailedException>(Assert.Single(failures));
+            Assert.Equal(VideoPipeline.FailureLimit, encoder.Forced.Count); // no encode after the last stall
+
+            // Nothing more is encoded, whatever arrives.
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(2)));
+            clock.Advance(VideoPipeline.EncodeStallLimit * 3);
+            await DrainAsync(queue);
+            Assert.Equal(VideoPipeline.FailureLimit, encoder.Forced.Count);
+            Assert.Single(failures);
+            Assert.Empty(lane.Posted);
+        }
+        finally
+        {
+            await StopAsync(pipeline, queue);
+        }
+    }
+
+    [Fact]
+    public async Task AnAnswerBetweenStallsStartsTheCountOver()
+    {
+        var failures = 0;
+        var (pipeline, encoder, lane, queue, clock) = Started(onEncoderFailed: _ =>
+        {
+            failures++;
+            return Task.CompletedTask;
+        });
+        try
+        {
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(1)));
+            await DrainAsync(queue);
+            var asked = encoder.Forced.Count;
+            for (var round = 0; round < 3; round++)
+            {
+                // FailureLimit - 1 stalls, then one answer: never given up on.
+                for (var i = 0; i < VideoPipeline.FailureLimit - 1; i++) encoder.Hold.Add(asked + i);
+                await queue.RunAsync(() => pipeline.IngestAsync(new Frame(10 + (ulong)round)));
+                await DrainAsync(queue);
+                for (var i = 0; i < VideoPipeline.FailureLimit - 1; i++)
+                {
+                    clock.Advance(VideoPipeline.EncodeStallLimit);
+                    await DrainAsync(queue);
+                }
+                asked = encoder.Forced.Count;
+            }
+            Assert.Equal(0, failures);
+            Assert.True(Assert.IsType<VideoFrame>(lane.Posted[^1]).IsKeyframe);
         }
         finally
         {
@@ -244,6 +321,7 @@ public class VideoPipelineTests
         private readonly List<(long Id, EncodedFrame Output)> _encodes = [];
         public readonly List<bool> Forced = [];
         public readonly HashSet<int> Hold = [];
+        public bool HoldAll; // an encoder that takes input and never answers
         public readonly List<int> MaxQPs = [];
 
         public void Start(IEncodedFrameSink sink) => _sink = sink;
@@ -262,7 +340,7 @@ public class VideoPipelineTests
                 Height = 64,
             };
             _encodes.Add((encodeId, output));
-            if (!Hold.Contains(index)) Answer(index);
+            if (!HoldAll && !Hold.Contains(index)) Answer(index);
             return ValueTask.CompletedTask;
         }
 

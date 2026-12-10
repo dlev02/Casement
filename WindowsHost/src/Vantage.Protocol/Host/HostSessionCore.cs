@@ -466,6 +466,11 @@ public sealed class HostSessionCore
                 case CaptureStep.ForceKeyframe:
                     await RequestKeyframeAsync().ConfigureAwait(false);
                     break;
+                case CaptureStep.EndSession end:
+                    StopTicker();
+                    _log.LogError("ending the session: {Reason}", end.Reason);
+                    await DisconnectAsync(end.Reason).ConfigureAwait(false);
+                    return;
             }
         }
         if (_supervisor.WantsTicks) StartTicker();
@@ -482,7 +487,7 @@ public sealed class HostSessionCore
         }
         catch (Exception error) when (error is not IOException)
         {
-            return _supervisor.StartFailed(error.Message);
+            return _supervisor.StartFailed(error.Message, encoder: error is EncoderFailedException);
         }
     }
 
@@ -517,19 +522,28 @@ public sealed class HostSessionCore
             IVideoEncoder encoder;
             try
             {
-                encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                try
+                {
+                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                }
+                catch (CaptureUnavailableException error) when (codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
+                {
+                    // Advertised but refused on this capture's GPU (another adapter has the HEVC
+                    // encoder, or the driver turned the settings down): H.264 still gets a picture.
+                    _log.LogWarning("{Codec} encoder unavailable ({Reason}); streaming H.264", codec, error.Message);
+                    codec = VideoCodec.H264;
+                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                }
             }
-            catch (CaptureUnavailableException error) when (codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
+            catch (Exception error) when (error is not IOException and not EncoderFailedException)
             {
-                // Advertised but refused on this capture's GPU (another adapter has the HEVC
-                // encoder, or the driver turned the settings down): H.264 still gets a picture.
-                _log.LogWarning("{Codec} encoder unavailable ({Reason}); streaming H.264", codec, error.Message);
-                codec = VideoCodec.H264;
-                encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                // Counted toward the supervisor's EncoderFailureLimit, unlike a missing display.
+                throw new EncoderFailedException("the video encoder couldn't be made: " + error.Message, error);
             }
             video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
-                                      error => CaptureStoppedAsync(capture, "encoder failed: " + error.Message), _log);
+                                      error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
             video.BitrateChanged = stats => _connection.Post(stats);
+            video.FirstFrameSent = _supervisor.EncoderWorked;
             video.Start();
         }
         catch
@@ -796,6 +810,18 @@ public sealed class HostSessionCore
         if (!ReferenceEquals(capture, _capture)) return;
         await StopCaptureAsync().ConfigureAwait(false);
         await ApplyAsync(_supervisor.CaptureStopped(reason)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The capture's encoder failed (an error from it, or <see cref="VideoPipeline.FailureLimit"/>
+    /// encodes in a row came to nothing): it goes with its capture, and the supervisor makes a new one
+    /// after its encoder backoff, or ends the session after <see cref="CaptureSupervisor.EncoderFailureLimit"/>.
+    /// </summary>
+    private async Task EncoderFailedAsync(ICaptureStream capture, string reason)
+    {
+        if (!ReferenceEquals(capture, _capture)) return;
+        await StopCaptureAsync().ConfigureAwait(false);
+        await ApplyAsync(_supervisor.EncoderFailed(reason)).ConfigureAwait(false);
     }
 
     /// <summary>Stops capture and encoding only; input, power, and status stay.</summary>
