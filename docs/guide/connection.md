@@ -618,8 +618,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   stopped working." as a `disconnect` and doesn't reconnect by itself.
   `HostSessionTests.anEncoderThatKeepsFailingEndsTheSessionAfterAFewTries` runs both over
   loopback (a real VideoToolbox session that can't be made, and an encoder that fails every
-  frame from inside `encode`). The Windows host treats an encoder error as a stopped capture
-  (`HostSessionCore`, "encoder failed: …"), with the watchdog's backoff and no limit.
+  frame from inside `encode`). The Windows host has the same rules (`VideoPipeline.FailureLimit`,
+  `CaptureSupervisor.EncoderFailed`/`EncoderWorked`/`EndSession`; it says "This PC's video
+  encoder stopped working."): Encoder failures in `windows-host.md`.
 - **Quality, the sharper still screen, and 4:4:4 full-RGB stills** (`AdaptiveController.Limits(preset:)`, `VideoPacer`, `StillFrameEncoder`; the
   Windows host's `QualityProfile` has the same numbers): `SelectDisplay.quality` picks the limits.
   Balanced (`auto`, the default) is text 30 fps / max QP 32, motion 120 fps / 44, still 20, floor

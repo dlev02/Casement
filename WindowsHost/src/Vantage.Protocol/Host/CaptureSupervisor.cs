@@ -27,6 +27,12 @@ internal abstract record CaptureStep
 
     /// <summary>The display woke under a running capture: the client needs an IDR.</summary>
     public sealed record ForceKeyframe : CaptureStep;
+
+    /// <summary>
+    /// Give up on the session (the encoder failed <see cref="CaptureSupervisor.EncoderFailureLimit"/>
+    /// times in a row): <c>disconnect{reason}</c>, so the device says why and doesn't reconnect by itself.
+    /// </summary>
+    public sealed record EndSession(string Reason) : CaptureStep;
 }
 
 /// <summary>
@@ -88,6 +94,17 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     private bool _displayAsleep;
     private DateTimeOffset? _sleptAt;
     private DateTimeOffset _lastWakeForInput = DateTimeOffset.MinValue;
+    private int _encoderFailures; // in a row; EncoderWorked resets it
+
+    /// <summary>
+    /// Encoders in a row that failed (wouldn't be made, or stopped producing frames) before the
+    /// session ends. Between them the wait doubles from <see cref="FirstRetryDelay"/> up to
+    /// <see cref="MaxRetryDelay"/>, and a frame from the new capture doesn't reset it (issue #48).
+    /// </summary>
+    public const int EncoderFailureLimit = 5;
+
+    /// <summary>What the device hears when the session gives up on the encoder.</summary>
+    public const string EncoderGaveUpReason = "This PC's video encoder stopped working.";
 
     /// <summary>The device's last <c>selectDisplay</c>, once it asked for one.</summary>
     public SelectDisplay? Wanted => _wanted;
@@ -144,17 +161,63 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         return TakePending();
     }
 
-    /// <summary>A <see cref="CaptureStep.Start"/> threw: nothing is captured now.</summary>
-    public IReadOnlyList<CaptureStep> StartFailed(string reason)
+    /// <summary>
+    /// A <see cref="CaptureStep.Start"/> threw: nothing is captured now. <paramref name="encoder"/>:
+    /// the video encoder couldn't be made, which counts toward <see cref="EncoderFailureLimit"/>.
+    /// </summary>
+    public IReadOnlyList<CaptureStep> StartFailed(string reason, bool encoder = false)
     {
         _capturing = false;
         _lossReason = reason;
         log.LogError("capture didn't start: {Reason}{Asleep}", reason, _displayAsleep ? " (display asleep)" : "");
+        if (encoder && CountEncoderFailure() is { } end) return end;
         if (_pending is not null) return TakePending();
         if (_targets.TryDequeue(out var next)) return [new CaptureStep.Start(next)];
         _starting = false;
         RetryAttemptEnded();
-        return Unavailable();
+        var steps = Unavailable();
+        if (encoder) EncoderBackoff();
+        return steps;
+    }
+
+    /// <summary>The running stream's encoder stopped producing frames, and the session has torn the capture down.</summary>
+    public IReadOnlyList<CaptureStep> EncoderFailed(string reason)
+    {
+        _capturing = false;
+        _lossReason = reason;
+        log.LogError("the video encoder failed: {Reason}", reason);
+        if (CountEncoderFailure() is { } end) return end;
+        var steps = Unavailable();
+        EncoderBackoff();
+        return steps;
+    }
+
+    /// <summary>The stream's encoder produced a frame: the encoder failures in a row start over.</summary>
+    public void EncoderWorked() => _encoderFailures = 0;
+
+    /// <summary>One more encoder failed: at <see cref="EncoderFailureLimit"/> in a row the session ends and nothing starts again.</summary>
+    private IReadOnlyList<CaptureStep>? CountEncoderFailure()
+    {
+        _encoderFailures++;
+        if (_encoderFailures < EncoderFailureLimit) return null;
+        log.LogError("the video encoder failed {Count} times in a row ({Reason}); ending the session", _encoderFailures, _lossReason);
+        _wanted = null;
+        _pending = null;
+        _targets.Clear();
+        _starting = false;
+        _lostAt = null;
+        return [new CaptureStep.EndSession(EncoderGaveUpReason)];
+    }
+
+    /// <summary>The next encoder waits twice as long as the one before it: 0.5, 1, 2, 4 s.</summary>
+    private void EncoderBackoff()
+    {
+        if (_wanted is null || _displayAsleep) return;
+        var wait = FirstRetryDelay;
+        for (var i = 1; i < _encoderFailures; i++) wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, MaxRetryDelay.Ticks));
+        _retryDelay = wait;
+        _nextRetry = time.GetUtcNow() + wait;
+        log.LogInformation("a new encoder in {Ms} ms ({Count} failed in a row)", (int)wait.TotalMilliseconds, _encoderFailures);
     }
 
     /// <summary>The running capture stopped (on its own, with its encoder, or on a <see cref="CaptureStep.Stop"/>) and the session has torn it down.</summary>

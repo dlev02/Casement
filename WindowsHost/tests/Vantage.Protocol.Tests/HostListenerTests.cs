@@ -754,6 +754,60 @@ public class HostListenerTests
     }
 
     [Fact]
+    public async Task AnEncoderThatKeepsFailingEndsTheSessionAfterAFewTries()
+    {
+        // Issue #48's shape: every encoder fails, and each was replaced at once with no limit.
+        var encoders = new FailingEncoderFactory();
+        await using var host = new TestHost(encoders: encoders);
+        var client = new TestClient();
+        var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
+        await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
+        var goodbye = await Loopback.Next<DisconnectMessage>(connection, TimeSpan.FromSeconds(20));
+        Assert.Equal(CaptureSupervisor.EncoderGaveUpReason, goodbye.Reason);
+        Assert.Equal(CaptureSupervisor.EncoderFailureLimit, encoders.Made);
+    }
+
+    /// <summary>Encoders that take every frame and answer each with an error.</summary>
+    private sealed class FailingEncoderFactory : IVideoEncoderFactory
+    {
+        private int _made;
+        public int Made => Volatile.Read(ref _made);
+        public IReadOnlyList<VideoCodec> SupportedCodecs => [VideoCodec.H264];
+
+        public IVideoEncoder Create(ICaptureStream source, VideoEncoderSettings settings)
+        {
+            Interlocked.Increment(ref _made);
+            return new Failing();
+        }
+
+        private sealed class Failing : IVideoEncoder
+        {
+            private IEncodedFrameSink? _sink;
+            public void Start(IEncodedFrameSink sink) => _sink = sink;
+
+            public ValueTask EncodeAsync(ICapturedFrame frame, bool forceKeyframe, long encodeId, CancellationToken cancellationToken)
+            {
+                _sink?.OnError(new InvalidOperationException("MF_E_HW_MFT_FAILED_START_STREAMING"));
+                return ValueTask.CompletedTask;
+            }
+
+            public void SetBitrate(int kbps)
+            {
+            }
+
+            public void SetFrameRate(int fps)
+            {
+            }
+
+            public void SetMaxQP(int maxQP)
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
     public async Task RevokingSendsDisconnect()
     {
         await using var host = new TestHost();

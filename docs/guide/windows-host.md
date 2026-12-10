@@ -93,8 +93,18 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   replacement is in flight), and an encode that never answers at all shifts nothing. A stall
   timeout acts only when it was armed for the encode still in flight and that encode's deadline
   has passed; one already queued behind the answer that finished its encode does nothing. A forced
-  keyframe that comes back skipped makes the next encode an IDR again. The
-  session only makes the encoder and hands it over. **Quality presets** (`selectDisplay.quality`,
+  keyframe that comes back skipped makes the next encode an IDR again. **Encoder failures**
+  (issue #48, the Mac's rules in `connection.md`): four encodes in a row that came to nothing (a
+  stall, or `EncodeAsync` throwing; any answer starts the count over) and the pipeline stops
+  encoding and reports `EncoderFailedException` once, as the encoder's own `OnError` does. The
+  session tears that capture down and calls `CaptureSupervisor.EncoderFailed`, which makes a new
+  one after 0.5, 1, 2, then 4 s; an encoder that can't be made (`Create` throwing anything but an
+  `IOException`, wrapped in `EncoderFailedException` and reported as `StartFailed(encoder: true)`)
+  counts the same, and only the first frame a new encoder sends (`FirstFrameSent` →
+  `EncoderWorked`) resets it. The fifth in a row is `CaptureStep.EndSession`: `disconnect` "This
+  PC's video encoder stopped working.", so the device doesn't reconnect by itself.
+  `HostListenerTests.AnEncoderThatKeepsFailingEndsTheSessionAfterAFewTries` runs it over loopback.
+  The session only makes the encoder and hands it over. **Quality presets** (`selectDisplay.quality`,
   the Mac's numbers in `QualityProfile.For`): Balanced (`auto`) 30/120 fps, max QP 32 text / 44
   motion; Fluid (`motion`) 60/120 fps, 36/44, no idle pass; Sharp Text (`text`) 30/60, 28/38,
   bitrate floor 6 Mbit/s; `maximum` (not offered) 24/34, floor 10 Mbit/s. The stream's ceiling is
