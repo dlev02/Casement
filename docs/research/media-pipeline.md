@@ -484,6 +484,16 @@ A 60 fps 2.4K capture+encode is not free on a laptop. Explicit policy:
 
 ## Single-window sources (December 2026)
 
+[Beam](https://beam.win/) describes a streamed picture, a Dock icon and resizing the original
+window. [Wormhole](https://wormhole.buildmac.app/faq) describes the same Mac-to-Mac interaction
+and filters the picker on the source Mac. Those descriptions establish the behavior people
+expect. Neither establishes which capture API or codec the products use.
+
+In Casement, the receiving Mac owns the window, its focus and its Dock entry. The sending Mac
+owns the app, its documents and the original window. This separation lets the same source
+work on iPad. The iPad can request a size in points and receive the resulting picture without
+running the Mac app. See [the session and guest access decision](../adr/0008-individual-windows-and-browser-links.md).
+
 The display pipeline above also accepts an [independent window](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init(desktopindependentwindow:)).
 Use the source's backing scale, bounded by a 4096-pixel long edge and 9,437,184 pixels. The encoder
 needs even dimensions. A requested size is in points. Re-measure the Mac's actual window after
