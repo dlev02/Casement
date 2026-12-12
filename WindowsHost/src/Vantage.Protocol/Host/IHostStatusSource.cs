@@ -5,9 +5,9 @@ namespace Vantage.Protocol.Host;
 /// <c>HostStatus</c> messages and adds <c>isScreenUnavailable</c> itself from the capture watchdog.
 /// </summary>
 /// <remarks>
-/// Windows: <c>WTSRegisterSessionNotification</c> (<c>WTS_SESSION_LOCK/UNLOCK</c>; initial state
-/// from <c>WTSQuerySessionInformation(WTSSessionInfoEx)</c>), an <c>OpenInputDesktop</c> poll once a
-/// second (secure desktop = it fails or its name isn't "Default"), and
+/// Windows: <c>WTSRegisterSessionNotification</c> (lock, unlock and session switches; initial state
+/// from <c>WTSQuerySessionInformation(WTSSessionInfoEx)</c>), a poll for desktop and window
+/// restrictions, and
 /// <c>RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)</c> (0 = off).
 /// </remarks>
 public interface IHostStatusSource
@@ -25,8 +25,8 @@ public interface IHostStatusSource
 /// <summary>Host conditions the client should hear about.</summary>
 /// <param name="IsScreenLocked">The session is locked (Windows lock screen).</param>
 /// <param name="IsSecureDesktop">
-/// The secure desktop is up while the session isn't locked (UAC prompt, Ctrl+Alt+Del screen): input
-/// can't reach it. Sent as <c>HostStatus.isSecureInputActive</c>.
+/// The session is unlocked but the desktop is inaccessible or its foreground window
+/// explicitly excludes capture. Sent as <c>HostStatus.isSecureInputActive</c>.
 /// </param>
 /// <param name="IsDisplayAsleep">The console display is off. Sent as <c>HostStatus.isDisplayAsleep</c>.</param>
 /// <param name="Message">
@@ -42,5 +42,6 @@ public interface IHostStatusSource
 /// SYSTEM helper, so neither it nor the lock screen blocks input. Sent as
 /// <c>HostStatus.controlsSecureDesktop</c> (true only; false is left out).
 /// </param>
+/// <param name="DesktopRevision">Local only. A session reattach can invalidate capture without a visible status change.</param>
 public sealed record HostConditions(bool IsScreenLocked, bool IsSecureDesktop, bool IsDisplayAsleep, string? Message,
-                                    string? BlockedAdminApp = null, bool ControlsSecureDesktop = false);
+                                    string? BlockedAdminApp = null, bool ControlsSecureDesktop = false, int DesktopRevision = 0);

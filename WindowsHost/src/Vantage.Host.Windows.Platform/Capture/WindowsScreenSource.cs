@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.DesktopHelper;
 using Vantage.Host.Windows.Gpu;
+using Vantage.Protocol.DesktopHelper;
 using Vantage.Protocol.Host;
 using Vantage.Protocol.Messages;
 using AppCapabilityAccessStatus = global::Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus;
@@ -86,7 +87,8 @@ public sealed class WindowsScreenSource : IScreenSource
                 ? "no displays are active (the monitor may be asleep or switched off)"
                 : $"display {request.Display.Id} ({request.Display.Name}) isn't connected");
 
-        var secure = _helper?.IsSecureDesktopUp == true;
+        var desktop = _helper?.InputDesktop ?? HelperDesktopKind.Default;
+        var secure = desktop != HelperDesktopKind.Default;
         var borderless = !secure && await EnsureBorderlessAccessAsync().ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -102,10 +104,10 @@ public sealed class WindowsScreenSource : IScreenSource
 
         try
         {
-            if (secure) return WatchDesktop(HelperCaptureStream.Start(monitor, gpu, _helper!, request.Fps, onFrame, onStopped, _log), secure, s => s.Stop);
+            if (secure) return WatchDesktop(HelperCaptureStream.Start(monitor, gpu, _helper!, request.Fps, onFrame, onStopped, _log), desktop, s => s.Stop);
             var stream = WgcCaptureStream.Start(monitor, gpu, request.Fps, request.IncludesCursor, borderless, _dirtyRegions, onFrame, onStopped, _log);
             DirtyRegions = stream.DirtyRegions;
-            return WatchDesktop(stream, secure, s => s.Stop);
+            return WatchDesktop(stream, desktop, s => s.Stop);
         }
         catch (CaptureUnavailableException)
         {
@@ -120,17 +122,16 @@ public sealed class WindowsScreenSource : IScreenSource
     }
 
     /// <summary>
-    /// Ends <paramref name="stream"/> when the input desktop moves to or from the secure desktop, so
+    /// Ends <paramref name="stream"/> when the input desktop changes, so
     /// the session restarts capture with the source that can see it.
     /// </summary>
-    private ICaptureStream WatchDesktop<T>(T stream, bool secure, Func<T, Action<string>> stop) where T : IGpuCaptureStream
+    private ICaptureStream WatchDesktop<T>(T stream, HelperDesktopKind desktop, Func<T, Action<string>> stop) where T : IGpuCaptureStream
     {
         if (_helper is not { } helper) return stream;
         var end = stop(stream);
         void Check()
         {
-            if (helper.IsSecureDesktopUp == secure) return;
-            end(secure ? "the secure desktop went away" : "the secure desktop has the input");
+            if (helper.InputDesktop != desktop) end("the input desktop changed");
         }
         helper.Changed += Check;
         Check(); // it may have switched while this one started

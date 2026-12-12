@@ -82,6 +82,9 @@ straight away.
   you could also answer administrator prompts through it, so turn this on only if you need it; turning
   it off, or uninstalling Casement Host, removes it. While it's off, Casement Host shows a notification
   on the PC, and the device a banner, when a click lands on such an app.
+  Windows or an app can hide a protected window, including some passkey prompts, even
+  with the service running. Finish the prompt at the PC or try Esc to cancel it. Casement
+  checks for a new picture when you return.
   **Updates** shows the version and **Check for updates**, with **Install updates automatically**
   beside it (on by default).
 - **Devices**: **Show pairing code**, who's connected now, and the devices you've paired. Removing

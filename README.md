@@ -215,7 +215,8 @@ Casement collects nothing. There are no Casement servers, and the developer neve
 ## Limits
 
 - The computer has to be on, awake enough to reach, and logged in. Tailscale can't wake a sleeping Mac, and Casement can't get past FileVault's pre-boot screen (Restart Safely avoids it for planned restarts, and the in-app FAQ covers unlocking it over SSH).
-- On a PC, a saved PIN or password is typed only at its lock screen, with Control administrator prompts and apps on. A PC fits your device by switching its own display mode (Casement Host 1.3 or later); a virtual display of your device's own size needs a driver that isn't published yet.
+- Unlocking a PC with a saved PIN or password requires Control administrator prompts and apps. Windows or an app can still hide a protected window, including some passkey prompts. Finish the prompt at the PC or try Esc to cancel it.
+- Fit Display uses the best mode the PC offers and keeps the whole desktop visible. Black bars can remain if no mode matches. An exact fit requires a virtual display driver, available only in builds that include it.
 - Casement streams one display: the main display, or a virtual one sized to your iPad. There's no switching between several displays yet.
 
 ## Support Casement

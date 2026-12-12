@@ -245,9 +245,19 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     /// The host's conditions changed (lock, secure desktop, display power). A display that went to
     /// sleep explains the missing picture by itself; one that woke needs a new IDR or a new capture.
     /// </summary>
-    public IReadOnlyList<CaptureStep> StatusChanged(bool displayAsleep)
+    public IReadOnlyList<CaptureStep> StatusChanged(bool displayAsleep, bool desktopChanged = false)
     {
         var steps = new List<CaptureStep> { new CaptureStep.SendStatus(Force: false) };
+        // WGC can leave a frame pool open but silent after a Windows desktop switch.
+        // Rebind once on return, even when the old capture had already sent frames.
+        if (desktopChanged && !displayAsleep && _wanted is not null && !_starting)
+        {
+            _displayAsleep = false;
+            _sleptAt = null;
+            _retrying = _lostAt is not null;
+            steps.AddRange(BeginStart(RestartTargets(), "desktop changed"));
+            return steps;
+        }
         if (displayAsleep == _displayAsleep)
         {
             // Capture waiting on something else (a lock screen): try again now that things changed.
@@ -281,6 +291,10 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     {
         _sleptAt = null;
         var steps = new List<CaptureStep> { new CaptureStep.WakeDisplay() };
+        // A silent frame pool can still look live to us. An explicit retry on an
+        // awake screen starts a fresh capture, even if the old one once sent a frame.
+        if (_capturing && _framed && !_displayAsleep && _wanted is not null && !_starting)
+            steps.AddRange(BeginStart(RestartTargets(), "client asked to refresh a live display"));
         if (_lostAt is null || _capturing) return steps;
         _retryDelay = FirstRetryDelay;
         _nextRetry = time.GetUtcNow() + _retryDelay;
@@ -399,6 +413,10 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     {
         var wanted = _wanted!;
         if (_display is not { } display) return [wanted];
+        // The previous id may name an RDP monitor or a mode Windows refused to fit
+        // while locked. Ask for the current main display with the device's viewport.
+        if (wanted is { Selection: DisplaySelection.FitViewport, UseVirtualDisplay: true })
+            return [wanted with { PreferredCodec = _codec }];
         return
         [
             new SelectDisplay { Selection = new DisplaySelection.Display(display.Id), TargetFPS = wanted.TargetFPS, Quality = wanted.Quality, PreferredCodec = _codec },

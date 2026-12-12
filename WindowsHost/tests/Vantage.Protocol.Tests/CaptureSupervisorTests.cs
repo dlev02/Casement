@@ -24,6 +24,29 @@ public class CaptureSupervisorTests
         new() { Selection = new DisplaySelection.Display(FakeDisplay.Info.Id), TargetFPS = 30, Quality = QualityPreset.Auto, PreferredCodec = VideoCodec.H264 };
 
     [Fact]
+    public void ReturningToTheConsoleReopensAFittedStreamEvenAfterItsFirstFrame()
+    {
+        var supervisor = new CaptureSupervisor(new FakeTimeProvider(), NullLogger.Instance);
+        var fit = s_select with
+        {
+            Selection = new DisplaySelection.FitViewport(new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 }),
+            UseVirtualDisplay = true,
+        };
+        supervisor.DeviceAsked(fit, displayAsleep: false);
+        supervisor.Started(FakeDisplay.Info, VideoCodec.Hevc);
+        supervisor.FrameArrived();
+        Assert.False(supervisor.WantsTicks); // no watchdog can catch the old pool going silent now
+
+        var steps = supervisor.StatusChanged(displayAsleep: false, desktopChanged: true);
+        Assert.Equal(fit with { PreferredCodec = VideoCodec.Hevc }, Assert.Single(steps.OfType<CaptureStep.Start>()).Target);
+        supervisor.Started(FakeDisplay.Info, VideoCodec.Hevc);
+        Assert.True(supervisor.WantsTicks);
+        Assert.DoesNotContain(supervisor.StatusChanged(displayAsleep: false), step => step is CaptureStep.Start);
+        supervisor.FrameArrived();
+        Assert.False(supervisor.WantsTicks);
+    }
+
+    [Fact]
     public void AFailingEncoderIsReplacedWithAGrowingWaitAndTheSessionEndsAfterFive()
     {
         var (supervisor, clock) = Running();

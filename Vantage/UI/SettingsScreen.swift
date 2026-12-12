@@ -779,6 +779,8 @@ struct HelpScreen: View {
         FAQSection("Windows PCs", [
             FAQEntry("Why can't I control Task Manager or administrator prompts?",
                      "Windows keeps administrator (UAC) prompts, the lock screen and apps that run as administrator, such as Task Manager, out of reach of ordinary apps, Casement Host included. In Casement Host on the PC, turn on General → Control administrator prompts and apps. Windows asks for permission once, at the PC, to install Casement Host Service, which lets this device see and answer those too. Programs running on the PC as you could also answer administrator prompts through it, so turn it on only if you need it. Without it, Casement asks before opening Task Manager and says when an app ignores you because it runs as administrator."),
+            FAQEntry("Why can’t I see a Windows passkey prompt?",
+                     "Windows or an app can hide a protected window from screen sharing, even with administrator access on. Finish the prompt at the PC, or try Esc to cancel it. Casement checks for a new picture when you return."),
             FAQEntry("Does turning administrator access off remove it?",
                      "Yes. Turning Control administrator prompts and apps off, or uninstalling Casement Host, removes Casement Host Service and its files after Windows asks for permission. If Windows cannot remove it, Casement Host restores the switch and shows an error."),
             FAQEntry("Why is my iPad called localhost on the PC?",

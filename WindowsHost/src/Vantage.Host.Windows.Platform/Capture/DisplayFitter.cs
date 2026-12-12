@@ -60,6 +60,8 @@ public sealed class DisplayFitter : IDisplayFitter, IDisposable
                 // remembers, not from the fitted mode still showing, and the retry stands down.
                 _pendingRestore.Remove(refused);
                 hold = refused with { Owner = owner };
+                // An unchanged or refused fit still owes the user this restore.
+                _holds[display.Id] = hold;
             }
             if (Plan(display, viewport, hold) is not { } plan)
             {
@@ -151,7 +153,7 @@ public sealed class DisplayFitter : IDisplayFitter, IDisposable
     /// <summary>The scale note goes only once nothing this fitter changed is still owed.</summary>
     private void ForgetScaleIfSettled()
     {
-        if (_pendingRestore.Count == 0) ForgetScale();
+        if (_holds.Count == 0 && _pendingRestore.Count == 0) ForgetScale();
     }
 
     private readonly record struct ModePlan(string GdiName, DisplayMode Current, DisplayMode Original, DisplayMode Choice, int Percent);

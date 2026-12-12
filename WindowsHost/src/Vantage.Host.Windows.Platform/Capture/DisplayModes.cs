@@ -36,8 +36,8 @@ public readonly record struct RawDisplayMode(int Width, int Height, int BitsPerP
 /// min(aspect ratio quotient, its inverse): the letterboxed fraction left over); among shapes
 /// within 1% of the best, the one whose pixel count is closest to viewport × device scale.</item>
 /// <item>A mode switch has to pay for itself: the winner must cover at least 5% more of the
-/// viewport than the current mode, else the current mode stays (a portrait iPad or iPhone gains
-/// nothing from a landscape mode, and a 16:9 phone nothing from another 16:9 mode).</item>
+/// viewport than the current mode. For a narrow portrait phone, keep the current mode
+/// rather than shrinking the desktop to a low-resolution landscape mode.</item>
 /// </list>
 /// </summary>
 public static class DisplayModes
@@ -89,8 +89,9 @@ public static class DisplayModes
                                      double deviceScale)
     {
         if (viewportWidthPoints <= 0 || viewportHeightPoints <= 0 || modes.Count == 0) return current;
-        // A monitor lists landscape modes: a portrait device would only trade pixels for a little less letterbox.
-        if (viewportHeightPoints > viewportWidthPoints) return current;
+        // A tablet held upright can gain a lot on a wide monitor with a squarer mode.
+        // A narrow phone should only switch if the display itself supports portrait.
+        var narrowPortrait = viewportWidthPoints < MinimumHeight && viewportHeightPoints > viewportWidthPoints;
         var aspect = viewportWidthPoints / viewportHeightPoints;
         var currentCoverage = Coverage(current.Aspect, aspect);
         if (currentCoverage >= 1 - SameShape) return current;
@@ -99,7 +100,8 @@ public static class DisplayModes
         var minimumWidth = Math.Max(MinimumWidth, viewportWidthPoints - 0.5);
         var minimumHeight = Math.Max(MinimumHeight, viewportHeightPoints - 0.5);
         var candidates = modes.Where(m => m.Width >= minimumWidth && m.Height >= minimumHeight
-                                          && m.Width <= native.Width && m.Height <= native.Height).ToList();
+                                          && m.Width <= native.Width && m.Height <= native.Height
+                                          && (!narrowPortrait || m.Width <= m.Height)).ToList();
         if (candidates.Count == 0) return current;
 
         var bestCoverage = candidates.Max(m => Coverage(m.Aspect, aspect));
