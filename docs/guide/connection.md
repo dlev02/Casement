@@ -416,7 +416,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     `Diagnostics/session-freeze-….txt` beside the log (the 2026-12-08 log showed the actor blocked
     but couldn't name the call; read that file first next time). `abandon` closes the connection,
     stops the encoder and capture, and releases held keys, the clipboard watch, the awake assertion, Curtain, filled windows and the virtual
-    display at once, and drops it from the menu. `HostSessionTests` freezes a session to check it. A session that ends while
+    display at once, and drops it from the menu. The session actor itself must send the watchdog
+    reply. An empty actor call disappeared under optimization, so the detached caller reported
+    success even with an encoder stop permanently blocked. The existing
+    `aSessionFrozenInsideACallIsEndedFromOutside` test caught this in an optimized build.
+    A session that ends while
     its display is still being chosen releases it again once `resolve` returns: the teardown's
     release ran before the session held the display, and without the second one the display
     outlived every session (seen 2026-11-30, a display still main long after its session). `DisplayEnumerator`

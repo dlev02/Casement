@@ -1487,10 +1487,7 @@ actor HostSession {
             let answer: @Sendable (Bool) -> Void = { value in
                 if once.withLock({ let first = !$0; $0 = true; return first }) { answered.resume(returning: value) }
             }
-            Task.detached {
-                await self.touch()
-                answer(true)
-            }
+            Task.detached { await self.acknowledge(answer) }
             Task.detached {
                 try? await Task.sleep(for: limit, clock: .suspending)
                 answer(false)
@@ -1498,7 +1495,11 @@ actor HostSession {
         }
     }
 
-    private func touch() {}
+    // The reply must run on this actor. In optimized builds the compiler can remove
+    // an empty actor call, letting the detached task report success even when we're stuck.
+    private func acknowledge(_ answer: @Sendable (Bool) -> Void) {
+        answer(true)
+    }
 
     /// Ends a session whose actor has stopped answering, from outside it: the connection closes
     /// and everything it holds on the Mac is let go (held keys, the clipboard watch, the display

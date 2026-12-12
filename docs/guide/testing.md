@@ -18,6 +18,12 @@ Keychain it wasn't.
 
 ## Headless end-to-end testing (no permissions needed)
 
+For an optimized session regression check, run
+`xcrun swift test -c release -Xswiftc -DDEBUG --filter HostSessionTests` in the root package.
+This compiles the tests with optimization while retaining their synthetic hosts and fixtures.
+The shipping clients have stricter pairing rules for loopback. Keep the test flag out of Xcode
+Release builds.
+
 Build the host for a test run with the plain `xcodebuild build … -scheme VantageHost` (team
 signing). A host built unsigned (`CODE_SIGNING_ALLOWED=NO`, what `CI=1 scripts/check.sh` does) is
 ad-hoc signed, so a real host reading its identity from the login Keychain
