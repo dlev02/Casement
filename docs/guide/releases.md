@@ -42,6 +42,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   and a Mac release its signed `appcast.xml`, which `scripts/make-mac-release.sh <version>` makes along with
   the DMG, zip and checksums (see Host updates in [mac-host.md](mac-host.md)). It notarizes with the App Store Connect API key in
   `ASC_PRIVATE_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` (`--throwaway` makes a test run of any version).
+  The Windows files are built on the test PC; it uploads them to the draft `host-x.y` release with its
+  own `gh release upload` (this Mac has no SSH key for the PC), and the draft's assets are downloaded
+  and hashed once more before publishing (2026-12-12, Host 1.18).
   Device delivery logs go in `docs/testing/<date>.md`. `.github/workflows/issue-fix.yml`
   hands each new bug report (or an issue labelled `fix-this`) to Drew's "Bug report to draft
   PR" routine, which may open a draft PR from `fix/issue-<n>`; nothing there merges.
