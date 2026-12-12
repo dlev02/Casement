@@ -38,6 +38,14 @@ public struct KeychainStore: Sendable {
         ]
     }
 
+    /// A presence check for the sign-in UI. No password data is requested.
+    public func contains(_ account: String) -> Bool {
+        var query = baseQuery
+        query[kSecAttrAccount as String] = account
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
     public func data(for account: String) throws -> Data? {
         var query = baseQuery
         query[kSecAttrAccount as String] = account

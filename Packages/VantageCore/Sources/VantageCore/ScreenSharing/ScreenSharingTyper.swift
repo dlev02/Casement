@@ -31,7 +31,8 @@ public enum ScreenSharingTyper {
     /// dialog in the session, where a stray key could reach the wrong place.
     public static func type(_ text: String, pressReturn: Bool, host: String, port: UInt16 = defaultPort,
                             username: String, password: String, wakeLockScreen: Bool = false,
-                            timeout: Duration = .seconds(12)) async throws {
+                            timeout: Duration = .seconds(12),
+                            stillValid: @escaping @Sendable () async -> Bool = { true }) async throws {
         let steps = plan(for: text, pressReturn: pressReturn, wakeLockScreen: wakeLockScreen)
         let session = RFBConnection(host: host, port: port)
         defer { session.close() }
@@ -47,20 +48,33 @@ public enum ScreenSharingTyper {
         var stage = "connecting"
         var timings: [String] = []
         do {
-            try await session.open()
-            timings.append("connected \((clock.now - started).milliseconds) ms")
-            stage = "signing in"
-            try await session.handshakeAndAuthenticate(username: username, password: password)
-            timings.append("signed in \((clock.now - started).milliseconds) ms")
-            stage = "typing"
-            for step in steps {
-                switch step {
-                case .keys(let events): try await session.send(Data(events.flatMap(\.bytes)))
-                case .pause(let pause): try await Task.sleep(for: pause)
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await session.open()
+                guard await stillValid() else { throw CancellationError() }
+                try Task.checkCancellation()
+                timings.append("connected \((clock.now - started).milliseconds) ms")
+                stage = "signing in"
+                try await session.handshakeAndAuthenticate(username: username, password: password)
+                timings.append("signed in \((clock.now - started).milliseconds) ms")
+                stage = "typing"
+                for step in steps {
+                    switch step {
+                    case .keys(let events):
+                        // Authentication and the cold server's warm-up can outlast a prompt.
+                        // No key (including Return) is valid for a different input target.
+                        guard await stillValid() else { throw CancellationError() }
+                        try Task.checkCancellation()
+                        try await session.send(Data(events.flatMap(\.bytes)))
+                    case .pause(let pause): try await Task.sleep(for: pause)
+                    }
                 }
+            } onCancel: {
+                session.close()
             }
             timings.append("typed \((clock.now - started).milliseconds) ms")
         } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
             // The watchdog got there first: the error is only the socket it closed.
             let failure: any Error = expired.claim() ? error : TypeError.timedOut
             log.warning("Screen Sharing at \(host, privacy: .private(mask: .hash)) failed while \(stage, privacy: .public) after \((clock.now - started).milliseconds) ms: \(failure)")

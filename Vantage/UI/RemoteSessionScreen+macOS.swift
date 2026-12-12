@@ -8,7 +8,7 @@ import VantageCore
 extension RemoteSessionLayout {
     /// Pointer and keys go to the Mac.
     private var sendsInput: Bool {
-        model.isConnected && !model.isViewOnly && !AppLock.shared.isLocked
+        model.isLive && !model.isViewOnly && !AppLock.shared.isLocked
     }
 
     @ViewBuilder var macSessionSurface: some View {

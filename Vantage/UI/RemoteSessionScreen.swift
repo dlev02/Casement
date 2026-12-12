@@ -340,7 +340,7 @@ struct RemoteSessionLayout: View {
             #if os(iOS)
             if model.apps.isRailOpen { appsRailDismissLayer }
             if showsFloatingSessionPanel { sessionPanelDismissLayer }
-            if model.isConnected, let tabletop, !model.isInputOnly {
+            if model.isLive, let tabletop, !model.isInputOnly {
                 tabletopDeck(tabletop)
             }
             #endif
@@ -1309,7 +1309,9 @@ struct RemoteSessionLayout: View {
     /// Black over the picture until its first frame, on the display as fitted, is in: a stream
     /// from before the fit, or a display changing shape, never shows.
     private var pictureCover: some View {
-        Color.black.opacity(model.hasPicture ? 0 : 1).allowsHitTesting(false)
+        Color.black.opacity(model.hasPicture ? 0 : 1)
+            .allowsHitTesting(!model.hasPicture)
+            .accessibilityHidden(true)
     }
 
     /// The host's status, when its banner is up (`HostStatusBanner.isShown`).
@@ -1324,6 +1326,7 @@ struct RemoteSessionLayout: View {
     private var connectionOverlay: some View {
         ZStack {
             if !model.isConnected { ConnectingBackdrop(device: device).transition(.opacity) }
+            else if model.isUnlockingAutomatically { Color.black.ignoresSafeArea() }
             ConnectingCard(model: model)
                 .padding(.bottom, belowPicture)
                 .padding(20)

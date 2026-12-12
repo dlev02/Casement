@@ -32,7 +32,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   is what parks it). `TypePasswordDecision` for a PC: `.lockScreen` at a reachable lock screen,
   `.type` (keys and Return) when unlocked, `.nothing` at an unreachable lock or a security prompt.
   `ScreenSessionModel.typeAtLockScreen` sends the keys through Casement Host as `LockScreenTyping`
-  says: Backspace to raise the field (any key slides the picture away, and this one only deletes
+  says, starting 200 ms after the helper reports a reachable lock for an automatic attempt
+  (after approval when required): Backspace to raise the field (any key slides the picture away, and this one only deletes
   in a field already up), 900 ms, Ctrl A and Backspace to clear, 80 ms, one character every 30 ms,
   then Return only while the PC still says locked: after 150 ms, or for a PIN of digits after up to
   2.5 s, since Windows signs in at a PIN's last digit and a Return sent after that would land on the

@@ -302,7 +302,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`ScreenSharingPassword.logIn`) types the password via screensharingd, trying the tailnet host
   then, after asking, the home address, which is reachable pre-login only through a Tailscale subnet
   router on the home LAN. `ScreenSharingLogIn` (2026-11-29) carries it to the end: Face ID, typing,
-  then the signed availability check every 2 s for up to 90 s until Casement Host answers; one
+  then a signed availability check after 350 ms, backing off to every 2 s for up to 90 s
+  until Casement Host answers. Closing the session or connecting cancels its login. One
   log-in at a time, its `progress` read by every view. From the list's menu or swipe the status
   says Typing…, Logging in…, then "⟨name⟩ is ready" with Connect (`PendingConnection`) and an × once nothing is being typed, clearing
   itself after 20 s; if the host never answers, "⟨name⟩ hasn't answered. If it logged in, check that
@@ -365,7 +366,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   through a keyboard macOS treats as real, which Secure Event Input doesn't stop; whether that
   reaches the lock screen (loginwindow) is untested. The host detects lock and secure-input state (`LockMonitor`; one per session, so it
   reads the lock from `CGSessionCopyCurrentDictionary` at start and each second, since a session that
-  begins at a locked Mac gets no notification and used to report only a secure field) and the client shows
+  begins at a locked Mac gets no notification and used to report only a secure field). The
+  lightweight Secure Input check runs every 200 ms during a session. The client shows
   a banner; the key button then types the saved password through Apple's `screensharingd` (see Mac
   shortcuts and password in [input.md](input.md)). That also works at a logged-out login window if the Mac is
   reachable, but not at FileVault pre-boot.

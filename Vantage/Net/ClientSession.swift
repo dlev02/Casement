@@ -124,6 +124,9 @@ final class ClientSession {
     /// keyboard, and nothing asks for a picture.
     private(set) var isInputOnly = false
     private(set) var hostStatus: HostStatus?
+    /// A receipt for the current connection and input focus. Change it on the receive
+    /// path so an observer coalescing two status updates cannot miss a dismissed prompt.
+    private(set) var passwordTargetRevision: UInt64 = 0
     /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
     /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
     /// power cut looks the same), and again once a connection is open.
@@ -723,6 +726,7 @@ final class ClientSession {
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 goingAway = nil
                 progress.signedIn = .now
+                passwordTargetRevision &+= 1
                 state = .connected
                 hasConnected = true
                 lastFailure = nil
@@ -1042,6 +1046,10 @@ final class ClientSession {
             default: break
             }
             #endif
+            let noun = HostNoun(hostPlatform ?? .macOS)
+            if PasswordFocus(hostStatus, host: noun) != PasswordFocus(status, host: noun) {
+                passwordTargetRevision &+= 1
+            }
             if let reason = status.goingAway {
                 goingAway = reason
                 log.notice("the computer is going away: \(reason.rawValue, privacy: .public)")
