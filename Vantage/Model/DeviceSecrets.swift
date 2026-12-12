@@ -51,7 +51,10 @@ enum DeviceSecrets {
         let key = accounts(kind, for: device).joined(separator: "|")
         let now = ContinuousClock.now
         if let known = presence.withLock({ $0[key] }), now - known.at < presenceLifetime { return known.found }
-        let found = read(kind, for: device) != nil
+        let synced = CloudSync.shared.isEnabled
+        let preferred = KeychainStore(service: keychainService, synchronizable: synced)
+        let fallback = KeychainStore(service: keychainService, synchronizable: !synced)
+        let found = accounts(kind, for: device).contains { preferred.contains($0) || fallback.contains($0) }
         presence.withLock { $0[key] = Presence(found: found, at: now) }
         return found
     }

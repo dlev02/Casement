@@ -34,6 +34,7 @@ enum ClientOptions {
     }
     static var pairingCode: String? { value(for: "-VantagePairingCode") }
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
+    static var autoConnectWindow: Bool { value(for: "-VantageWindow") == "1" }
     /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard
     /// were attached. A simulator reports the Mac's keyboard as attached, so without this the
     /// keyboard for text fields can't be seen there; the deck (Trackpad & Keyboard, a connected
@@ -90,7 +91,7 @@ enum ClientOptions {
     /// back to the front, as if it had been turned on in the Tailscale app meanwhile (setup walks).
     static var tailscaleStartsOff: Bool { value(for: "-VantageTailscaleOff") == "1" }
 
-    /// `-VantageDictationFixture listening|paused|review|sent|sentReturn|macTranscribing|macReview|failed|download` shows the
+    /// `-VantageDictationFixture listening|paused|review|interrupted|sent|sentReturn|macTranscribing|macReview|failed|download` shows the
     /// dictation panel in that state once connected, without opening the microphone (screenshots).
     static var dictationFixture: String? { value(for: "-VantageDictationFixture") }
     /// `-VantageDictationSpeak "text"` dictates synthesized speech to the Mac engine once connected.

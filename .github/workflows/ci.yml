@@ -31,6 +31,8 @@ jobs:
           fetch-depth: 0
       - name: Files
         run: scripts/lint.sh
+      - name: Verify the browser viewer against the guest handshake vector
+        run: node Tests/GuestHandshake/viewer.mjs
       - name: New commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -68,5 +70,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: WindowsHost/global.json
+      - name: Build the guest relay and embedded viewer
+        run: dotnet build ../GuestRelay/GuestRelay.csproj --configuration Release
       - name: Test
         run: dotnet test --solution Vantage.Windows.slnx

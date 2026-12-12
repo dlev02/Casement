@@ -12,6 +12,12 @@ xcrun swift test --package-path Packages/VantageCore
 xcrun swift test
 xcodebuild build -project Vantage.xcodeproj -scheme VantageHost -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
 xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" "${sign[@]}"
+# UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.
+if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
+    xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=visionOS Simulator' -derivedDataPath "$dd" "${sign[@]}"
+else
+    echo "Skipping the Vision Pro client because the visionOS Simulator SDK is unavailable."
+fi
 xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
 # Compiles the Mac UI tests; running them needs Automation Mode (see docs/guide/mac-client.md).
 xcodebuild build-for-testing -project Vantage.xcodeproj -scheme VantageMacUITests -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"

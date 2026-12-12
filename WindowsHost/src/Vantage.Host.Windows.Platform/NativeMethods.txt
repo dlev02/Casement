@@ -58,6 +58,7 @@ GetMessageExtraInfo
 // Elevated windows (UIPI drops input sent to them)
 WindowFromPoint
 GetForegroundWindow
+GetWindowDisplayAffinity
 GetAncestor
 GetWindowThreadProcessId
 GetWindowTextW

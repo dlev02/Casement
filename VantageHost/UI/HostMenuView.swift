@@ -231,6 +231,16 @@ struct HostMenuView: View {
                                    onDisconnect: { controller.disconnect(device) })
                 LiveSessionDetails(route: device.route, stats: stats)
             }
+            Button { GuestSharing.shared.show(controller) } label: {
+                SettingsRow(GuestSharing.shared.sharing ? "Manage Shared Window…" : "Share a Window…",
+                            symbol: "macwindow", color: .blue)
+            }
+            .accessibilityIdentifier("host.shareWindow")
+            if GuestSharing.shared.sharing {
+                Button { GuestSharing.shared.close() } label: {
+                    SettingsRow("Stop Sharing", symbol: "stop.circle.fill", color: .red)
+                }
+            }
             let clients = controller.trustedClients
             Button { showsPairedDevices.toggle() } label: {
                 SettingsRow("Paired Devices", symbol: "ipad.and.iphone", color: .gray) {

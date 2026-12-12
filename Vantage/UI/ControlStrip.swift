@@ -14,7 +14,8 @@ struct ControlStrip: View {
     /// nil sends its chord through `onKey`.
     var onShortcut: ((HostShortcut) -> Void)?
     let onShowKeyboard: () -> Void
-    let onSendClipboard: () -> Void
+    let onClipboard: (ClipboardCommand) -> Void
+    var clipboardUnavailable: (ClipboardCommand) -> String? = { _ in nil }
     let onSendPassword: () -> Void
     let onHostCommand: (HostCommand) -> Void
     let onDisconnect: () -> Void
@@ -61,6 +62,7 @@ struct ControlStrip: View {
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
+    var isWindowSession = false
     /// A picture of the strip for the controls editor: plain glass, and nothing for VoiceOver
     /// (the editor describes it instead).
     var isPreview = false
@@ -77,6 +79,7 @@ struct ControlStrip: View {
     /// The strip's Send Files popover: Choose Files… or Choose Photos… (never a system `Menu`,
     /// which raises the software keyboard in an iOS session).
     @State private var isChoosingSendSource = false
+    @State private var isChoosingClipboard = false
     #endif
 
     private var noun: HostNoun { HostNoun(host) }
@@ -552,12 +555,65 @@ struct ControlStrip: View {
     }
 
     private var clipboardButton: some View {
-        Button { guarded { onSendClipboard(); afterAction(.sendClipboard) } } label: {
-            Image(systemName: StripItem.sendClipboard.symbol)
+        Group {
+            #if os(iOS)
+            // A system menu can leave the session's software keyboard up after dismissal.
+            Button { guarded { isChoosingClipboard = true } } label: {
+                Image(systemName: StripItem.sendClipboard.symbol)
+            }
+            .popover(isPresented: $isChoosingClipboard) {
+                VStack(alignment: .leading, spacing: 0) {
+                    clipboardCommands
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 6)
+                .frame(minWidth: 236)
+                .fixedSize(horizontal: false, vertical: true)
+                .presentationCompactAdaptation(.popover)
+            }
+            #else
+            Menu {
+                clipboardCommands
+            } label: {
+                Image(systemName: StripItem.sendClipboard.symbol)
+            }
+            .menuOrder(.fixed)
+            .menuIndicator(.hidden)
+            #endif
         }
         .buttonStyle(StripButtonStyle())
-        .help("Send Clipboard to \(noun.name)")
-        .accessibilityLabel("Send Clipboard to \(noun.name)")
+        .disabled(tapGuard?.isDragging == true)
+        .help("Clipboard")
+        .accessibilityLabel("Clipboard")
+        .accessibilityHint("Choose whether to paste from \(noun.the) or \(LocalDevice.this).")
+        .accessibilityIdentifier("session.toolbar.clipboard")
+    }
+
+    @ViewBuilder private var clipboardCommands: some View {
+        ForEach(ClipboardCommand.allCases, id: \.self) { command in
+            if command != .pasteFromComputer { Divider() }
+            Button {
+                guarded {
+                    #if os(iOS)
+                    isChoosingClipboard = false
+                    #endif
+                    onClipboard(command)
+                    afterAction(.sendClipboard)
+                }
+            } label: {
+                Label(command.label(for: noun), systemImage: command.symbol(for: noun))
+                    #if os(iOS)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(.rect)
+                    #endif
+            }
+            .disabled(clipboardUnavailable(command) != nil)
+            .accessibilityIdentifier("session.menu.\(command.rawValue)")
+        }
     }
 
     private var passwordButton: some View {
@@ -691,11 +747,13 @@ struct ControlStrip: View {
             }
             Menu {
                 appsRows
-                fitDisplayRow
+                if !isWindowSession { fitDisplayRow }
                 qualityPicker
                 connectionRow
-                passwordRow
-                hostRows
+                if !isWindowSession {
+                    passwordRow
+                    hostRows
+                }
             } label: {
                 Label(noun.name, systemImage: noun.symbol)
             }
@@ -726,15 +784,15 @@ struct ControlStrip: View {
         Section {
             audioAndCurtainRows
             appsRows
-            fitDisplayRow
+            if !isWindowSession { fitDisplayRow }
             qualityPicker
             connectionRow
             fileRows
             selectTextRow
-            passwordRow
+            if !isWindowSession { passwordRow }
         }
 
-        Section(noun.name) { hostRows }
+        if !isWindowSession { Section(noun.name) { hostRows } }
 
         Section { controlsRows }
 
@@ -744,15 +802,17 @@ struct ControlStrip: View {
     /// Any host may send sound; one that can't (`HostCapabilities.audio`) dims it.
     @ViewBuilder private var audioAndCurtainRows: some View {
         Toggle(isOn: Binding(get: { macAudio.isOn }, set: { _ in toggleMacAudio() })) {
-            Label(StripItem.macAudio.label(for: host), systemImage: StripItem.macAudio.symbol)
+            Label(isWindowSession ? "App Audio" : StripItem.macAudio.label(for: host), systemImage: StripItem.macAudio.symbol)
         }
         .disabled(macAudio.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.macAudio")
-        Toggle(isOn: Binding(get: { curtain.isOn }, set: { _ in toggleCurtain() })) {
-            Label(StripItem.curtain.label, systemImage: curtain.isOn ? "curtains.closed" : StripItem.curtain.symbol)
+        if !isWindowSession {
+            Toggle(isOn: Binding(get: { curtain.isOn }, set: { _ in toggleCurtain() })) {
+                Label(StripItem.curtain.label, systemImage: curtain.isOn ? "curtains.closed" : StripItem.curtain.symbol)
+            }
+            .disabled(curtain.unavailableReason != nil)
+            .accessibilityIdentifier("session.menu.curtain")
         }
-        .disabled(curtain.unavailableReason != nil)
-        .accessibilityIdentifier("session.menu.curtain")
     }
 
     /// Apps (for people who took it off the strip) and Fill Windows, where the host offers them.
@@ -821,9 +881,10 @@ struct ControlStrip: View {
             Label("Transfers…", systemImage: "arrow.up.arrow.down")
         }
         .accessibilityIdentifier("session.menu.transfers")
-        Button(action: onSendClipboard) {
-            Label("Send Clipboard to \(noun.name)", systemImage: "doc.on.clipboard")
+        Menu("Clipboard", systemImage: StripItem.sendClipboard.symbol) {
+            clipboardCommands
         }
+        .menuOrder(.fixed)
         if let onShowDictationHistory {
             Button(action: onShowDictationHistory) {
                 Label("Dictation History…", systemImage: "clock")

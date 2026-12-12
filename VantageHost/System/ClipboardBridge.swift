@@ -23,6 +23,9 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
                                  NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]
 
     private let pasteboard: NSPasteboard
+    private let windowHasFocus: (@Sendable () -> Bool)?
+    private let prepareWindowPaste: (@Sendable () async -> Bool)?
+    private var expectedCopyUntil: ContinuousClock.Instant?
     /// Sizes and kinds at each crossing, never the content.
     private let log = Log(.clipboard)
     /// Main thread only.
@@ -34,12 +37,16 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     private var restoreWork: DispatchWorkItem?
     var onLocalChange: (@Sendable (ClipboardPayload) -> Void)?
 
-    init(pasteboard: NSPasteboard = .general) {
+    init(pasteboard: NSPasteboard = .general, windowHasFocus: (@Sendable () -> Bool)? = nil,
+         prepareWindowPaste: (@Sendable () async -> Bool)? = nil) {
         self.pasteboard = pasteboard
+        self.windowHasFocus = windowHasFocus
+        self.prepareWindowPaste = prepareWindowPaste
         lastChangeCount = pasteboard.changeCount
     }
 
     func start() {
+        guard windowHasFocus == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.poll() }
@@ -48,13 +55,35 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     }
 
     func stop() {
-        timer?.cancel()
-        timer = nil
+        onMain {
+            self.timer?.cancel()
+            self.timer = nil
+            self.expectedCopyUntil = nil
+        }
     }
 
     /// Reads the current pasteboard as a payload (used on session start and on change).
     func currentPayload() -> ClipboardPayload {
         onMain { self.read() }
+    }
+
+    /// A window can send just the change after an explicit Copy or Cut. Baseline
+    /// immediately before the key so a change waiting for the poll can't qualify.
+    func expectWindowCopy() {
+        onMain {
+            self.lastChangeCount = self.pasteboard.changeCount
+            self.expectedCopyUntil = .now + .seconds(1)
+            self.timer?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + .milliseconds(45), repeating: .milliseconds(80))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                if let deadline = self.expectedCopyUntil, deadline > .now { self.poll() }
+                else { self.stop() }
+            }
+            self.timer = timer
+            timer.resume()
+        }
     }
 
     /// Sends a change made on this Mac. Changes this bridge wrote itself are already counted.
@@ -63,7 +92,15 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             let count = self.pasteboard.changeCount
             guard count != self.lastChangeCount else { return }
             self.lastChangeCount = count
+            if let windowHasFocus = self.windowHasFocus {
+                let deadline = self.expectedCopyUntil
+                self.expectedCopyUntil = nil
+                guard let deadline, deadline > .now, windowHasFocus(), self.pasteboard.changeCount == count else { return }
+                // File URLs and their text representations belong on the file channel.
+                guard self.pasteboard.availableType(from: [.fileURL]) == nil else { return }
+            }
             let payload = self.read()
+            guard self.pasteboard.changeCount == count else { return }
             if payload.isEmpty {
                 self.log.info("copied here: nothing to send (\(self.describeTypes(), privacy: .public))")
             } else {
@@ -79,14 +116,10 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// clipboard was written pasted the old one. The change count the write leaves behind is
     /// recorded in the same main-thread block, so the next poll never takes it for a local copy
     /// and the one after still sees the user's next real copy.
-    func apply(_ payload: ClipboardPayload) async {
-        guard !payload.isEmpty else { return }
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.main.async {
-                self.write(payload)
-                done.resume()
-            }
-        }
+    @discardableResult
+    func apply(_ payload: ClipboardPayload) async -> Bool {
+        guard !payload.isEmpty, await prepareWindowPaste?() != false else { return false }
+        return await MainActor.run { self.write(payload) }
     }
 
     /// Pastes `text` into the focused app: puts it on the pasteboard, runs `pressPaste` (a ⌘V),
@@ -94,24 +127,28 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// Chromium and Electron apps; a paste arrives whole. Neither write is sent to the client,
     /// pastes in a row keep the original clipboard, and a copy made in between wins.
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async {
+        guard await prepareWindowPaste?() != false else { return }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async {
-                self.restoreWork?.cancel()
-                if self.heldClipboard == nil { self.heldClipboard = self.snapshot() }
+                defer { done.resume() }
+                let previous = self.heldClipboard ?? self.snapshot()
                 let item = NSPasteboardItem()
                 item.setString(text, forType: .string)
                 for marker in Self.pasteMarkers { item.setString("", forType: marker) }
+                guard self.windowHasFocus?() != false else { return }
+                self.restoreWork?.cancel()
+                self.heldClipboard = previous
                 // This Mac only: a dictation shouldn't reach other devices through Universal Clipboard.
                 self.pasteboard.prepareForNewContents(with: .currentHostOnly)
-                self.pasteboard.writeObjects([item])
+                let written = self.pasteboard.writeObjects([item])
                 self.lastChangeCount = self.pasteboard.changeCount
                 self.pastedChangeCount = self.lastChangeCount
+                guard written else { self.restoreHeldClipboard(); return }
                 pressPaste()
                 // Holds the bridge until it runs, so a session that ends first still restores.
                 let work = DispatchWorkItem { self.restoreHeldClipboard() }
                 self.restoreWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteRestoreDelay, execute: work)
-                done.resume()
             }
         }
     }
@@ -144,7 +181,8 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// Main thread. Written for this Mac only: what came from a device must not travel on to the
     /// person's other devices through Universal Clipboard, where it would come back later as a
     /// copy and could land over a newer one.
-    func write(_ payload: ClipboardPayload) {
+    @discardableResult
+    func write(_ payload: ClipboardPayload) -> Bool {
         let item = NSPasteboardItem()
         if let text = payload.text { item.setString(text, forType: .string) }
         if let rtf = payload.rtf { item.setData(rtf, forType: .rtf) }
@@ -154,10 +192,14 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
                 item.setData(tiff, forType: .tiff)
             }
         }
+        // A large image can take time to convert. Check again immediately before
+        // changing the computer's pasteboard, even if preparation succeeded.
+        guard windowHasFocus?() != false else { return false }
         pasteboard.prepareForNewContents(with: .currentHostOnly)
-        pasteboard.writeObjects([item])
+        let written = pasteboard.writeObjects([item])
         lastChangeCount = pasteboard.changeCount
         log.info("from the device: \(payload.summary, privacy: .public)")
+        return written
     }
 
     /// The kinds on the pasteboard, for a copy that sent nothing (a file, a private item).

@@ -68,9 +68,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   start that takes seconds to fail doesn't use the wait up, whether the clock, Wake/Retry (which
   starts the backoff over) or a change of host state began it; `isScreenUnavailable` after 3 s) and
   the 5 s no-frame rule.
-  `WantsTicks` says when the session must tick it every 250 ms. A restart tries the display it was
-  on first, **keeping the codec it streamed** (as the Mac does; it used to choose again), then the
-  device's own `selectDisplay`. It does no I/O, so `CaptureSupervisorTests` drive it on a
+  `WantsTicks` asks for a tick every 250 ms. A fitted restart requests the original viewport
+  on the current main monitor, keeping the working codec. A fixed selection tries the previous
+  display id first. Session reattachment, helper desktop switches, leaving a blocked prompt and
+  unlocking rebind capture even after an earlier first frame. This also applies to a manual retry
+  on an awake display. Late stops and frames from a replaced generation are ignored.
+  `CaptureSupervisorTests` drive this on a
   `FakeTimeProvider` (sleep and wake, the backoff and the notice, started but no frames);
   `HostListenerTests.SleepingDisplayIsReportedAndWakeBringsThePictureBack` and
   `MissingPictureIsExplainedUntilFramesReturn` still prove the wiring over loopback.
@@ -296,15 +299,25 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   has the input, and from a press aimed at an elevated window until one lands elsewhere; it injects on
   a thread `SetThreadDesktop`'d to the input desktop, through the same `InputBatch` as the host); and
   `WindowsScreenSource` starts `HelperCaptureStream` instead of WGC while the secure desktop is up (a
-  switch either way ends the running capture, so the supervisor restarts the right one, ~0.5 s). The
+  change of input desktop, including a change between two non-default desktops, ends the
+  running capture). The local desktop revision tells the supervisor to rebind immediately. The
   helper's `DesktopDuplicator` is DXGI desktop duplication on a thread on the input desktop: the whole
   screen first, then dirty and moved rects, copied off one staging texture and cut into ≤ 8 MB messages
   (`HelperFrames.Split`, only the last `IsLastPart`); the host paints them with `UpdateSubresource` onto
   a canvas and hands the encoder a pooled copy. The pointer isn't in those frames (devices that draw
-  their own still show it). While it's connected `SessionStatusMonitor` reports no secure desktop and
-  `hostStatus.controlsSecureDesktop`, so the device's lock banner offers Unlock instead of sending
-  the person to the PC. The two sides agree a `HelperPipe.Version` (Pipe versions, below); an installed service is only replaced by turning the switch off
-  and on (not by the host's updater yet). Logs: `%ProgramData%\Casement Host Service\{install,service,helper}.log`.
+  their own still show it). The helper queues at most three frames and reconnects if it cannot
+  report a desktop change. Reopening DXGI only counts as recovery after a frame. A failed
+  pipe writer cancels its reader. With the service connected, `hostStatus.controlsSecureDesktop`
+  lets the device offer Unlock. Every 500 ms while watched, `SessionStatusMonitor` checks the
+  input desktop and whether the foreground window on the regular desktop has a display
+  affinity restriction. For the latter the host sends an explanation without a window title,
+  sets `isSecureInputActive` and accepts only releases and an unmodified Escape. The optional
+  `canSendEscape` lets the device put an Esc key on that banner. It is absent on an inaccessible
+  secure desktop, on the lock screen and from older hosts. An Esc from the banner sends the
+  same key as a hardware keyboard. It cannot approve the prompt or reveal protected content.
+  Windows can mask content without reporting affinity. The two sides negotiate
+  `HelperPipe.Version` (Pipe versions, below). Updating an installed service requires turning
+  the switch off and on at the PC. Logs: `%ProgramData%\Casement Host Service\{install,service,helper}.log`.
   **A session parked by Remote Desktop** (found on the test PC, 2026-11-30; ADR 0006): an RDP
   connection takes the signed-in session off the console, and when it disconnects the session stays
   disconnected (`query session`: the user's session `Disc`, a new console session at the sign-in
@@ -467,16 +480,15 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   client: an 11" iPad's 1210×834@2 gets 2048×1536 at 175% (1170×878 points, taskbar 84 px; a 13" gets
   150%), frames keep coming across the scale change, and mode and scale come back. Other windows can
   move across the change, as with any mode switch. The mode rule below now floors at the viewport in
-  points, and a portrait viewport keeps the current mode, so the older 2560×1600 example is superseded.
-  Parsec and Sunshine do. `HostEnvironment.DisplayFitter` (`IDisplayFitter`, null on synthetic hosts)
+  points. A portrait tablet can also use a squarer mode on a wide monitor. `HostEnvironment.DisplayFitter` (`IDisplayFitter`, null on synthetic hosts)
   is `Capture/DisplayFitter.cs`: `ChangeDisplaySettingsEx(name, mode, CDS_FULLSCREEN)` (temporary,
   never in the registry; Windows put the mode back by itself when the host was killed), restore =
   `ChangeDisplaySettingsEx(name, null, 0)`; one session holds a display, a second streams what's there
   (`Busy`). `DisplayModes.Choose` (pure, `DisplayModesTests`): candidates ≥ 1280×720, ≤ the native
-  mode, and ≥ viewport points × the display's scale; keep the current mode when its shape is within
+  mode, and ≥ viewport points. Keep the current mode when its shape is within
   1% of the viewport's; else the best coverage (letterboxed fraction), ties by pixel count nearest
-  viewport × device scale; switch only for ≥ 5% more coverage (portrait devices and 16:9 phones keep
-  the mode). A custom resolution of the device's exact shape added by hand (NVIDIA Control Panel, AMD
+  viewport × device scale. Switch only for ≥ 5% more coverage. Below 720 points wide, a
+  portrait viewport is only matched to a portrait or square mode. A custom resolution of the device's exact shape added by hand (NVIDIA Control Panel, AMD
   Software, CRU; impossible on NVIDIA while DSC is on) wins at its own refresh rate, so 2420 × 1668
   at 60 Hz beats 2048 × 1536 on the 240 Hz monitor. `DisplayScales.Choose` reads its 1024 × 720-point
   floor as long × short side (portrait virtual displays). `Host/DisplayChoice` (one per session) owns display choice and fitting: `Wanted(select)`
@@ -502,7 +514,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or
   the secure desktop is up; seen on the test PC) used to be forgotten, leaving the PC in the fitted mode
   until the host exited; `DisplayFitter` now keeps it and tries again every 2 s, and a fit on that
-  display meanwhile starts from the user's mode it remembers. A
+  display meanwhile retains the original mode and scale even if the next fit fails or changes
+  nothing. A virtual monitor of the same shape is checked against the actual main display
+  and reused for scale-only changes. A
   refit comes from the `selectDisplay` Casement resends when its viewport changes
   (`ClientSession.updateViewport`); **`viewportChanged` only forces a keyframe**, as on the Mac (no
   client sends it; the 500 ms `ScheduleRefit` path and `IDisplayFitter.WouldChange` are gone).
@@ -524,7 +538,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   `audioPacket` 102 every 10 ms; Opus 48 kHz stereo, 480-frame packets, 128 kbps). `HostEnvironment.Audio`
   (`IAudioSource`, null = none) delivers 10 ms `AudioBlock`s; `HostSessionCore` advertises
   `capabilities.audio` only while `UnavailableReason` is null (to every client, like the Mac), answers
-  `audioRequest` only from a client with `features.macAudio`, posts `audioConfig` and starts capture
+  `audioRequest` only from a client with `features.macAudio`. A per-session audio queue serializes
+  starts and stops independently of video, and shutdown cancels a pending start and drains
+  this queue. The host posts `audioConfig` and starts capture
   on the first `enabled: true` (a failed start adds `audioConfig.unavailable` with the source's
   reason), stops on `enabled: false`, teardown, or the source's `onStopped` (then `unavailable`).
   `Protocol/Audio`: `AudioRepacketizer` (the Mac's rules: the sample count is the clock, a buffer more than
@@ -575,7 +591,12 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 75 messages
+**Window sessions** use purpose byte 3. The Windows codec mirrors the optional negotiation
+fields, `windowRequest` (85), `windowList` (86), stream flags and pause state for wire parity.
+Windows admission refuses this hello before authentication. No Windows host advertises the
+capability, exposes its task list, or offers the browser share.
+
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 86 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

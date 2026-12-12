@@ -70,7 +70,12 @@ internal sealed class DesktopDuplicator : IDisposable
                         {
                             using var output1 = output.QueryInterface<IDXGIOutput1>();
                             var duplication = output1.DuplicateOutput(device);
-                            return new DesktopDuplicator(device, context, duplication, width, height);
+                            try { return new DesktopDuplicator(device, context, duplication, width, height); }
+                            catch
+                            {
+                                duplication.Dispose();
+                                throw;
+                            }
                         }
                         catch (SharpGen.Runtime.SharpGenException ex)
                         {
@@ -104,7 +109,9 @@ internal sealed class DesktopDuplicator : IDisposable
             {
                 if (info.LastPresentTime == 0) return null; // only the pointer moved
                 rects = _sentWhole ? ChangedRects(info.TotalMetadataBufferSize) : [new RawRect(0, 0, Width, Height)];
-                if (rects.Count == 0) return null;
+                // A real present without usable damage metadata must still refresh the
+                // image. A single missed update can leave a static prompt stale indefinitely.
+                if (rects.Count == 0) rects.Add(new RawRect(0, 0, Width, Height));
                 using var texture = resource.QueryInterface<ID3D11Texture2D>();
                 _context.CopyResource(_staging, texture);
             }
@@ -146,13 +153,23 @@ internal sealed class DesktopDuplicator : IDisposable
         if (metadataSize == 0) return rects;
 
         uint needed;
-        while (_duplication.GetFrameMoveRects((uint)(_moves.Length * Marshal.SizeOf<OutduplMoveRect>()), _moves, out needed).Code == Vortice.DXGI.ResultCode.MoreData.Code)
+        var moveResult = _duplication.GetFrameMoveRects((uint)(_moves.Length * Marshal.SizeOf<OutduplMoveRect>()), _moves, out needed);
+        if (moveResult.Code == Vortice.DXGI.ResultCode.MoreData.Code)
+        {
             _moves = new OutduplMoveRect[needed / Marshal.SizeOf<OutduplMoveRect>() + 1];
+            moveResult = _duplication.GetFrameMoveRects((uint)(_moves.Length * Marshal.SizeOf<OutduplMoveRect>()), _moves, out needed);
+        }
+        if (moveResult.Failure) throw new DuplicationLostException($"GetFrameMoveRects failed (0x{moveResult.Code:X8})");
         var moveCount = (int)(needed / Marshal.SizeOf<OutduplMoveRect>());
         for (var i = 0; i < moveCount; i++) Add(rects, _moves[i].DestinationRect);
 
-        while (_duplication.GetFrameDirtyRects((uint)(_dirty.Length * Marshal.SizeOf<RawRect>()), _dirty, out needed).Code == Vortice.DXGI.ResultCode.MoreData.Code)
+        var dirtyResult = _duplication.GetFrameDirtyRects((uint)(_dirty.Length * Marshal.SizeOf<RawRect>()), _dirty, out needed);
+        if (dirtyResult.Code == Vortice.DXGI.ResultCode.MoreData.Code)
+        {
             _dirty = new RawRect[needed / Marshal.SizeOf<RawRect>() + 1];
+            dirtyResult = _duplication.GetFrameDirtyRects((uint)(_dirty.Length * Marshal.SizeOf<RawRect>()), _dirty, out needed);
+        }
+        if (dirtyResult.Failure) throw new DuplicationLostException($"GetFrameDirtyRects failed (0x{dirtyResult.Code:X8})");
         var dirtyCount = (int)(needed / Marshal.SizeOf<RawRect>());
         for (var i = 0; i < dirtyCount; i++) Add(rects, _dirty[i]);
         return rects;

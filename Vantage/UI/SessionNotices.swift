@@ -17,7 +17,9 @@ struct HostStatusBanner: View {
     /// Screen Sharing typing the password, shown in place of the button.
     var typingState: ScreenSharingTypingState?
     var onUnlock: () -> Void = {}
+    var onEscape: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Whether there's anything to explain. A locked PC whose host controls the secure desktop
     /// shows its lock screen in the picture; the banner is there for its Unlock button.
@@ -52,16 +54,31 @@ struct HostStatusBanner: View {
 
     /// The button's place holds either the button or the typing; the button keeps its size while
     /// hidden, so the capsule doesn't jump between them.
-    private var showsButton: Bool { offer != nil && typingState == nil }
+    private var showsButton: Bool { onEscape != nil || (offer != nil && typingState == nil) }
+    private var hasAccessory: Bool { showsButton || typingState != nil }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.callout)
-            Spacer(minLength: 0)
-            if offer != nil || typingState != nil {
+        // A one-line button can squeeze the status down to one letter per line.
+        let stacked = dynamicTypeSize.isAccessibilitySize && hasAccessory
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(.callout)
+            }
+            if !stacked { Spacer(minLength: 0) }
+            if let onEscape {
+                Button("Esc", action: onEscape)
+                    .font(.callout.weight(.semibold))
+                    .controlSize(.large)
+                    .buttonStyle(.onCardProminent)
+                    .prominentFill()
+                    .fixedSize()
+                    .accessibilityLabel("Send Escape to PC")
+                    .accessibilityIdentifier("session.hiddenWindow.escape")
+            } else if offer != nil || typingState != nil {
                 ZStack(alignment: .trailing) {
                     if let offer {
                         unlockButton(offer)
@@ -80,9 +97,10 @@ struct HostStatusBanner: View {
         }
         .foregroundStyle(.primary)
         .padding(.leading, 14)
-        .padding(.trailing, offer == nil && typingState == nil ? 14 : 6)
-        .padding(.vertical, offer == nil && typingState == nil ? 10 : 6)
-        .platformGlass(in: .capsule)
+        .padding(.trailing, hasAccessory && !stacked ? 6 : 14)
+        .padding(.vertical, hasAccessory && !stacked ? 6 : 10)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .platformGlass(in: .rect(cornerRadius: 28))
         .frame(maxWidth: 560)
         .accessibilityElement(children: showsButton ? .contain : .combine)
         .announcing(typingText ?? text)
@@ -427,12 +445,15 @@ struct ClipboardOfferPill: View {
 /// Once, after iOS first asked "Allow Paste?": where to make it stop asking.
 struct PastePermissionNote: View {
     let note: PasteNote
+    let host: HostNoun
+    let onPaste: (SystemClipboardItem?) -> Void
     let onOpenSettings: () -> Void
 
     private var text: String {
         switch note {
         case .declined: "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
-        case .unreadable: "Casement couldn't read what you copied. Check Paste from Other Apps in Settings."
+        case .unreadable(let command, _, _):
+            command == .pasteFromDevice ? "Try Paste to insert your copy on \(host.the)." : "Try Paste to send your copy to \(host.the)."
         case .allowTip: "To send without iOS asking each time, set Paste from Other Apps to Allow."
         }
     }
@@ -451,6 +472,14 @@ struct PastePermissionNote: View {
                 .accessibilityHidden(true)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
+            if case .unreadable = note {
+                PasteButton(payloadType: SystemClipboardItem.self) { items in
+                    Task { @MainActor in onPaste(items.first) }
+                }
+                .labelStyle(.titleOnly)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("session.pasteNote.retry")
+            }
             Button("Settings", action: onOpenSettings)
                 .buttonStyle(.onCardProminent)
                 .prominentFill()

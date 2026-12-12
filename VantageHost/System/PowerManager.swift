@@ -41,16 +41,17 @@ nonisolated final class PowerManager: @unchecked Sendable {
     /// key press on the Mac would. `minimumInterval` limits how often input can do this: the
     /// call is an IPC to powerd, and once a second is plenty.
     @discardableResult
-    func wakeDisplay(reason: String, minimumInterval: Duration = .zero) -> Bool {
+    func wakeDisplay(reason: String, minimumInterval: Duration = .zero, onlyIfAwake: Bool = false) -> Bool {
         lock.lock(); defer { lock.unlock() }
         let now = ContinuousClock.now
         if minimumInterval > .zero, let lastWake, now - lastWake < minimumInterval { return false }
+        if onlyIfAwake, DisplayPower.isAsleep() { return false }
         lastWake = now
         // Local and Remote both light a sleeping display on macOS 27 (checked with
         // `pmset displaysleepnow`); Local is what a key press on the Mac itself declares.
         let status = IOPMAssertionDeclareUserActivity("Casement remote input" as CFString, kIOPMUserActiveLocal, &activityID)
         if status != kIOReturnSuccess { log.error("declaring user activity failed: \(status)") }
-        log.info("waking the display (\(reason, privacy: .public))")
+        if !onlyIfAwake { log.info("waking the display (\(reason, privacy: .public))") }
         return true
     }
 

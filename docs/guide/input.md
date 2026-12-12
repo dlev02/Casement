@@ -2,6 +2,14 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**A selected window** uses `WindowInputTarget`. Match one unambiguous live Accessibility window
+to its process and capture bounds. Verify focus for keys and check the hit window for pointer
+events, then post to that process. The desktop injector and virtual HID are off this path. Failure
+to match leaves the picture View Only. App switching and closing the local Mac window stay local.
+Browser guests have no native input protocol. The Mac may authorize Accessibility presses on
+enabled buttons, links, checkboxes and radio buttons inside the chosen foreground window. Recheck
+the grant and target after any Accessibility call that can block.
+
 - **Software keyboard**: `SoftwareKeyboardMode` (Unicode Text or Keystrokes). Keystrokes maps
   characters through `CharacterKeyMap` (US layout) to real key events; unmapped characters fall
   back to Unicode text. Held ⌘/⌥/⌃ from the control strip always route through keystrokes.
@@ -359,7 +367,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   list, showing it in Edit Computer) `PasswordConfirmation` asks for Face ID, Touch ID or Optic ID with
   the passcode as fallback (`.deviceOwnerAuthentication`; Settings → Privacy & Security → Require
   Face ID to Type Passwords, `vantage.confirmPasswordTyping`, default on; a device with no passcode
-  types straight away). A password just typed into the sheet isn't asked about again. In the list,
+  types straight away). Temporary authentication failures stop the request. A password just
+  typed into the sheet needs no second approval. Adding only an account name still requires
+  approval to type a saved password. The session queries Keychain presence without retrieving
+  the secret, then reads it for the approved action. Each approval is tied to the connection,
+  computer and reported input state. A change between lock, secure field, ordinary input and
+  unavailable invalidates it even if that change is reversed before Face ID finishes. The host
+  reports a kind of input, not a field identifier. A click or another key also cancels typing.
+  In the list,
   Face ID is the confirmation, so Log In skips its dialog where Face ID is asked; the connecting
   screen's Log In to ⟨name⟩ goes through the same prompt (Login window in [mac-host.md](mac-host.md)). **Unlock and
   Approve**: while a Mac reports a locked screen or Secure Event Input, `HostStatusBanner` carries a
@@ -369,7 +384,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   capsule shows "Unlocking…" (lock screen) or "Typing password…" (a field or dialog), then a green
   "Password sent"; no second badge stacks under the banner (`ScreenSharingTypingBadge` shows only
   when the banner isn't up, as when the display sleeps). "Password sent" goes as soon as the Mac
-  stops reporting the lock or secure input, or after 3.5 s if it still does, so the button is back
+  stops reporting the lock or secure input, or after 3.5 s for a lock and 1.6 s for a field, so the button is back
   for another try. What's saved is read when the session starts, when the host
   status changes and after saving, not on every redraw. `-VantageHostStatus locked|secure` (DEBUG)
   shows a synthetic host's status as locked or secure, and `-VantageSkipPasswordConfirmation 1`
@@ -383,16 +398,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   that begins with the session in front (Lock in the session menu, a hot corner) is the person's
   own and only gets the banner. Once per lock: after a try that doesn't unlock (Face ID cancelled,
   a wrong password, still locked 3.5 s after "Password sent") the banner and its button are back,
-  and nothing fires again until the Mac has been seen unlocked, reconnects included. The try waits
-  until the lock has held 1.2 s with the display awake, the session in front and App Lock cleared
-  (`ScreenSessionModel.isAutoUnlockReady`; `AutoUnlock.isAppLocked` is set by `AppLock`), because
-  display sleep can post a lock that the host's next poll takes back, and after Face ID it types
-  only if the Mac still says locked: the automatic path never falls through to ordinary typing,
-  which would put the password into whatever has the keyboard. While it runs the banner steps
-  aside for a slim "Unlocking…" (`ScreenSharingTypingBadge(isUnlocking:)`, `session.unlock.automatic`).
-  Before the first picture neither shows: the connecting card's Unlock step says it ("Waiting for
-  Face ID…", "Unlocking…", "Unlocked"), and a lock it won't unlock by itself puts the banner's
-  button on the card (2026-11-30).
+  and nothing fires again until the computer has been seen unlocked, reconnects included.
+  The session must be in front, the display awake and App Lock cleared. A Mac waits 1.2 s
+  because display sleep can post a lock that the next poll takes back. A PC waits 200 ms
+  once its helper reaches the lock screen. Automatic unlock keeps the connecting card up
+  through approval and typing. On success the client asks for a fresh frame before revealing
+  the desktop. Cancellation or a failed try gives back the lock screen and its manual button.
+  Input-only sessions keep their controls. A lost lock never turns into ordinary typing.
   A PC's lock is typed through Casement Host, not Screen Sharing (Unlocking in
   [pc-on-the-client.md](pc-on-the-client.md)). Test:
   `ScreenSessionModelTests.automaticUnlockFiresOncePerFoundLock`. Checked in the iPhone simulator

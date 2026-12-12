@@ -29,3 +29,5 @@ Still out of scope: connections from public addresses (an open port exposes the 
 - **Only with the profile.** Casement Host can claim the access group only when signed with its provisioning profile; a host without it has no Apple Account pairing. The Windows host has no iCloud Keychain and keeps asking for the code.
 
 Decided against: trusting a device because it's on the same Tailscale account. That needs no presence at the Mac, and other people's devices can share a tailnet.
+
+**Public browser links for a single window (2026-12-12, Drew's decision).** The [browser guest exception](0008-individual-windows-and-browser-links.md) allows a Mac owner to send one window to a browser through an explicitly chosen HTTPS service. Public deployment requires separate approval. The native listener, pairing rules and device network boundaries above still apply.

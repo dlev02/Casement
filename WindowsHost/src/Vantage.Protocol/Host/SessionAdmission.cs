@@ -54,6 +54,8 @@ internal sealed class SessionAdmission
         _clientNonce = hello.ClientNonce is { Length: AuthTranscript.NonceLength } sent ? sent : null;
         if (hello.ProtocolVersion != VantageProtocol.Version)
             VersionRefusal = new AuthResult { Status = AuthStatus.VersionMismatch, Message = $"Protocol {VantageProtocol.Version} required" };
+        else if (hello.Features?.WindowSharing == true)
+            VersionRefusal = new AuthResult { Status = AuthStatus.Denied, Message = "You can open a single window only on a Mac." };
     }
 
     /// <summary>The device key's fingerprint.</summary>

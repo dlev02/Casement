@@ -2,6 +2,18 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Share a Window…** opens the host-owned `GuestSharing` panel. Its picker shares the native
+filter in `MacWindowSession`, then uses the isolated [guest protocol](../adr/0008-individual-windows-and-browser-links.md).
+Only an HTTPS origin chosen by the owner may receive a real window. Use [the relay guide](../../GuestRelay/README.md)
+for the publisher key, proxy and test setup. Closing this panel stops sharing. Minimize it to keep
+the link active. The owner compares the current guest's code before allowing Accessibility presses.
+`GuestBroadcast.Consent` is invalidated synchronously when the owner revokes it. Each join starts
+View Only. The same acknowledged frame must still be current when the Accessibility press is made.
+Server or viewer changes never widen `TailscaleListener`.
+
+A single-window session counts input as user activity and leaves the Mac’s idle sleep timer in effect.
+It cannot wake a sleeping display. Keep that distinction when changing desktop recovery.
+
 - **Host menu** (`HostMenuView`, building blocks in `HostMenuComponents.swift`): one design
   language, System Settings' (the "linked devices" pattern: hero, one prominent button, inset
   grouped rows with coloured rounded-square icons). Hero: a laptop glyph on a glow of the status
@@ -172,7 +184,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   itself has only been flipped in tests.
 - **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
   `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
-  display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
+  display awake during a full desktop stream): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
   named "Casement Host: Keep This Mac Awake", taken when it turns on (or at launch with it on),
   released when it turns off and on quit (`HostController.stop`). The display still sleeps; closing
   the lid still sleeps the Mac unless it's on power with an external display (macOS's rule, the
@@ -302,7 +314,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   (`ScreenSharingPassword.logIn`) types the password via screensharingd, trying the tailnet host
   then, after asking, the home address, which is reachable pre-login only through a Tailscale subnet
   router on the home LAN. `ScreenSharingLogIn` (2026-11-29) carries it to the end: Face ID, typing,
-  then the signed availability check every 2 s for up to 90 s until Casement Host answers; one
+  then a signed availability check after 350 ms, backing off to every 2 s for up to 90 s
+  until Casement Host answers. Closing the session or connecting cancels its login. One
   log-in at a time, its `progress` read by every view. From the list's menu or swipe the status
   says Typing…, Logging in…, then "⟨name⟩ is ready" with Connect (`PendingConnection`) and an × once nothing is being typed, clearing
   itself after 20 s; if the host never answers, "⟨name⟩ hasn't answered. If it logged in, check that
@@ -365,7 +378,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   through a keyboard macOS treats as real, which Secure Event Input doesn't stop; whether that
   reaches the lock screen (loginwindow) is untested. The host detects lock and secure-input state (`LockMonitor`; one per session, so it
   reads the lock from `CGSessionCopyCurrentDictionary` at start and each second, since a session that
-  begins at a locked Mac gets no notification and used to report only a secure field) and the client shows
+  begins at a locked Mac gets no notification and used to report only a secure field). The
+  lightweight Secure Input check runs every 200 ms during a session. The client shows
   a banner; the key button then types the saved password through Apple's `screensharingd` (see Mac
   shortcuts and password in [input.md](input.md)). That also works at a logged-out login window if the Mac is
   reachable, but not at FileVault pre-boot.

@@ -7,7 +7,7 @@ import os
 /// Log In with Screen Sharing, from the device list or a session's connecting screen, seen through
 /// to the end: after Face ID (`PasswordConfirmation`) the saved password is typed at the Mac's
 /// login window through its Screen Sharing (`ScreenSharingPassword.logIn`), then the signed
-/// availability check asks every couple of seconds, for up to `waitLimit`, whether Casement Host
+/// availability check starts at 350 ms and backs off to two seconds, for up to `waitLimit`, until Casement Host
 /// has started. One log-in at a time; every view reads `progress`.
 @MainActor @Observable
 final class ScreenSharingLogIn {
@@ -52,6 +52,7 @@ final class ScreenSharingLogIn {
     static let pollInterval: Duration = .seconds(2)
 
     private var task: Task<Void, Never>?
+    private var sessionRequest: UUID?
     private let log = Log(.login)
     @ObservationIgnored private lazy var identity = ClientIdentity.current
 
@@ -62,18 +63,32 @@ final class ScreenSharingLogIn {
     func start(_ device: SavedDevice, fromSession: Bool, confirmed: Bool = false, atHomeAddress: Bool = false) {
         guard progress?.phase.isBusy != true else { return }
         task?.cancel()
+        sessionRequest = fromSession ? device.id : nil
         task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             if !confirmed {
                 switch await PasswordConfirmation.confirm("Type your password at \(device.name)'s login window") {
                 case .confirmed: break
                 case .cancelled: return
                 case .failed(let message):
+                    guard !Task.isCancelled else { return }
                     self?.finish(device, fromSession: fromSession, .failed(message), clearAfter: .seconds(6))
                     return
                 }
             }
+            guard !Task.isCancelled else { return }
             await self?.run(device, fromSession: fromSession, atHomeAddress: atHomeAddress)
         }
+    }
+
+    /// The session closed or the host answered on its own, even if approval was still up.
+    func cancelSessionRequest(for id: UUID) {
+        guard sessionRequest == id else { return }
+        task?.cancel()
+        task = nil
+        sessionRequest = nil
+        if progress?.deviceID == id { progress = nil }
+        if homeAddressQuestion?.id == id { homeAddressQuestion = nil }
     }
 
     /// Clears a finished status (the list's Connect, or a session that connected).
@@ -98,19 +113,24 @@ final class ScreenSharingLogIn {
         } catch is CancellationError {
             return
         } catch is ScreenSharingPassword.HomeAddressAvailable {
+            guard !Task.isCancelled else { return }
             progress = nil
             homeAddressQuestion = HomeAddressQuestion(device: device, fromSession: fromSession)
             return
         } catch {
+            guard !Task.isCancelled else { return }
             log.error("log-in through Screen Sharing failed")
             finish(device, fromSession: fromSession, .failed(ScreenSharingPassword.message(for: error)), clearAfter: .seconds(8))
             return
         }
+        guard !Task.isCancelled else { return }
         log.info("password typed through Screen Sharing; waiting for Casement Host")
         progress?.phase = .waiting
         let deadline = ContinuousClock.now + Self.waitLimit
+        var interval: Duration = .milliseconds(350)
         while ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: Self.pollInterval) } catch { return }
+            do { try await Task.sleep(for: interval) } catch { return }
+            interval = min(Self.pollInterval, interval * 2)
             let answer = await HostAvailabilityProbe.check(device, identity: identity, timeout: .seconds(3))
             guard !Task.isCancelled else { return }
             if answer != .unavailable {

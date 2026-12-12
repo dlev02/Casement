@@ -46,6 +46,8 @@ public enum Message: Sendable {
     case streamPause(StreamPause)
     case appCommand(AppCommand)
     case windowOptions(WindowOptions)
+    case windowRequest(WindowRequest)
+    case windowList(WindowList)
     case appList(AppList)
     case appIcon(AppIcon)
     case textFocus(TextFocus)
@@ -105,6 +107,8 @@ public enum Message: Sendable {
         case .streamPause: .streamPause
         case .appCommand: .appCommand
         case .windowOptions: .windowOptions
+        case .windowRequest: .windowRequest
+        case .windowList: .windowList
         case .appList: .appList
         case .appIcon: .appIcon
         case .textFocus: .textFocus
@@ -193,6 +197,8 @@ extension Message {
         case .streamPause(let value): try Self.json(value)
         case .appCommand(let value): try Self.json(value)
         case .windowOptions(let value): try Self.json(value)
+        case .windowRequest(let value): try Self.json(value)
+        case .windowList(let value): try Self.json(value)
         case .appList(let value): try Self.json(value)
         case .appIcon(let value): try Self.json(value)
         case .textFocus(let value): try Self.json(value)
@@ -256,6 +262,8 @@ extension Message {
         case .streamPause: .streamPause(try decodeJSON(StreamPause.self, payload))
         case .appCommand: .appCommand(try decodeJSON(AppCommand.self, payload))
         case .windowOptions: .windowOptions(try decodeJSON(WindowOptions.self, payload))
+        case .windowRequest: .windowRequest(try decodeJSON(WindowRequest.self, payload))
+        case .windowList: .windowList(try decodeJSON(WindowList.self, payload))
         case .appList: .appList(try decodeJSON(AppList.self, payload))
         case .appIcon: .appIcon(try decodeJSON(AppIcon.self, payload))
         case .textFocus: .textFocus(try decodeJSON(TextFocus.self, payload))

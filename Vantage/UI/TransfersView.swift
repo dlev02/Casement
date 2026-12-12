@@ -66,6 +66,13 @@ struct TransfersView: View {
                         Section {
                             ForEach(finished) { transfer in
                                 TransferRow(transfer: transfer, macName: macName)
+                                    #if os(macOS)
+                                    // Let the list own the drag. A nested gesture can leave
+                                    // NSTableView tracking the mouse after the file lands.
+                                    .itemProvider(transfer.savedURL.map { url in
+                                        { NSItemProvider(object: url as NSURL) }
+                                    })
+                                    #endif
                             }
                         } header: {
                             Text("Finished")
@@ -296,6 +303,11 @@ private struct TransferRow: View {
             .accessibilityLabel("Cancel \(transfer.name)")
         } else if transfer.state == .done, let url = transfer.savedURL {
             HStack(spacing: 4) {
+                #if os(macOS)
+                CopyReceivedFile(url: url, name: transfer.name)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: buttonSide, minHeight: buttonSide)
+                #endif
                 ShareLink(item: url) {
                     Image(systemName: "square.and.arrow.up")
                         .frame(minWidth: buttonSide, minHeight: buttonSide)
@@ -432,6 +444,46 @@ enum TransferFormat {
     }
 }
 
+#if os(macOS)
+private extension View {
+    /// Buttons consume the mouse-down themselves. Drag the filename or its icon just as
+    /// in Finder, and keep the adjacent Copy button available for the keyboard.
+    @ViewBuilder func receivedFileDrag(_ url: URL?) -> some View {
+        if let url {
+            contentShape(.rect)
+                .onDrag { NSItemProvider(object: url as NSURL) }
+                .help("Drag this file to another window")
+        } else {
+            self
+        }
+    }
+}
+
+/// Don't change the clipboard just because the other Mac sent a file.
+private struct CopyReceivedFile: View {
+    let url: URL
+    let name: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            let board = NSPasteboard.general
+            board.prepareForNewContents(with: .currentHostOnly)
+            copied = board.writeObjects([url as NSURL])
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .help("Copy File")
+        .accessibilityLabel(copied ? "Copied \(name)" : "Copy \(name)")
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
+    }
+}
+#endif
+
 enum ReceivedFiles {
     #if os(macOS)
     static let browser = "Finder"
@@ -465,14 +517,23 @@ struct ReceivedFileNotice: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrow.down.doc.fill")
-                .foregroundStyle(.green)
-                .accessibilityHidden(true)
-            Text("Received \(transfer.name)")
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                .truncationMode(.middle)
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.doc.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+                Text("Received \(transfer.name)")
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                    .truncationMode(.middle)
+            }
+            #if os(macOS)
+            .receivedFileDrag(transfer.savedURL)
+            #endif
             if let url = transfer.savedURL {
                 Divider().frame(height: 18)
+                #if os(macOS)
+                CopyReceivedFile(url: url, name: transfer.name)
+                    .labelStyle(.titleOnly)
+                #endif
                 Button("Show") {
                     ReceivedFiles.show(url, openURL: openURL)
                 }

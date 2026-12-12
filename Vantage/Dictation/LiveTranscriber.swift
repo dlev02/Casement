@@ -47,6 +47,15 @@ final class LiveTranscriber {
 
     /// Called on the main actor with each result: the text and whether it is final.
     var onResult: ((String, Bool) -> Void)?
+    var onUnexpectedEnd: (() -> Void)?
+    private var finishing = false
+    private var interrupted = false
+
+    private func reportInterruption() {
+        guard !interrupted, !Task.isCancelled else { return }
+        interrupted = true
+        onUnexpectedEnd?()
+    }
 
     private init(module: any SpeechModule, audioFormat: AVAudioFormat, localeKey: String) {
         self.module = module
@@ -237,11 +246,17 @@ final class LiveTranscriber {
 
     /// Ends input and waits for the last final result.
     func finish() async {
+        finishing = true
+        if interrupted {
+            await cancel()
+            return
+        }
         if let tail = uplinkResampler?.finish() { feed(tail) }
         input.finish()
         do {
             try await analyzer.finalizeAndFinishThroughEndOfInput()
         } catch {
+            reportInterruption()
             log.error("finalizing transcription failed: \(error.localizedDescription, privacy: .public)")
             await analyzer.cancelAndFinishNow()
         }
@@ -249,6 +264,7 @@ final class LiveTranscriber {
     }
 
     func cancel() async {
+        finishing = true
         input.finish()
         resultsTask?.cancel()
         await analyzer.cancelAndFinishNow()
@@ -267,6 +283,8 @@ final class LiveTranscriber {
             }
         } catch {
             log.error("transcription results ended: \(error.localizedDescription, privacy: .public)")
+            reportInterruption()
         }
+        if !finishing { reportInterruption() }
     }
 }

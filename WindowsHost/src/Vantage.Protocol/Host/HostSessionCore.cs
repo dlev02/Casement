@@ -73,7 +73,8 @@ public sealed class HostSessionCore
     private readonly CaptureSupervisor _supervisor;
     private CancellationTokenSource? _ticker;
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
-    private int _captureGeneration; // which capture start a stop callback belongs to
+    private int _captureGeneration; // frames and stops can both arrive after a replacement starts
+    private int _desktopRevision;
     private ICaptureStream? _capture;
     private VideoPipeline? _video; // frames from _capture to the wire; made and dropped with it
     private ulong _nextSequence; // videoFrame numbering continues across captures
@@ -89,7 +90,9 @@ public sealed class HostSessionCore
     private IDisposable? _keepAwake;
     private HostStatus? _lastStatus;
 
-    // Audio (queue only, except the encoder, which sends packets from its own loop).
+    // The sound device can take time to open. Serialize its requests independently
+    // so video setup and input never sit behind it. Only a request creates a queue.
+    private SerialQueue? _audioQueue;
     private bool _clientTakesAudio;
     private IAudioCapture? _audioCapture;
     private AudioStreamEncoder? _audioEncoder;
@@ -360,7 +363,7 @@ public sealed class HostSessionCore
                         if (State != SessionState.Streaming) return;
                     }
                 }
-                if (AdmitsInput(!key.IsDown)) _input?.Key(key);
+                if (AdmitsInput(!key.IsDown, isEscape: key.KeyCode == ScanCodes.Escape && key.Modifiers == 0)) _input?.Key(key);
                 break;
             case TextInput text:
                 if (AdmitsInput(false) && _input is { } input)
@@ -392,8 +395,12 @@ public sealed class HostSessionCore
                 break;
             case AudioRequest request:
                 if (!_clientTakesAudio) break; // never send audio kinds to a client that didn't ask for them
-                if (request.Enabled) await StartAudioAsync().ConfigureAwait(false);
-                else await StopAudioAsync().ConfigureAwait(false);
+                if (request.Enabled)
+                {
+                    var audio = _audioQueue ??= new SerialQueue(_log);
+                    audio.Post(() => StartAudioAsync(audio));
+                }
+                else _audioQueue?.Post(StopAudioAsync);
                 break;
             case CurtainRequest request:
                 HandleCurtain(request.Enabled);
@@ -497,6 +504,7 @@ public sealed class HostSessionCore
         var began = _env.Time.GetTimestamp();
         await StopCaptureAsync().ConfigureAwait(false);
         if (_captureFailsUntil is { } until && _env.Time.GetUtcNow() < until) throw new CaptureUnavailableException("capture fails on purpose (--capture-fails-for)");
+        _desktopRevision = _env.Status.Current.DesktopRevision;
         var chosen = await _display.ChooseAsync(select).ConfigureAwait(false);
         // The display's own refresh rate (after any fitting) bounds it: a 60 Hz mode can't give 120 different frames.
         var fps = AdaptiveController.FpsCap(select.TargetFPS, chosen.RefreshRate);
@@ -634,16 +642,17 @@ public sealed class HostSessionCore
         _connection.Post(new CursorPosition { X = state.X, Y = state.Y, IsVisible = state.IsVisible });
     }
 
-    private void OnCapturedFrame(ICapturedFrame frame)
+    private void OnCapturedFrame(int generation, ICapturedFrame frame)
     {
-        if (!_queue.Post(() => Ingest(frame))) frame.Dispose();
+        if (!_queue.Post(() => Ingest(generation, frame))) frame.Dispose();
     }
 
     /// <summary>Starts a capture whose stop callback is ignored once a newer start has replaced it.</summary>
     private Task<ICaptureStream> StartCaptureAsync(CaptureRequest request)
     {
         var generation = ++_captureGeneration;
-        return _env.Screen.StartAsync(request, OnCapturedFrame, reason => OnCaptureStopped(generation, reason), CancellationToken.None);
+        return _env.Screen.StartAsync(request, frame => OnCapturedFrame(generation, frame),
+                                      reason => OnCaptureStopped(generation, reason), CancellationToken.None);
     }
 
     private void OnCaptureStopped(int generation, string reason)
@@ -657,9 +666,11 @@ public sealed class HostSessionCore
     }
 
     /// <summary>A captured frame: the supervisor hears the picture is back, the pipeline takes the frame.</summary>
-    private async Task Ingest(ICapturedFrame frame)
+    private async Task Ingest(int generation, ICapturedFrame frame)
     {
-        if (_capture is null || _video is not { } video || State != SessionState.Streaming)
+        // An old texture may be from another GPU. It must neither reach this encoder
+        // nor satisfy the first-frame watchdog for the replacement.
+        if (generation != _captureGeneration || _capture is null || _video is not { } video || State != SessionState.Streaming)
         {
             frame.Dispose();
             return;
@@ -716,6 +727,7 @@ public sealed class HostSessionCore
             IsScreenUnavailable = _supervisor.ScreenUnavailable && !conditions.IsDisplayAsleep,
             BlockedAdminApp = conditions.BlockedAdminApp,
             ControlsSecureDesktop = conditions.ControlsSecureDesktop ? true : null,
+            CanSendEscape = conditions.IsSecureDesktop && conditions.CanSendEscape ? true : null,
         };
     }
 
@@ -723,6 +735,8 @@ public sealed class HostSessionCore
     {
         var status = CurrentStatus();
         if (!force && status == _lastStatus) return;
+        if (status.IsSecureInputActive && _lastStatus?.IsSecureInputActive != true)
+            _input?.ReleaseAll(); // stop momentum and release any buttons or modifiers already held
         _lastStatus = status;
         _connection.Post(status);
     }
@@ -739,15 +753,23 @@ public sealed class HostSessionCore
     private async Task HostStatusChangedAsync()
     {
         if (State != SessionState.Streaming) return;
-        await ApplyAsync(_supervisor.StatusChanged(_env.Status.Current.IsDisplayAsleep)).ConfigureAwait(false);
+        var now = _env.Status.Current;
+        var desktopChanged = now.DesktopRevision != _desktopRevision ||
+            (_lastStatus is { IsSecureInputActive: true } && !now.IsSecureDesktop && !now.IsScreenLocked) ||
+            (_lastStatus is { IsScreenLocked: true } && !now.IsScreenLocked);
+        await ApplyAsync(_supervisor.StatusChanged(now.IsDisplayAsleep, desktopChanged)).ConfigureAwait(false);
     }
 
     /// <summary>The supervisor's input-while-asleep rule; a wake it asks for happens here.</summary>
-    private bool AdmitsInput(bool isRelease)
+    private bool AdmitsInput(bool isRelease, bool isEscape = false)
     {
         var admits = _supervisor.AdmitsInput(isRelease, out var wakeDisplay);
         if (wakeDisplay) _env.Power.WakeDisplay();
-        return admits;
+        // Never send a blind click, text or password into a window the PC
+        // explicitly says is unavailable. Always let releases through. Escape
+        // can cancel a hidden window, but cannot reach an inaccessible desktop.
+        if (!admits || isRelease || _lastStatus?.IsSecureInputActive != true) return admits;
+        return isEscape && _lastStatus.CanSendEscape == true && _env.Status.Current.CanSendEscape;
     }
 
     /// <summary>Wakes the display and waits (up to ~3 s) for it to be awake with displays listed.</summary>
@@ -893,9 +915,9 @@ public sealed class HostSessionCore
     /// loop (never through this queue, so input and video never wait on sound, nor sound on them).
     /// Any failure answers <c>audioConfig.unavailable</c> instead.
     /// </summary>
-    private async Task StartAudioAsync()
+    private async Task StartAudioAsync(SerialQueue audio)
     {
-        if (_audioCapture is not null || State != SessionState.Streaming) return;
+        if (_audioCapture is not null || _ended.IsCancellationRequested || State != SessionState.Streaming) return;
         if (_env.Audio is not { } source)
         {
             _connection.Post(AudioConfig.UnavailableBecause($"This {HostNoun} can't capture its sound."));
@@ -913,7 +935,7 @@ public sealed class HostSessionCore
             // Queued before capture starts: the control lane is in order, so it precedes every packet.
             _connection.Post(encoder.Config);
             capture = await source.StartAsync(block => encoder.Enqueue(block),
-                                              reason => _queue.Post(() => AudioStoppedAsync(encoder, reason)),
+                                              reason => audio.Post(() => AudioStoppedAsync(encoder, reason)),
                                               _ended.Token).ConfigureAwait(false);
         }
         catch (Exception error)
@@ -936,8 +958,8 @@ public sealed class HostSessionCore
         if (_audioCapture is not { } capture || _audioEncoder is not { } encoder) return;
         _audioCapture = null;
         _audioEncoder = null;
-        await capture.DisposeAsync().ConfigureAwait(false);
-        await encoder.DisposeAsync().ConfigureAwait(false);
+        await SafeDisposeAsync(capture).ConfigureAwait(false);
+        await SafeDisposeAsync(encoder).ConfigureAwait(false);
         var dropped = Interlocked.Read(ref _audioDropped);
         _log.LogInformation("audio stopped after {Packets} packets{Dropped}", encoder.PacketsSent,
                             dropped > 0 ? $" ({dropped} dropped behind a stalled connection)" : "");
@@ -956,6 +978,7 @@ public sealed class HostSessionCore
 
     private async Task TeardownAsync()
     {
+        await _ended.CancelAsync().ConfigureAwait(false);
         await _queue.RunAsync(async () =>
         {
             if (State == SessionState.Closed) return;
@@ -966,7 +989,11 @@ public sealed class HostSessionCore
             if (wasStreaming)
             {
                 _env.Curtain?.SessionEnded(Id);
-                await StopAudioAsync().ConfigureAwait(false);
+                if (_audioQueue is { } audio)
+                {
+                    audio.Post(StopAudioAsync);
+                    audio.Complete();
+                }
                 await StopCaptureAsync().ConfigureAwait(false);
                 _display.RestoreAtEnd(_saidGoodbye);
                 if (_input is not null)
@@ -995,7 +1022,7 @@ public sealed class HostSessionCore
                 _keepAwake?.Dispose();
             }
         }).ConfigureAwait(false);
-        await _ended.CancelAsync().ConfigureAwait(false);
+        if (_audioQueue is { } audioQueue) await audioQueue.Completion.ConfigureAwait(false);
         State = SessionState.Closed;
         _connection.Close();
         _queue.Complete();

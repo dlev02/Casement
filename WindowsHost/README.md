@@ -82,6 +82,9 @@ straight away.
   you could also answer administrator prompts through it, so turn this on only if you need it; turning
   it off, or uninstalling Casement Host, removes it. While it's off, Casement Host shows a notification
   on the PC, and the device a banner, when a click lands on such an app.
+  Windows or an app can hide a protected window, including some passkey prompts, even
+  with the service running. Finish the prompt at the PC or try Esc to cancel it. Casement
+  checks for a new picture when you return.
   **Updates** shows the version and **Check for updates**, with **Install updates automatically**
   beside it (on by default).
 - **Devices**: **Show pairing code**, who's connected now, and the devices you've paired. Removing
@@ -89,6 +92,8 @@ straight away.
 - **Display**: which display is shared (the main one), whether devices may change its resolution
   to fit their screen (on unless you turn it off), **Virtual display** (Install… once, when your
   copy includes it), and, under Streaming details, how it's captured and the video encoder in use.
+  Casement Host for Windows shares the full desktop with your paired devices over Tailscale. Opening
+  an individual window and sharing a window link to a browser are available on Mac hosts.
 - **Files**: every file moving now, and for a minute after it's done (Show in folder for one that
   arrived, **Cancel all** when several are moving),
   where files from your devices are saved (Downloads unless you choose another folder),

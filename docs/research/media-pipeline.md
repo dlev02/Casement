@@ -481,3 +481,32 @@ A 60 fps 2.4K capture+encode is not free on a laptop. Explicit policy:
 - `kVTCompressionPropertyKey_MaximizePowerEfficiency = false` while a client is connected (you are buying latency with watts, deliberately).
 - Idle suppression (§1.3) is the real power win — a static desktop should encode ~nothing.
 - Drop to 30 fps and raise the QP ceiling automatically when the host is on battery below some threshold; surface it in the UI rather than doing it silently.
+
+## Single-window sources (December 2026)
+
+[Beam](https://beam.win/) describes a streamed picture, a Dock icon and resizing the original
+window. [Wormhole](https://wormhole.buildmac.app/faq) describes the same Mac-to-Mac interaction
+and filters the picker on the source Mac. Those descriptions establish the behavior people
+expect. Neither establishes which capture API or codec the products use.
+
+In Casement, the receiving Mac owns the window, its focus and its Dock entry. The sending Mac
+owns the app, its documents and the original window. This separation lets the same source
+work on iPad. The iPad can request a size in points and receive the resulting picture without
+running the Mac app. See [the session and guest access decision](../adr/0008-individual-windows-and-browser-links.md).
+
+The display pipeline above also accepts an [independent window](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init(desktopindependentwindow:)).
+Use the source's backing scale, bounded by a 4096-pixel long edge and 9,437,184 pixels. The encoder
+needs even dimensions. A requested size is in points. Re-measure the Mac's actual window after
+Accessibility and app constraints settle. Keep a resize, a still and recovery on the same filter.
+When Stage Manager shrinks the source to a tile, a screenshot can include the tile's perspective
+or shadow. Pause and wait for a full-size source. The guest browser clears its canvas on pause.
+
+In a real 2×, 120 Hz window trial the low-latency encoder stalled if its first two frames overlapped.
+A window's `VideoPacer` waits for the first completion before allowing normal concurrency. Keep the
+callback inside `VideoEncoder.Handler`. Repeatedly copying a bare optional closure through the Swift
+mutex introduced another conversion thunk on every read on this toolchain.
+
+A browser guest uses a separate bounded JPEG path. The Mac keeps the newest candidate and one
+unacknowledged picture, starts capture only after proof, and stops it when the viewer leaves.
+That gives browsers without a native decoder a compatible picture at up to 12 frames per second.
+Native clients retain their hardware codec, interactive cadence and sharp stills.

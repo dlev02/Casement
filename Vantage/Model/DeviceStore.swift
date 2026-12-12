@@ -55,6 +55,11 @@ final class DeviceStore {
             self.sort = sort
         }
         load()
+        #if os(macOS)
+        // The primary app alone publishes the catalog and merges iCloud changes. A second
+        // window's snapshot must never replace a newer edit, pairing or removal in that app.
+        if MacWindowLaunch.isWindowProcess { return }
+        #endif
         pruneCoverPhotos()
         applyLaunchOptions()
         publishCatalog()
@@ -393,6 +398,9 @@ final class DeviceStore {
     /// Saves locally, hands the list to iCloud when sync is on, and refreshes what Siri and the
     /// widgets know about.
     private func save() {
+        #if os(macOS)
+        if MacWindowLaunch.isWindowProcess { return }
+        #endif
         #if DEBUG
         if ClientOptions.readOnlyDevices { return }
         #endif

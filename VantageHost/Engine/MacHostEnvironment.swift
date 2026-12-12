@@ -31,6 +31,7 @@ nonisolated enum MacHostEnvironment {
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
                         naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
+                        makeWindowSession: { MacWindowSession() },
                         openSiri: { Task { @MainActor in openSiri() } })
     }
 
@@ -186,6 +187,9 @@ nonisolated final class MacPower: HostPowerControl {
 
     func keepAwake() { manager.begin() }
     func releaseKeepAwake() { manager.end() }
+    func noteWindowInput() {
+        manager.wakeDisplay(reason: "window input", minimumInterval: .seconds(5), onlyIfAwake: true)
+    }
 
     @discardableResult
     func wakeDisplay(reason: String, minimumInterval: Duration) -> Bool {

@@ -12,6 +12,7 @@ public enum AuthPurpose : byte
     Screen = 0,
     Probe = 1,
     Files = 2,
+    Window = 3,
 }
 
 /// <summary>
@@ -75,6 +76,7 @@ public static class AuthTranscript
     public static AuthPurpose Purpose(Messages.Hello hello) =>
         hello.IsReadinessProbe == true ? AuthPurpose.Probe
         : hello.Features?.FilesOnly == true ? AuthPurpose.Files
+        : hello.Features?.WindowSharing == true ? AuthPurpose.Window
         : AuthPurpose.Screen;
 
     /// <summary>A plain concatenation, no lengths: the fixed sizes above keep it unambiguous.</summary>

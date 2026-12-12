@@ -69,9 +69,11 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
     public var agents: Bool?
     /// The client shows `stillFrame` over the video until the next video frame.
     public var stillFrame: Bool?
+    /// A window session, never a request for a whole screen. Signed with purpose 3.
+    public var windowSharing: Bool?
 
     public init(dictation: Bool? = nil, macAudio: Bool? = nil, fileTransfer: Bool? = nil, filesOnly: Bool? = nil, localCursor: Bool? = nil, curtain: Bool? = nil,
-                inputOnly: Bool? = nil, agents: Bool? = nil, stillFrame: Bool? = nil) {
+                inputOnly: Bool? = nil, agents: Bool? = nil, stillFrame: Bool? = nil, windowSharing: Bool? = nil) {
         self.dictation = dictation
         self.macAudio = macAudio
         self.fileTransfer = fileTransfer
@@ -81,6 +83,7 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
         self.inputOnly = inputOnly
         self.agents = agents
         self.stillFrame = stillFrame
+        self.windowSharing = windowSharing
     }
 }
 
@@ -130,7 +133,7 @@ public struct DictationResult: Codable, Sendable, Equatable {
     public var isFinal: Bool
     /// The engine that actually produced `text`.
     public var engine: DictationEngineID?
-    /// A user-facing explanation when transcription failed; `text` is empty then.
+    /// A user-facing failure or missing-audio warning. Any text is partial and needs review.
     public var error: String?
 
     public init(id: UUID, text: String, isFinal: Bool = true, engine: DictationEngineID? = nil, error: String? = nil) {

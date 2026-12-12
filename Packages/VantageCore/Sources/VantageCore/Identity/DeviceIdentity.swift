@@ -41,11 +41,14 @@ public enum AuthPurpose: UInt8, Sendable, CaseIterable {
     case screen = 0
     case probe = 1
     case files = 2
+    /// A picker and one window. This signature cannot take over a desktop on an older host.
+    case window = 3
 
     /// The purpose a hello declares (the host side computes it from the same hello).
     public init(hello: Hello) {
         if hello.isReadinessProbe == true { self = .probe }
         else if hello.features?.filesOnly == true { self = .files }
+        else if hello.features?.windowSharing == true { self = .window }
         else { self = .screen }
     }
 }

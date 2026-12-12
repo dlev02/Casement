@@ -103,7 +103,22 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             if (!IsEnabled) return DisplayFitResult.Unchanged;
             if (_hold is { } other && other.Owner != owner) return DisplayFitResult.Busy;
             if (Driver() is not { } driver || VirtualDisplayPlan.For(viewport) is not { } spec) return _modes.Fit(owner, display, viewport);
-            if (_hold is { } same && same.Spec == spec) return DisplayFitResult.Unchanged;
+            if (_hold is { } same && same.Spec.MonitorId == spec.MonitorId)
+            {
+                // RDP can displace or remove a virtual main display without changing
+                // the device's requested shape. A scale change also keeps the same id.
+                if (_topology.FindSource(same.Target) is { } source)
+                {
+                    if (same.Spec == spec && display.IsMain && display.PixelWidth == spec.Width && display.PixelHeight == spec.Height
+                        && string.Equals(source, $@"\\.\DISPLAY{display.Id}", StringComparison.OrdinalIgnoreCase))
+                        return DisplayFitResult.Unchanged;
+                    if (!_topology.Show(source, same.Target, spec)) return DisplayFitResult.Failed;
+                    _hold = same with { Spec = spec };
+                    return DisplayFitResult.Changed;
+                }
+                _log.LogInformation("the virtual display for {Spec} is no longer active; replacing it", spec);
+                ReleaseLocked(same);
+            }
 
             if (Show(driver, spec) is not { } target)
             {

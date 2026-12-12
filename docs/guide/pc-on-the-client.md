@@ -22,7 +22,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   clicks and typing don't reach it…", `AdminAppText`) until a press reaches an ordinary window. A PC
   whose Casement Host Service is connected sends `hostStatus.controlsSecureDesktop: true`: its lock
   screen and UAC prompts are in the picture and take input (no secure-desktop banner comes, since
-  `isSecureInputActive` stays false). **Unlocking** (2026-11-30): a PC's sign-in is a PIN or
+  `isSecureInputActive` stays false). A window on the regular desktop can still exclude itself
+  from capture. With `isSecureInputActive` and `canSendEscape` set, the banner offers Esc,
+  including on a touch device with no hardware keyboard. This sends one unmodified key press.
+  An inaccessible desktop has no such button. Neither state offers password entry or paste.
+  **Unlocking** (2026-11-30): a PC's sign-in is a PIN or
   password alone, kept like a Mac's password (`DeviceSecrets.password`, no account name; Edit
   Computer's PC Sign-In, or Save Password… on the banner, whose sheet shows one field for a PC).
   The lock banner reads "The PC is locked" with `HostUnlockOffer`'s button when
@@ -32,7 +36,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   is what parks it). `TypePasswordDecision` for a PC: `.lockScreen` at a reachable lock screen,
   `.type` (keys and Return) when unlocked, `.nothing` at an unreachable lock or a security prompt.
   `ScreenSessionModel.typeAtLockScreen` sends the keys through Casement Host as `LockScreenTyping`
-  says: Backspace to raise the field (any key slides the picture away, and this one only deletes
+  says, starting 200 ms after the helper reports a reachable lock for an automatic attempt
+  (after approval when required): Backspace to raise the field (any key slides the picture away, and this one only deletes
   in a field already up), 900 ms, Ctrl A and Backspace to clear, 80 ms, one character every 30 ms,
   then Return only while the PC still says locked: after 150 ms, or for a PIN of digits after up to
   2.5 s, since Windows signs in at a PIN's last digit and a Return sent after that would land on the
@@ -42,7 +47,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   from counting as the status that tells a found lock from a watched one; see
   [input.md](input.md)). `-VantageHostStatus lockscreen` (DEBUG) shows a synthetic PC as locked and
   reachable. Checked on the iPhone simulator against the C# synthetic host, whose input log showed
-  the scan codes in that order and timing; **never against a real PC's lock screen**: whether
+  the scan codes in that order and timing. With the simulator's Face ID enrolled and a
+  synthetic lock, the host received no keys while approval was pending. After a match, the
+  fourth PIN digit arrived about 1.1 s after the wake key. Reporting an unlock then suppressed
+  Return. Unlocking during approval dismissed the prompt without a key.
+  **Still to check on a real PC**: whether
   Backspace raises the field, the 900 ms, a PIN's sign-in at its last digit and Ctrl A in the PIN
   box all need the test PC. The Windows host maps ⌘ to the
   Windows key literally, so shortcuts are sent as written. `StripItem.label(for:)`/`detail(for:)`/

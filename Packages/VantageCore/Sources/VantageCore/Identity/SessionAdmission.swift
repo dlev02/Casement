@@ -253,6 +253,8 @@ public enum SessionAdmission {
         case screen
         /// The device is the computer's trackpad and keyboard: input, no picture.
         case inputOnly
+        /// Lists windows and streams a single selection without claiming the desktop.
+        case window
     }
 
     public enum Begin: Sendable {
@@ -472,12 +474,17 @@ public enum SessionAdmission {
         let kind: Kind = switch AuthPurpose(hello: hello) {
         case .probe: .availabilityCheck
         case .files: .filesOnly
+        case .window: .window
         case .screen: hello.features?.inputOnly == true ? .inputOnly : .screen
         }
         // A client that sent a nonce wants proof this challenge comes from the holder of the host
         // key, and signs the transcript that binds both nonces and the connection's purpose. One
         // that didn't (an older Casement) signs the older transcript; the host still takes that.
         let clientNonce = hello.clientNonce.flatMap { $0.count == AuthTranscript.nonceLength ? $0 : nil }
+        if hello.features?.windowSharing == true,
+           kind != .window || hello.features?.inputOnly == true || clientNonce == nil || platform != .macOS {
+            return .refused(AuthResult(status: .denied, message: "Open a window with an up-to-date copy of Casement Host on a Mac."))
+        }
         // A share is answered only off the tailnet: inside it WireGuard already seals the stream.
         let clientShare = hello.clientKeyShare.flatMap { $0.count == SessionCrypto.shareLength ? $0 : nil }
         let hostShare = peer.encryptsWhenOffered && clientNonce != nil ? clientShare.map { _ in SessionKeyShare() } : nil
@@ -512,7 +519,7 @@ public enum SessionAdmission {
         }
         let challenge = Challenge(hostName: hostName, hostVersion: hostVersion, hostPublicKey: identity.publicKeyData, nonce: nonce, isPaired: isPaired,
                                   peerTailnetName: kind == .screen || kind == .inputOnly ? peerTailnetName() : nil, hostPlatform: platform,
-                                  hostSignature: hostSignature, hostKeyShare: keyShares?.host)
+                                  hostSignature: hostSignature, hostKeyShare: keyShares?.host, windowSharing: kind == .window ? true : nil)
         return .challenged(challenge, Pending(hello: hello, kind: kind, isPaired: isPaired, hostPublicKey: identity.publicKeyData,
                                               hostNonce: nonce, clientNonce: clientNonce, keyShares: keyShares, sessionKeys: sessionKeys, peer: peer))
     }
@@ -555,6 +562,14 @@ public enum SessionAdmission {
         case .filesOnly:
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: false, maxFPS: 0,
                                     fileTransfer: true, filesOnlySessions: true, platform: host.platform)
+        case .window:
+            let files = hello.features?.fileTransfer == true
+            return HostCapabilities(codecs: [.hevc, .h264], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
+                                    audio: hello.features?.macAudio == true ? true : nil,
+                                    fileTransfer: files ? true : nil, filesOnlySessions: files ? true : nil,
+                                    platform: host.platform, naturalScroll: host.naturalScroll, streamPause: true,
+                                    cursorVisibility: host.cursorVisibility ? true : nil,
+                                    stillFrame: host.stillFrame ? true : nil, windowSharing: true)
         case .screen:
             let takesFiles = hello.features?.fileTransfer == true
             // Audio rides on the Screen Recording grant, so a session that got this far can always offer it.

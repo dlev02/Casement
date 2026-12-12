@@ -207,25 +207,48 @@ public sealed class SecureDesktopHelper
         _log.LogInformation("host connected (version {Version})", version);
 
         // Desktop changes go out in order on one writer, behind any frame being sent.
-        var outgoing = new BlockingCollection<HelperMessage>(boundedCapacity: 64);
+        // Each full 4K frame costs 32 MiB. Apply backpressure to the producer while
+        // leaving little stale work ahead of a desktop switch. Deltas cannot be dropped.
+        var outgoing = new BlockingCollection<HelperMessage>(boundedCapacity: 3);
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var connected = connection.Token;
         var writer = Task.Run(async () =>
         {
-            foreach (var message in outgoing.GetConsumingEnumerable(cancellationToken))
+            try
             {
-                if (message is HelperFrame frame) await channel.SendFrameAsync(frame, cancellationToken).ConfigureAwait(false);
-                else await channel.SendAsync(message, cancellationToken).ConfigureAwait(false);
+                foreach (var message in outgoing.GetConsumingEnumerable(connected))
+                {
+                    if (message is HelperFrame frame) await channel.SendFrameAsync(frame, connected).ConfigureAwait(false);
+                    else await channel.SendAsync(message, connected).ConfigureAwait(false);
+                }
             }
-        }, cancellationToken);
+            finally
+            {
+                // A failed writer must also interrupt the read of the next request.
+                connection.Cancel();
+            }
+        }, connected);
+
+        void DesktopChanged(HelperDesktopKind desktop)
+        {
+            try
+            {
+                // A lost change would strand the host on the previous desktop. If the
+                // pipe has stalled, reconnect and send the current state in the handshake.
+                if (!outgoing.TryAdd(new HelperDesktop(desktop), 500, connected)) connection.Cancel();
+            }
+            catch (Exception error) when (error is OperationCanceledException or InvalidOperationException) { }
+        }
 
         lock (_lock)
         {
-            _desktopChanged = desktop => outgoing.TryAdd(new HelperDesktop(desktop));
+            _desktopChanged = DesktopChanged;
             outgoing.Add(new HelperDesktop(_desktop), cancellationToken);
         }
 
         try
         {
-            while (await channel.ReadAsync(cancellationToken).ConfigureAwait(false) is { } message)
+            while (await channel.ReadAsync(connected).ConfigureAwait(false) is { } message)
             {
                 switch (message)
                 {
@@ -254,8 +277,13 @@ public sealed class SecureDesktopHelper
                 }
             }
         }
+        catch (OperationCanceledException) when (connected.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _log.LogInformation("reconnecting the desktop helper after a stalled or closed pipe");
+        }
         finally
         {
+            connection.Cancel();
             outgoing.CompleteAdding();
             try { await writer.ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
@@ -349,17 +377,24 @@ public sealed class SecureDesktopHelper
                             desktop.Follow();
                             duplicator = DesktopDuplicator.Open(monitorDevice, log);
                             log.LogInformation("capturing {Monitor} on {Desktop} at {Width}×{Height}", monitorDevice, desktop.Name, duplicator.Width, duplicator.Height);
-                            failingSince = null;
                         }
                         var wait = interval - (DateTime.UtcNow - last);
                         if (wait > TimeSpan.Zero) Thread.Sleep(wait);
                         if (duplicator.Next(100) is { } frame)
                         {
+                            // Reopening DXGI can succeed while every first read still fails.
+                            failingSince = null;
                             last = DateTime.UtcNow;
                             if (!stop.IsCancellationRequested) outgoing.Add(frame, stop);
                         }
+                        else if (failingSince is { } lost && DateTime.UtcNow - lost > TimeSpan.FromSeconds(5))
+                        {
+                            outgoing.Add(new HelperCaptureStopped("desktop duplication sent no frame after reopening"), stop);
+                            return;
+                        }
                     }
-                    catch (DuplicationLostException ex)
+                    catch (Exception ex) when (ex is DuplicationLostException or SharpGen.Runtime.SharpGenException ||
+                                               ex is InvalidOperationException && !stop.IsCancellationRequested && !outgoing.IsAddingCompleted)
                     {
                         duplicator?.Dispose();
                         duplicator = null;
@@ -367,7 +402,7 @@ public sealed class SecureDesktopHelper
                         log.LogDebug("duplication: {Message}", ex.Message);
                         if (DateTime.UtcNow - failingSince > TimeSpan.FromSeconds(5))
                         {
-                            outgoing.TryAdd(new HelperCaptureStopped(ex.Message));
+                            outgoing.Add(new HelperCaptureStopped(ex.Message), stop);
                             return;
                         }
                         Thread.Sleep(100);

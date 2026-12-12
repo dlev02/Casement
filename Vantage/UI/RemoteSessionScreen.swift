@@ -12,6 +12,7 @@ struct RemoteSessionScreen: View {
     let device: SavedDevice
     /// Trackpad & Keyboard: the computer's input, with no picture.
     var inputOnly = false
+    var window = false
     @Environment(DeviceStore.self) private var store
     @State private var model: ScreenSessionModel?
 
@@ -21,7 +22,8 @@ struct RemoteSessionScreen: View {
         } else {
             placeholder.onAppear {
                 // Takes this computer's shared `FileLink`, so files keep moving after the screen closes.
-                model = ScreenSessionModel(device: device, store: store, fileLink: FileTransferCenter.shared.link(for: device), inputOnly: inputOnly)
+                model = ScreenSessionModel(device: device, store: store, fileLink: FileTransferCenter.shared.link(for: device),
+                                           inputOnly: inputOnly, window: window)
             }
         }
     }
@@ -47,6 +49,7 @@ struct RemoteSessionLayout: View {
     @Environment(DeviceStore.self) private var store
 
     @State private var showKeyboard = false
+    @FocusState private var transcriptFocused: Bool
     /// The software keyboard was up when the session panel opened, which lowered it; it comes
     /// back when the panel closes.
     @State private var keyboardDownForPanel = false
@@ -78,7 +81,7 @@ struct RemoteSessionLayout: View {
     private let externalDisplay = ExternalDisplay.shared
     @AppStorage(ExternalDisplay.enabledKey) private var usesExternalDisplay = true
     private var externalScreen: ExternalDisplay.Screen? {
-        usesExternalDisplay && !model.isInputOnly ? externalDisplay.screen : nil
+        usesExternalDisplay && !model.isInputOnly && !model.isWindowSession ? externalDisplay.screen : nil
     }
     #else
     private var externalScreen: (size: CGSize, scale: CGFloat)? { nil }
@@ -157,8 +160,94 @@ struct RemoteSessionLayout: View {
         false
         #endif
     }
+    #if canImport(UIKit)
+    private var interactivePicture: RemoteSessionRepresentable {
+        var picture = RemoteSessionRepresentable(input: model.input, video: model.video,
+                                                stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
+                                                pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
+                                                onPencilAction: performPencilAction)
+        picture.isFrozen = model.isSelectingText
+        picture.onSelectTextShortcut = selectTextAction
+        #if os(iOS)
+        picture.stylus = session.capabilities?.stylus == true
+        picture.touch = session.capabilities?.touch == true
+        picture.pictureLayout = pictureLayout
+        #endif
+        return picture
+    }
+    #endif
+
+    @ViewBuilder private var sessionSurface: some View {
+        #if os(iOS)
+        if model.isInputOnly || externalScreen != nil {
+            if model.isConnected { inputOnlyDeck }
+        } else if model.isConnected, !model.isChoosingWindow {
+            interactivePicture
+                .overlay { pictureCover }
+                .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
+                // The half above the fold in tabletop; nil sizes fill the screen as always.
+                .frame(width: tabletop?.picture.width, height: tabletop?.picture.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+        }
+        #elseif canImport(UIKit) // visionOS
+        if model.isConnected, !model.isChoosingWindow {
+            interactivePicture
+                .overlay { pictureCover }
+                // Exactly the Mac's shape, so a window that's a little off never shows black
+                // bars (see `VisionSessionPicture`).
+                .background(.black)
+                .aspectRatio(visionPictureAspect, contentMode: .fit)
+                .clipShape(.rect(cornerRadius: VisionSessionPicture.cornerRadius, style: .continuous))
+        }
+        #elseif os(macOS)
+        if model.isConnected, !model.isChoosingWindow {
+            macSessionSurface
+                .overlay { pictureCover }
+        }
+        #endif
+    }
+
+    private var canBringWindowForward: Bool {
+        #if os(macOS)
+        guard !model.isViewOnly, !AppLock.shared.isLocked else { return false }
+        #endif
+        return session.activeConfig?.windowControl == true
+    }
+
+    @ViewBuilder private var sessionStatus: some View {
+        // Until the first picture the connecting card says everything, a display asleep or a
+        // screen that never started included; after it, the note over the frozen picture.
+        if model.isChoosingWindow {
+            RemoteWindowPicker(model: model)
+                .transition(.opacity)
+        } else if model.isConnected, session.windowPaused {
+            Color.black.ignoresSafeArea()
+            ContentUnavailableView {
+                Label("Window Paused", systemImage: "rectangle.on.rectangle")
+            } description: {
+                Text("Stage Manager moved this window to the side on the Mac.")
+            } actions: {
+                if canBringWindowForward {
+                    Button("Bring Forward", action: session.bringWindowForward)
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("Disconnect", action: model.disconnect)
+            }
+            .environment(\.colorScheme, .dark)
+        } else if !model.isLive {
+            connectionOverlay
+                .transition(.opacity)
+        } else if let screenNote = model.screenNote {
+            MacScreenNote(kind: screenNote, host: host, isWaking: model.isWakeRequested, hasPicture: model.hasPicture,
+                          onWake: model.wakeDisplay)
+                .padding(.bottom, belowPicture)
+                .transition(.opacity)
+        }
+    }
+
     /// What VoiceOver calls the picture of the host's screen.
-    var screenLabel: String { "Screen of \(device.name)" }
+    var screenLabel: String { model.isWindowSession ? model.windowTitle : "Screen of \(device.name)" }
 
     var body: some View {
         ZStack {
@@ -174,53 +263,8 @@ struct RemoteSessionLayout: View {
             Color.black.ignoresSafeArea()
             #endif
 
-            #if os(iOS)
-            if model.isInputOnly || externalScreen != nil {
-                if model.isConnected { inputOnlyDeck }
-            } else if model.isConnected {
-                RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
-                                           screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
-                                           onPencilAction: performPencilAction, stylus: session.capabilities?.stylus == true,
-                                           touch: session.capabilities?.touch == true, pictureLayout: pictureLayout,
-                                           isFrozen: model.isSelectingText, onSelectTextShortcut: selectTextAction)
-                    .overlay { pictureCover }
-                    .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
-                    // The half above the fold in tabletop; nil sizes fill the screen as always.
-                    .frame(width: tabletop?.picture.width, height: tabletop?.picture.height)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .ignoresSafeArea()
-            }
-            #elseif canImport(UIKit) // visionOS
-            if model.isConnected {
-                RemoteSessionRepresentable(input: model.input, video: model.video, stickyModifiers: model.stickyModifiers,
-                                           screenLabel: screenLabel, pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
-                                           onPencilAction: performPencilAction, isFrozen: model.isSelectingText,
-                                           onSelectTextShortcut: selectTextAction)
-                    .overlay { pictureCover }
-                    // Exactly the Mac's shape, so a window that's a little off never shows black
-                    // bars (see `VisionSessionPicture`).
-                    .background(.black)
-                    .aspectRatio(visionPictureAspect, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: VisionSessionPicture.cornerRadius, style: .continuous))
-            }
-            #elseif os(macOS)
-            if model.isConnected {
-                macSessionSurface
-                    .overlay { pictureCover }
-            }
-            #endif
-
-            // Until the first picture the connecting card says everything, a display asleep or a
-            // screen that never started included; after it, the note over the frozen picture.
-            if !model.isLive {
-                connectionOverlay
-                    .transition(.opacity)
-            } else if let screenNote = model.screenNote {
-                MacScreenNote(kind: screenNote, host: host, isWaking: model.isWakeRequested, hasPicture: model.hasPicture,
-                              onWake: model.wakeDisplay)
-                    .padding(.bottom, belowPicture)
-                    .transition(.opacity)
-            }
+            sessionSurface
+            sessionStatus
 
             VStack {
                 VStack(spacing: 0) {
@@ -241,7 +285,7 @@ struct RemoteSessionLayout: View {
                             .transition(bannerTransition)
                             .allowsHitTesting(false)
                     }
-                    if model.viewsThisMac && model.isConnected {
+                    if model.viewsThisMac && model.isLive {
                         ThisMacBanner(isViewOnly: model.isViewOnly)
                             .padding(.top, 12)
                             .transition(bannerTransition)
@@ -249,9 +293,15 @@ struct RemoteSessionLayout: View {
                     #endif
                     // A sleeping Mac also reports its lock screen; the asleep note says enough. Before the
                     // picture the connecting card has the lock and its Unlock.
+                    if model.isLive, model.windowIsViewOnly {
+                        SessionHintNotice(symbol: "eye", message: "View Only")
+                            .padding(.top, 12)
+                            .allowsHitTesting(false)
+                    }
                     if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
                         HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
-                                         typingState: model.screenSharingTyping) { model.typePassword() }
+                                         typingState: model.screenSharingTyping, onUnlock: { model.typePassword() },
+                                         onEscape: model.canSendEscapeToHiddenWindow ? { model.sendEscapeToHiddenWindow() } : nil)
                             .padding(.top, 12)
                             .padding(.horizontal, 12)
                             .transition(bannerTransition)
@@ -292,7 +342,7 @@ struct RemoteSessionLayout: View {
                     }
                     #if os(iOS)
                     if let note = model.pastePermissionNote.value {
-                        PastePermissionNote(note: note) {
+                        PastePermissionNote(note: note, host: host, onPaste: { model.acceptSystemPaste($0, for: note) }) {
                             model.pastePermissionNote.clear()
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
@@ -340,7 +390,7 @@ struct RemoteSessionLayout: View {
             #if os(iOS)
             if model.apps.isRailOpen { appsRailDismissLayer }
             if showsFloatingSessionPanel { sessionPanelDismissLayer }
-            if model.isConnected, let tabletop, !model.isInputOnly {
+            if model.isLive, !model.isChoosingWindow, let tabletop, !model.isInputOnly {
                 tabletopDeck(tabletop)
             }
             #endif
@@ -405,10 +455,16 @@ struct RemoteSessionLayout: View {
         .background {
             WindowAspectMatcher(displaySize: session.activeConfig.map {
                 CGSize(width: $0.display.pointWidth, height: $0.display.pointHeight)
-            }, fitsViewport: model.isFittingDisplay, shape: windowShape)
+            }, fitsViewport: model.isFittingDisplay, shape: windowShape, isAppWindow: model.isWindowSession,
+               onWindowResize: session.mayResizeWindow && !model.isViewOnly && !AppLock.shared.isLocked ? { size in
+                   session.resizeWindow(to: Viewport(widthPoints: size.width, heightPoints: size.height, scale: displayScale))
+               } : nil)
         }
-        .navigationTitle(device.name)
-        .navigationSubtitle(windowSubtitle)
+        .navigationTitle(AppLock.shared.isLocked ? "Casement" : model.windowTitle)
+        .onChange(of: AppLock.shared.isLocked ? nil : session.windowIcon, initial: true) { _, icon in
+            if model.isWindowSession { MacWindowLaunch.setIcon(icon) }
+        }
+        .navigationSubtitle(AppLock.shared.isLocked ? "" : windowSubtitle)
         .toolbar { macToolbar }
         // Hide the toolbar in full screen until hovered so the picture fills a 16:10 MacBook
         // display edge to edge instead of leaving a permanent top bar that also squeezes the
@@ -487,7 +543,7 @@ struct RemoteSessionLayout: View {
         // Hints and notices: in quickly with ease-out, out a little faster.
         .animation(.easeOut(duration: model.isDropTargeted ? 0.2 : 0.15), value: model.isDropTargeted && model.canSendFiles)
         .animation(.easeOut(duration: model.receivedNotice.value == nil ? 0.18 : 0.25), value: model.receivedNotice.value?.id)
-        .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: model.canSendFiles, isTargeted: $model.isDropTargeted,
+        .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: model.canSendFiles && !AppLock.shared.isLocked, isTargeted: $model.isDropTargeted,
                                                         files: { session.files }))
         .fileImporter(isPresented: $model.isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { session.files.send(urls, securityScoped: true) }
@@ -623,7 +679,8 @@ struct RemoteSessionLayout: View {
             onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) },
             onShortcut: { model.sendShortcut($0) },
             onShowKeyboard: { showKeyboard.toggle() },
-            onSendClipboard: { model.sendClipboard() },
+            onClipboard: { model.performClipboardCommand($0) },
+            clipboardUnavailable: { model.clipboardUnavailableReason($0) },
             onSendPassword: { model.typePassword() },
             onHostCommand: { model.sendHostCommand($0) },
             onDisconnect: { model.disconnect() },
@@ -647,7 +704,8 @@ struct RemoteSessionLayout: View {
             onShowSessionPanel: sessionPanelOpener,
             isShowingSessionPanel: model.isShowingSessionPanel,
             onSelectText: selectTextAction,
-            host: model.hostPlatform
+            host: model.hostPlatform,
+            isWindowSession: model.isWindowSession
         )
     }
 
@@ -769,12 +827,11 @@ struct RemoteSessionLayout: View {
     private static let toolbarInsets = EdgeInsets(top: 44, leading: 12, bottom: 12, trailing: 12)
     #endif
 
-    /// The strip's margins from the safe area. An iPhone held upright has no window gestures to
-    /// keep clear of, so a strip at the top sits as close under the camera as one at the bottom
-    /// sits above the home indicator.
+    /// On a phone use the short margin in portrait, and while reviewing dictation so the
+    /// transcript and its actions have room above the landscape keyboard.
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
-        if isPhone && verticalSizeClass == .regular {
+        if isPhone && (verticalSizeClass == .regular || model.dictation.phase == .review) {
             var insets = Self.toolbarInsets
             insets.top = insets.bottom
             return insets
@@ -920,12 +977,17 @@ struct RemoteSessionLayout: View {
     }
 
     private var stripStepsAsideForKeyboard: Bool {
-        usesCompactKeyboardBar && showKeyboard && tabletop == nil
+        tabletop == nil && ((usesCompactKeyboardBar && showKeyboard) || editingLandscapeTranscript)
+    }
+
+    /// The local transcript editor owns the keyboard, leaving no room for the remote controls.
+    private var editingLandscapeTranscript: Bool {
+        verticalSizeClass == .compact && transcriptFocused && model.dictation.phase == .review
     }
 
     /// The App Keys row by the strip; on a compact screen with the keyboard up the keyboard's row has them.
     private var showsFloatingAppKeys: Bool {
-        model.isShowingAppKeys && model.isConnected && !(usesCompactKeyboardBar && showKeyboard)
+        model.isShowingAppKeys && model.isConnected && !(usesCompactKeyboardBar && showKeyboard) && !editingLandscapeTranscript
     }
 
     @ViewBuilder private var appKeysRow: some View {
@@ -1136,13 +1198,14 @@ struct RemoteSessionLayout: View {
 
     /// "Send Link to Mac", by the strip, when the app came back with something new copied.
     @ViewBuilder private var clipboardOffer: some View {
-        if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive {
+        if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive,
+           model.clipboardUnavailableReason(.pasteFromDevice) == nil {
             ClipboardOfferPill(kind: kind, host: host,
                                onSend: {
                                    if model.sendClipboard() { Haptics.play(.success) }
                                },
                                onPaste: {
-                                   model.sendClipboardAndPaste()
+                                   model.sendClipboard(paste: true)
                                })
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
         }
@@ -1309,7 +1372,9 @@ struct RemoteSessionLayout: View {
     /// Black over the picture until its first frame, on the display as fitted, is in: a stream
     /// from before the fit, or a display changing shape, never shows.
     private var pictureCover: some View {
-        Color.black.opacity(model.hasPicture ? 0 : 1).allowsHitTesting(false)
+        Color.black.opacity(model.hasPicture ? 0 : 1)
+            .allowsHitTesting(!model.hasPicture)
+            .accessibilityHidden(true)
     }
 
     /// The host's status, when its banner is up (`HostStatusBanner.isShown`).
@@ -1323,7 +1388,8 @@ struct RemoteSessionLayout: View {
     /// device. A tap outside it does nothing: the session's own buttons are on the card.
     private var connectionOverlay: some View {
         ZStack {
-            if !model.isConnected { ConnectingBackdrop(device: device).transition(.opacity) }
+            if !model.isConnected, !model.isWindowSession { ConnectingBackdrop(device: device).transition(.opacity) }
+            else if model.isUnlockingAutomatically { Color.black.ignoresSafeArea() }
             ConnectingCard(model: model)
                 .padding(.bottom, belowPicture)
                 .padding(20)
@@ -1347,7 +1413,8 @@ struct RemoteSessionLayout: View {
                                Haptics.play(.tookBack)
                                model.undoDictation()
                            },
-                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) })
+                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) },
+                           editorFocused: $transcriptFocused)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: toolbarDock.isTop ? .top : .bottom)))
         }
     }

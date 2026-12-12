@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.DesktopHelper;
+using Vantage.Protocol.DesktopHelper;
 using Vantage.Protocol.Host;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -15,8 +16,7 @@ namespace Vantage.Host.Windows.Desktop;
 /// <summary>
 /// <see cref="IHostStatusSource"/> for Windows (spec §8): session lock from
 /// <c>WTSRegisterSessionNotification</c> (initial state from <c>WTSQuerySessionInformation(WTSSessionInfoEx)</c>),
-/// the secure desktop from polling <c>OpenInputDesktop</c> once a second while watched (fails, or
-/// isn't "Default"), and display power from <c>RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)</c>.
+/// desktop and foreground window restrictions polled while watched, and display power from <c>RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)</c>.
 /// The same poll sees a session Remote Desktop has parked (<see cref="SessionPlacement.Parked"/>):
 /// while a device is watching it asks the helper to bring the session back to the PC's screen,
 /// locked, and until it's back the lock is reported as one a device can't reach.
@@ -27,7 +27,8 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
     public const string LockedMessage = "The PC is locked";
 
     /// <summary>Banner text while the secure desktop is up.</summary>
-    public const string SecureDesktopMessage = "A Windows security prompt is open on the PC";
+    public const string SecureDesktopMessage = "Finish the Windows security prompt at the PC.";
+    private const string HiddenWindowMessage = "Windows is hiding this window. Press Esc to cancel or finish at the PC.";
 
     private readonly MessageWindow _window;
     private readonly ILogger _log;
@@ -36,8 +37,12 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
     private readonly IDisposable _hook;
     private HPOWERNOTIFY _powerNotification;
     private Timer? _poll;
+    private int _polling;
     private bool _locked;
     private bool _secureDesktop;
+    private bool _hiddenWindow;
+    private int _desktopRevision;
+    private HelperDesktopKind _helperDesktop = HelperDesktopKind.Default;
     private bool _displayOff;
     private string? _blockedAdminApp;
     private bool _parked;
@@ -65,7 +70,11 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
         _locked = QueryLocked();
         _parked = IsParked();
         _hook = window.AddHook(OnMessage);
-        if (helper is not null) helper.Changed += NotifyWatchers;
+        if (helper is not null)
+        {
+            helper.Changed += HelperChanged;
+            HelperChanged();
+        }
         window.Invoke(Register);
     }
 
@@ -93,9 +102,14 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
             _watchers.Add(onChanged);
             _poll ??= new Timer(_ =>
             {
-                UpdateSecureDesktop(notify: true);
-                UpdatePlacement(watched: true);
-            }, null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+                if (Interlocked.Exchange(ref _polling, 1) != 0) return;
+                try
+                {
+                    UpdateSecureDesktop(notify: true);
+                    UpdatePlacement(watched: true);
+                }
+                finally { Volatile.Write(ref _polling, 0); }
+            }, null, TimeSpan.Zero, TimeSpan.FromMilliseconds(500));
         }
         return new Unwatch(this, onChanged);
     }
@@ -120,7 +134,7 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
         {
         }
         _hook.Dispose();
-        if (_helper is not null) _helper.Changed -= NotifyWatchers;
+        if (_helper is not null) _helper.Changed -= HelperChanged;
     }
 
     /// <summary>
@@ -144,9 +158,23 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
     {
         // A parked session has a helper too (to bring it back), but no screen for it to show yet.
         var helper = _helper?.IsConnected == true && !_parked;
-        var secure = _secureDesktop && !_locked && !helper;
-        var message = _locked ? LockedMessage : secure ? SecureDesktopMessage : null;
-        return new HostConditions(_locked, secure, _displayOff, message, _locked || secure ? null : _blockedAdminApp, helper);
+        // A protected window on the ordinary desktop can be omitted from WGC. The
+        // service does not make such a window shareable. Never send its title.
+        var blocked = !_locked && (_hiddenWindow || (_secureDesktop && !helper));
+        var message = _locked ? LockedMessage : _hiddenWindow ? HiddenWindowMessage : blocked ? SecureDesktopMessage : null;
+        return new HostConditions(_locked, blocked, _displayOff, message, _locked || blocked ? null : _blockedAdminApp, helper,
+                                  _desktopRevision, CanSendEscape: blocked && _hiddenWindow && !_parked && !_displayOff);
+    }
+
+    private void HelperChanged()
+    {
+        var current = _helper?.InputDesktop ?? HelperDesktopKind.Default;
+        lock (_lock)
+        {
+            if (_helperDesktop != current) _desktopRevision++;
+            _helperDesktop = current;
+        }
+        NotifyWatchers();
     }
 
     private void NotifyWatchers()
@@ -174,6 +202,13 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
         {
             if (wParam == WTS_SESSION_LOCK) Set(ref _locked, true, "locked");
             else if (wParam == WTS_SESSION_UNLOCK) Set(ref _locked, false, "unlocked");
+            else if (wParam is WTS_CONSOLE_CONNECT or WTS_REMOTE_CONNECT)
+            {
+                // On return from Remote Desktop even an unchanged display id can refer
+                // to a different capture surface. Do not infer a successful unlock.
+                lock (_lock) _desktopRevision++;
+                NotifyWatchers();
+            }
             return false;
         }
         if (message == WM_POWERBROADCAST && wParam == PBT_POWERSETTINGCHANGE && lParam != 0)
@@ -206,12 +241,17 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
     private void UpdateSecureDesktop(bool notify)
     {
         var secure = IsInputDesktopSecure();
-        if (!notify)
+        var foreground = PInvoke.GetForegroundWindow();
+        var hidden = !secure && !foreground.IsNull && PInvoke.GetWindowDisplayAffinity(foreground, out var affinity) && affinity != 0;
+        lock (_lock)
         {
-            lock (_lock) _secureDesktop = secure;
-            return;
+            if (_secureDesktop == secure && _hiddenWindow == hidden) return;
+            _secureDesktop = secure;
+            _hiddenWindow = hidden;
         }
-        Set(ref _secureDesktop, secure, secure ? "secure desktop up" : "secure desktop gone");
+        if (!notify) return;
+        _log.LogInformation("desktop: {State}", secure ? "secure" : hidden ? "protected window" : "normal");
+        NotifyWatchers();
     }
 
     private static bool IsParked() =>

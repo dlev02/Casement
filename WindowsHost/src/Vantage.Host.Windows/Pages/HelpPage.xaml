@@ -19,7 +19,7 @@
                     <FontIcon Glyph="&#xE721;" FontSize="16" Margin="12,0,0,0" HorizontalAlignment="Left"
                         VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
-                <TextBlock x:Name="ResultStatus" Text="17 questions" TextWrapping="Wrap"
+                <TextBlock x:Name="ResultStatus" Text="18 questions" TextWrapping="Wrap"
                     Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
@@ -64,8 +64,11 @@
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can I answer UAC prompts or unlock Windows from my device?">
                     <TextBlock Margin="16" Text="Yes, with General → Control administrator prompts and apps on. Paired devices then see and answer UAC prompts and the lock screen, and Casement types the PIN or password saved for this PC at the lock screen, by itself when it connects to a locked PC. Without it, answer those at the PC. After a restart, someone must sign in before the host starts." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
             </Expander>
+            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Why can’t I see a passkey prompt?">
+                    <TextBlock Margin="16" Text="Windows or an app can hide a protected window from screen sharing, even with administrator access on. Finish the prompt at the PC, or try Esc to cancel it. Casement resumes sharing when the prompt closes." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
+            </Expander>
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Is my screen private?">
-                    <TextBlock Margin="16" Text="Casement sends screen, input, audio and files through Tailscale’s encrypted connection. There is no Casement account or Casement relay. Only paired device keys are trusted, and host identity and pairing data are protected for your Windows user with DPAPI. Tailscale may relay encrypted traffic when a direct connection is unavailable." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
+                    <TextBlock Margin="16" Text="Casement sends screen, input, audio and files through Tailscale’s encrypted connection. There is no Casement account or Casement-hosted relay. Only paired device keys are trusted, and host identity and pairing data are protected for your Windows user with DPAPI. Tailscale may relay encrypted traffic when a direct connection is unavailable." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
             </Expander>
             <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Sound, display and files" />
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can I hear the PC?">
@@ -73,6 +76,9 @@
             </Expander>
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can the picture fit my device?">
                     <TextBlock Margin="16" Text="Yes, unless you turn it off for this PC in Casement, or turn off Display → Let devices fit this PC’s display to their screen. With the virtual display installed (Display → Virtual display), a device gets a display of its own size, edge to edge. Without it, the host switches this PC’s display to the resolution closest to the device’s shape. Everything goes back when the device disconnects." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
+            </Expander>
+            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can I open or share one window from this PC?">
+                    <TextBlock Margin="16" Text="No. Casement Host for Windows shares the full desktop with your paired devices over Tailscale. Opening an individual window and sharing a window link to a browser are available on Mac hosts." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
             </Expander>
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Where do received files go?">
                     <TextBlock Margin="16" Text="Files go to Downloads or the receive folder selected in Files. The host can show them in Explorer or open them after arrival if you enable those options. Interrupted transfers can resume; a file appears under its final name only after it arrives whole and passes its integrity check." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />

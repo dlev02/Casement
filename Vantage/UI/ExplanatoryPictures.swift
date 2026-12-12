@@ -686,6 +686,6 @@ struct ClipboardPicture: View {
         .explanatoryPictureFrame(height: 92)
         .accessibilityElement()
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("What you copy on \(host.the) arrives on \(LocalDevice.this) by itself. To send your clipboard to \(host.the), use Send Clipboard.")
+        .accessibilityLabel("What you copy on \(host.the) arrives on \(LocalDevice.this) by itself. Choose Clipboard to paste from either device or send a copy to \(host.the).")
     }
 }

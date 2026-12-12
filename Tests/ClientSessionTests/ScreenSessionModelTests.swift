@@ -212,22 +212,22 @@ struct ScreenSessionModelTests {
     /// The whole routing table for the key button.
     @Test func typePasswordRouting() {
         let pc = HostNoun(.windows), mac = HostNoun.mac
-        #expect(TypePasswordDecision.decide(host: pc, password: "hunter2", hasAccountName: false, status: Self.locked) == .nothing,
+        #expect(TypePasswordDecision.decide(host: pc, hasPassword: true, hasAccountName: false, status: Self.locked) == .nothing,
                 "a PC's lock screen is out of reach without Casement Host Service")
         var reachable = Self.locked
         reachable.controlsSecureDesktop = true
-        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: reachable) == .lockScreen("2468"))
-        #expect(TypePasswordDecision.decide(host: pc, password: nil, hasAccountName: false, status: reachable) == .ask(.missing))
-        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: Self.unlocked) == .type("2468"))
-        #expect(TypePasswordDecision.decide(host: pc, password: "2468", hasAccountName: false, status: Self.secureField) == .nothing)
-        #expect(TypePasswordDecision.decide(host: mac, password: nil, hasAccountName: true, status: nil) == .ask(.missing))
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: nil) == .type("hunter2"),
+        #expect(TypePasswordDecision.decide(host: pc, hasPassword: true, hasAccountName: false, status: reachable) == .lockScreen)
+        #expect(TypePasswordDecision.decide(host: pc, hasPassword: false, hasAccountName: false, status: reachable) == .ask(.missing))
+        #expect(TypePasswordDecision.decide(host: pc, hasPassword: true, hasAccountName: false, status: Self.unlocked) == .type)
+        #expect(TypePasswordDecision.decide(host: pc, hasPassword: true, hasAccountName: false, status: Self.secureField) == .nothing)
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: false, hasAccountName: true, status: nil) == .ask(.missing))
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: false, status: nil) == .type,
                 "before the host has said anything, plain typing")
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: Self.unlocked) == .type("hunter2"))
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: Self.locked) == .ask(.needsAccount))
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: false, status: Self.secureField) == .ask(.needsAccount))
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: true, status: Self.locked) == .screenSharing)
-        #expect(TypePasswordDecision.decide(host: mac, password: "hunter2", hasAccountName: true, status: Self.secureField) == .screenSharing)
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: false, status: Self.unlocked) == .type)
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: false, status: Self.locked) == .ask(.needsAccount))
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: false, status: Self.secureField) == .ask(.needsAccount))
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: true, status: Self.locked) == .screenSharing)
+        #expect(TypePasswordDecision.decide(host: mac, hasPassword: true, hasAccountName: true, status: Self.secureField) == .screenSharing)
     }
 
     /// When a session unlocks its Mac by itself: a lock it found, once, and never one that began

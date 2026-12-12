@@ -1,0 +1,104 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root {
+  color-scheme: dark;
+  font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #faf9fc;
+  background: #111014;
+  --soft: #c0bcc7;
+  --accent: #d7b4f1;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+header, .actions, .brand, #session, button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  background: #1b1a1f;
+  border-bottom: 1px solid #ffffff12;
+  justify-content: space-between;
+  padding: calc(10px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+}
+strong { font-size: 16px; letter-spacing: -.4px }
+img { border-radius: 24% }
+#session { gap: 14px }
+#mode { color: var(--soft); font-size: 14px }
+#mode.enabled { color: var(--accent) }
+svg { height: 17px; width: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round }
+button {
+  min-height: 36px;
+  min-width: 36px;
+  border: 0;
+  border-radius: 11px;
+  background: #ffffff10;
+  color: inherit;
+  justify-content: center;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:hover { background: #ffffff1c }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+#code { font-variant-numeric: tabular-nums; gap: 5px; font-size: 14px; padding-inline: 9px }
+#code svg { color: var(--accent) }
+#compare, #feedback {
+  border: 1px solid #ffffff16;
+  background: #292630;
+  color: inherit;
+  border-radius: 14px;
+  max-width: min(305px, 92%);
+  padding: 14px 18px;
+  box-shadow: 0 12px 34px #0006;
+}
+#compare { inset: calc(58px + env(safe-area-inset-top)) 0 auto; margin: auto }
+#leave { padding-inline: 16px; font-size: 14px; color: #ffbabc; background: #ff707018 }
+#leave:hover { background: #ff707026 }
+main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+section { text-align: center; padding: 24px; max-width: 405px }
+h1 { margin: 17px 0 6px; font-size: 24px; line-height: 1.2; letter-spacing: -.6px }
+p { color: var(--soft); margin: 0 }
+canvas {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px #0007;
+  user-select: none;
+  -webkit-user-select: none;
+}
+canvas.enabled { cursor: pointer; touch-action: manipulation }
+#feedback { position: absolute; bottom: max(18px, env(safe-area-inset-bottom)); pointer-events: none }
+@media (pointer: coarse) {
+  button { min-height: 44px; min-width: 44px }
+  #compare { top: calc(66px + env(safe-area-inset-top)) }
+}
+/* iPad Safari draws its full-screen close button over the top left of the page. */
+@media (any-pointer: coarse) {
+  :root:fullscreen header { padding-left: max(82px, env(safe-area-inset-left)) }
+}
+@media (any-pointer: coarse) and (max-width: 540px) {
+  :root:fullscreen .brand { display: none }
+  :root:fullscreen #code svg { display: none }
+}
+@media (max-width: 540px) {
+  strong { display: none }
+  #session, header, .actions { gap: 7px }
+  #leave { padding-inline: 12px }
+  main { padding: 4px max(0px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(0px, env(safe-area-inset-left)) }
+  canvas { border-radius: 6px }
+}
+@media (max-width: 370px) { #expand { display: none } }

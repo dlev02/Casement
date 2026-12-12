@@ -371,8 +371,19 @@ extension SettingsSearchItem {
         #else
         let session = "the session menu"
         #endif
+        #if os(macOS)
+        let info = "Get Info"
+        #else
+        let info = "Info"
+        #endif
         let both = "In \(session) and Edit Computer"
         return [
+            .init("Open a Window", elsewhere: "In a Mac's menu and \(info)",
+                  keywords: "window single app mac independent dock stage manager bring forward view only"),
+            .init("App Audio", elsewhere: "In \(session) for a window",
+                  keywords: "sound audio window app speakers"),
+            .init("Share a Window", elsewhere: "In Casement Host on a Mac",
+                  keywords: "guest browser link relay web share window clicks code server"),
             .init("Quality", elsewhere: both, keywords: "picture sharp text fluid balanced bitrate bit rate blurry smooth"),
             .init("Codec", elsewhere: "In Edit Computer", keywords: "hevc h.264 h264 video encoding"),
             .init("Curtain", elsewhere: both, keywords: "privacy black screen hide blank"),
@@ -387,7 +398,16 @@ extension SettingsSearchItem {
             .init("Disconnect", elsewhere: "In \(session)", keywords: "end close leave quit session"),
             .init("Sleep Display", elsewhere: "In \(session)", keywords: "wake sleep display screen off"),
             .init("Dictation Language", elsewhere: "In the dictation panel", keywords: "language speak spoken speech dictate english accent"),
-        ] + selectTextItems(in: session)
+        ] + selectTextItems(in: session) + windowResizeItems
+    }
+
+    private static var windowResizeItems: [SettingsSearchItem] {
+        #if os(iOS)
+        [.init("Resize to Fit", elsewhere: "In the session panel for a window",
+               keywords: "resize fit window size shape")]
+        #else
+        []
+        #endif
     }
 
     /// Select Text is for iPhone, iPad and Vision Pro, where Live Text runs.
@@ -435,7 +455,7 @@ struct SettingsSearchResults: View {
                 Section("Help & FAQ") {
                     ForEach(help.prefix(6)) { entry in
                         NavigationLink {
-                            HelpScreen(query: query)
+                            HelpScreen(query: entry.question)
                         } label: {
                             Label {
                                 Text(entry.question)

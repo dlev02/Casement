@@ -22,7 +22,8 @@ extension FocusedValues {
 /// they work while every other shortcut goes to the Mac being controlled. Items that don't apply
 /// right now are dimmed, never hidden.
 struct MacCommands: Commands {
-    @FocusedValue(\.screenSession) private var session
+    @FocusedValue(\.screenSession) private var focusedSession
+    private var session: ScreenSessionModel? { AppLock.shared.isLocked ? nil : focusedSession }
     @FocusedValue(\.sessionWindowShape) private var windowShape
     @FocusedValue(\.selectedMac) private var selectedMac
     @Environment(\.openWindow) private var openWindow
@@ -41,18 +42,27 @@ struct MacCommands: Commands {
         }
 
         CommandGroup(replacing: .newItem) {
-            Button("Add Computer…") { showDeviceList { actions.showAddDevice = true } }
-                .keyboardShortcut("n")
-            Button("Add from Tailscale…") { showDeviceList { actions.showTailscaleDevices = true } }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            Divider()
-            Button(selectedMac.map { "Connect to \($0.name)" } ?? "Connect") {
-                if let selectedMac { MacWindowRouter.shared.connect(to: selectedMac) }
-            }
-            .keyboardShortcut("o")
-            .disabled(selectedMac == nil)
-            Button("Send Files…") { if let selectedMac { actions.sendFiles(to: selectedMac) } }
+            if !MacWindowLaunch.isWindowProcess {
+                Button("Add Computer…") { showDeviceList { actions.showAddDevice = true } }
+                    .keyboardShortcut("n")
+                Button("Add from Tailscale…") { showDeviceList { actions.showTailscaleDevices = true } }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Divider()
+                Button(selectedMac.map { "Connect to \($0.name)" } ?? "Connect") {
+                    if let selectedMac { MacWindowRouter.shared.connect(to: selectedMac) }
+                }
+                .keyboardShortcut("o")
                 .disabled(selectedMac == nil)
+            }
+            Button("Open a Window…") {
+                if let device = selectedMac ?? session?.device { actions.openWindow(on: device) }
+            }
+            .keyboardShortcut("o", modifiers: MacCommands.vantageChord)
+            .disabled((selectedMac ?? session?.device)?.platform != .macOS)
+            if !MacWindowLaunch.isWindowProcess {
+                Button("Send Files…") { if let selectedMac { actions.sendFiles(to: selectedMac) } }
+                    .disabled(selectedMac == nil)
+            }
         }
 
         CommandMenu("Session") { SessionMenuItems(session: session) }
@@ -60,16 +70,20 @@ struct MacCommands: Commands {
         CommandGroup(after: .toolbar) {
             Divider()
             SessionViewItems(session: session, windowShape: windowShape)
-            Divider()
-            Picker("Sort Computers By", selection: Binding(get: { store.sort }, set: { store.sort = $0 })) {
-                ForEach(DeviceSort.allCases) { sort in Text(sort.label).tag(sort) }
+            if !MacWindowLaunch.isWindowProcess {
+                Divider()
+                Picker("Sort Computers By", selection: Binding(get: { store.sort }, set: { store.sort = $0 })) {
+                    ForEach(DeviceSort.allCases) { sort in Text(sort.label).tag(sort) }
+                }
             }
         }
 
         CommandGroup(replacing: .help) {
             Button("Casement Help") { openWindow(id: MacHelpWindow.sceneID) }
                 .keyboardShortcut("?", modifiers: .command)
-            Button("Set Up a Computer…") { showDeviceList { FirstRun.shared.showSetup() } }
+            if !MacWindowLaunch.isWindowProcess {
+                Button("Set Up a Computer…") { showDeviceList { FirstRun.shared.showSetup() } }
+            }
             Button("Report a Problem…") { openWindow(id: MacReportWindow.sceneID) }
         }
     }
@@ -97,22 +111,24 @@ private struct SessionMenuItems: View {
 
     var body: some View {
         let connected = session?.isConnected == true
-        let canType = connected && session?.isViewOnly != true
+        let canType = connected && session?.isViewOnly != true && session?.session.mayControlWindow == true
 
         Toggle("Send Keyboard Shortcuts to \(hostName)", isOn: toggle(\.capturesShortcuts) { $0.capturesShortcuts.toggle() })
             .keyboardShortcut("k", modifiers: MacCommands.vantageChord)
-            .disabled(session == nil)
+            .disabled(session == nil || session?.isWindowSession == true)
         Toggle("View Only", isOn: toggle(\.isViewOnly) { $0.isViewOnly.toggle() })
-            .disabled(session == nil)
+            .disabled(session == nil || session?.session.mayControlWindow != true)
         Divider()
-        Toggle("\(hostName) Audio", isOn: toggle(\.isMacAudioOn) { $0.toggleMacAudio() })
+        Toggle(session?.isWindowSession == true ? "App Audio" : "\(hostName) Audio", isOn: toggle(\.isMacAudioOn) { $0.toggleMacAudio() })
             .keyboardShortcut("a", modifiers: MacCommands.vantageChord)
             .disabled(session?.isMacAudioAvailable != true)
-        Toggle("Curtain", isOn: toggle(\.isCurtainOn) { $0.toggleCurtain() })
-            .keyboardShortcut("b", modifiers: MacCommands.vantageChord)
-            .disabled(session?.isCurtainAvailable != true)
-        Toggle(session?.fitDisplayLabel ?? "Fit Display", isOn: toggle(\.wantsFitDisplay) { $0.toggleFitDisplay() })
-            .disabled(session?.isFitDisplayAvailable != true)
+        if session?.isWindowSession != true {
+            Toggle("Curtain", isOn: toggle(\.isCurtainOn) { $0.toggleCurtain() })
+                .keyboardShortcut("b", modifiers: MacCommands.vantageChord)
+                .disabled(session?.isCurtainAvailable != true)
+            Toggle(session?.fitDisplayLabel ?? "Fit Display", isOn: toggle(\.wantsFitDisplay) { $0.toggleFitDisplay() })
+                .disabled(session?.isFitDisplayAvailable != true)
+        }
         Picker("Quality", selection: Binding(get: { session?.quality ?? .auto }, set: { session?.setQuality($0) })) {
             ForEach(QualityPreset.offered, id: \.self) { preset in
                 Text(preset.label).tag(preset)
@@ -134,26 +150,36 @@ private struct SessionMenuItems: View {
         Button("Transfers…") { session?.isShowingTransfers = true }
             .keyboardShortcut("t", modifiers: MacCommands.vantageChord)
             .disabled(session == nil)
-        Button("Send Clipboard") { session?.sendClipboard() }
-            .keyboardShortcut("v", modifiers: MacCommands.vantageChord)
-            .disabled(!canType)
-        Button("Type Password") { session?.typePassword() }
-            .keyboardShortcut("p", modifiers: MacCommands.vantageChord)
-            .disabled(!canType)
-        Menu(hostName) {
-            ForEach(session.map { HostShortcut.sessionMenu(for: $0.hostPlatform) } ?? HostShortcut.sessionMenu) { shortcut in
-                Button(shortcut.label) { session?.sendShortcut(shortcut) }
+        Menu("Clipboard") {
+            ForEach(ClipboardCommand.allCases, id: \.self) { command in
+                if command == .sendClipboard { Divider() }
+                Button(command.label(for: session?.host ?? .mac)) {
+                    session?.performClipboardCommand(command)
+                }
+                .keyboardShortcut(command == .sendClipboard ? KeyboardShortcut("v", modifiers: MacCommands.vantageChord) : nil)
+                .disabled(session?.clipboardUnavailableReason(command) != nil)
             }
-            .disabled(!canType)
-            Divider()
-            Button("Sleep Display") { session?.sendHostCommand(.sleepDisplay) }
-                .disabled(!connected)
-            Button("Lock \(hostName)") { session?.sendHostCommand(.lockScreen) }
-                .disabled(!connected)
-            Button("Wake Display") { session?.wakeDisplay() }
-                .disabled(!connected)
         }
-        .disabled(session == nil)
+        .disabled(!canType)
+        if session?.isWindowSession != true {
+            Button("Type Password") { session?.typePassword() }
+                .keyboardShortcut("p", modifiers: MacCommands.vantageChord)
+                .disabled(!canType)
+            Menu(hostName) {
+                ForEach(session.map { HostShortcut.sessionMenu(for: $0.hostPlatform) } ?? HostShortcut.sessionMenu) { shortcut in
+                    Button(shortcut.label) { session?.sendShortcut(shortcut) }
+                }
+                .disabled(!canType)
+                Divider()
+                Button("Sleep Display") { session?.sendHostCommand(.sleepDisplay) }
+                    .disabled(!connected)
+                Button("Lock \(hostName)") { session?.sendHostCommand(.lockScreen) }
+                    .disabled(!connected)
+                Button("Wake Display") { session?.wakeDisplay() }
+                    .disabled(!connected)
+            }
+            .disabled(session == nil)
+        }
         Divider()
         Button("Customize Control Strip…") { session?.isEditingControls = true }
             .disabled(session == nil)

@@ -62,6 +62,9 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case fileComplete = 82
     case fileResult = 83
     case fileCancel = 84
+    /// Only in an authenticated window session, after the host advertised window sharing.
+    case windowRequest = 85
+    case windowList = 86
 
     // MARK: Hot path (binary)
     case videoFrame = 100

@@ -39,11 +39,11 @@ nonisolated final class LockMonitor: @unchecked Sendable {
                 self?.queue.async { self?.emit() }
             })
         }
-        // Poll secure-input state (no notification exists for it), and the lock in case a
-        // notification was missed.
+        // A password field can open or close between the once-a-second display checks.
+        // Sample only the lightweight Secure Input flag more often while a session is up.
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler { [weak self] in self?.emit() }
+        timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200), leeway: .milliseconds(25))
+        timer.setEventHandler { [weak self] in self?.poll() }
         timer.resume()
         self.timer = timer
     }
@@ -79,6 +79,13 @@ nonisolated final class LockMonitor: @unchecked Sendable {
     private static func screenIsLocked() -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         return session["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    private var ticks = 0 // queue only
+
+    private func poll() {
+        ticks = (ticks + 1) % 5
+        if ticks == 0 || IsSecureEventInputEnabled() != lastSecure { emit() }
     }
 
     private func emit() {

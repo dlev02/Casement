@@ -15,6 +15,22 @@ nonisolated struct DictationClipStore {
         var nextSequence: UInt32 = 0
         var droppedPackets = 0
         var isTruncated = false
+
+        mutating func append(_ audio: MicAudio) -> AppendOutcome {
+            guard audio.format == format else { return .unknownClip }
+            guard !isTruncated else { return .truncated }
+            if audio.sequence > nextSequence {
+                droppedPackets += Int(audio.sequence - nextSequence)
+            }
+            nextSequence = audio.sequence &+ 1
+            let space = DictationClipStore.maxBytes - samples.count
+            samples.append(audio.samples.prefix(space))
+            if audio.samples.count > space {
+                isTruncated = true
+                return .truncated
+            }
+            return .appended
+        }
     }
 
     enum AppendOutcome: Equatable {
@@ -41,18 +57,9 @@ nonisolated struct DictationClipStore {
     }
 
     mutating func append(_ audio: MicAudio) -> AppendOutcome {
-        guard var clip = clips[audio.dictationID], audio.format == clip.format else { return .unknownClip }
-        defer { clips[audio.dictationID] = clip }
-        if audio.sequence > clip.nextSequence {
-            clip.droppedPackets += Int(audio.sequence - clip.nextSequence)
-        }
-        clip.nextSequence = audio.sequence &+ 1
-        guard clip.samples.count + audio.samples.count <= Self.maxBytes else {
-            clip.isTruncated = true
-            return .truncated
-        }
-        clip.samples.append(audio.samples)
-        return .appended
+        // Mutate in place. Copying the clip out of the dictionary before each 20 ms packet
+        // forces a full copy of all previously recorded audio on every append.
+        clips[audio.dictationID]?.append(audio) ?? .unknownClip
     }
 
     /// Closes a clip and hands back its audio for transcription.

@@ -61,6 +61,9 @@ nonisolated struct HostEnvironment: Sendable {
     var apps: (any HostApps)? = nil
     /// Fill Windows and text-field focus; nil when `apps` is nil.
     var windows: (any HostWindowAssist)? = nil
+    /// A private picker for one authenticated connection. This is deliberately separate from
+    /// HostScreen so it can neither enumerate nor fall back to a display.
+    var makeWindowSession: (@Sendable () -> any HostWindowSession)? = nil
     /// Starts Siri on this computer (`HostCommand.openSiri`); nil advertises no `siri`.
     var openSiri: (@Sendable () -> Void)? = nil
     /// Agents on this computer (Settings → Agents); nil on a host without them.
@@ -103,6 +106,8 @@ nonisolated protocol HostPowerControl: Sendable {
     /// Holds the display awake while the session lasts.
     func keepAwake()
     func releaseKeepAwake()
+    /// Count input to a single window as activity only while the Mac is awake.
+    func noteWindowInput()
     /// Turns the display on; `minimumInterval` limits how often input may do so. False when the
     /// interval hasn't passed.
     @discardableResult
@@ -150,7 +155,7 @@ nonisolated protocol HostClipboard: AnyObject, Sendable {
     func stop()
     func currentPayload() -> ClipboardPayload
     /// Applies the device's clipboard; returns once the pasteboard holds it.
-    func apply(_ payload: ClipboardPayload) async
+    @discardableResult func apply(_ payload: ClipboardPayload) async -> Bool
     /// Pastes long text through the pasteboard and puts the old contents back afterwards.
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async
 }

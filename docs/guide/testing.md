@@ -18,6 +18,12 @@ Keychain it wasn't.
 
 ## Headless end-to-end testing (no permissions needed)
 
+For an optimized session regression check, run
+`xcrun swift test -c release -Xswiftc -DDEBUG --filter HostSessionTests` in the root package.
+This compiles the tests with optimization while retaining their synthetic hosts and fixtures.
+The shipping clients have stricter pairing rules for loopback. Keep the test flag out of Xcode
+Release builds.
+
 Build the host for a test run with the plain `xcodebuild build … -scheme VantageHost` (team
 signing). A host built unsigned (`CODE_SIGNING_ALLOWED=NO`, what `CI=1 scripts/check.sh` does) is
 ad-hoc signed, so a real host reading its identity from the login Keychain
@@ -251,3 +257,27 @@ endpoint on loopback with agents working on a pretend desktop (`--agents-desktop
 did, `--agents-demo` adds a pretend agent for device screenshots). Point real MCP clients at it with their
 config in a scratch folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), never your own. The recipe and what it
 proved are in [agents.md](agents.md).
+
+## Open a Window and Share a Window
+
+- Use the test port allocator, a synthetic capture and temporary receive folders. Add `-VantageWindow 1`
+  to the client's usual `-VantageAutoConnect` launch. Pick a synthetic window by app or title. Check
+  both the unpaired path and a fresh launch with the pairing saved. On Mac, open two more from
+  File → Open a Window, check the Dock tiles and close them. A closed window process must retire
+  after any transfers finish. Never run the unsigned production Mac client.
+- Check a normal screen stays connected while a second session opens, resizes and closes a window.
+  `aWindowCannotTakeOverOrFallBackToTheDesktop` covers this boundary. Compare both sets of golden
+  vectors after changing the wire. Verify a PC or an older Mac reports unsupported without claiming
+  a screen.
+- For a real capture use an isolated, signed fixture with fictional content, a second distinguishable
+  window and a dedicated pasteboard. Check foreground and obscured pictures, Stage Manager, live
+  resizing, backgrounding, reactivation, Copy and Cut, Paste, file transfers and app-only audio.
+  Hiding or closing the chosen source must stop it. A new choice takes a new session.
+- Run `node Tests/GuestHandshake/viewer.mjs` for the browser side of the public test vector.
+  `guestHandshakeMatchesBrowser` covers the other side in the Swift test run. The test credentials
+  are fixed sample bytes. Never reuse them in a live session.
+- Exercise browser links separately with the [relay instructions](../../GuestRelay/README.md).
+  Verify that wrong proofs get no picture. Compare the two six-digit codes and check clicks before
+  approval, after approval, after revocation and after rejoining. Check one-viewer admission,
+  expiration and stop. Verify the blank canvas on a pause or disconnect. Test the deployed HTTPS
+  origin from a separate network before rollout. Never put live links, keys or codes in logs.

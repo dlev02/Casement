@@ -72,6 +72,8 @@ public static class MessageCodec
         MessageKind.StreamPause => FromJson(payload, Json.StreamPause),
         MessageKind.AppCommand => FromJson(payload, Json.AppCommand),
         MessageKind.WindowOptions => FromJson(payload, Json.WindowOptions),
+        MessageKind.WindowRequest => FromJson(payload, Json.WindowRequest),
+        MessageKind.WindowList => FromJson(payload, Json.WindowList),
         MessageKind.AppList => FromJson(payload, Json.AppList),
         MessageKind.AppIcon => FromJson(payload, Json.AppIcon),
         MessageKind.TextFocus => FromJson(payload, Json.TextFocus),

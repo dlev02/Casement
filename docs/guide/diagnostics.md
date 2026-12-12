@@ -2,6 +2,11 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Individual windows and links.** Window titles and picker contents, browser URLs and fragments,
+publisher keys, per-join proofs and comparison codes stay out of logs and reports. The relay
+disables framework logging. Keep request logging, analytics and session recording off at its origin.
+Use fictional windows for support pictures. Invalidate the test link before saving any frames.
+
 Casement has no server and its privacy policy promises it collects nothing, so diagnostics are local:
 a log on each device, MetricKit's crash reports kept beside it, and a report the person makes and
 sends themselves (a file through the share sheet or Finder, and GitHub's bug form prefilled with

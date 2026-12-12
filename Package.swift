@@ -9,7 +9,7 @@ let package = Package(
     targets: [
         .target(name: "VantageClientLogic", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
-                    "Input/RemoteInteractionView.swift",
+                    "Input/RemoteInteractionView.swift", "Mac/MacWindowLaunch.swift",
                     "Model/DeviceStore.swift", "Net/TailscaleReachability.swift"],
                 sources: ["Net/ClientSession.swift", "Net/LocalDiscovery.swift", "Model/SavedDevice.swift", "Model/ControlStripLayout.swift", "Model/SessionPreferences.swift", "Net/HostAvailability.swift", "Input/InputController.swift", "Input/FingerTouches.swift", "Input/PointerMapping.swift", "Input/ViewportPan.swift", "Model/Haptic.swift", "Input/CharacterKeyMap.swift", "Net/TailscaleAPI.swift", "Model/ClientOptions.swift", "Model/CloudSync.swift", "Model/DeviceSecrets.swift", "Model/DeviceMerge.swift", "Model/Dictation.swift", "Model/DictationHistory.swift", "Model/HostShortcut.swift", "Model/HostNoun.swift", "Input/KeyRemap.swift", "Input/TrackpadSwipe.swift", "Input/MouseButtons.swift", "Input/TopEdgeReveal.swift", "Model/ConnectionDetails.swift", "Model/LastScreenStore.swift", "Model/ComputerCover.swift", "Model/LastScreenRecorder.swift", "Net/ConnectionCheck.swift", "Model/RemoteApps.swift", "Model/TextFocusKeyboard.swift", "Model/FirstRun.swift", "Input/PointerPreferences.swift", "Net/PrivateAddressTest.swift", "Model/PairingLinkInbox.swift", "Model/AgentActivity.swift", "Net/AccountPairingItems.swift", "Model/CustomShortcut.swift", "Dictation/AudioResampler.swift",
                     "Audio/OpusDecoder.swift", "Audio/AudioJitterBuffer.swift", "Transfer/FileTransferController.swift", "Transfer/SharedFileInbox.swift",
@@ -18,7 +18,7 @@ let package = Package(
                     "Input/KeyTranslator.swift", "Input/KeyCapturePolicy.swift", "Input/ScrollTranslator.swift",
                     // The screen session model and what it drives (the picture, dictation, Type Password).
                     "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/OwnSystemPrompt.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/PictureCheck.swift", "Video/DisplayFrameRate.swift",
-                    "Dictation/DictationController.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
+                    "Dictation/DictationController.swift", "Dictation/DictationRecording.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
                     "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift", "Model/SessionHandoff.swift", "Model/ConnectingStages.swift"],
                 swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The Mac host's session (`HostSession`) with the synthetic stand-ins it runs on in tests
@@ -28,18 +28,18 @@ let package = Package(
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements",
-                          "VantageHost-VirtualHID.entitlements"],
+                          "VantageHost-VirtualHID.entitlements", "Engine/MacWindowSession.swift", "Input/WindowInputTarget.swift"],
                 sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/ScreenHandoff.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
-                          "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift",
+                          "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift", "Engine/WindowSession.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift", "Engine/StillFrameEncoder.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
-                          "Dictation/DictationClip.swift"]),
+                          "Dictation/DictationClip.swift", "Sharing/GuestSecurity.swift"]),
         // Host dictation (WAV, MacWhisper `mw` and SpeechAnalyzer runners).
         .target(name: "VantageHostDictation", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),
         // Host keyboard sequencing and scroll momentum: the events the injector posts.
         .target(name: "VantageHostInput", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost/Input", sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift"]),
+                path: "VantageHost/Input", exclude: ["WindowInputTarget.swift"], sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift"]),
         .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/ClientSessionTests"),
         // The Mac host's session over loopback with synthetic adapters: handshake, stream start,

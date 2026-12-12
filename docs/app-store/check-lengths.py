@@ -12,7 +12,12 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent
 app_info = json.loads((root / "metadata/app-info/en-US.json").read_text())
-version = json.loads((root / "metadata/version/1.3/en-US.json").read_text())
+versions = root / "metadata/version"
+latest = max(
+    (p for p in versions.iterdir() if re.fullmatch(r"\d+(?:\.\d+)*", p.name) and (p / "en-US.json").is_file()),
+    key=lambda p: tuple(map(int, p.name.split("."))),
+)
+version = json.loads((latest / "en-US.json").read_text())
 
 limits = [
     ("name", app_info["name"], 30, "chars"),
@@ -20,7 +25,7 @@ limits = [
     ("promotionalText", version["promotionalText"], 170, "chars"),
     ("description", version["description"], 4000, "chars"),
     ("keywords", version["keywords"], 100, "bytes"),
-    ("whatsNew (1.3)", version["whatsNew"], 4000, "chars"),
+    (f"whatsNew ({latest.name})", version["whatsNew"], 4000, "chars"),
 ]
 
 # Alternative subtitles live in metadata.md; keep them here so they're counted too.

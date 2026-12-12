@@ -6,7 +6,7 @@ import Synchronization
 import VantageCore
 import os
 
-/// Captures a single display with ScreenCaptureKit and delivers `.complete` frames with a
+/// Captures a single display or independent window with ScreenCaptureKit and delivers `.complete` frames with a
 /// dirty-area ratio so the pipeline can gate encoding and choose text/motion mode.
 nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Frame = CapturedFrame
@@ -15,6 +15,9 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     private let sampleQueue = DispatchQueue(label: "vantage.capture", qos: .userInteractive)
     private var stream: SCStream?
     private let displayID: CGDirectDisplayID
+    /// Fixed at construction. A window stream never constructs a display filter, including
+    /// during Curtain changes or when taking a still.
+    private let window: SCWindow?
     let pixelWidth: Int
     let pixelHeight: Int
     /// What a stream configuration carries that can change while it runs.
@@ -36,8 +39,10 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     /// Apps left out of the picture (the Vantage client when it runs on this Mac).
     private let excludedBundleIDs: [String]
 
-    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true, excludingBundleIDs: [String] = []) {
+    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true,
+         excludingBundleIDs: [String] = [], window: SCWindow? = nil) {
         self.displayID = displayID
+        self.window = window
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         applied = Settings(fps: fps, showsCursor: showsCursor)
@@ -53,13 +58,18 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             self.onFrame = onFrame
             self.onStop = onStop
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-            log.error("display \(self.displayID) isn't shareable (listed: \(content.displays.map(\.displayID), privacy: .public))")
-            throw CaptureError.displayNotFound
-        }
         let curtainAtStart = CurtainWindows.current
-        let filter = makeFilter(display: display, content: content, curtain: curtainAtStart)
+        let filter: SCContentFilter
+        if let window {
+            filter = SCContentFilter(desktopIndependentWindow: window)
+        } else {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                log.error("display \(self.displayID) isn't shareable (listed: \(content.displays.map(\.displayID), privacy: .public))")
+                throw CaptureError.displayNotFound
+            }
+            filter = makeFilter(display: display, content: content, curtain: curtainAtStart)
+        }
         // Whatever was asked before the start (the pointer's visibility) is in the first frame.
         let settings = configLock.withLock {
             applied = wanted
@@ -94,7 +104,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     /// Waits briefly if a newly ordered curtain window hasn't appeared in `SCShareableContent` yet,
     /// so the filter already excludes it before `ScreenCurtain` turns its alpha to 1.
     func refreshFilter() async {
-        guard let stream = configLock.withLock({ self.stream }) else { return }
+        guard window == nil, let stream = configLock.withLock({ self.stream }) else { return }
         let started = ContinuousClock.now
         let wantedCurtain = CurtainWindows.current
         do {
@@ -178,6 +188,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             return (filter, wanted.showsCursor)
         }
         guard let current else { return nil }
+        guard canTakeStill else { return nil }
         let config = SCStreamConfiguration()
         config.width = pixelWidth
         config.height = pixelHeight
@@ -187,8 +198,10 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         config.preservesAspectRatio = true
         config.scalesToFit = false
         config.captureResolution = .best
+        configureWindow(config)
         do {
-            return try await SCScreenshotManager.captureImage(contentFilter: current.filter, configuration: config)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: current.filter, configuration: config)
+            return canTakeStill ? image : nil
         } catch {
             log.error("couldn't take a still of display \(self.displayID): \(error.localizedDescription, privacy: .public)")
             return nil
@@ -262,10 +275,29 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         config.preservesAspectRatio = true
         config.capturesAudio = false
         config.scalesToFit = false
+        configureWindow(config)
         if #available(macOS 14.0, *) {
             config.capturesShadowsOnly = false
         }
         return config
+    }
+
+    // A suspended stream waits for the window to return. SCScreenshotManager instead
+    // returns the angled Stage Manager tile. Never paint it over the last live frame.
+    private var canTakeStill: Bool {
+        guard let window else { return true }
+        guard let owner = window.owningApplication,
+              let frame = WindowInputTarget.liveFrame(id: window.windowID, pid: owner.processID) else { return false }
+        return !WindowInputTarget.mayBeTile(frame.size) && frame.size == window.frame.size
+    }
+
+    private func configureWindow(_ config: SCStreamConfiguration) {
+        guard window != nil else { return }
+        // Large windows can exceed the encoder budget. Keep all four edges in the picture.
+        config.ignoreGlobalClipSingleWindow = true
+        config.ignoreShadowsSingleWindow = true
+        config.includeChildWindows = false
+        config.shouldBeOpaque = true
     }
 
     // MARK: SCStreamOutput

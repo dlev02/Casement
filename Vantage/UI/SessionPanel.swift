@@ -92,7 +92,7 @@ struct SessionPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(model.device.name)
+                    Text(model.session.selectedWindow.map { "\($0.app) on \(model.device.name)" } ?? model.device.name)
                         .font(.title3.weight(.semibold))
                         .lineLimit(2)
                         .accessibilityAddTraits(.isHeader)
@@ -217,44 +217,55 @@ struct SessionPanel: View {
         // rather than shown dimmed.
         if !model.isInputOnly {
             let audio = model.macAudioToggle
-            PanelToggle(title: StripItem.macAudio.label(for: model.hostPlatform),
+            PanelToggle(title: model.isWindowSession ? "App Audio" : StripItem.macAudio.label(for: model.hostPlatform),
                         symbol: audio.isOn ? "speaker.wave.2.fill" : "speaker.slash",
                         isOn: audio.isOn, unavailableReason: audio.unavailableReason,
                         identifier: "session.menu.macAudio") { flip(audio.isOn, audio.onToggle) }
         }
 
-        PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
-                    isOn: model.dictation.isListening, unavailableReason: nil,
-                    identifier: "session.panel.microphone") {
-            let on = model.dictation.isListening
-            model.dictationPressed(.toggle)
-            switched = ModifierTap(count: switched.count + 1, latched: !on)
-            if !on { close() } // the dictation panel takes its place
-        }
-
-        if !model.isInputOnly {
-            PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
-                        isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
-                        identifier: "session.panel.touch") {
-                let direct = model.touchMode == .direct
-                withAnimation(.snappy(duration: 0.2)) { model.touchMode = direct ? .trackpad : .direct }
-                switched = ModifierTap(count: switched.count + 1, latched: !direct)
+        if !model.windowIsViewOnly {
+            PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
+                        isOn: model.dictation.isListening, unavailableReason: nil,
+                        identifier: "session.panel.microphone") {
+                let on = model.dictation.isListening
+                model.dictationPressed(.toggle)
+                switched = ModifierTap(count: switched.count + 1, latched: !on)
+                if !on { close() } // the dictation panel takes its place
             }
-            .accessibilityValue(model.touchMode.label)
-            .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+
+            if !model.isInputOnly {
+                PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
+                            isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
+                            identifier: "session.panel.touch") {
+                    let direct = model.touchMode == .direct
+                    withAnimation(.snappy(duration: 0.2)) { model.touchMode = direct ? .trackpad : .direct }
+                    switched = ModifierTap(count: switched.count + 1, latched: !direct)
+                }
+                .accessibilityValue(model.touchMode.label)
+                .accessibilityHint("Switches between \(InputController.TouchMode.trackpad.label) and \(InputController.TouchMode.direct.label).")
+            }
         }
 
-        if !model.isInputOnly {
+        if model.isWindowSession && model.session.mayResizeWindow {
+            PanelToggle(title: "Resize to Fit", symbol: "arrow.up.left.and.arrow.down.right",
+                        isOn: false, unavailableReason: nil, showsState: false,
+                        identifier: "session.menu.resizeWindow") {
+                close()
+                model.fitWindowToViewer()
+            }
+        } else if !model.isInputOnly && !model.isWindowSession {
             let curtain = model.curtainToggle
             PanelToggle(title: StripItem.curtain.label, symbol: curtain.isOn ? "curtains.closed" : "curtains.open",
                         isOn: curtain.isOn, unavailableReason: curtain.unavailableReason,
                         identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
         }
 
-        PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
-                    identifier: "session.panel.keyboard") {
-            onToggleKeyboard()
-            close()
+        if !model.windowIsViewOnly {
+            PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
+                        identifier: "session.panel.keyboard") {
+                onToggleKeyboard()
+                close()
+            }
         }
 
         PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
@@ -273,24 +284,28 @@ struct SessionPanel: View {
 
     private var display: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Display")
-            let fit = model.fitDisplayToggle
-            Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
-                Label(model.fitDisplayLabel, systemImage: "aspectratio")
-            }
-            .disabled(!fit.isAvailable)
-            .accessibilityHint(fit.unavailableReason ?? "")
-            .accessibilityIdentifier("session.menu.fitDisplay")
-            if let reason = fit.unavailableReason {
-                Text(reason)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            if model.isWindowSession {
+                sectionTitle("Window Quality")
+            } else {
+                sectionTitle("Display")
+                let fit = model.fitDisplayToggle
+                Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
+                    Label(model.fitDisplayLabel, systemImage: "aspectratio")
+                }
+                .disabled(!fit.isAvailable)
+                .accessibilityHint(fit.unavailableReason ?? "")
+                .accessibilityIdentifier("session.menu.fitDisplay")
+                if let reason = fit.unavailableReason {
+                    Text(reason)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-            if model.isDisplaySizeAvailable {
-                displaySize
-                    .transition(.opacity)
+                if model.isDisplaySizeAvailable {
+                    displaySize
+                        .transition(.opacity)
+                }
             }
 
             Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
@@ -370,10 +385,20 @@ struct SessionPanel: View {
                 row("Transfers…", symbol: "arrow.up.arrow.down", identifier: "session.menu.transfers") {
                     closeThen { model.isShowingTransfers = true }
                 }
-                row("Send Clipboard to \(host.name)", symbol: "doc.on.clipboard", identifier: "session.menu.sendClipboard") {
-                    // Once the sheet has gone: a read while it was still closing never showed iOS's
-                    // "Allow Paste" prompt and came back empty, which read as declined.
-                    closeThen { model.sendClipboard() }
+                if !model.windowIsViewOnly {
+                    ForEach(ClipboardCommand.allCases, id: \.self) { command in
+                        row(command.label(for: host), symbol: command.symbol(for: host),
+                            identifier: "session.menu.\(command.rawValue)",
+                            disabledReason: model.clipboardUnavailableReason(command)) {
+                            // Reading the local clipboard before the sheet closes can hide "Allow Paste".
+                            if command == .pasteFromComputer {
+                                close()
+                                model.performClipboardCommand(command)
+                            } else {
+                                closeThen { model.performClipboardCommand(command) }
+                            }
+                        }
+                    }
                 }
                 if model.offersSelectText {
                     row(StripItem.selectText.label, symbol: StripItem.selectText.symbol, identifier: "session.panel.selectText",
@@ -385,42 +410,44 @@ struct SessionPanel: View {
                 }
             }
             Divider()
-            disclosure(.computer, title: host.name, symbol: host.symbol) {
-                if model.appsAction.apps != nil {
-                    row(model.apps.isRailOpen ? "Hide Apps" : "Apps", symbol: StripItem.apps.symbol, identifier: "session.menu.apps") {
-                        close()
-                        model.toggleAppsRail()
-                    }
-                }
-                if model.isSiriAvailable {
-                    row("Siri", symbol: StripItem.siri.symbol, identifier: "session.menu.siri") {
-                        close()
-                        model.openSiri()
-                    }
-                }
-                ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
-                    row(shortcut.label, symbol: shortcut.symbol) {
-                        if shortcut.expectsTextInput {
-                            // Let an iPhone sheet finish dismissing before the software keyboard rises.
-                            closeThen { model.sendShortcut(shortcut) }
-                        } else {
+            if !model.isWindowSession {
+                disclosure(.computer, title: host.name, symbol: host.symbol) {
+                    if model.appsAction.apps != nil {
+                        row(model.apps.isRailOpen ? "Hide Apps" : "Apps", symbol: StripItem.apps.symbol, identifier: "session.menu.apps") {
                             close()
-                            model.sendShortcut(shortcut)
+                            model.toggleAppsRail()
                         }
                     }
-                }
-                if !host.isWindows {
-                    row("Type Password", symbol: "key.radiowaves.forward") {
-                        closeThen { model.typePassword() }
+                    if model.isSiriAvailable {
+                        row("Siri", symbol: StripItem.siri.symbol, identifier: "session.menu.siri") {
+                            close()
+                            model.openSiri()
+                        }
                     }
-                }
-                row("Sleep Display", symbol: "moon") {
-                    close()
-                    model.sendHostCommand(.sleepDisplay)
-                }
-                row("Lock \(host.name)", symbol: "lock") {
-                    close()
-                    model.sendHostCommand(.lockScreen)
+                    ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
+                        row(shortcut.label, symbol: shortcut.symbol) {
+                            if shortcut.expectsTextInput {
+                                // Let an iPhone sheet finish dismissing before the software keyboard rises.
+                                closeThen { model.sendShortcut(shortcut) }
+                            } else {
+                                close()
+                                model.sendShortcut(shortcut)
+                            }
+                        }
+                    }
+                    if !host.isWindows {
+                        row("Type Password", symbol: "key.radiowaves.forward") {
+                            closeThen { model.typePassword() }
+                        }
+                    }
+                    row("Sleep Display", symbol: "moon") {
+                        close()
+                        model.sendHostCommand(.sleepDisplay)
+                    }
+                    row("Lock \(host.name)", symbol: "lock") {
+                        close()
+                        model.sendHostCommand(.lockScreen)
+                    }
                 }
             }
             Divider()

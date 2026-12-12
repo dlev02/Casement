@@ -60,8 +60,13 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var config: Configuration
     private var sequence: UInt64 = 0
-    /// Who hears each frame's outcome; nil once stopped. Read on VideoToolbox's own thread.
-    private let onOutcome = Mutex<(@Sendable (Outcome) -> Void)?>(nil)
+    /// Keep the closure inside a concrete value. Passing a bare optional closure through
+    /// Mutex.withLock's inout parameter accumulated reabstraction thunks on every read,
+    /// eventually overflowing VideoToolbox's own callback stack.
+    private struct Receiver: Sendable {
+        let report: @Sendable (Outcome) -> Void
+    }
+    private let receiver = Mutex<Receiver?>(nil)
     /// How long the session may take to go before a line in the log says it was left behind.
     static let stopLimit: TimeInterval = 5
 
@@ -74,7 +79,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// Creates the session on the encoder's thread; the caller waits without holding its own
     /// thread. Throws when VideoToolbox refuses the session or the encoder was stopped first.
     func start(onOutcome: @escaping @Sendable (Outcome) -> Void) async throws {
-        self.onOutcome.withLock { $0 = onOutcome }
+        receiver.withLock { $0 = Receiver(report: onOutcome) }
         try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
             let accepted = thread.async { [self] in
                 do {
@@ -102,7 +107,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// never returns from it. Waited for on the session's actor, that froze the whole session
     /// (no teardown, no Disconnect, the virtual display kept) until Casement Host was quit.
     func stop() {
-        onOutcome.withLock { $0 = nil }
+        receiver.withLock { $0 = nil }
         let gone = OSAllocatedUnfairLock(initialState: false)
         // The last job on the encoder's thread, after the encodes queued before it; the thread
         // ends once it returns.
@@ -133,13 +138,13 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
                 session, imageBuffer: pixelBuffer, presentationTimeStamp: pts,
                 duration: .invalid, frameProperties: properties as CFDictionary?,
                 infoFlagsOut: nil
-            ) { [weak self] status, flags, sampleBuffer in
+            ) { [weak self, config = self.config] status, flags, sampleBuffer in
                 guard let self else { return }
                 guard status == noErr else { return self.report(.dropped("encoder error \(status)", encodeID: encodeID)) }
                 guard let sampleBuffer, CMSampleBufferGetDataBuffer(sampleBuffer) != nil else {
                     return self.report(flags.contains(.frameDropped) ? .skipped(encodeID: encodeID) : .dropped("encoder returned no data", encodeID: encodeID))
                 }
-                self.handleEncoded(sampleBuffer, keyframe: Self.isKeyframe(sampleBuffer), encodeID: encodeID)
+                self.handleEncoded(sampleBuffer, keyframe: Self.isKeyframe(sampleBuffer), encodeID: encodeID, config: config)
             }
             if status != noErr {
                 self.log.error("encode frame failed: \(status)")
@@ -152,9 +157,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     private func report(_ outcome: Outcome) {
-        guard let onOutcome = onOutcome.withLock({ $0 }) else { return }
+        guard let current = receiver.withLock({ $0 }) else { return }
         if case .dropped(let reason, _) = outcome { log.error("frame dropped: \(reason, privacy: .public)") }
-        onOutcome(outcome)
+        current.report(outcome)
     }
 
     /// Applies a new average bitrate mid-session (adaptive control loop).
@@ -252,17 +257,19 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         return true
     }
 
-    // Called from the compression output handler block.
-    private func handleEncoded(_ sampleBuffer: CMSampleBuffer, keyframe: Bool, encodeID: UInt64) {
-        guard onOutcome.withLock({ $0 != nil }) else { return }
+    // Use the configuration captured at submission. Adaptive updates run on a different thread.
+    private func handleEncoded(_ sampleBuffer: CMSampleBuffer, keyframe: Bool, encodeID: UInt64, config: Configuration) {
+        guard receiver.withLock({ $0 != nil }) else { return }
         guard let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return report(.dropped("encoder returned no data", encodeID: encodeID)) }
-        var lengthAtOffset = 0
-        var totalLength = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(dataBuffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength, dataPointerOut: &dataPointer) == noErr, let dataPointer else {
-            return report(.dropped("encoded data unreadable", encodeID: encodeID))
+        // A block buffer may have multiple segments. Copying its full length from
+        // the first segment's pointer could read past that segment.
+        let length = CMBlockBufferGetDataLength(dataBuffer)
+        guard length > 0 else { return report(.dropped("empty encoded data", encodeID: encodeID)) }
+        var payload = Data(count: length)
+        let status = payload.withUnsafeMutableBytes { bytes in
+            CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
         }
-        let payload = Data(bytes: dataPointer, count: totalLength)
+        guard status == noErr else { return report(.dropped("encoded data unreadable", encodeID: encodeID)) }
 
         var videoConfig: VideoConfig?
         if keyframe, let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) {

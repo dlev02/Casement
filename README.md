@@ -10,7 +10,7 @@
 <p align="center">
   <b>A free, private remote desktop for your Mac and PC.</b><br>
   Control them from an iPad, iPhone, Mac, or Apple Vision Pro, over Tailscale, your home network or your own VPN.<br>
-  No account, no relay server, no tracking.
+  No account, no Casement-hosted server, no tracking.
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@
 
 Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.4](docs/releases/1.4.md).
 
-**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.17](docs/releases/host-1.17.md):
+**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.18](docs/releases/host-1.18.md):
 
 | Computer | Download | Install |
 | --- | --- | --- |
@@ -79,6 +79,19 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 - **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** shows shortcuts for the app in front on the Mac and follows as you switch, alongside shortcuts you make yourself in Settings › Controls › Shortcuts (synced through iCloud and available on the control strip).
 - **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
 
+### Individual Mac windows
+Choose **Open a Window…** from a paired Mac's menu, Info, or **File → Open a Window…** (⌃⌥⌘O) on a Mac. Pick the browser, build log or document you want. A full desktop can stay open on another device. Windows PCs keep their full-desktop sessions.
+
+- **On a Mac**, open several windows, even from different computers. A paired window normally has its own badged Dock icon and ⌘Tab entry. If macOS can't start another instance it opens in Casement. Drag an edge to resize the original window when the app supports it. On an iPhone or iPad, use **Resize to Fit** in the session panel.
+- **Control and sound.** If Casement Host can't identify the matching Accessibility window, it opens in **View Only**. Stage Manager can pause a window when it moves to the side. Choose **Bring Forward** to see it again. Turn on **App Audio** to hear the app, including its other windows.
+- **Clipboard and files.** Use Copy, Cut, Paste or **Send Clipboard**. Casement skips items marked private. Drop files onto the picture or paste a Finder copy with ⌘V to send them to the other Mac's receive folder. In **Transfers** or the arrival notice, drag a received filename to another window or click **Copy**.
+
+### Share one window with a guest
+
+Choose **Share a Window…** from Casement Host's menu on the Mac. You'll need a [trusted HTTPS sharing server and its publisher key](GuestRelay/README.md). Casement doesn't run a public server. Anyone with the link can see the chosen window, including new content you open in it, for **1 hour**, **1 day** or **1 week**. One browser can join at a time, without pairing or an account.
+
+Guests start in **View Only** every time. Compare the six digits with your guest before choosing **Allow Clicks…**. A guest can then press supported controls in the foreground window. Keyboard input, desktop access, audio, files and clipboard stay off. **Stop Sharing** or close the sharing panel to end the link. Minimize the panel to keep sharing.
+
 ### Files, sound, dictation, and clipboard
 - **Move files both ways.** Drop files onto the screen, share them from another app, or send them from the list without opening the screen. Transfers travel on their own file channel, resume where they stopped after a dropped connection, and keep going after you disconnect.
 - **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus).
@@ -94,7 +107,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 - **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, Face ID / Touch ID / Optic ID app lock, iCloud sync for saved computers, passwords, and shortcuts, and **Report a Problem** (which prepares one inspectable text file of recent logs and settings—names and addresses left out—that leaves your device only if you send it).
 
 ### Privacy, locking, and restarts
-- **Private by default.** Everything travels directly between your devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted end to end by Casement itself. No account, no relay server, no tracking. See the [privacy policy](PRIVACY.md).
+- **Private by default.** Native sessions travel directly between your paired devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted end to end by Casement itself. There is no Casement account, no Casement-hosted server, and no tracking. Optional browser window sharing on a Mac uses a self-hosted HTTPS server you run and trust. See the [privacy policy](PRIVACY.md).
 - **Pairing.** Each device has its own key and pairs once: scan a Mac's **pairing QR code** (or paste its pairing link), type a six-digit **pairing code** over Tailscale, or let a Mac and device on the same Apple Account pair automatically through iCloud Keychain (**Apple Account pairing**).
 - **Curtain.** Blacks out the computer's own displays and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
 - **Locked computers and restarts.** Save a Mac's account password (typed through Screen Sharing) or a PC's PIN or password (typed through Casement Host Service when **Control administrator prompts and apps** is on), and Casement unlocks a locked computer automatically when you connect, or on demand with **Type Password**. Casement Host can also hold an accidental restart while a device is connected, and **Restart Safely** skips FileVault's unlock screen for a planned Mac restart.
@@ -114,7 +127,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 | **Casement Host** for Mac | macOS 26 | Menu-bar app. Needs Screen Recording and Accessibility |
 | **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sends sound and fits its display to your device from version 1.3 |
 
-Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet, unless you connect on your home network or over your own VPN (Local and VPN Connections in Casement Host for Mac). Casement Host listens on TCP port 47820, to Tailscale addresses and, with that setting on, private ones; never the internet. Casement has its own protocol: it doesn't connect to VNC, Microsoft Remote Desktop, or Apple's Screen Sharing (apart from typing passwords).
+Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet, unless you connect on your home network or over your own VPN (Local and VPN Connections in Casement Host for Mac). Casement Host listens on TCP port 47820 to Tailscale addresses and, with Local and VPN Connections on, private ones. It never accepts inbound connections from the internet. Separate opt-in browser window sharing on a Mac opens an outbound HTTPS connection to a self-hosted sharing server you enter. Casement has its own protocol and connects to Casement Host (with Apple's Screen Sharing used only to type saved Mac passwords).
 
 ## First connection
 
@@ -200,13 +213,14 @@ Client:        AVSampleBufferDisplayLayer ←── VantageCore ←────�
 | [`VantageHost/`](VantageHost) | The Mac host: capture, encoding, input, audio, dictation, files, and the menu-bar app |
 | [`Packages/VantageCore/`](Packages/VantageCore) | Shared Swift package: wire protocol, transport, identity, file transfer |
 | [`WindowsHost/`](WindowsHost) | The Windows host in C#, with a synthetic host for testing from a Mac |
+| [`GuestRelay/`](GuestRelay/README.md) | Optional self-hosted HTTPS relay and browser viewer for Share a Window… on a Mac |
 | [`VantageWidgets/`](VantageWidgets), [`Shared/`](Shared) | Widgets and the code they share with the app |
 | [`docs/research/`](docs/research/README.md) | Engineering notes behind the harder decisions, with sources |
 | [`CLAUDE.md`](CLAUDE.md), [`docs/guide/`](docs/guide) | The engineering guide: architecture, conventions, debug flags, and gotchas, one guide per area |
 
 ## Privacy and security
 
-Casement collects nothing. There are no Casement servers, and the developer never sees your screen, files, or keys. Over Tailscale it relies on Tailscale's encryption; on your home network or a VPN it encrypts every connection itself. Either way it adds per-device Ed25519 keys and pairing on top. Casement Host refuses anything from the internet; with Local and VPN Connections on (Mac) it also takes your home network or your own VPN, encrypted by Casement itself. It hasn't had an independent security audit.
+Casement collects nothing, and there is no Casement-hosted server. The developer never sees your screen, files, or keys. Native sessions stay on paired devices over Tailscale, your home network, or your own VPN, with per-device Ed25519 keys and Casement's own encryption outside Tailscale. Casement Host refuses inbound connections from the internet. Optional browser window sharing (**Share a Window…** on a Mac) sends encrypted window frames and input through a self-hosted HTTPS server you choose and trust (see [`GuestRelay/README.md`](GuestRelay/README.md)). Casement hasn't had an independent security audit.
 
 - [Privacy Policy](PRIVACY.md)
 - [Terms of Use](TERMS.md)
@@ -215,8 +229,11 @@ Casement collects nothing. There are no Casement servers, and the developer neve
 ## Limits
 
 - The computer has to be on, awake enough to reach, and logged in. Tailscale can't wake a sleeping Mac, and Casement can't get past FileVault's pre-boot screen (Restart Safely avoids it for planned restarts, and the in-app FAQ covers unlocking it over SSH).
-- On a PC, a saved PIN or password is typed only at its lock screen, with Control administrator prompts and apps on. A PC fits your device by switching its own display mode (Casement Host 1.3 or later); a virtual display of your device's own size needs a driver that isn't published yet.
-- Casement streams one display: the main display, or a virtual one sized to your iPad. There's no switching between several displays yet.
+- Unlocking a PC with a saved PIN or password requires Control administrator prompts and apps. Windows or an app can still hide a protected window, including some passkey prompts. Finish the prompt at the PC or try Esc to cancel it.
+- Fit Display uses the best mode the PC offers and keeps the whole desktop visible. Black bars can remain if no mode matches. An exact fit requires a virtual display driver, available only in builds that include it.
+- Full-screen sessions stream one display (the main display, or a virtual display sized to your device), with no switching between several displays yet. Individual Mac windows can be opened separately with **Open a Window…**.
+- Windows PCs keep full-screen sessions over Tailscale. Individual window sessions and browser window sharing are available on Mac hosts.
+- Browser window sharing (**Share a Window…**) has no Casement-hosted server yet and requires a self-hosted HTTPS server you run and trust.
 
 ## Support Casement
 

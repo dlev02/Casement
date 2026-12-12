@@ -83,7 +83,8 @@ public class VirtualDisplayTests
         var (fitter, driver, topology, modes, time) = Make();
         var device = Guid.NewGuid();
         Assert.Equal(DisplayFitResult.Changed, fitter.Fit(device, s_monitor, View(1210, 834, 2)));
-        Assert.Equal(DisplayFitResult.Unchanged, fitter.Fit(device, s_monitor, View(1210, 834, 2)));
+        var active = s_monitor with { Id = 7, PixelWidth = 2420, PixelHeight = 1668, IsVirtual = true };
+        Assert.Equal(DisplayFitResult.Unchanged, fitter.Fit(device, active, View(1210, 834, 2)));
         Assert.Equal(["add 2420x1668"], driver.Calls);
         Assert.Equal(["show \\\\.\\DISPLAY7 2420x1668 @ 120 Hz at 200%"], topology.Calls);
         Assert.DoesNotContain(modes.Calls, c => c.StartsWith("fit", StringComparison.Ordinal));

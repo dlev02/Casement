@@ -11,16 +11,17 @@ import VantageCore
 enum ScreenSharingPassword {
     /// `atLockScreen`: the Mac reports its lock screen, so the password field is woken and
     /// cleared first (`ScreenSharingTyper.type`'s `wakeLockScreen`); not for a field or dialog.
-    static func type(for device: SavedDevice, atLockScreen: Bool) async throws {
+    static func type(for device: SavedDevice, atLockScreen: Bool,
+                     stillValid: @escaping @Sendable () async -> Bool) async throws {
+        try Task.checkCancellation()
         guard let password = DeviceSecrets.password(for: device),
               let username = DeviceSecrets.username(for: device)
         else { throw ScreenSharingTyper.TypeError.authenticationFailed("missing credentials") }
         try await ScreenSharingTyper.type(password, pressReturn: true, host: device.host,
-                                          username: username, password: password, wakeLockScreen: atLockScreen)
+                                          username: username, password: password, wakeLockScreen: atLockScreen, stillValid: stillValid)
     }
 
-    /// A Mac with a saved account name and password. A PC has neither Screen Sharing nor a
-    /// saved password.
+    /// Only a Mac with both credentials can log in through Screen Sharing.
     static func canLogIn(_ device: SavedDevice) -> Bool {
         device.platform != .windows
             && DeviceSecrets.hasPassword(for: device) && DeviceSecrets.hasUsername(for: device)

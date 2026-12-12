@@ -38,6 +38,14 @@ actor HostSession {
     private var fileToken: Data?
     /// An input-only session: no capture, input from wherever the pointer is.
     private var isInputOnly = false
+    /// Non-nil for the entire lifetime of a window session, including its empty picker.
+    private var windowSession: (any HostWindowSession)? { didSet { held.withLock { $0.window = windowSession } } }
+    private var windowID: UUID?
+    private var pendingResize: Viewport?
+    private var windowAudio: (@Sendable () -> any AudioSource)?
+    private var windowEnding = false
+    private var windowPaused = false
+    private var windowInputPaused: Bool { windowSession != nil && (isPaused || windowPaused || windowEnding) }
     private let onEnded: @Sendable (HostSession) -> Void
 
     private var state: State = .handshaking
@@ -57,7 +65,15 @@ actor HostSession {
     /// The injector, clipboard, capture and encoder again, where `abandon` reaches them without
     /// the actor. Capture and encoder stay until `stopCapture` has finished stopping them, so a
     /// session frozen halfway through a stop can still have them stopped from outside.
-    private let held = Mutex<(injector: (any InputSink)?, clipboard: (any HostClipboard)?, capture: (any FrameSource)?, encoder: (any VideoEncoding)?)>((nil, nil, nil, nil))
+    private nonisolated struct Resources: Sendable {
+        var injector: (any InputSink)?
+        var clipboard: (any HostClipboard)?
+        var capture: (any FrameSource)?
+        var encoder: (any VideoEncoding)?
+        var window: (any HostWindowSession)?
+        var audio: (any AudioSource)?
+    }
+    private let held = Mutex(Resources())
     /// From captured frames to wire frames: two encodes in flight, the latest frame wins, idle
     /// suppression, keyframes on demand, the adaptive rate and bitrate. One per capture.
     private var pacer: VideoPacer?
@@ -100,7 +116,8 @@ actor HostSession {
     private var dictationEngines: [DictationEngineID] = []
     /// The client said it understands `audioConfig`/`audioPacket`; audio kinds go to no one else.
     private var clientTakesAudio = false
-    private var audioSource: (any AudioSource)?
+    private var audioSource: (any AudioSource)? { didSet { held.withLock { $0.audio = audioSource } } }
+    private var audioStartup: Task<Void, Never>?
     private var audioEncoder: AudioEncoder?
     private var audioStartedAt: UInt64 = 0
     /// The device is away for a moment (`streamPause`): no video or sound goes out until it's back.
@@ -281,22 +298,28 @@ actor HostSession {
             log.info("files-only session for \(hello.clientName)")
             return true
 
-        case .screen:
+        case .screen, .window:
             if let refusal = SessionAdmission.screenRefusal(host: abilities) {
                 try await channel.send(.authResult(refusal))
                 throw SessionError.authFailed
             }
             // One screen at a time: another device's screen session hands over to this one and
-            // finishes tearing down first, so a virtual display it made is gone before this looks.
-            if let handoff {
-                await handoff.claim(self, key: DeviceIdentity.fingerprint(of: hello.clientPublicKey),
-                                    name: hello.clientName, model: hello.deviceModel)
-                // Handed on to yet another device (or removed) meanwhile.
-                guard state == .handshaking else { return false }
+            // releases its display before this session picks one.
+            if kind == .window {
+                guard let make = env.makeWindowSession else {
+                    try await channel.send(.authResult(AuthResult(status: .denied, message: "Update Casement Host on the Mac to open a window.")))
+                    return false
+                }
+                windowSession = make()
+                lifecycle = CaptureLifecycle(restartsByDisplayID: false)
+            } else if let handoff {
+                guard await handoff.claim(self, name: hello.clientName, model: hello.deviceModel),
+                      state == .handshaking else { return false }
             }
             // A sleeping display lists no displays at all, so wake it before looking.
-            if power.isDisplayAsleep { await wakeDisplayForStreaming() }
-            let displays = try await env.screen.displays()
+            if kind == .screen, power.isDisplayAsleep { await wakeDisplayForStreaming() }
+            let displays = kind == .screen ? try await env.screen.displays() : nil
+            guard state == .handshaking else { return false }
             clientTakesAudio = hello.features?.macAudio == true
             clientTakesFiles = hello.features?.fileTransfer == true
             clientTakesStillFrame = hello.features?.stillFrame == true && abilities.stillFrame
@@ -307,13 +330,14 @@ actor HostSession {
             let token = clientTakesFiles ? attachTokens.issue(for: self, peer: peerHost) : nil
             fileToken = token
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
-                                                          capabilities: SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities),
+                                                          capabilities: SessionAdmission.capabilities(for: kind, hello: hello, host: abilities),
                                                           hostModel: env.model)))
             // Removed from this Mac while the answer was going out: the channel is closing.
             guard state == .handshaking else { return false }
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("client authenticated: \(hello.clientName)")
+            if kind == .window { return true }
             if hello.features?.curtain == true, let curtain = env.curtain {
                 let channel = self.channel
                 let adopted = await curtain.adopt(ObjectIdentifier(self)) { status in
@@ -369,8 +393,22 @@ actor HostSession {
     /// of awaiting checks the state again before it acts.
     private func receiveLoop() async throws {
         while state == .streaming, let message = try await channel.receive() {
-            guard state == .streaming else { return }
+            guard state == .streaming, !windowEnding else { return }
+            if windowSession != nil {
+                // No desktop commands, display requests, agent approvals, virtual touch, apps,
+                // dictation or other present or future desktop features on this connection.
+                switch message {
+                case .windowRequest, .ping, .disconnect: break
+                case .hostCommand(let command) where command.command == .releaseAllInput: break
+                case .keyEvent, .textInput, .pointerEvent, .scrollEvent, .clipboard, .qualityFeedback,
+                     .requestKeyframe, .windowOptions, .streamPause, .audioRequest:
+                    guard windowID != nil else { continue }
+                default: continue
+                }
+            }
             switch message {
+            case .windowRequest(let request):
+                try await handleWindowRequest(request)
             case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly,
                  .appCommand where isInputOnly, .windowOptions where isInputOnly:
                 break // nothing to show or hear
@@ -457,7 +495,14 @@ actor HostSession {
                 }
             case .clipboard(let payload):
                 // Awaited, so a ⌘V the client sends right behind its clipboard pastes this one.
-                if let clipboard { await clipboard.apply(payload) }
+                if !windowInputPaused, let clipboard {
+                    let written = await clipboard.apply(payload)
+                    if !written, windowSession != nil {
+                        // Never let the queued ⌘V paste an earlier, unrelated item.
+                        await endBecause(WindowEndReason.pasteRefused.rawValue)
+                        return
+                    }
+                }
             case .qualityFeedback(let feedback):
                 let waiting = videoBacklog.takePeak()
                 let backlogged = waiting >= SendBacklog.fullAt
@@ -477,16 +522,14 @@ actor HostSession {
             case .dictationControl(let control):
                 handleDictation(control)
             case .micAudio(let audio):
-                if dictationClips.append(audio) == .truncated {
-                    log.error("dictation clip reached the length cap; dropping later audio")
-                }
+                _ = dictationClips.append(audio)
             case .audioRequest(let request):
                 guard clientTakesAudio else { break } // never send audio kinds to a client that didn't ask for them
                 if isPaused {
                     // Kept for the resume; nothing plays to a device that's away.
                     audioResumes = request.enabled
                     if !request.enabled { await stopAudio() }
-                } else if request.enabled { await startAudio() } else { await stopAudio() }
+                } else if request.enabled { startAudio() } else { await stopAudio() }
             case .curtainRequest(let request):
                 await handleCurtain(request.enabled)
             case .streamPause(let pause):
@@ -583,7 +626,7 @@ actor HostSession {
             stillTakenOver = nil
             interruptStill()
         }
-        guard let windows = env.windows else { return }
+        guard windowSession == nil, let windows = env.windows else { return }
         usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
         log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
         let channel = self.channel
@@ -620,6 +663,67 @@ actor HostSession {
 
     // MARK: Streaming
 
+    private func handleWindowRequest(_ request: WindowRequest) async throws {
+        guard let windowSession else { return }
+        do {
+            guard let id = request.id else {
+                guard windowID == nil else { return }
+                let list = try await windowSession.list()
+                guard state == .streaming, !windowEnding else { return }
+                try await channel.send(.windowList(list))
+                return
+            }
+            guard windowID == nil || windowID == id, (1...120).contains(request.targetFPS) else {
+                throw WindowSessionError.unavailable
+            }
+            if request.bringForward == true {
+                guard windowID == id, windowPaused else { return }
+                await windowSession.bringForward()
+                return
+            }
+            windowID = id
+            pendingResize = request.resize
+            // The lifecycle still manages retries and encoder pressure. Its display selector
+            // never reaches HostScreen in this mode, including on a wake or watchdog retry.
+            let selection = SelectDisplay(selection: .display(0), targetFPS: request.targetFPS, quality: request.quality,
+                                          preferredCodec: request.preferredCodec)
+            await dispatch(.selectionRequested(selection))
+        } catch is WindowSessionError {
+            await windowChanged(.unavailable)
+        }
+    }
+
+    private func windowChanged(_ change: WindowChange) async {
+        guard state == .streaming, !windowEnding, windowSession != nil else { return }
+        switch change {
+        case .resized:
+            if let wanted = lifecycle.wanted { await dispatch(.selectionRequested(wanted)) }
+        case .paused(let paused):
+            guard windowPaused != paused else { return }
+            windowPaused = paused
+            if paused {
+                injector?.releaseAll()
+                interruptStill()
+            } else {
+                requestKeyframe()
+            }
+            var status = lockMonitor.currentStatus()
+            status.isWindowPaused = paused
+            channel.sendDetached(.hostStatus(status))
+        case .unavailable:
+            windowEnding = true
+            injector?.releaseAll()
+            pacer?.pause()
+            let status = lockMonitor.currentStatus()
+            let reason: WindowEndReason
+            if status.isScreenLocked { reason = .locked }
+            else if status.isDisplayAsleep == true { reason = .asleep }
+            else if windowID == nil { reason = .pickerUnavailable }
+            else { reason = .unavailable }
+            await endBecause(reason.rawValue)
+        }
+    }
+
     /// Sets up capture and encoding for `select`. Throws when there's nothing to capture (the
     /// display is asleep: SCK lists none) or capture won't start; callers keep the session.
     @discardableResult
@@ -632,7 +736,27 @@ actor HostSession {
         // is no credit to this one.
         _ = lifecycle.handle(.captureAttemptBegan, now: now)
         if let captureFailsUntil, now < captureFailsUntil { throw CaptureError.displayNotFound }
-        let chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
+        let resolvingEpoch = captureEpoch
+        let chosen: DisplayInfo
+        let window: WindowTarget?
+        if let windowSession {
+            guard let windowID, !windowEnding else { throw WindowSessionError.unavailable }
+            let resize = pendingResize
+            pendingResize = nil
+            let target = try await windowSession.resolve(windowID, resize: resize) { [weak self] change in
+                Task { await self?.windowChanged(change) }
+            }
+            guard state == .streaming, !windowEnding else {
+                await windowSession.stop()
+                throw SessionError.closed
+            }
+            window = target
+            chosen = target.geometry
+            windowAudio = target.makeAudio
+        } else {
+            window = nil
+            chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
+        }
         guard state == .streaming else {
             // Ended while displays were listed: the teardown's release ran before this session
             // took the virtual display, so let it go here, or it outlives every session.
@@ -640,6 +764,7 @@ actor HostSession {
             throw SessionError.closed
         }
 
+        guard resolvingEpoch == captureEpoch else { throw CaptureError.stoppedWhileStarting }
         let codec: VideoCodec = select.preferredCodec ?? .hevc
         let fpsCap = AdaptiveController.fpsCap(requested: select.targetFPS, displayRefresh: chosen.refreshRate)
         let adaptive = AdaptiveController(limits: .init(preset: select.quality),
@@ -648,7 +773,8 @@ actor HostSession {
         let startFPS = adaptive.fps()
 
         let epoch = captureEpoch
-        let encoder = env.makeVideoEncoder(.init(codec: codec, width: chosen.pixelWidth, height: chosen.pixelHeight, fps: startFPS, bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP))
+        let encoder = env.makeVideoEncoder(.init(codec: codec, width: chosen.pixelWidth, height: chosen.pixelHeight, fps: startFPS,
+                                                 bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP))
         // VideoToolbox makes the session on the encoder's own thread; this actor waits without
         // lending it its thread. Answers come back through a task, never inside a call to it.
         try await encoder.start { [weak self] outcome in
@@ -663,7 +789,7 @@ actor HostSession {
         self.encoder = encoder
         let backlog = videoBacklog
         pacer = VideoPacer(encoder: encoder, adaptive: adaptive, fps: startFPS, maxInFlight: 2,
-                           isLinkFull: { backlog.isCapped }) { [weak self, channel] message in
+                           waitForFirstFrame: window != nil, isLinkFull: { backlog.isCapped }) { [weak self, channel] message in
             guard case .videoFrame = message else { channel.sendDetached(message); return }
             backlog.sent()
             channel.send(message) { [weak self] _ in
@@ -678,12 +804,18 @@ actor HostSession {
 
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
-        if let makeInputSink = env.makeInputSink {
-            if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
-            injector?.updateDisplay(id: chosen.id, frame: frame)
+        let capture: any FrameSource
+        if let window {
+            injector = window.input
+            capture = window.makeCapture(startFPS)
+        } else {
+            if let makeInputSink = env.makeInputSink {
+                if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
+                injector?.updateDisplay(id: chosen.id, frame: frame)
+            }
+            capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
         }
 
-        let capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
         let captureID = ObjectIdentifier(capture)
         // Known as the current capture before it starts, so a stop that fires while it's starting
         // (`captureStopped` checks the id) isn't lost.
@@ -715,29 +847,33 @@ actor HostSession {
             throw CaptureError.stoppedWhileStarting
         }
 
-        startClipboard()
+        startClipboard(scopedTo: window)
 
         streamStartBitrateKbps = adaptive.bitrateKbps
-        try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
+        try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps,
+                                                         windowControl: window?.canControl, windowResize: window?.canResize)))
+        guard state == .streaming, epoch == captureEpoch, self.capture === capture else {
+            throw CaptureError.stoppedWhileStarting
+        }
         streamFacts = (chosen, codec, select.quality)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
     }
 
     /// Both ways from here: the Mac's pasteboard as it is now, then each change.
-    private func startClipboard() {
+    private func startClipboard(scopedTo window: WindowTarget? = nil) {
         clipboard?.stop()
-        guard let makeClipboard = env.makeClipboard else { return }
-        let clipboard = self.clipboard ?? makeClipboard()
+        if let window { clipboard = window.clipboard }
+        else if clipboard == nil { clipboard = env.makeClipboard?() }
+        guard let clipboard else { return }
         clipboard.onLocalChange = { [weak self] payload in
             guard let self else { return }
             Task { await self.sendClipboard(payload) }
         }
         clipboard.start()
-        self.clipboard = clipboard
         // Once per session, not per capture restart: every resend overwrote what the person had
         // copied on the device since.
-        guard !sentInitialClipboard else { return }
+        guard !sentInitialClipboard, windowSession == nil else { return }
         sentInitialClipboard = true
         let initial = clipboard.currentPayload()
         if !initial.isEmpty { sendClipboard(initial) }
@@ -1022,13 +1158,14 @@ actor HostSession {
             log.info("stream resumed with a keyframe")
             if audioResumes, clientTakesAudio, state == .streaming {
                 audioResumes = false
-                await startAudio()
+                startAudio()
             }
         }
     }
 
     /// Made to fit one frame first: an oversized one would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
+        guard !windowInputPaused, windowSession == nil || state == .streaming else { return }
         let (fitted, trimmed) = payload.fittingTheWire()
         if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
         guard !fitted.isEmpty else { return }
@@ -1074,12 +1211,13 @@ actor HostSession {
             }
             log.info("dictation clip committed: \(clip.samples.count, privacy: .public) bytes, \(clip.droppedPackets, privacy: .public) packets missing")
             // Transcription takes seconds; run it off the session so input keeps flowing.
-            Task.detached { [channel, log] in
+            Task.detached { [channel] in
                 let result: DictationResult
                 switch await dictation.transcribe(samples: clip.samples, requested: clip.engine, language: clip.language) {
                 case .text(let text, let engine):
-                    result = DictationResult(id: control.id, text: text, engine: engine)
-                    log.debug("dictation result: \(text, privacy: .private)")
+                    let incomplete = clip.isTruncated || clip.droppedPackets > 0
+                    let warning = incomplete ? "The Mac only received part of the recording. Check the text before sending." : nil
+                    result = DictationResult(id: control.id, text: text, engine: engine, error: warning)
                 case .failed(let message):
                     result = DictationResult(id: control.id, text: "", error: message)
                 }
@@ -1093,38 +1231,50 @@ actor HostSession {
     /// Starts the audio stream: `audioConfig` first (awaited, so it is on the wire before any
     /// packet), then the source feeding the encoder, whose packets go out with `sendDetached`.
     /// Any failure answers with `audioConfig.unavailable` instead.
-    private func startAudio() async {
-        guard audioSource == nil else { return }
+    private func startAudio() {
+        guard state == .streaming, !isPaused, audioSource == nil else { return }
         let started = MonotonicClock.nanos()
         guard let encoder = AudioEncoder(onPacket: { [channel] packet in channel.sendDetached(.audioPacket(packet)) }) else {
             log.error("Opus encoder unavailable")
             channel.sendDetached(.audioConfig(.unavailable("This Mac couldn't set up its audio encoder.")))
             return
         }
-        let source = env.audio.makeSource()
+        let source: any AudioSource
+        if windowSession != nil {
+            guard let windowAudio, !windowEnding else { return }
+            source = windowAudio()
+        } else {
+            source = env.audio.makeSource()
+        }
         audioSource = source
         audioEncoder = encoder
+        // Opening the system audio device can take seconds. Keep receiving input, pings
+        // and display changes while it opens. A stop owns the source once it detaches it.
+        audioStartup = Task { await openAudio(source, encoder: encoder, started: started) }
+    }
+
+    private func openAudio(_ source: any AudioSource, encoder: AudioEncoder, started: UInt64) async {
+        defer { if audioSource === source { audioStartup = nil } }
         do {
+            try Task.checkCancellation()
             try await channel.send(.audioConfig(encoder.config))
+            try Task.checkCancellation()
             try await source.start(onBlock: { encoder.encode($0) }, onStop: { [weak self] reason in
                 guard let self else { return }
                 Task { await self.audioStopped(source, reason: reason) }
             })
         } catch {
+            guard audioSource === source, !Task.isCancelled else { return }
             let reason = env.audio.message(for: error)
             log.error("audio didn't start: \(error.localizedDescription, privacy: .public)")
-            if audioSource === source {
-                audioSource = nil
-                audioEncoder = nil
-                channel.sendDetached(.audioConfig(.unavailable(reason)))
-            }
+            audioSource = nil
+            audioEncoder = nil
+            audioStartup = nil
+            channel.sendDetached(.audioConfig(.unavailable(reason)))
             await source.stop()
             return
         }
-        guard audioSource === source else { // stopped while starting
-            await source.stop()
-            return
-        }
+        guard audioSource === source else { return }
         audioStartedAt = MonotonicClock.nanos()
         log.info("audio started in \((self.audioStartedAt - started) / 1_000_000, privacy: .public) ms")
     }
@@ -1134,6 +1284,10 @@ actor HostSession {
         let packets = audioEncoder?.packetCount ?? 0
         audioSource = nil
         audioEncoder = nil
+        let opening = audioStartup
+        audioStartup = nil
+        opening?.cancel()
+        await opening?.value
         await source.stop()
         log.info("audio stopped after \(packets, privacy: .public) packets")
     }
@@ -1202,6 +1356,8 @@ actor HostSession {
     /// Hands the lifecycle an event and carries out what it decides.
     private func dispatch(_ event: CaptureLifecycle.Event) async {
         guard state == .streaming else { return }
+        // ScreenCaptureKit intentionally sends no frames for a Stage Manager tile.
+        if case .tick = event, windowPaused { return }
         await apply(lifecycle.handle(event, now: now))
         syncTicker()
     }
@@ -1215,23 +1371,26 @@ actor HostSession {
             case .stopCapture(let reason):
                 await stopCapture()
                 log.info("capture stopped (\(reason, privacy: .public)); display \(self.power.isDisplayAsleep ? "asleep" : "awake", privacy: .public)")
-            case .sendStatus(let status):
+            case .sendStatus(var status):
+                if windowSession != nil { status.isWindowPaused = windowPaused }
                 channel.sendDetached(.hostStatus(status))
             case .wakeDisplay(let reason):
-                power.wakeDisplay(reason: reason, minimumInterval: .zero)
+                if windowSession == nil { power.wakeDisplay(reason: reason, minimumInterval: .zero) }
             case .sleepDisplay:
                 power.sleepDisplay()
             case .refreshStatus:
                 lockMonitor.refresh()
             case .beginMonitoring:
                 // Session-long pieces, set up with the first stream and kept through capture restarts.
-                power.keepAwake()
+                // An idle build log can stay open for hours. Only a desktop session
+                // keeps the display awake for its lifetime.
+                if windowSession == nil { power.keepAwake() }
                 lockMonitor.onChange = { [weak self] _ in
                     guard let self else { return }
                     Task { await self.hostStatusChanged() }
                 }
                 lockMonitor.start()
-                await dispatch(.statusChanged(lockMonitor.currentStatus()))
+                await hostStatusChanged()
             case .requestKeyframe:
                 requestKeyframe()
             case .abandonVirtualDisplay(let reason):
@@ -1261,8 +1420,8 @@ actor HostSession {
         // The lifecycle counts nothing as running from here on; the old capture goes before the
         // wait for the display, so none of its frames can pass for the new capture's first.
         await stopCapture()
-        if request.wakesSleepingDisplay, power.isDisplayAsleep { await wakeDisplayForStreaming() }
-        if request.wakesDarkPanel {
+        if windowSession == nil, request.wakesSleepingDisplay, power.isDisplayAsleep { await wakeDisplayForStreaming() }
+        if windowSession == nil, request.wakesDarkPanel {
             let panel = power.panel
             log.error("\(request.reason, privacy: .public): \(panel.text, privacy: .public); trying again")
             if panel.isOff { power.wakeDisplay(reason: "capture unavailable, display still off", minimumInterval: .seconds(2)) }
@@ -1276,6 +1435,9 @@ actor HostSession {
             do {
                 let started = try await startStreaming(target)
                 await dispatch(.captureStarted(display: started.display, codec: started.codec))
+                return
+            } catch is WindowSessionError {
+                await windowChanged(.unavailable)
                 return
             } catch {
                 failure = Self.describe(error)
@@ -1305,21 +1467,30 @@ actor HostSession {
 
     /// Lock, secure input, or display sleep changed, as the monitor saw it.
     private func hostStatusChanged() async {
-        await dispatch(.statusChanged(lockMonitor.currentStatus()))
+        let status = lockMonitor.currentStatus()
+        if windowSession != nil, status.isScreenLocked || status.isDisplayAsleep == true {
+            await windowChanged(.unavailable)
+            return
+        }
+        await dispatch(.statusChanged(status))
     }
 
     /// Whether input may reach the screen: while the display is asleep it wakes it (at most once
     /// a second) instead, except releases, which still go through so nothing stays held.
     private func admitsInput(isRelease: Bool) -> Bool {
+        if !isRelease, windowInputPaused { return false }
         if isInputOnly {
             // No capture watches the display here; posted events don't light it, so input does.
             if !isRelease, power.isDisplayAsleep { _ = power.wakeDisplay(reason: "input-only session", minimumInterval: .seconds(1)) }
             return true
         }
         switch lifecycle.admitsInput(isRelease: isRelease, now: now) {
-        case .deliver: return true
+        case .deliver:
+            if windowSession != nil, !isRelease, injector != nil { power.noteWindowInput() }
+            return true
         case .drop: return false
         case .wakeThenDrop:
+            guard windowSession == nil else { return false }
             if power.wakeDisplay(reason: "input while asleep", minimumInterval: .seconds(1)) { lockMonitor.refresh() }
             return false
         }
@@ -1473,10 +1644,7 @@ actor HostSession {
             let answer: @Sendable (Bool) -> Void = { value in
                 if once.withLock({ let first = !$0; $0 = true; return first }) { answered.resume(returning: value) }
             }
-            Task.detached {
-                await self.touch()
-                answer(true)
-            }
+            Task.detached { await self.acknowledge(answer) }
             Task.detached {
                 try? await Task.sleep(for: limit, clock: .suspending)
                 answer(false)
@@ -1484,26 +1652,28 @@ actor HostSession {
         }
     }
 
-    private func touch() {}
+    // The reply must run on this actor. In optimized builds the compiler can remove
+    // an empty actor call, letting the detached task report success even when we're stuck.
+    private func acknowledge(_ answer: @Sendable (Bool) -> Void) {
+        answer(true)
+    }
 
     /// Ends a session whose actor has stopped answering, from outside it: the connection closes
     /// and everything it holds on the Mac is let go (held keys, the clipboard watch, the display
-    /// kept awake, Curtain, filled windows, the virtual display), as `teardown` would. Whatever
-    /// only the actor can reach (its capture and encoder) is left behind with it. Safe beside a
+    /// kept awake, Curtain, filled windows, the virtual display), as `teardown` would. Safe beside a
     /// teardown that runs after all: every step here can be done twice.
     nonisolated func abandon() async {
         let holder = ObjectIdentifier(self)
         attachTokens.revoke(owner: self)
-        await handoff?.release(self)
         await channel.close()
-        let (injector, clipboard, capture, encoder) = held.withLock { ($0.injector, $0.clipboard, $0.capture, $0.encoder) }
-        injector?.releaseAll()
-        clipboard?.stop()
+        let resources = held.withLock { $0 }
+        resources.injector?.releaseAll()
+        resources.clipboard?.stop()
+        await resources.window?.stop()
         // On their own: whatever froze the session may be one of these.
-        Task.detached {
-            encoder?.stop()
-            await capture?.stop()
-        }
+        Task.detached { resources.encoder?.stop() }
+        Task.detached { await resources.audio?.stop() }
+        Task.detached { await resources.capture?.stop() }
         lockMonitor.stop()
         power.releaseKeepAwake()
         await env.curtain?.sessionEnded(holder)
@@ -1511,6 +1681,7 @@ actor HostSession {
         await env.windows?.sessionEnded(holder)
         await env.agents?.unsubscribe(holder)
         await env.screen.sessionEnded(holder, immediate: true)
+        await handoff?.release(self)
         onEnded(self)
     }
 
@@ -1519,10 +1690,11 @@ actor HostSession {
         let wasFilesOnly = state == .filesOnly
         state = .closed
         attachTokens.revoke(owner: self)
-        await handoff?.release(self)
         // The channel goes first, so a receive loop still running ends now and nothing it was
         // about to do (a curtain request, a display change, input) lands on a dead session.
         await channel.close()
+        await windowSession?.stop()
+        windowAudio = nil
         if let curtain = env.curtain {
             await curtain.sessionEnded(ObjectIdentifier(self))
         }
@@ -1535,10 +1707,12 @@ actor HostSession {
         // files-only session never started anything else.
         if !wasFilesOnly {
             dictationClips.removeAll()
-            await stopAudio()
+            async let audioStopped: Void = stopAudio()
             await stopStreaming()
             await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediateDisplayRelease)
+            await audioStopped
         }
+        await handoff?.release(self)
         onEnded(self)
     }
 }

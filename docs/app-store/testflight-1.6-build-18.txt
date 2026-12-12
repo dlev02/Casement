@@ -1,0 +1,22 @@
+Casement 1.6 (18): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.18 on Mac and PC: https://github.com/dlev02/Casement/releases/tag/host-1.18
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.6.md
+
+NEW IN THIS BUILD
+- Open a single Mac window: choose Open a Window… for a paired Mac and pick one window. On a Mac it gets its own Dock icon; on iPhone and iPad, Resize to Fit matches it to your screen. App Audio plays just that app's sound. (Needs Host 1.18 on the Mac.)
+- Share a window with a guest: Share a Window… in Casement Host's Mac menu makes a browser link, view only until you compare a six-digit code and allow clicks. Needs a sharing server you run yourself.
+- The Clipboard button asks where to paste from: the computer's clipboard, this device's, or Send Clipboard without pasting.
+- Dictation no longer stops after 5 or 10 minutes, and a transcript cut short stays in the panel, marked incomplete.
+- Faster sign-in: Face ID unlock starts sooner, and typing stops if the computer moves to a different field.
+- PC: when a hidden prompt (such as a passkey prompt) blocks the picture, an Esc button cancels it.
+- Steadier reconnects, resizes and sound startup, and readable prompt buttons at large text sizes.
+
+WHAT TO TEST
+1. Touch and hold a Mac in the list and choose Open a Window…. Pick a window, try Resize to Fit (iPhone/iPad) or resize it (Mac), and turn on App Audio.
+2. In a session, tap the Clipboard button and try each choice in a text field on the computer.
+3. Dictate for more than ten minutes and send the text.
+4. Lock the computer, then reconnect and unlock it with Face ID.
+5. On a PC, open a prompt that hides itself from capture and tap Esc.
+
+Report anything broken from Settings > Report a Problem.

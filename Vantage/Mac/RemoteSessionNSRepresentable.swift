@@ -19,7 +19,7 @@ struct RemoteSessionNSRepresentable: NSViewRepresentable {
     /// What VoiceOver calls the picture: "Screen of Studio".
     var screenLabel = ""
     /// Just before ⌘V goes to the Mac.
-    var onPaste: () -> Void
+    var onPaste: (Bool) -> Bool
     /// Full screen's own way out should show or go (see `TopEdgeReveal`).
     var onTopEdgeReveal: (Bool) -> Void = { _ in }
     /// Full screen began with the keyboard captured: say how to leave it.

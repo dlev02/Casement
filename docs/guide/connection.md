@@ -2,6 +2,16 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Individual Mac windows** follow [ADR-0008](../adr/0008-individual-windows-and-browser-links.md).
+`features.windowSharing` requests its own admission kind. Require a 32-byte client nonce, the host's
+`Challenge.windowSharing` echo, a Mac and purpose byte 3 in the v2 signature. Reject combined probe,
+files-only and input-only hellos. An accepted window login returns `HostCapabilities.windowSharing`
+and no display list. It skips `ScreenHandoff` and wake-on-connect. A request without an ID refreshes
+the session's picker. A selection consumes the other handles. Further requests can resize, bring
+forward a Stage Manager tile or change encoding for that same choice. Reconnection starts with a
+new picker. `HostSession` gates both messages and capture restarts. A lost selection must never
+choose a display. The browser relay speaks a separate protocol and never enters `SessionAdmission`.
+
 - **Auth**: Ed25519 device identities in Keychain, both ways (a synthetic host's lives in a key
   file of its own instead: Headless end-to-end testing in [testing.md](testing.md)). The client's `hello` carries a
   nonce; the host answers a challenge with its own nonce and `hostSignature` over both nonces and
@@ -90,8 +100,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   key fingerprint) that signs in takes the screen. Every other device's screen session is sent
   `disconnect` with `movedToName`/`movedToModel` (the new device's `Hello.clientName` and
   `deviceModel`) and torn down, and the new session waits for that (≤ 4 s) before it lists displays
-  and answers, so a virtual display or fitted mode the old one made is back first (Mac
-  `ScreenHandoff`, claimed in `HostSession.handshake`; PC `HostListener.TakeOverScreenAsync`).
+  and answers (Mac `ScreenHandoff` in `HostSession.handshake`, PC `HostListener.TakeOverScreenAsync`).
+  A Mac keeps each closing session in the handoff until it releases capture, input and display
+  ownership. A third connection waits for both earlier sessions, even if the middle one was
+  still waiting. A warm virtual display can survive for the usual reconnect grace period.
   Availability checks and files-only sessions never claim, so they displace nothing and are never
   displaced, and a file channel carries on as always; a Mac's Trackpad & Keyboard session neither
   takes nor loses the screen (no picture to fight over). The same device's older screen session is
@@ -414,7 +426,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
     `Diagnostics/session-freeze-….txt` beside the log (the 2026-12-08 log showed the actor blocked
     but couldn't name the call; read that file first next time). `abandon` closes the connection,
     stops the encoder and capture, and releases held keys, the clipboard watch, the awake assertion, Curtain, filled windows and the virtual
-    display at once, and drops it from the menu. `HostSessionTests` freezes a session to check it. A session that ends while
+    display at once, and drops it from the menu. The session actor itself must send the watchdog
+    reply. An empty actor call disappeared under optimization, so the detached caller reported
+    success even with an encoder stop permanently blocked. The existing
+    `aSessionFrozenInsideACallIsEndedFromOutside` test caught this in an optimized build.
+    A session that ends while
     its display is still being chosen releases it again once `resolve` returns: the teardown's
     release ran before the session held the display, and without the second one the display
     outlived every session (seen 2026-11-30, a display still main long after its session). `DisplayEnumerator`
@@ -478,8 +494,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `VideoStreamController.resetFirstFrame(epoch:requiringNewConfig:)`): only a frame after a
   `videoConfig` received since then counts (every new stream opens with one), so frames still
   coming from the stream it replaces stay hidden. An 8 s limit lets the picture through from a host
-  that never answers. Refits later in the session (a rotation, a resized window, Fit Display turned
-  on) keep showing the last picture until the new stream's frames replace it. Closing the screen
+  that never answers. Later resizes keep the previous picture, wait 200 ms for layout to settle
+  and coalesce changes while a refit is running. An answer or timeout (2 s during live resize)
+  requests the latest shape if it changed, including after a held session resumes. Closing the screen
   sends `disconnect` (`disconnect(endingSession: true)`), so a PC puts its mode back at once; a
   dropped connection or the app going to the background doesn't, and the PC holds the fitted mode
   for a reconnect (`DisplayHolds`, [windows-host.md](windows-host.md)).
@@ -597,6 +614,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   decoding a stream with every other frame skipped), so the change is just encoded again; a skipped
   forced keyframe is still owed, and any other failure (`.dropped`) still forces one.
   `VideoPacerTests` cover these on a fake encoder.
+  **Keep the callback stack bounded** (2026-12-12). A sustained stream to an iPad simulator
+  overflowed VideoToolbox's callback stack. Passing an optional function directly through
+  `Mutex.withLock`'s `inout` argument accumulated Swift reabstraction thunks even on reads.
+  The extra thread stack below cannot help a callback delivered on a different thread. Store
+  the function in `VideoEncoder.Receiver` and invoke it outside the lock. The regression in
+  `VideoPacerTests.encoderCallbackDepthStaysBounded` measures depth inside the real callback.
+  With the fix an optimized 3,000-frame run stayed at 18 frames of stack. This reproduces a
+  stack overflow, though the original #48 report had no trace to compare. Each submission
+  captures its own configuration and copies encoded bytes across all block-buffer segments.
   **Where VideoToolbox runs, and an encoder that stops working** (issue #48, 2026-12-09: Host 1.16
   overflowed a thread's stack inside VideoToolbox five times in 13 minutes on an M1 MacBook Air in
   Low Power Mode with an external display; the exact frames were never seen). Every call into

@@ -12,6 +12,25 @@ nonisolated enum PasswordPrompt: String, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+/// The host reports the kind of input it will accept. Moving between kinds invalidates
+/// an approval even if a second change brings the original kind back before Face ID ends.
+nonisolated enum PasswordFocus: Equatable, Sendable {
+    case unknown, ordinary, secureField, lockScreen, blocked
+
+    init(_ status: HostStatus?, host: HostNoun) {
+        guard let status else { self = .unknown; return }
+        if status.isDisplayAsleep == true || status.isScreenUnavailable == true || status.goingAway != nil {
+            self = .blocked
+        } else if status.isScreenLocked {
+            self = host.isWindows && status.controlsSecureDesktop != true ? .blocked : .lockScreen
+        } else if status.isSecureInputActive {
+            self = host.isWindows ? .blocked : .secureField
+        } else {
+            self = status.blockedAdminApp == nil ? .ordinary : .blocked
+        }
+    }
+}
+
 /// What Type Password does, decided from what is saved and what the host reports. macOS drops
 /// Casement Host's keystrokes while a password field, auth dialog, or the lock screen holds
 /// Secure Event Input, so then the password goes through the Mac's own Screen Sharing server
@@ -24,22 +43,22 @@ nonisolated enum TypePasswordDecision: Equatable, Sendable {
     /// Ask for one of the two things Type Password still needs.
     case ask(PasswordPrompt)
     /// Type it as keystrokes through the host, then Return.
-    case type(String)
+    case type
     /// Type it through the Mac's Screen Sharing server.
     case screenSharing
     /// Type it at a PC's lock screen through Casement Host (`LockScreenTyping`).
-    case lockScreen(String)
+    case lockScreen
 
-    static func decide(host: HostNoun, password: String?, hasAccountName: Bool, status: HostStatus?) -> TypePasswordDecision {
-        guard let password else { return .ask(.missing) }
-        if host.isWindows {
-            guard let status else { return .type(password) }
-            if status.isScreenLocked { return status.controlsSecureDesktop == true ? .lockScreen(password) : .nothing }
-            return status.isSecureInputActive ? .nothing : .type(password)
+    static func decide(host: HostNoun, hasPassword: Bool, hasAccountName: Bool, status: HostStatus?) -> TypePasswordDecision {
+        let focus = PasswordFocus(status, host: host)
+        guard focus != .blocked else { return .nothing }
+        guard hasPassword else { return .ask(.missing) }
+        switch focus {
+        case .unknown, .ordinary: return .type
+        case .lockScreen where host.isWindows: return .lockScreen
+        case .lockScreen, .secureField: return hasAccountName ? .screenSharing : .ask(.needsAccount)
+        case .blocked: return .nothing
         }
-        let blocked = status.map { $0.isSecureInputActive || $0.isScreenLocked } ?? false
-        guard blocked else { return .type(password) }
-        return hasAccountName ? .screenSharing : .ask(.needsAccount)
     }
 }
 
@@ -132,6 +151,9 @@ nonisolated struct AutoUnlock: Equatable, Sendable {
     /// that the next one-second poll takes back (Display sleep in connection.md), and a password
     /// typed at a Mac that isn't locked would land in whatever has the keyboard.
     static let settle: Duration = .milliseconds(1200)
+    /// Windows reports a session lock plus a connected helper. Its sign-in field has
+    /// its own wake delay, independent of the transient sleep report on a Mac.
+    static let windowsSettle: Duration = .milliseconds(200)
 
     /// App Lock is up, so its own Face ID comes first (set by `AppLock`, which the session
     /// model's test target doesn't build).

@@ -479,7 +479,7 @@ struct ControlStripPreview: View {
     var body: some View {
         ControlStrip(
             isCollapsed: .constant(false), dock: .constant(dock), stickyModifiers: .constant([]),
-            touchMode: .constant(.trackpad), onKey: { _, _ in }, onShowKeyboard: {}, onSendClipboard: {},
+            touchMode: .constant(.trackpad), onKey: { _, _ in }, onShowKeyboard: {}, onClipboard: { _ in },
             onSendPassword: {}, onHostCommand: { _ in }, onDisconnect: {}, entries: entries, shortcuts: shortcuts, host: host, isPreview: true)
             .allowsHitTesting(false)
             .scaleEffect(Self.scale)

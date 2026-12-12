@@ -7,8 +7,8 @@ import VantageCore
 ///
 /// A screen session claims the screen once it has signed in, before it lists displays. Every
 /// other device's screen session is told where the screen went (`disconnect` with `movedToName`
-/// and `movedToModel`) and ended, and the claim returns once they have torn down (a virtual display
-/// one of them made is gone) or `wait` has passed. Files-only sessions, availability checks and
+/// and `movedToModel`) and ended, and the claim returns once they have released the screen
+/// (a fitted display can stay warm) or `wait` has passed. Files-only sessions, availability checks and
 /// Trackpad & Keyboard never claim, so they never displace anything and are never displaced. The
 /// same device's older screen session is ended too: one left behind when the app was quit or
 /// relaunched would otherwise sit in the menu as a second device with no picture, and keep
@@ -18,48 +18,53 @@ actor ScreenHandoff {
     static let wait: Duration = .seconds(4)
 
     private let log = Log(.session)
-    private var screens: [ObjectIdentifier: (session: HostSession, key: String)] = [:]
+    // A closing session stays here until it has actually released its input and display.
+    // With three quick connections the newest waits for both earlier sessions, not just
+    // the middle one that may itself still be waiting for the first.
+    private var screens: [ObjectIdentifier: HostSession] = [:]
+    private var current: ObjectIdentifier?
+    private var waiters: [ObjectIdentifier: AsyncStream<ObjectIdentifier>.Continuation] = [:]
 
-    init() {}
+    func claim(_ session: HostSession, name: String, model: String) async -> Bool {
+        let id = ObjectIdentifier(session)
+        let previous = current.flatMap { screens[$0] }
+        current = id
+        screens[id] = session
+        var pending = Set(screens.keys).subtracting([id])
+        guard !pending.isEmpty else { return true }
 
-    /// `session`, of the device whose key fingerprint is `key`, takes the screen; `name` and
-    /// `model` are what that device calls itself (`Hello.clientName`, `Hello.deviceModel`).
-    func claim(_ session: HostSession, key: String, name: String, model: String) async {
-        let displaced = screens.values.filter { $0.session !== session }.map(\.session)
-        screens[ObjectIdentifier(session)] = (session, key)
-        guard !displaced.isEmpty else { return }
-        log.info("handing the screen to a new session: ending \(displaced.count) older one(s)")
         let started = ContinuousClock.now
-        let (ended, finished) = AsyncStream<Void>.makeStream()
-        for other in displaced {
-            screens[ObjectIdentifier(other)] = nil
-            // Owned by the displaced session's own teardown, which always finishes.
-            Task {
-                await other.endMovedTo(name: name, model: model)
-                finished.yield()
-            }
+        let (releases, continuation) = AsyncStream<ObjectIdentifier>.makeStream()
+        waiters[id] = continuation
+        if let previous, previous !== session {
+            Task { await previous.endMovedTo(name: name, model: model) }
         }
         let limit = Task {
-            try? await Task.sleep(for: Self.wait)
-            finished.finish()
+            do { try await Task.sleep(for: Self.wait) } catch { return }
+            continuation.finish()
         }
-        var count = 0
-        for await _ in ended {
-            count += 1
-            if count == displaced.count { break }
+        for await released in releases {
+            pending.remove(released)
+            if pending.isEmpty { break }
         }
         limit.cancel()
-        finished.finish()
-        let millis = Int((ContinuousClock.now - started) / .milliseconds(1))
-        if count == displaced.count {
+        waiters[id] = nil
+        continuation.finish()
+        guard current == id, !Task.isCancelled else { return false }
+        if pending.isEmpty {
+            let millis = Int((ContinuousClock.now - started) / .milliseconds(1))
             log.info("handed the screen over in \(millis) ms")
         } else {
-            log.error("\(displaced.count - count) displaced session(s) hadn't torn down after \(Self.wait.components.seconds) s; starting anyway")
+            log.error("\(pending.count) older session(s) still releasing the screen after \(Self.wait.components.seconds) s")
         }
+        return true
     }
 
-    /// `session` ended: it no longer holds the screen.
     func release(_ session: HostSession) {
-        screens[ObjectIdentifier(session)] = nil
+        let id = ObjectIdentifier(session)
+        guard screens.removeValue(forKey: id) != nil else { return }
+        if current == id { current = nil }
+        waiters.removeValue(forKey: id)?.finish()
+        for other in waiters.values { other.yield(id) }
     }
 }

@@ -55,9 +55,12 @@ public sealed class HelperClient : IDisposable
     }
 
     /// <summary>The helper is connected and the secure desktop (lock screen, administrator prompt, Ctrl+Alt+Del) has the input.</summary>
-    public bool IsSecureDesktopUp
+    public bool IsSecureDesktopUp => InputDesktop != HelperDesktopKind.Default;
+
+    // A change from one non-default desktop to another also invalidates duplication.
+    internal HelperDesktopKind InputDesktop
     {
-        get { lock (_lock) return _connected && _desktop != HelperDesktopKind.Default; }
+        get { lock (_lock) return _connected ? _desktop : HelperDesktopKind.Default; }
     }
 
     /// <summary>
@@ -87,28 +90,29 @@ public sealed class HelperClient : IDisposable
     /// </summary>
     public IDisposable StartCapture(string monitorDevice, int maxFps, Action<HelperFrame> onFrame, Action<string> onStopped)
     {
-        Channel<HelperMessage>? outgoing;
+        bool sent;
         lock (_lock)
         {
             _onFrame = onFrame;
             _onCaptureStopped = onStopped;
-            outgoing = _outgoing;
+            sent = _connected && _outgoing?.Writer.TryWrite(new HelperStartCapture(monitorDevice, (uint)Math.Clamp(maxFps, 1, 60))) == true;
         }
-        outgoing?.Writer.TryWrite(new HelperStartCapture(monitorDevice, (uint)Math.Clamp(maxFps, 1, 60)));
+        if (!sent) onStopped("the desktop helper could not start capture");
         return new CaptureLease(this, onFrame);
     }
 
     private void StopCapture(Action<HelperFrame> owner)
     {
-        Channel<HelperMessage>? outgoing;
         lock (_lock)
         {
             if (_onFrame != owner) return;
             _onFrame = null;
             _onCaptureStopped = null;
-            outgoing = _outgoing;
+            // Order lease changes with their commands. A delayed stop cannot
+            // overtake the next lease and stop its new capture.
+            if (_outgoing is { } outgoing && !outgoing.Writer.TryWrite(new HelperStopCapture()))
+                outgoing.Writer.TryComplete();
         }
-        outgoing?.Writer.TryWrite(new HelperStopCapture());
     }
 
     private async Task RunAsync(CancellationToken stop)
@@ -183,23 +187,28 @@ public sealed class HelperClient : IDisposable
         }
         _loggedWaiting = false;
 
-        var outgoing = Channel.CreateBounded<HelperMessage>(new BoundedChannelOptions(512) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
-        Action<HelperFrame>? capturing;
+        // TryWrite must report a full channel for capture control messages.
+        var outgoing = Channel.CreateBounded<HelperMessage>(new BoundedChannelOptions(512) { SingleReader = true });
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var connected = connection.Token;
         lock (_lock)
         {
             _outgoing = outgoing;
             _version = version;
-            capturing = _onFrame;
         }
         var writer = Task.Run(async () =>
         {
-            await foreach (var message in outgoing.Reader.ReadAllAsync(stop).ConfigureAwait(false))
-                await channel.SendAsync(message, stop).ConfigureAwait(false);
+            try
+            {
+                await foreach (var message in outgoing.Reader.ReadAllAsync(connected).ConfigureAwait(false))
+                    await channel.SendAsync(message, connected).ConfigureAwait(false);
+            }
+            finally { connection.Cancel(); }
         }, stop);
 
         try
         {
-            while (await channel.ReadAsync(stop).ConfigureAwait(false) is { } message)
+            while (await channel.ReadAsync(connected).ConfigureAwait(false) is { } message)
             {
                 switch (message)
                 {
@@ -234,6 +243,7 @@ public sealed class HelperClient : IDisposable
         }
         finally
         {
+            connection.Cancel();
             outgoing.Writer.TryComplete();
             try { await writer.ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }

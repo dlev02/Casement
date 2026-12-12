@@ -123,7 +123,19 @@ final class ClientSession {
     /// This connection is an input-only session: the device is the computer's trackpad and
     /// keyboard, and nothing asks for a picture.
     private(set) var isInputOnly = false
+    private(set) var isWindowSession = false
+    private(set) var windowChoices: WindowList?
+    private(set) var selectedWindow: SharedWindow?
+    private(set) var windowIcon: Data?
+    private var windowFPS: Int?
+    @ObservationIgnored private var windowCopyDeadline: ContinuousClock.Instant?
+    var windowPaused: Bool { isWindowSession && hostStatus?.isWindowPaused == true }
+    var mayControlWindow: Bool { !isWindowSession || activeConfig?.windowControl == true && !windowPaused }
+    var mayResizeWindow: Bool { isWindowSession && !windowPaused && activeConfig?.windowResize == true }
     private(set) var hostStatus: HostStatus?
+    /// A receipt for the current connection and input focus. Change it on the receive
+    /// path so an observer coalescing two status updates cannot miss a dismissed prompt.
+    private(set) var inputTargetRevision: UInt64 = 0
     /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
     /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
     /// power cut looks the same), and again once a connection is open.
@@ -197,7 +209,6 @@ final class ClientSession {
         self.deviceModel = ClientSession.hardwareModel()
         self.fileLink = FileLink(files: files ?? FileTransferController(), identity: identity,
                                  clientName: deviceName, clientModel: deviceModel)
-        adopt(fileLink)
         for name in DisplayFrameRate.changeNotifications {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.frameRateMayHaveChanged() }
@@ -208,9 +219,8 @@ final class ClientSession {
     /// Moves files to `link` (the Mac's shared one) before connecting.
     func useFileLink(_ link: FileLink) {
         guard link !== fileLink else { return }
-        fileLink.screenDidEnd()
+        fileLink.screenDidEnd(ObjectIdentifier(self))
         fileLink = link
-        adopt(link)
     }
 
     private func adopt(_ link: FileLink) {
@@ -242,10 +252,12 @@ final class ClientSession {
 
     var fingerprint: String { identity.fingerprint }
 
-    func connect(to device: SavedDevice, viewport: Viewport, pairingCode: String? = nil, inputOnly: Bool? = nil) {
+    func connect(to device: SavedDevice, viewport: Viewport, pairingCode: String? = nil, inputOnly: Bool? = nil,
+                 window: Bool? = nil) {
         if self.device?.id != device.id { hasConnected = false }
         disconnect()
-        if let inputOnly { isInputOnly = inputOnly }
+        if let window { isWindowSession = window }
+        if let inputOnly { isInputOnly = inputOnly && !isWindowSession }
         pairingError = nil
         lastFailure = nil
         failingSince = nil
@@ -317,9 +329,13 @@ final class ClientSession {
     func holdForBackground() -> Bool {
         guard state == .connected, !isHeldInBackground else { return false }
         isHeldInBackground = true
+        if isWindowSession {
+            inputTargetRevision &+= 1
+            windowCopyDeadline = nil
+        }
         resumedPictureCheck?.cancel()
         awaitingResumedFrame = false
-        if !isInputOnly {
+        if !isInputOnly, !isWindowSession || selectedWindow != nil {
             if hostOffersStreamPause {
                 send(.streamPause(StreamPause(paused: true)))
             } else if wantsMacAudio, hostOffersAudio {
@@ -341,7 +357,7 @@ final class ClientSession {
         isHeldInBackground = false
         guard state == .connected else { return false }
         log.info("back: resuming the held connection")
-        guard !isInputOnly else { return true }
+        guard !isInputOnly, !isWindowSession || selectedWindow != nil else { return true }
         if hostOffersStreamPause {
             send(.streamPause(StreamPause(paused: false)))
         } else {
@@ -350,9 +366,7 @@ final class ClientSession {
         }
         // The view may have changed shape meanwhile (the app switcher's snapshots rotate it), and
         // Low Power Mode may have come or gone.
-        if wantsFitDisplay, hostOffersDisplayFitting, case .fitViewport(let asked)? = lastRequest?.selection, asked != viewport {
-            sendStreamRequest(useVirtualDisplay: true)
-        }
+        requestLatestFitIfNeeded()
         frameRateMayHaveChanged()
         watchForResumedPicture()
         return true
@@ -385,10 +399,11 @@ final class ClientSession {
         awaitingResumedFrame = false
         resumedPictureCheck?.cancel()
         resumedPictureCheck = nil
-        fileLink.screenDidEnd() // files keep moving on a Mac that allows it
+        fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a Mac that allows it
         let oldChannel = channel
         channel = nil
         state = .idle
+        clearWindow()
         activeConfig = nil
         hostStatus = nil
         stopAwaitingFittedStream()
@@ -403,7 +418,66 @@ final class ClientSession {
     // MARK: Sending
 
     func send(_ message: Message) {
+        if isWindowSession {
+            switch message {
+            case .pointerEvent, .scrollEvent, .keyEvent, .textInput, .clipboard:
+                guard mayControlWindow, !isHeldInBackground else { return }
+                if case .keyEvent(let key) = message, key.isDown, !key.isRepeat,
+                   (key.keyCode == 0x08 || key.keyCode == 0x07),
+                   key.modifiers.intersection([.command, .control, .option, .shift]) == .command {
+                    // Only the window asked to Copy or Cut can replace this device's clipboard.
+                    windowCopyDeadline = .now + .seconds(3)
+                }
+            case .hostCommand(let command) where command.command == .releaseAllInput: break
+            case .requestKeyframe, .streamPause, .windowOptions, .qualityFeedback, .audioRequest:
+                guard selectedWindow != nil else { return }
+            case .windowRequest, .ping: break
+            default: return
+            }
+        }
         channel?.sendDetached(message)
+    }
+
+    private func clearWindow() {
+        windowChoices = nil
+        selectedWindow = nil
+        windowIcon = nil
+        windowFPS = nil
+        windowCopyDeadline = nil
+    }
+
+    func refreshWindows() {
+        guard isWindowSession, state == .connected, selectedWindow == nil else { return }
+        windowChoices = nil
+        send(.windowRequest(WindowRequest()))
+    }
+
+    func chooseWindow(_ choice: SharedWindow) {
+        guard isWindowSession, state == .connected, selectedWindow == nil,
+              let windowChoices, windowChoices.windows.contains(choice) else { return }
+        selectedWindow = choice
+        windowIcon = windowChoices.icons[choice.iconID]
+        self.windowChoices = nil
+        requestWindow()
+        if wantsMacAudio, hostOffersAudio { send(.audioRequest(AudioRequest(enabled: true))) }
+    }
+
+    func bringWindowForward() {
+        guard windowPaused, let selectedWindow, state == .connected, !isHeldInBackground else { return }
+        send(.windowRequest(WindowRequest(id: selectedWindow.id, bringForward: true)))
+    }
+
+    func resizeWindow(to size: Viewport) {
+        guard mayResizeWindow else { return }
+        requestWindow(size)
+    }
+
+    private func requestWindow(_ size: Viewport? = nil) {
+        guard state == .connected, !isHeldInBackground, let selectedWindow else { return }
+        let fps = min(120, max(1, DisplayFrameRate.current()))
+        windowFPS = fps
+        send(.windowRequest(WindowRequest(id: selectedWindow.id, resize: size, quality: wantsQuality, targetFPS: fps,
+                                          preferredCodec: device?.preferredCodec)))
     }
 
     /// "100.64.0.7" or "fd7a:115c:a1e0::7" from a resolved endpoint, without the port or an
@@ -424,11 +498,19 @@ final class ClientSession {
     /// of keeping the old one's shape inside black bars. A host streaming its fixed display has
     /// its own shape whatever this view's is, so nothing is sent for it.
     func updateViewport(_ viewport: Viewport) {
-        guard viewport != self.viewport else { return }
+        guard viewport.widthPoints > 0, viewport.heightPoints > 0, viewport.scale > 0,
+              viewport != self.viewport else { return }
         self.viewport = viewport
-        guard state == .connected, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting else { return }
-        // Before the first picture the host's answer brings the refit: one request at a time.
-        guard !isAwaitingFittedStream else { return }
+        requestLatestFitIfNeeded()
+    }
+
+    /// Keep one resize in flight while a display mode changes. A fold or a rapid live
+    /// resize only needs the last shape once the host answers the previous request.
+    private func requestLatestFitIfNeeded() {
+        guard !isWindowSession, state == .connected, !isInputOnly, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting,
+              fitRequestedViewport == nil, case .fitViewport(let asked)? = lastRequest?.selection,
+              asked != viewport else { return }
+        awaitFittedStream(for: viewport, holdPicture: false)
         sendStreamRequest(useVirtualDisplay: true)
     }
 
@@ -449,6 +531,10 @@ final class ClientSession {
     /// isn't sent 120 fps, and gets 120 back once it can show them.
     private func frameRateMayHaveChanged() {
         let fps = DisplayFrameRate.current()
+        if isWindowSession {
+            if min(120, fps) != windowFPS { requestWindow() }
+            return
+        }
         guard state == .connected, !isHeldInBackground, !isAwaitingFittedStream, var request = lastRequest, request.targetFPS != fps else { return }
         log.info("asking for \(fps) fps (was \(request.targetFPS))")
         request.targetFPS = fps
@@ -469,6 +555,10 @@ final class ClientSession {
     func setQuality(_ preset: QualityPreset) {
         let changed = wantsQuality != preset
         qualityOverride = preset
+        if isWindowSession {
+            if changed { requestWindow() }
+            return
+        }
         guard changed, state == .connected, var request = lastRequest else { return }
         request.quality = preset
         lastRequest = request
@@ -486,18 +576,20 @@ final class ClientSession {
     private var fitRequestedViewport: Viewport?
     private var fitWaitLimit: Task<Void, Never>?
 
-    private func awaitFittedStream(for viewport: Viewport) {
-        isAwaitingFittedStream = true
+    private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true) {
+        isAwaitingFittedStream = holdPicture
         fitRequestedViewport = viewport
-        onFitRequested?()
+        if holdPicture { onFitRequested?() }
         fitWaitLimit?.cancel()
         let id = connectionID
         // A host that never answers (an older one, a capture that won't start) still gets its
         // picture shown once it has one.
         fitWaitLimit = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            do { try await Task.sleep(for: holdPicture ? .seconds(8) : .seconds(2)) } catch { return }
             guard let self, self.connectionID == id else { return }
             self.stopAwaitingFittedStream()
+            // A rotated viewport might otherwise be forgotten if the old request never answered.
+            self.requestLatestFitIfNeeded()
         }
     }
 
@@ -511,8 +603,8 @@ final class ClientSession {
     /// The host answered the fitted request: ask again if the view has changed shape since, else
     /// let the picture show.
     private func fittedStreamAnswered() {
-        if wantsFitDisplay, hostOffersDisplayFitting, viewport != fitRequestedViewport {
-            awaitFittedStream(for: viewport)
+        if wantsFitDisplay, hostOffersDisplayFitting, !isHeldInBackground, viewport != fitRequestedViewport {
+            awaitFittedStream(for: viewport, holdPicture: isAwaitingFittedStream)
             sendStreamRequest(useVirtualDisplay: true)
         } else {
             stopAwaitingFittedStream()
@@ -540,7 +632,7 @@ final class ClientSession {
         let enabled = wantsFitDisplay
         let changed = before != enabled
         if !enabled { stopAwaitingFittedStream() }
-        guard changed, state == .connected, hostOffersDisplayFitting else { return }
+        guard changed, state == .connected, !isInputOnly, hostOffersDisplayFitting else { return }
         sendStreamRequest(useVirtualDisplay: enabled)
         // On a Mac host, switch capture back to the main display first, then disconnect the now-
         // unused virtual display so capture isn't yanked out from under itself. A PC restores its
@@ -611,6 +703,7 @@ final class ClientSession {
             var connectedAt: ContinuousClock.Instant?
             progress = ConnectProgress(started: .now)
             state = reconnectAttempts == 0 ? .connecting : .reconnecting
+            clearWindow()
             activeConfig = nil
             hostStatus = nil
             lastRequest = nil
@@ -684,7 +777,12 @@ final class ClientSession {
                     return // Leave the pairing prompt visible until the user submits a code.
                 }
                 curtainStatus = nil
-                if isInputOnly {
+                if isWindowSession {
+                    guard capabilities?.windowSharing == true, hostPlatform == .macOS, displays.isEmpty else {
+                        throw ProtocolErrorMessage(code: "window", message: "Update Casement Host on the Mac to open a window.")
+                    }
+                    try await channel.send(.windowRequest(WindowRequest()))
+                } else if isInputOnly {
                     // A host that predates input-only sessions would sit waiting for a display.
                     guard capabilities?.inputOnlySessions == true else {
                         throw ProtocolErrorMessage(code: "inputOnly",
@@ -695,19 +793,27 @@ final class ClientSession {
                     let request = streamRequest(useVirtualDisplay: wantsFitDisplay)
                     lastRequest = request
                     if wantsFitDisplay, hostOffersDisplayFitting { awaitFittedStream(for: viewport) }
+                    // Windows can open loopback while its display driver settles. Older Macs
+                    // open sound on the receive loop, so their display request stays first.
+                    let audio = wantsMacAudio && hostOffersAudio
+                    if audio, hostPlatform == .windows {
+                        try await channel.send(.audioRequest(AudioRequest(enabled: true)))
+                    }
                     try await channel.send(.selectDisplay(request))
-                    if wantsMacAudio, hostOffersAudio {
+                    if audio, hostPlatform != .windows {
                         try await channel.send(.audioRequest(AudioRequest(enabled: true)))
                     }
                     if wantsCurtain, hostOffersCurtain {
                         try await channel.send(.curtainRequest(CurtainRequest(enabled: true)))
                     }
                 }
+                guard connectionID == id, !Task.isCancelled else { await channel.close(); return }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
                 goingAway = nil
                 progress.signedIn = .now
+                inputTargetRevision &+= 1
                 state = .connected
                 hasConnected = true
                 lastFailure = nil
@@ -719,7 +825,8 @@ final class ClientSession {
                     // host sees it come from the same place as the session (its token is bound
                     // to that) even when the route was a Bonjour service.
                     let fileEndpoint = channel.remoteEndpoint ?? HostRoute.saved(host: device.host, port: port).endpoint
-                    fileLink.screenDidConnect(token: fileToken, capabilities: capabilities, endpoint: fileEndpoint, keys: keys)
+                    if capabilities?.filesOnlySessions != true { adopt(fileLink) }
+                    fileLink.screenDidConnect(ObjectIdentifier(self), token: fileToken, capabilities: capabilities, endpoint: fileEndpoint, keys: keys)
                 }
                 // No video for a while (the Mac's display asleep, a static screen) is normal:
                 // only the connection itself ending brings a reconnect.
@@ -729,13 +836,18 @@ final class ClientSession {
                         await channel.close()
                         self.channel = nil
                         isHeldInBackground = false
-                        fileLink.screenDidEnd() // files keep moving on a computer that allows it
+                        fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a computer that allows it
                         if let handoff = SessionHandoff(goodbye) {
                             log.notice("the screen moved to another device; not reconnecting")
                             state = .handedOff(handoff)
                         } else {
                             log.notice("the computer ended the session")
-                            state = .failed("\(HostNoun(hostPlatform ?? .macOS).theCapitalized) ended the session.")
+                            if isWindowSession {
+                                let reason = WindowEndReason(rawValue: goodbye.reason) ?? .unavailable
+                                state = .failed(reason.rawValue)
+                            } else {
+                                state = .failed("\(HostNoun(hostPlatform ?? .macOS).theCapitalized) ended the session.")
+                            }
                         }
                         return
                     }
@@ -750,7 +862,7 @@ final class ClientSession {
                 guard connectionID == id, !Task.isCancelled else { return }
                 log.notice("the screen moved to another device while signing in; not reconnecting")
                 self.channel = nil
-                fileLink.screenDidEnd()
+                fileLink.screenDidEnd(ObjectIdentifier(self))
                 state = .handedOff(handedOff.handoff)
                 return
             } catch let error as ProtocolErrorMessage {
@@ -760,7 +872,7 @@ final class ClientSession {
                 // The words name the computer ("Studio Mac's identity has changed…"); the code says which refusal.
                 log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .private)")
                 self.channel = nil
-                fileLink.screenDidEnd()
+                fileLink.screenDidEnd(ObjectIdentifier(self))
                 refusal = Self.refusal(of: error)
                 state = .failed(error.message)
                 return
@@ -778,11 +890,11 @@ final class ClientSession {
             route = nil
             path = nil
             remoteAddress = nil
-            fileLink.screenDidDrop() // an older Mac's file channel goes too; files wait for the next one
+            fileLink.screenDidDrop(ObjectIdentifier(self)) // an older Mac's file channel goes too; files wait for the next one
             if isHeldInBackground {
                 // Dropped while the app is away: nothing retries in the background; coming back does.
                 isHeldInBackground = false
-                fileLink.screenDidEnd()
+                fileLink.screenDidEnd(ObjectIdentifier(self))
                 state = .suspended
                 log.info("away: the held connection dropped; reconnecting on return")
                 return
@@ -791,7 +903,7 @@ final class ClientSession {
             reconnectAttempts += 1
             guard reconnectAttempts <= 40 else {
                 log.error("gave up reconnecting after 40 attempts")
-                fileLink.screenDidEnd()
+                fileLink.screenDidEnd(ObjectIdentifier(self))
                 state = .failed("Couldn’t reach the Mac. Check that Casement Host and Tailscale are running on both devices.")
                 return
             }
@@ -837,9 +949,14 @@ final class ClientSession {
         self.path = path
         let exchange = ClientHandshake(clientPublicKey: identity.publicKeyData, offersEncryption: rules.offersEncryption,
                                        requiresEncryption: rules.requiresEncryption)
-        let features = isInputOnly
-            ? ClientFeatures(dictation: true, inputOnly: true)
-            : ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true, stillFrame: true)
+        let features: ClientFeatures
+        if isWindowSession {
+            features = ClientFeatures(macAudio: true, fileTransfer: true, stillFrame: true, windowSharing: true)
+        } else if isInputOnly {
+            features = ClientFeatures(dictation: true, inputOnly: true)
+        } else {
+            features = ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true, stillFrame: true)
+        }
         let hello = Hello(clientName: deviceName, deviceModel: deviceModel, appVersion: "1.0",
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
                           maxDecodeWidth: isInputOnly ? 0 : 4096, maxDecodeHeight: isInputOnly ? 0 : 2304, viewport: isInputOnly ? nil : viewport,
@@ -903,6 +1020,9 @@ final class ClientSession {
         // holds for exactly the key this computer just proved it has. On Tailscale with no key on
         // record, that item is what authenticates a never-seen computer's key; off Tailscale the
         // key is the one on record. A code the person typed (over Tailscale) goes instead.
+        if isWindowSession, challenge.windowSharing != true || challenge.hostPlatform != .macOS {
+            throw ProtocolErrorMessage(code: "window", message: "Update Casement Host on the Mac to open a window.")
+        }
         let typedCode = challenge.isPaired || !rules.mayLearnKey ? nil : pairingCode
         let account = challenge.isPaired || link != nil || typedCode != nil ? nil
             : namedAccount.flatMap { $0.hostPublicKey == hostPublicKey ? $0 : nil } ?? hostPublicKey.flatMap(AccountPairingItems.secret(for:))
@@ -913,7 +1033,7 @@ final class ClientSession {
             throw ProtocolErrorMessage(code: "route", message: HostRoute.Refusal.needsPairing.message(
                 deviceName: device?.name ?? challenge.hostName, host: HostNoun(challenge.hostPlatform ?? .macOS)))
         }
-        let transcript = exchange.transcript(for: challenge, purpose: .screen)
+        let transcript = exchange.transcript(for: challenge, purpose: AuthPurpose(hello: prepared))
         let signature = try identity.sign(transcript)
         // Unpaired: a code the person typed (over Tailscale) goes as before; otherwise the link's or
         // the account secret's proof over exactly what was signed. The secret never leaves this device.
@@ -991,7 +1111,7 @@ final class ClientSession {
     /// The host took the stream request: it said how it's doing or started sending.
     private static func answersStream(_ message: Message) -> Bool {
         switch message {
-        case .hostStatus, .streamConfig, .videoConfig, .videoFrame: true
+        case .hostStatus, .streamConfig, .videoConfig, .videoFrame, .windowList: true
         default: false
         }
     }
@@ -1009,11 +1129,19 @@ final class ClientSession {
         case .cursorShape(let shape):
             onCursorShape?(shape)
         case .clipboard(let payload):
+            if isWindowSession {
+                let deadline = windowCopyDeadline
+                windowCopyDeadline = nil
+                guard mayControlWindow, !isHeldInBackground, let deadline, deadline > .now else { return }
+            }
             onClipboard?(payload)
+        case .windowList(let list):
+            if isWindowSession, selectedWindow == nil { windowChoices = list }
         case .streamConfig(let config):
+            guard !isWindowSession || selectedWindow != nil && config.windowControl != nil else { return }
             activeConfig = config
             streamStats = nil // a new stream starts at its own bitrate
-            if isAwaitingFittedStream { fittedStreamAnswered() }
+            if fitRequestedViewport != nil { fittedStreamAnswered() }
         case .streamStats(let stats):
             streamStats = stats
         case .hostStatus(var status):
@@ -1027,6 +1155,12 @@ final class ClientSession {
             default: break
             }
             #endif
+            let noun = HostNoun(hostPlatform ?? .macOS)
+            if PasswordFocus(hostStatus, host: noun) != PasswordFocus(status, host: noun) ||
+                (isWindowSession && windowPaused != (status.isWindowPaused == true)) {
+                inputTargetRevision &+= 1
+                windowCopyDeadline = nil
+            }
             if let reason = status.goingAway {
                 goingAway = reason
                 log.notice("the computer is going away: \(reason.rawValue, privacy: .public)")

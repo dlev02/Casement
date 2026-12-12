@@ -8,25 +8,25 @@ import VantageCore
 extension RemoteSessionLayout {
     /// Pointer and keys go to the Mac.
     private var sendsInput: Bool {
-        model.isConnected && !model.isViewOnly && !AppLock.shared.isLocked
+        model.isLive && session.mayControlWindow && !model.isViewOnly && !AppLock.shared.isLocked
     }
 
     @ViewBuilder var macSessionSurface: some View {
         #if DEBUG
         RemoteSessionNSRepresentable(input: model.input, video: model.video, sendsInput: sendsInput,
-                                     capturesShortcuts: model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
+                                     capturesShortcuts: !model.isWindowSession && model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
                                      pasteModifier: host.isWindows ? .control : .command,
                                      stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
-                                     onPaste: { model.pasteThroughClipboard() },
+                                     onPaste: { model.pasteThroughClipboard(allowFiles: $0) },
                                      onTopEdgeReveal: { model.showsFullScreenExit = $0 },
                                      onEnteredFullScreenCapture: { model.fullScreenEntered() },
                                      keyProbe: MacSessionOptions.keyProbe ? macKeyProbe : nil)
         #else
         RemoteSessionNSRepresentable(input: model.input, video: model.video, sendsInput: sendsInput,
-                                     capturesShortcuts: model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
+                                     capturesShortcuts: !model.isWindowSession && model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
                                      pasteModifier: host.isWindows ? .control : .command,
                                      stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
-                                     onPaste: { model.pasteThroughClipboard() },
+                                     onPaste: { model.pasteThroughClipboard(allowFiles: $0) },
                                      onTopEdgeReveal: { model.showsFullScreenExit = $0 },
                                      onEnteredFullScreenCapture: { model.fullScreenEntered() })
         #endif
@@ -41,10 +41,11 @@ extension RemoteSessionLayout {
         switch session.state {
         case .connected:
             var parts: [String] = []
-            if let display = session.activeConfig?.display {
+            if model.isWindowSession { parts.append(device.name) }
+            else if let display = session.activeConfig?.display {
                 parts.append("\(Int(display.pointWidth)) × \(Int(display.pointHeight))")
             }
-            if model.isViewOnly { parts.append("View Only") }
+            if !model.isChoosingWindow && (model.isViewOnly || model.windowIsViewOnly) { parts.append("View Only") }
             return parts.joined(separator: " · ")
         case .connecting, .authenticating: return "Connecting…"
         case .reconnecting, .suspended: return "Reconnecting…"
@@ -56,46 +57,58 @@ extension RemoteSessionLayout {
     }
 
     @ToolbarContentBuilder var macToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Toggle(isOn: $model.isViewOnly) {
-                Label("View Only", systemImage: "eye")
-            }
-            .help("Watch \(host.the) without sending the pointer or keys")
-            .accessibilityIdentifier("session.mac.viewOnly")
-            Toggle(isOn: $model.capturesShortcuts) {
-                Label("Send Keyboard Shortcuts", systemImage: "command")
-            }
-            .help(model.capturesShortcuts ? "⌘Q, ⌘W and other shortcuts go to \(host.the). ⌃⌥⌘ shortcuts stay with Casement."
-                                          : "⌘Q, ⌘W, ⌘H, ⌘M and ⌘, act on Casement")
-            .accessibilityIdentifier("session.mac.captureShortcuts")
-            Menu {
-                ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
-                    Button { model.sendShortcut(shortcut) } label: {
-                        Label(shortcut.label, systemImage: shortcut.symbol)
-                    }
+        if !model.isChoosingWindow && !AppLock.shared.isLocked {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Toggle(isOn: $model.isViewOnly) {
+                    Label("View Only", systemImage: "eye")
                 }
-                Divider()
-                Button { model.sendHostCommand(.sleepDisplay) } label: { Label("Sleep Display", systemImage: "moon") }
-                Button { model.sendHostCommand(.lockScreen) } label: { Label("Lock \(host.name)", systemImage: "lock") }
-            } label: {
-                Label(host.name, systemImage: host.symbol)
+                .help("Watch \(host.the) without sending the pointer or keys")
+                .accessibilityIdentifier("session.mac.viewOnly")
+                .disabled(!session.mayControlWindow)
+                if model.isWindowSession {
+                    Toggle(isOn: Binding(get: { model.isMacAudioOn }, set: { _ in model.toggleMacAudio() })) {
+                        Label("App Audio", systemImage: model.isMacAudioOn ? "speaker.wave.2" : "speaker.slash")
+                    }
+                    .disabled(!model.isMacAudioAvailable)
+                    .help("Play sound from this app, including its other windows")
+                    .accessibilityIdentifier("session.mac.appAudio")
+                } else {
+                    Toggle(isOn: $model.capturesShortcuts) {
+                        Label("Send Keyboard Shortcuts", systemImage: "command")
+                    }
+                    .help(model.capturesShortcuts ? "⌘Q, ⌘W and other shortcuts go to \(host.the). ⌃⌥⌘ shortcuts stay with Casement."
+                                                  : "⌘Q, ⌘W, ⌘H, ⌘M and ⌘, act on Casement")
+                    .accessibilityIdentifier("session.mac.captureShortcuts")
+                    Menu {
+                        ForEach(HostShortcut.sessionMenu(for: model.hostPlatform)) { shortcut in
+                            Button { model.sendShortcut(shortcut) } label: {
+                                Label(shortcut.label, systemImage: shortcut.symbol)
+                            }
+                        }
+                        Divider()
+                        Button { model.sendHostCommand(.sleepDisplay) } label: { Label("Sleep Display", systemImage: "moon") }
+                        Button { model.sendHostCommand(.lockScreen) } label: { Label("Lock \(host.name)", systemImage: "lock") }
+                    } label: {
+                        Label(host.name, systemImage: host.symbol)
+                    }
+                    .help("\(host.name) shortcuts")
+                    .disabled(!model.isConnected)
+                }
+                Button { model.isPickingFiles = true } label: {
+                    Label("Send Files", systemImage: StripItem.sendFile.symbol)
+                }
+                .help("Send files to \(device.name)")
+                .disabled(!model.canSendFiles)
             }
-            .help("\(host.name) shortcuts")
-            .disabled(!model.isConnected)
-            Button { model.isPickingFiles = true } label: {
-                Label("Send Files", systemImage: StripItem.sendFile.symbol)
+            // The way out stands apart from the controls.
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.disconnect() } label: {
+                    Label("Disconnect", systemImage: "xmark.circle")
+                }
+                .help("Disconnect from \(device.name)")
+                .accessibilityIdentifier("session.toolbar.disconnect")
             }
-            .help("Send files to \(device.name)")
-            .disabled(!model.canSendFiles)
-        }
-        // The way out stands apart from the controls.
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            Button { model.disconnect() } label: {
-                Label("Disconnect", systemImage: "xmark.circle")
-            }
-            .help("Disconnect from \(device.name)")
-            .accessibilityIdentifier("session.toolbar.disconnect")
         }
     }
 

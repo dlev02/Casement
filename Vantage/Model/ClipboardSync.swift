@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import CoreTransferable
 import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
@@ -102,11 +103,41 @@ enum ClipboardSync {
     }
 
     /// Bigger than this (about 40 MP) a picture isn't converted at all: its PNG wouldn't fit.
-    static let maxImagePixels: CGFloat = 40_000_000
+    nonisolated static let maxImagePixels: CGFloat = 40_000_000
 
     /// The pasteboard's change count as of Casement's own last read or write.
     static var ownChangeCount: Int { lastChangeCount }
 }
+
+#if os(iOS)
+/// A copy supplied directly by the system Paste button. Use that one item only, without
+/// another read of the general pasteboard or a change to the person's paste permission.
+nonisolated struct SystemClipboardItem: Transferable {
+    let payload: ClipboardPayload
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .png) { bytes in
+            Self(payload: ClipboardPayload(imagePNG: bytes))
+        }
+        DataRepresentation(importedContentType: .image) { bytes in
+            guard let image = UIImage(data: bytes),
+                  image.size.width * image.size.height * image.scale * image.scale <= ClipboardSync.maxImagePixels,
+                  let png = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
+            return Self(payload: ClipboardPayload(imagePNG: png))
+        }
+        DataRepresentation(importedContentType: .rtf) { bytes in
+            let text = try NSAttributedString(data: bytes, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                              documentAttributes: nil).string
+            return Self(payload: ClipboardPayload(text: text, rtf: bytes))
+        }
+        ProxyRepresentation(importing: { (url: URL) in
+            guard !url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+            return Self(payload: ClipboardPayload(text: url.absoluteString))
+        })
+        ProxyRepresentation(importing: { (text: String) in Self(payload: ClipboardPayload(text: text)) })
+    }
+}
+#endif
 
 /// "Offer to Send What I Copy": something copied in another app while Casement was away is
 /// offered once the session is back on screen. Only the change count and the kinds the pasteboard
@@ -209,6 +240,20 @@ enum ClipboardSync {
     /// For ⌘V paste-through: the clipboard, only if it changed since it was last sent or written
     /// here, else nil. Call only from the paste itself.
     static func changedPayload() -> ClipboardPayload? { general.changedPayload() }
+
+    /// Called only for a paste chord in an active Mac window session. A Finder copy should
+    /// transfer the files rather than sending the filenames as plain text.
+    static func windowPaste() -> (files: [URL], payload: ClipboardPayload?) {
+        let board = general.pasteboard
+        guard !general.isPrivate else { return ([], nil) }
+        if board.types?.contains(.fileURL) == true {
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            return (urls?.filter(\.isFileURL) ?? [], nil)
+        }
+        // The person may have copied this from a different window on a different Mac.
+        // Comparing against a process-wide last payload would paste that Mac's old clipboard.
+        return ([], payloadForSending().payload)
+    }
 }
 
 /// One pasteboard's side of clipboard sync, injectable for tests (`NSPasteboard(name:)`).
@@ -277,7 +322,13 @@ final class PasteboardSync {
         return fitted.isEmpty ? nil : fitted
     }
 
+    var isPrivate: Bool {
+        let types = pasteboard.types ?? []
+        return types.contains(.init("org.nspasteboard.ConcealedType")) || types.contains(.init("org.nspasteboard.TransientType"))
+    }
+
     private func read() -> ClipboardPayload {
+        guard !isPrivate else { return ClipboardPayload() }
         var payload = ClipboardPayload()
         payload.text = pasteboard.string(forType: .string)
         payload.rtf = pasteboard.data(forType: .rtf)
@@ -298,7 +349,7 @@ enum PasteNote: Equatable {
     /// iOS's paste prompt was declined, so nothing went.
     case declined
     /// The read came back empty without a prompt (Deny, or a failed read).
-    case unreadable
+    case unreadable(ClipboardCommand, revision: UInt64, id: UUID)
     /// It went, after the prompt: once, how to stop iOS asking each time.
     case allowTip
 }
