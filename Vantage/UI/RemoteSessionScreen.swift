@@ -251,7 +251,8 @@ struct RemoteSessionLayout: View {
                     // picture the connecting card has the lock and its Unlock.
                     if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
                         HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
-                                         typingState: model.screenSharingTyping) { model.typePassword() }
+                                         typingState: model.screenSharingTyping, onUnlock: { model.typePassword() },
+                                         onEscape: model.canSendEscapeToHiddenWindow ? { model.sendEscapeToHiddenWindow() } : nil)
                             .padding(.top, 12)
                             .padding(.horizontal, 12)
                             .transition(bannerTransition)

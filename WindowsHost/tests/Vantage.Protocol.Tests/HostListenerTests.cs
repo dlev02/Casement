@@ -22,7 +22,8 @@ internal sealed class TestHost : IAsyncDisposable
 
     public TestHost(string? pairingCode = "246810", bool displayAsleep = false, string? clipboardText = null, TimeSpan? captureFailsFor = null,
                     IPeerDirectory? peers = null, TimeSpan? pasteRestoreDelay = null, bool captureUnsupported = false,
-                    IVideoEncoderFactory? encoders = null, IAudioSource? audio = null, IDisplayFitter? displayFitter = null)
+                    IVideoEncoderFactory? encoders = null, IAudioSource? audio = null, IDisplayFitter? displayFitter = null,
+                    IHostStatusSource? status = null)
     {
         Files = new RecordingFileStore(Directory.CreateDirectory(Path.Combine(Root, "received")).FullName);
         Display = new FakeDisplay(displayAsleep, displayAsleep, NullLogger.Instance);
@@ -39,7 +40,7 @@ internal sealed class TestHost : IAsyncDisposable
             DisplayFitter = displayFitter,
             CreateInputSink = () => Input,
             Clipboard = Clipboard,
-            Status = Display,
+            Status = status ?? Display,
             Power = Display,
             Files = Files,
             Peers = peers,
@@ -481,6 +482,44 @@ public class HostListenerTests
         }
         Assert.Equal(["caption", "second"], heard.Select(p => p.Text));
         Assert.All(heard, p => Assert.Null(p.ImagePNG));
+        connection.Close();
+    }
+
+    private sealed class BlockedPrompt(bool canEscape) : IHostStatusSource, IDisposable
+    {
+        public HostConditions Current { get; } = new(false, true, false, null, CanSendEscape: canEscape);
+        public IDisposable Watch(Action onChanged) => this;
+        public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyACancellableHiddenWindowReceivesPlainEscape(bool canEscape)
+    {
+        using var prompt = new BlockedPrompt(canEscape);
+        await using var host = new TestHost(status: prompt);
+        var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
+        await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
+        var status = await Loopback.Next<HostStatus>(connection);
+        Assert.True(status.IsSecureInputActive);
+        Assert.Equal(canEscape ? true : (bool?)null, status.CanSendEscape);
+        await Loopback.Next<VideoFrame>(connection);
+        var escape = new KeyEvent { KeyCode = 0x35, IsDown = true };
+        var release = new KeyEvent { KeyCode = 0x31, IsDown = false };
+        await connection.SendAsync(new PointerEvent { Action = PointerAction.Down, X = 40, Y = 25 });
+        await connection.SendAsync(new TextInput { Text = "blocked" });
+        await connection.SendAsync(release with { IsDown = true });
+        await connection.SendAsync(escape with { Modifiers = KeyModifiers.Command });
+        await connection.SendAsync(escape);
+        await connection.SendAsync(release);
+        await connection.SendAsync(new Ping { SentAtNanos = 12 });
+        Assert.Equal(12ul, (await Loopback.Next<Pong>(connection)).EchoNanos);
+        lock (host.Input.Events)
+        {
+            Assert.Empty(host.Input.Texts);
+            Assert.Equal<IMessage>(canEscape ? [escape, release] : [release], host.Input.Events);
+        }
         connection.Close();
     }
 

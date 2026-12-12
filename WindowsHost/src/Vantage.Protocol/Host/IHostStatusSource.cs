@@ -43,5 +43,7 @@ public interface IHostStatusSource
 /// <c>HostStatus.controlsSecureDesktop</c> (true only; false is left out).
 /// </param>
 /// <param name="DesktopRevision">Local only. A session reattach can invalidate capture without a visible status change.</param>
+/// <param name="CanSendEscape">The foreground window excludes capture but accepts an ordinary Escape on this desktop.</param>
 public sealed record HostConditions(bool IsScreenLocked, bool IsSecureDesktop, bool IsDisplayAsleep, string? Message,
-                                    string? BlockedAdminApp = null, bool ControlsSecureDesktop = false, int DesktopRevision = 0);
+                                    string? BlockedAdminApp = null, bool ControlsSecureDesktop = false, int DesktopRevision = 0,
+                                    bool CanSendEscape = false);

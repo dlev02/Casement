@@ -162,7 +162,8 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
         // service does not make such a window shareable. Never send its title.
         var blocked = !_locked && (_hiddenWindow || (_secureDesktop && !helper));
         var message = _locked ? LockedMessage : _hiddenWindow ? HiddenWindowMessage : blocked ? SecureDesktopMessage : null;
-        return new HostConditions(_locked, blocked, _displayOff, message, _locked || blocked ? null : _blockedAdminApp, helper, _desktopRevision);
+        return new HostConditions(_locked, blocked, _displayOff, message, _locked || blocked ? null : _blockedAdminApp, helper,
+                                  _desktopRevision, CanSendEscape: blocked && _hiddenWindow && !_parked && !_displayOff);
     }
 
     private void HelperChanged()

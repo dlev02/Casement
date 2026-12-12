@@ -311,7 +311,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   lets the device offer Unlock. Every 500 ms while watched, `SessionStatusMonitor` checks the
   input desktop and whether the foreground window on the regular desktop has a display
   affinity restriction. For the latter the host sends an explanation without a window title,
-  sets `isSecureInputActive` and admits only Escape and releases until the window changes.
+  sets `isSecureInputActive` and accepts only releases and an unmodified Escape. The optional
+  `canSendEscape` lets the device put an Esc key on that banner. It is absent on an inaccessible
+  secure desktop, on the lock screen and from older hosts. An Esc from the banner sends the
+  same key as a hardware keyboard. It cannot approve the prompt or reveal protected content.
   Windows can mask content without reporting affinity. The two sides negotiate
   `HelperPipe.Version` (Pipe versions, below). Updating an installed service requires turning
   the switch off and on at the PC. Logs: `%ProgramData%\Casement Host Service\{install,service,helper}.log`.
@@ -588,7 +591,7 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 75 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 77 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

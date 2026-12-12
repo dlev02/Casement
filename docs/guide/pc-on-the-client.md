@@ -22,7 +22,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   clicks and typing don't reach it…", `AdminAppText`) until a press reaches an ordinary window. A PC
   whose Casement Host Service is connected sends `hostStatus.controlsSecureDesktop: true`: its lock
   screen and UAC prompts are in the picture and take input (no secure-desktop banner comes, since
-  `isSecureInputActive` stays false). **Unlocking** (2026-11-30): a PC's sign-in is a PIN or
+  `isSecureInputActive` stays false). A window on the regular desktop can still exclude itself
+  from capture. With `isSecureInputActive` and `canSendEscape` set, the banner offers Esc,
+  including on a touch device with no hardware keyboard. This sends one unmodified key press.
+  An inaccessible desktop has no such button. Neither state offers password entry or paste.
+  **Unlocking** (2026-11-30): a PC's sign-in is a PIN or
   password alone, kept like a Mac's password (`DeviceSecrets.password`, no account name; Edit
   Computer's PC Sign-In, or Save Password… on the banner, whose sheet shows one field for a PC).
   The lock banner reads "The PC is locked" with `HostUnlockOffer`'s button when

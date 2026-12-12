@@ -487,6 +487,9 @@ public struct HostStatus: Codable, Sendable, Equatable {
     /// administrator prompts, Ctrl+Alt+Del), so a locked PC can be unlocked from here and
     /// `isSecureInputActive` stays false. Nil from Macs, older hosts and PCs without it.
     public var controlsSecureDesktop: Bool?
+    /// Windows hides the foreground window but permits an ordinary Escape on this desktop.
+    /// Nil for inaccessible desktops, older hosts and Macs.
+    public var canSendEscape: Bool?
     /// Sent once, just before the host closes every connection on its way out: Casement Host is
     /// quitting (the Mac stays logged in, so the device doesn't offer Log In for this outage), or
     /// the Mac is restarting, logging out or shutting down. Nil in every other status, from older
@@ -495,7 +498,7 @@ public struct HostStatus: Codable, Sendable, Equatable {
 
     public init(isScreenLocked: Bool, isSecureInputActive: Bool, inputPath: HostInputPath, message: String? = nil,
                 isDisplayAsleep: Bool? = nil, isScreenUnavailable: Bool? = nil, blockedAdminApp: String? = nil,
-                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil) {
+                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil, canSendEscape: Bool? = nil) {
         self.isScreenLocked = isScreenLocked
         self.isSecureInputActive = isSecureInputActive
         self.inputPath = inputPath
@@ -504,6 +507,7 @@ public struct HostStatus: Codable, Sendable, Equatable {
         self.isScreenUnavailable = isScreenUnavailable
         self.blockedAdminApp = blockedAdminApp
         self.controlsSecureDesktop = controlsSecureDesktop
+        self.canSendEscape = canSendEscape
         self.goingAway = goingAway
     }
 }

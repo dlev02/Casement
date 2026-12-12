@@ -252,6 +252,11 @@ public class GoldenVectorTests
             IsScreenLocked = true, IsSecureInputActive = false, InputPath = HostInputPath.Native, Message = "The PC is locked",
             ControlsSecureDesktop = true,
         }),
+        ("hostStatusHiddenWindow", new HostStatus
+        {
+            IsScreenLocked = false, IsSecureInputActive = true, InputPath = HostInputPath.Native, Message = "Windows is hiding this window.",
+            CanSendEscape = true,
+        }),
         ("hostStatusGoingAway", new HostStatus
         {
             IsScreenLocked = false, IsSecureInputActive = false, InputPath = HostInputPath.Native, GoingAway = "quitting",

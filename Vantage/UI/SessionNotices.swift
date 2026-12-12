@@ -17,6 +17,7 @@ struct HostStatusBanner: View {
     /// Screen Sharing typing the password, shown in place of the button.
     var typingState: ScreenSharingTypingState?
     var onUnlock: () -> Void = {}
+    var onEscape: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Whether there's anything to explain. A locked PC whose host controls the secure desktop
@@ -52,7 +53,8 @@ struct HostStatusBanner: View {
 
     /// The button's place holds either the button or the typing; the button keeps its size while
     /// hidden, so the capsule doesn't jump between them.
-    private var showsButton: Bool { offer != nil && typingState == nil }
+    private var showsButton: Bool { onEscape != nil || (offer != nil && typingState == nil) }
+    private var hasAccessory: Bool { showsButton || typingState != nil }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -61,7 +63,16 @@ struct HostStatusBanner: View {
             Text(text)
                 .font(.callout)
             Spacer(minLength: 0)
-            if offer != nil || typingState != nil {
+            if let onEscape {
+                Button("Esc", action: onEscape)
+                    .font(.callout.weight(.semibold))
+                    .controlSize(.large)
+                    .buttonStyle(.onCardProminent)
+                    .prominentFill()
+                    .fixedSize()
+                    .accessibilityLabel("Send Escape to PC")
+                    .accessibilityIdentifier("session.hiddenWindow.escape")
+            } else if offer != nil || typingState != nil {
                 ZStack(alignment: .trailing) {
                     if let offer {
                         unlockButton(offer)
@@ -80,8 +91,8 @@ struct HostStatusBanner: View {
         }
         .foregroundStyle(.primary)
         .padding(.leading, 14)
-        .padding(.trailing, offer == nil && typingState == nil ? 14 : 6)
-        .padding(.vertical, offer == nil && typingState == nil ? 10 : 6)
+        .padding(.trailing, hasAccessory ? 6 : 14)
+        .padding(.vertical, hasAccessory ? 6 : 10)
         .platformGlass(in: .capsule)
         .frame(maxWidth: 560)
         .accessibilityElement(children: showsButton ? .contain : .combine)

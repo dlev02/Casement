@@ -409,6 +409,8 @@ public sealed record HostStatus : IMessage
     /// <c>isSecureInputActive</c> stays false. Null from Macs, older hosts and PCs without it.
     /// </summary>
     [JsonPropertyName("controlsSecureDesktop")] public bool? ControlsSecureDesktop { get; init; }
+    /// <summary>Offer Escape for a capture-excluded window on the ordinary desktop.</summary>
+    [JsonPropertyName("canSendEscape")] public bool? CanSendEscape { get; init; }
     /// <summary>
     /// Sent once by a Mac host just before it closes every connection: "quitting" (the Mac stays
     /// logged in), "restarting", "loggingOut" or "shuttingDown". The Windows host doesn't send it

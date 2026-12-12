@@ -731,6 +731,25 @@ final class ScreenSessionModel {
         session.send(.hostCommand(HostCommandMessage(command: command)))
     }
 
+    /// A protected window on the regular Windows desktop can still take Escape.
+    /// No other security prompt advertises this, including an inaccessible desktop.
+    var canSendEscapeToHiddenWindow: Bool {
+        guard host.isWindows, phase == .running, isLive, !session.isHeldInBackground,
+              !isSelectingText, !AutoUnlock.isAppLocked(), session.goingAway == nil,
+              let status = session.hostStatus, !status.isScreenLocked, status.isSecureInputActive,
+              status.canSendEscape == true else { return false }
+        #if os(macOS)
+        if isViewOnly { return false }
+        #endif
+        return true
+    }
+
+    func sendEscapeToHiddenWindow() {
+        guard canSendEscapeToHiddenWindow else { return }
+        stickyModifiers = []
+        input.tapChord(keyCode: 0x35, modifiers: [])
+    }
+
     /// A chord from the control strip, the keyboard or the Mac's menus.
     func tapChord(keyCode: UInt16, modifiers: KeyModifiers) {
         input.tapChord(keyCode: keyCode, modifiers: modifiers)

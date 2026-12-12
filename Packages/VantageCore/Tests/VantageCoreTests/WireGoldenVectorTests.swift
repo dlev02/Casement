@@ -128,6 +128,8 @@ import Testing
                                                       blockedAdminApp: "Task Manager"))),
         ("hostStatusSecureDesktop", .hostStatus(HostStatus(isScreenLocked: true, isSecureInputActive: false, inputPath: .native,
                                                            message: "The PC is locked", controlsSecureDesktop: true))),
+        ("hostStatusHiddenWindow", .hostStatus(HostStatus(isScreenLocked: false, isSecureInputActive: true, inputPath: .native,
+                                                          message: "Windows is hiding this window.", canSendEscape: true))),
         ("hostStatusGoingAway", .hostStatus(HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native,
                                                        goingAway: .quitting))),
         ("fileOffer", .fileOffer(FileOffer(id: id, name: "Quarterly Report.pdf", byteCount: 70_000_000_000,

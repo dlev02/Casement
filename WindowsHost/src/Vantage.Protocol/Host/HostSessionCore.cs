@@ -727,6 +727,7 @@ public sealed class HostSessionCore
             IsScreenUnavailable = _supervisor.ScreenUnavailable && !conditions.IsDisplayAsleep,
             BlockedAdminApp = conditions.BlockedAdminApp,
             ControlsSecureDesktop = conditions.ControlsSecureDesktop ? true : null,
+            CanSendEscape = conditions.IsSecureDesktop && conditions.CanSendEscape ? true : null,
         };
     }
 
@@ -734,6 +735,8 @@ public sealed class HostSessionCore
     {
         var status = CurrentStatus();
         if (!force && status == _lastStatus) return;
+        if (status.IsSecureInputActive && _lastStatus?.IsSecureInputActive != true)
+            _input?.ReleaseAll(); // stop momentum and release any buttons or modifiers already held
         _lastStatus = status;
         _connection.Post(status);
     }
@@ -763,8 +766,10 @@ public sealed class HostSessionCore
         var admits = _supervisor.AdmitsInput(isRelease, out var wakeDisplay);
         if (wakeDisplay) _env.Power.WakeDisplay();
         // Never send a blind click, text or password into a window the PC
-        // explicitly says is unavailable. Allow cancellation and key/button releases.
-        return admits && (isRelease || isEscape || _lastStatus?.IsSecureInputActive != true);
+        // explicitly says is unavailable. Always let releases through. Escape
+        // can cancel a hidden window, but cannot reach an inaccessible desktop.
+        if (!admits || isRelease || _lastStatus?.IsSecureInputActive != true) return admits;
+        return isEscape && _lastStatus.CanSendEscape == true && _env.Status.Current.CanSendEscape;
     }
 
     /// <summary>Wakes the display and waits (up to ~3 s) for it to be awake with displays listed.</summary>
