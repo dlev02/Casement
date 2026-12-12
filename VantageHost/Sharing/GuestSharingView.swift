@@ -3,19 +3,22 @@ import VantageCore
 
 struct GuestSharingView: View {
     @Bindable var model: GuestSharing
-    @State private var search = ""
+    private var search: String { model.search }
+    @State private var formHeight: CGFloat = 250
     @State private var approving: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if model.sharing {
                 activeShare
+            } else if model.configuring, let choice = model.choice {
+                settings(choice)
             } else {
                 picker
             }
         }
-        .padding(20)
-        .frame(width: 500, alignment: .leading)
+        .padding(model.sharing ? 20 : 0)
+        .frame(width: 560, alignment: .leading)
         .fixedSize()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             Task { @MainActor in model.fitContent(size) }
@@ -37,22 +40,20 @@ struct GuestSharingView: View {
     }
 
     @ViewBuilder private var picker: some View {
-        HStack {
-            TextField("Search apps and windows", text: $search)
-                .textFieldStyle(.roundedBorder)
-            Button(action: model.refresh) { Label("Refresh", systemImage: "arrow.clockwise") }
-                .labelStyle(.iconOnly)
-                .disabled(model.loading)
-        }
         List(choices, selection: $model.selection) { window in
-            row(window).tag(window.id)
+            row(window).tag(window.id).listRowSeparator(.hidden)
         }
         .listStyle(.inset)
-        .frame(height: 200)
-        .clipShape(.rect(cornerRadius: 10))
+        .scrollContentBackground(.hidden)
+        .frame(height: 284)
+        .contextMenu(forSelectionType: UUID.self) { _ in } primaryAction: { ids in
+            if let id = ids.first { model.selection = id; model.configuring = true }
+        }
         .overlay {
             if model.loading { ProgressView() }
-            else if choices.isEmpty {
+            else if let error = model.error {
+                Text(error).foregroundStyle(.secondary).padding()
+            } else if choices.isEmpty {
                 Text(search.isEmpty ? "No windows available" : "No matching windows")
                     .foregroundStyle(.secondary)
             }
@@ -60,47 +61,77 @@ struct GuestSharingView: View {
         .onChange(of: choices.map(\.id)) { _, ids in
             if let selected = model.selection, !ids.contains(selected) { model.selection = nil }
         }
+        .onKeyPress(keys: ["r"]) { press in
+            guard press.modifiers == .command else { return .ignored }
+            model.refresh()
+            return .handled
+        }
+        HStack {
+            Spacer()
+            Button("Cancel", action: model.close).keyboardShortcut(.cancelAction)
+            Button("Next") { model.configuring = true }
+                .disabled(model.choice == nil)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding([.horizontal, .bottom], 20)
+    }
 
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-            GridRow {
-                Text("Sharing server")
-                TextField("https://share.example.com", text: $model.server)
-                    .accessibilityLabel("Sharing server address")
-            }
-            GridRow {
-                Text("Publisher key")
-                SecureField("Server key", text: $model.accessKey)
-                    .privacySensitive()
-                    .accessibilityLabel("Publisher key")
-            }
-            GridRow {
-                Text("Expires in")
+    @ViewBuilder private func settings(_ choice: SharedWindow) -> some View {
+        Form {
+            Section { row(choice) }
+            Section {
+                Picker("Relay", selection: $model.quick) {
+                    Text("Quick Setup").tag(true)
+                    Text("Custom Server").tag(false)
+                }
+                if model.quick {
+                    SecureField("Setup code", text: $model.accessKey, prompt: Text("Paste private code"))
+                        .multilineTextAlignment(.trailing).privacySensitive()
+                    if let setup = GuestLink.quickSetup(model.accessKey) {
+                        LabeledContent("Server", value: setup.origin)
+                    }
+                } else {
+                    TextField("Sharing server", text: $model.server, prompt: Text("HTTPS address"))
+                        .multilineTextAlignment(.trailing)
+                    SecureField("Publisher key", text: $model.accessKey, prompt: Text("Paste key"))
+                        .multilineTextAlignment(.trailing).privacySensitive()
+                }
                 Picker("Expires in", selection: $model.duration) {
                     Text("1 hour").tag(3600)
                     Text("1 day").tag(86400)
                     Text("1 week").tag(604800)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+            } footer: {
+                Text(guidance).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .textFieldStyle(.roundedBorder)
-        Text("Use a Casement relay you trust. It supplies the browser viewer. Anyone with the link can see this window, including new content, until sharing ends.")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        if let error = model.error {
-            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
+        .formStyle(.grouped)
+        .pickerStyle(.menu)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
+            if height > 0 { formHeight = min(height + 12, 430) }
         }
+        .frame(height: formHeight)
         HStack {
-            Link("Server Setup Guide", destination: GuestSharing.guideURL)
+            Link("Setup Guide", destination: GuestSharing.guideURL)
             Spacer()
-            Button("Cancel", action: model.close).keyboardShortcut(.cancelAction)
+            Button("Back") { model.accessKey = ""; model.configuring = false }
+                .keyboardShortcut(.cancelAction)
             Button("Create Link", action: model.create)
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.choice == nil || model.server.isEmpty || model.accessKey.isEmpty)
+                .disabled(model.choice == nil || (model.quick ? GuestLink.quickSetup(model.accessKey) == nil
+                    : model.server.isEmpty || model.accessKey.isEmpty))
         }
+        .padding([.horizontal, .bottom], 20)
+    }
+
+    private var guidance: String {
+        if model.quick && model.accessKey.isEmpty {
+            return "Type SHARE in Casement Relay on your Mac or PC, then paste the private code here."
+        }
+        if model.quick && GuestLink.quickSetup(model.accessKey) == nil {
+            return "Paste the full line beginning with casement-relay."
+        }
+        return "Use a relay you trust. Anyone with the link can see this window and anything you open in it."
     }
 
     private func row(_ item: SharedWindow) -> some View {
@@ -110,13 +141,12 @@ struct GuestSharingView: View {
             } else {
                 Image(systemName: "macwindow").font(.title2).frame(width: 32)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: item.title.isEmpty ? item.app : item.title).fontWeight(.medium)
-                if !item.title.isEmpty, item.title != item.app { Text(verbatim: item.app).foregroundStyle(.secondary) }
+            Text(verbatim: item.title.isEmpty ? item.app : item.title)
+                .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            if !item.title.isEmpty, item.title != item.app {
+                Text(verbatim: item.app).foregroundStyle(.secondary).lineLimit(1)
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
-            Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
         .padding(.vertical, 4)

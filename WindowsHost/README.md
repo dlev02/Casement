@@ -93,7 +93,7 @@ straight away.
   to fit their screen (on unless you turn it off), **Virtual display** (Install… once, when your
   copy includes it), and, under Streaming details, how it's captured and the video encoder in use.
   Casement Host for Windows shares the full desktop with your paired devices over Tailscale. Opening
-  an individual window and sharing a window link to a browser are available on Mac hosts.
+  an individual window and sharing a window link to a browser are available on Mac hosts. A Windows PC can run the separate Casement Relay helper with Tailscale Funnel for a Mac sharing a window.
 - **Files**: every file moving now, and for a minute after it's done (Show in folder for one that
   arrived, **Cancel all** when several are moving),
   where files from your devices are saved (Downloads unless you choose another folder),

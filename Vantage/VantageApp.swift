@@ -38,7 +38,7 @@ struct VantageApp: App {
                 MacRootView().macWindowRoot()
             }
         }
-        .defaultSize(width: MacWindowLaunch.isWindowProcess ? 660 : 880, height: MacWindowLaunch.isWindowProcess ? 490 : 580)
+        .defaultSize(width: MacWindowLaunch.isWindowProcess ? 660 : 880, height: MacWindowLaunch.isWindowProcess ? 380 : 580)
         // Always there at launch, even if it was closed when Vantage last quit (or the state
         // saved then can't be restored): a Mac app that opens to nothing looks broken.
         .defaultLaunchBehavior(.presented)
@@ -65,7 +65,11 @@ struct VantageApp: App {
         WindowGroup(id: WindowSessionRequest.sceneID, for: WindowSessionRequest.self) { $request in
             SessionWindow(deviceID: request?.deviceID, window: true)
         }
+        #if os(macOS)
+        .defaultSize(width: 660, height: 380)
+        #else
         .defaultSize(width: 660, height: 490)
+        #endif
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
         #if os(macOS)

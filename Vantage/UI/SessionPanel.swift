@@ -269,6 +269,7 @@ struct SessionPanel: View {
         }
 
         PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
+                    glyphColor: .red,
                     identifier: "session.panel.disconnect") {
             close()
             model.disconnect()
@@ -591,6 +592,7 @@ private struct PanelToggle: View {
     /// False for a choice between two modes (Touch), whose name says which, and for an action
     /// (Disconnect), which VoiceOver read as a switch that was Off.
     var showsState = true
+    var glyphColor: Color = .primary
     let identifier: String
     let action: () -> Void
 
@@ -625,7 +627,7 @@ private struct PanelToggle: View {
         Image(systemName: symbol)
             .font(.title3.weight(.medium))
             .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(lit ? Color.white : Color.primary)
+            .foregroundStyle(lit ? Color.white : glyphColor)
     }
 
     private var tile: some View {

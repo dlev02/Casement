@@ -358,8 +358,10 @@ struct SessionLifecycleTests {
             guard case .hello? = try await channel.receive() else { throw TestFailure.unexpectedMessage }
             #expect(try await channel.receive() == nil)
         }
+        // The deadline also covers connecting and sending hello. Use the real probe budget so
+        // a busy runner reaches the silent-host wait before the timer closes the socket.
         let result = await HostAvailabilityProbe.check(SavedDevice(name: "Test", host: "127.0.0.1", port: listener.port!.rawValue),
-                                                       identity: DeviceIdentity(), timeout: .milliseconds(150))
+                                                       identity: DeviceIdentity())
         #expect(result == .unavailable)
         try await server.value
     }

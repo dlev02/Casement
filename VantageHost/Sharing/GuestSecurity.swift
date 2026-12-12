@@ -42,6 +42,19 @@ nonisolated final class GuestLink: Sendable {
         self.publishKey = Mutex(SymmetricKey(data: bytes))
     }
 
+    /// The helper prints a private setup code, distinct from a guest invitation.
+    /// Display only a validated host. A malformed paste may contain a secret anywhere.
+    static func quickSetup(_ code: String) -> (origin: String, key: String)? {
+        guard code.utf8.count <= 512 else { return nil }
+        let parts = code.split(whereSeparator: { $0.isWhitespace })
+        guard parts.count == 3, parts[0] == "casement-relay",
+              let url = URLComponents(string: String(parts[1])), let host = url.host,
+              host.hasSuffix(".ts.net"), let port = url.port, port == 8443 || port == 10000,
+              host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }),
+              parts[1] == "https://\(host):\(port)", Data(guestKey: String(parts[2])) != nil else { return nil }
+        return (String(parts[1]), String(parts[2]))
+    }
+
     var address: String { origin + "/#v1." + secret.withUnsafeBytes { Data($0).guestEncoded } }
 
     func registration(challenge: String) throws -> String {

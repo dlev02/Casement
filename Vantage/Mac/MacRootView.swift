@@ -506,7 +506,15 @@ private struct MacWindowRoot: ViewModifier {
             .environment(DeviceStore.shared)
             .environment(MacApp.reachability)
             .environment(MacApp.tailscaleAccount)
-            .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark))
+            // One AppKit override for every scene, including Settings. Clearing it
+            // restores inheritance from macOS even with multiple windows open.
+            .onChange(of: appearance, initial: true) { _, choice in
+                NSApp.appearance = switch choice {
+                case .automatic: nil
+                case .light: NSAppearance(named: .aqua)
+                case .dark: NSAppearance(named: .darkAqua)
+                }
+            }
             .onAppear {
                 MacWindowRouter.shared.attach(openWindow)
                 lock.authenticate()
