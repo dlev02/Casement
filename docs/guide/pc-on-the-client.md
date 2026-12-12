@@ -47,7 +47,11 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   from counting as the status that tells a found lock from a watched one; see
   [input.md](input.md)). `-VantageHostStatus lockscreen` (DEBUG) shows a synthetic PC as locked and
   reachable. Checked on the iPhone simulator against the C# synthetic host, whose input log showed
-  the scan codes in that order and timing; **never against a real PC's lock screen**: whether
+  the scan codes in that order and timing. With the simulator's Face ID enrolled and a
+  synthetic lock, the host received no keys while approval was pending. After a match, the
+  fourth PIN digit arrived about 1.1 s after the wake key. Reporting an unlock then suppressed
+  Return. Unlocking during approval dismissed the prompt without a key.
+  **Still to check on a real PC**: whether
   Backspace raises the field, the 900 ms, a PIN's sign-in at its last digit and Ctrl A in the PIN
   box all need the test PC. The Windows host maps ⌘ to the
   Windows key literally, so shortcuts are sent as written. `StripItem.label(for:)`/`detail(for:)`/

@@ -19,6 +19,7 @@ struct HostStatusBanner: View {
     var onUnlock: () -> Void = {}
     var onEscape: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Whether there's anything to explain. A locked PC whose host controls the secure desktop
     /// shows its lock screen in the picture; the banner is there for its Unlock button.
@@ -57,12 +58,17 @@ struct HostStatusBanner: View {
     private var hasAccessory: Bool { showsButton || typingState != nil }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.callout)
-            Spacer(minLength: 0)
+        // A one-line button can squeeze the status down to one letter per line.
+        let stacked = dynamicTypeSize.isAccessibilitySize && hasAccessory
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(.callout)
+            }
+            if !stacked { Spacer(minLength: 0) }
             if let onEscape {
                 Button("Esc", action: onEscape)
                     .font(.callout.weight(.semibold))
@@ -91,9 +97,10 @@ struct HostStatusBanner: View {
         }
         .foregroundStyle(.primary)
         .padding(.leading, 14)
-        .padding(.trailing, hasAccessory ? 6 : 14)
-        .padding(.vertical, hasAccessory ? 6 : 10)
-        .platformGlass(in: .capsule)
+        .padding(.trailing, hasAccessory && !stacked ? 6 : 14)
+        .padding(.vertical, hasAccessory && !stacked ? 6 : 10)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .platformGlass(in: .rect(cornerRadius: 28))
         .frame(maxWidth: 560)
         .accessibilityElement(children: showsButton ? .contain : .combine)
         .announcing(typingText ?? text)
