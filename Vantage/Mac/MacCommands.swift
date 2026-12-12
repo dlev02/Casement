@@ -134,9 +134,17 @@ private struct SessionMenuItems: View {
         Button("Transfers…") { session?.isShowingTransfers = true }
             .keyboardShortcut("t", modifiers: MacCommands.vantageChord)
             .disabled(session == nil)
-        Button("Send Clipboard") { session?.sendClipboard() }
-            .keyboardShortcut("v", modifiers: MacCommands.vantageChord)
-            .disabled(!canType)
+        Menu("Clipboard") {
+            ForEach(ClipboardCommand.allCases, id: \.self) { command in
+                if command == .sendClipboard { Divider() }
+                Button(command.label(for: session?.host ?? .mac)) {
+                    session?.performClipboardCommand(command)
+                }
+                .keyboardShortcut(command == .sendClipboard ? KeyboardShortcut("v", modifiers: MacCommands.vantageChord) : nil)
+                .disabled(session?.clipboardUnavailableReason(command) != nil)
+            }
+        }
+        .disabled(!canType)
         Button("Type Password") { session?.typePassword() }
             .keyboardShortcut("p", modifiers: MacCommands.vantageChord)
             .disabled(!canType)

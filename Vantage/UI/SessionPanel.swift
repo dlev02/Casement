@@ -370,10 +370,18 @@ struct SessionPanel: View {
                 row("Transfers…", symbol: "arrow.up.arrow.down", identifier: "session.menu.transfers") {
                     closeThen { model.isShowingTransfers = true }
                 }
-                row("Send Clipboard to \(host.name)", symbol: "doc.on.clipboard", identifier: "session.menu.sendClipboard") {
-                    // Once the sheet has gone: a read while it was still closing never showed iOS's
-                    // "Allow Paste" prompt and came back empty, which read as declined.
-                    closeThen { model.sendClipboard() }
+                ForEach(ClipboardCommand.allCases, id: \.self) { command in
+                    row(command.label(for: host), symbol: command.symbol(for: host),
+                        identifier: "session.menu.\(command.rawValue)",
+                        disabledReason: model.clipboardUnavailableReason(command)) {
+                        // Reading the local clipboard before the sheet closes can hide "Allow Paste".
+                        if command == .pasteFromComputer {
+                            close()
+                            model.performClipboardCommand(command)
+                        } else {
+                            closeThen { model.performClipboardCommand(command) }
+                        }
+                    }
                 }
                 if model.offersSelectText {
                     row(StripItem.selectText.label, symbol: StripItem.selectText.symbol, identifier: "session.panel.selectText",

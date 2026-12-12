@@ -5,6 +5,31 @@ import VantageCore
 // What the control strip, the session menu and the Mac menu bar need from a screen session to
 // draw and flip its controls (`ScreenSessionModel` builds these).
 
+/// The clipboard button has one destination (the computer) and two possible sources.
+enum ClipboardCommand: String, CaseIterable {
+    case pasteFromComputer, pasteFromDevice, sendClipboard
+
+    func label(for host: HostNoun) -> String {
+        switch self {
+        case .pasteFromComputer:
+            #if os(macOS)
+            if !host.isWindows { return "Paste from Remote Mac" }
+            #endif
+            return "Paste from \(host.name)"
+        case .pasteFromDevice: return "Paste from \(LocalDevice.thisCapitalized)"
+        case .sendClipboard: return "Send Clipboard to \(host.name)"
+        }
+    }
+
+    func symbol(for host: HostNoun) -> String {
+        switch self {
+        case .pasteFromComputer: host.symbol
+        case .pasteFromDevice: LocalDevice.symbol
+        case .sendClipboard: "doc.on.clipboard"
+        }
+    }
+}
+
 /// A press on the control strip's mic button.
 enum DictationPress {
     case began

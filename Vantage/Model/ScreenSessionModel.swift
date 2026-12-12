@@ -500,6 +500,7 @@ final class ScreenSessionModel {
         logInOffer.stop()
         ScreenSharingLogIn.shared.cancelSessionRequest(for: device.id)
         clipboardNotice.clear()
+        pastePermissionNote.clear()
         receivedNotice.clear()
         macAudioNotice.clear()
         wakeRequest.clear()
@@ -763,19 +764,64 @@ final class ScreenSessionModel {
         }
     }
 
+    /// Choosing the computer's own clipboard needs only its normal Paste shortcut.
+    /// In particular it never consults this device's pasteboard or replaces the remote one.
+    func clipboardUnavailableReason(_ command: ClipboardCommand) -> String? {
+        guard phase == .running, isLive, !session.isHeldInBackground, !isSelectingText, !AutoUnlock.isAppLocked(),
+              session.goingAway == nil else { return "Wait for the session to resume." }
+        #if os(macOS)
+        if isViewOnly { return "Turn off View Only first." }
+        #endif
+        if command != .pasteFromComputer, session.capabilities?.clipboard == false {
+            return "This computer can't receive the clipboard."
+        }
+        let focus = PasswordFocus(session.hostStatus, host: host)
+        switch focus {
+        case .lockScreen: return "Unlock \(host.the) first."
+        case .blocked: return "Wait until \(host.the) can take input."
+        case .secureField where command != .sendClipboard: return "Paste is unavailable in a secure field."
+        default: return nil
+        }
+    }
+
+    func performClipboardCommand(_ command: ClipboardCommand) {
+        guard clipboardUnavailableReason(command) == nil else { return }
+        switch command {
+        case .sendClipboard: sendClipboard()
+        case .pasteFromDevice: sendClipboard(paste: true)
+        case .pasteFromComputer: pasteOnComputer()
+        }
+    }
+
+    private func pasteOnComputer() {
+        pastePermissionNote.clear()
+        stickyModifiers = []
+        input.tapChord(keyCode: 0x09, modifiers: host.isWindows ? .control : .command)
+    }
+
     /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
     /// person expects (nothing there, a file, the paste prompt declined, too large).
     @discardableResult
-    func sendClipboard() -> Bool {
+    func sendClipboard(paste: Bool = false) -> Bool {
+        let command: ClipboardCommand = paste ? .pasteFromDevice : .sendClipboard
+        guard clipboardUnavailableReason(command) == nil else { return false }
+        let target = session.inputTargetRevision
+        pastePermissionNote.clear()
         clipboardOffer.clear()
         let started = ContinuousClock.now
         let (payload, problem) = ClipboardSync.payloadForSending()
         let waited = ContinuousClock.now - started
-        if !payload.isEmpty { session.send(.clipboard(payload)) }
+        // The system paste prompt can outlive this session or its input target.
+        guard target == session.inputTargetRevision, clipboardUnavailableReason(command) == nil else { return false }
+        if !payload.isEmpty {
+            session.send(.clipboard(payload))
+            if paste { pasteOnComputer() }
+        }
         #if os(iOS)
         if problem == .notAllowed || problem == .unreadable {
             // Declined, or read nothing without asking: the note says which, with the way to Settings.
-            pastePermissionNote.show(problem == .notAllowed ? .declined : .unreadable, for: .seconds(usesVoiceOver ? 20 : 10))
+            let note: PasteNote = problem == .notAllowed ? .declined : .unreadable(command, revision: target, id: UUID())
+            pastePermissionNote.show(note, for: .seconds(usesVoiceOver ? 20 : 10))
         } else if let problem {
             clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5))
         }
@@ -795,12 +841,23 @@ final class ScreenSessionModel {
         return !payload.isEmpty
     }
 
-    /// The offer's Paste: what was copied goes over, then the computer's paste shortcut, which the
-    /// host runs only once the clipboard is written.
-    func sendClipboardAndPaste() {
-        guard sendClipboard() else { return }
-        input.tapChord(keyCode: 0x09, modifiers: host.isWindows ? .control : .command)
+    #if os(iOS)
+    /// iOS can return nothing without offering "Allow Paste". A second, explicit tap on
+    /// Apple's Paste button supplies the copy. Never paste after the notice or target changed.
+    func acceptSystemPaste(_ item: SystemClipboardItem?, for note: PasteNote) {
+        guard pastePermissionNote.value == note, case let .unreadable(command, target, _) = note else { return }
+        pastePermissionNote.clear()
+        guard target == session.inputTargetRevision, clipboardUnavailableReason(command) == nil else { return }
+        guard let payload = item?.payload.fittingTheWire().payload, !payload.isEmpty else {
+            let problem: ClipboardProblem = item == nil ? .unreadable : .tooLarge
+            clipboardNotice.show(problem.message(host: host), for: .seconds(usesVoiceOver ? 10 : 5))
+            return
+        }
+        clipboardWatch.noteRead()
+        session.send(.clipboard(payload))
+        if command == .pasteFromDevice { pasteOnComputer() }
     }
+    #endif
 
     private static let clipboardLog = Log(.clipboard)
 
@@ -856,7 +913,7 @@ final class ScreenSessionModel {
         let saved = savedDevice
         guard focus != .blocked, saved.host == device.host, saved.port == device.port,
               saved.hostPublicKey == nil || saved.hostPublicKey == session.hostPublicKey else { return nil }
-        return PasswordTarget(revision: session.passwordTargetRevision, host: saved.host,
+        return PasswordTarget(revision: session.inputTargetRevision, host: saved.host,
                               port: saved.port, hostKey: saved.hostPublicKey, focus: focus)
     }
 
@@ -1666,6 +1723,7 @@ final class ScreenSessionModel {
         if sentDictation != nil { sentDictation = nil }
         dictation.closeSent()
         clipboardOffer.clear()
+        if case .unreadable = pastePermissionNote.value { pastePermissionNote.clear() }
     }
 
     /// Sends dictated text and, when asked, presses Return after a short settle pause so Electron
@@ -1770,6 +1828,11 @@ final class ScreenSessionModel {
             if let target = model.activeTarget, model.passwordTarget != target { model.cancelPasswordEntry() }
             model.autoUnlock.statusChanged(model.lockForAutoUnlock, inFront: !model.session.isHeldInBackground,
                                            canUnlock: model.canUnlockAutomatically)
+        }
+        watch({ $0.session.inputTargetRevision }) { model, latest in
+            if case .unreadable(_, let target, _) = model.pastePermissionNote.value, target != latest {
+                model.pastePermissionNote.clear()
+            }
         }
         watch({ $0.passwordTarget }) { model, latest in
             if let target = model.activeTarget, latest != target { model.cancelPasswordEntry() }
@@ -1932,6 +1995,7 @@ final class ScreenSessionModel {
             macAudio.connectionLost()
             sentDictation = nil
             clipboardOffer.clear()
+            pastePermissionNote.clear()
         }
     }
 
@@ -1942,6 +2006,7 @@ final class ScreenSessionModel {
         sentDictation = nil
         dictation.closeSent()
         clipboardOffer.clear()
+        pastePermissionNote.clear()
         #if os(iOS)
         clipboardWatch.leaving()
         #endif

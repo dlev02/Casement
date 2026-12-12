@@ -56,7 +56,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
 - **Menu bar** (`MacCommands`): File › Add Mac… ⌘N, Add from Tailscale… ⇧⌘N, Connect to ⟨Mac⟩ ⌘O,
   Send Files…; Session (Send Keyboard Shortcuts to Mac ⌃⌥⌘K, View Only, Mac Audio ⌃⌥⌘A, Curtain ⌃⌥⌘B,
   Fit Display / Virtual Display, Quality ▸, Connection ⌃⌥⌘I, Dictate
-  ⌃⌥⌘D (Stop Dictating / Resume Dictating by state), Dictation History…, Send Files… ⌃⌥⌘U, Transfers… ⌃⌥⌘T, Send Clipboard ⌃⌥⌘V, Type Password ⌃⌥⌘P, Mac ▸
+  ⌃⌥⌘D (Stop Dictating / Resume Dictating by state), Dictation History…, Send Files… ⌃⌥⌘U, Transfers… ⌃⌥⌘T, Clipboard ▸ (Send Clipboard ⌃⌥⌘V), Type Password ⌃⌥⌘P, Mac ▸
   Spotlight/Mission Control/Application Windows/Show Desktop/App Switcher (⌘Tab)/Sleep Display/Lock
   (PC ▸ Start/Search/Task View/Switch Apps/Show Desktop/Task Manager/… for a PC)
   Screen/Wake Display, Customize Control Strip…, Disconnect ⌃⌥⌘W); View adds Hide/Show Control Strip ⌃⌥⌘C,
@@ -208,14 +208,17 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   alive, so sessions stay connected. Never swap a Mac window's view for the lock: that
   disconnects the session. The session's input capture must also ignore input while locked.
 - **Control strip**: shown as on iPad. The Mac's default is `ControlStripLayout.macStandard`
-  (Start, Spotlight, Mission Control, Application Windows, Show Desktop, Task Manager, Type Password, Send Clipboard,
+  (Start, Spotlight, Mission Control, Application Windows, Show Desktop, Task Manager, Type Password, Clipboard,
   Dictate; `platformStandard` picks it). `StripItem.unavailableHere` (`.keyboard` on the Mac) is
   skipped by `visibleItems()`/`hiddenItems()`, never removed: a layout synced from an iPad keeps
   its Keyboard button, and editor changes go through `replacingVisible(with:)`, which puts it
   back after the control it followed. The Mac editor reorders by dragging (grip on each row; no
   edit mode) and lets section footers wrap.
 - **Clipboard**: the Mac client's `ClipboardSync` wraps `PasteboardSync(pasteboard:)` (injectable,
-  NSPasteboard text/RTF/PNG, TIFF→PNG like the host); it reads only on user action
+  NSPasteboard text/RTF/PNG, TIFF→PNG like the host). In the strip and the Session menu,
+  Paste from Remote Mac or PC posts just the remote shortcut. Paste from This Mac sends
+  the local copy and then posts that shortcut. Send Clipboard transfers the local copy
+  alone and keeps ⌃⌥⌘V. The Mac's physical ⌘V still uses paste-through. Reads are on user action
   (`currentPayload()` for Send Clipboard, `changedPayload()` for ⌘V paste-through, which reads
   nothing unless `changeCount` moved), because macOS 15.4+ asks before other programmatic reads. A
   payload equal to the last one synced is never written again while the pasteboard still holds

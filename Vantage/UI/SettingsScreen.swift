@@ -534,7 +534,7 @@ struct ConnectionSettings: View {
             } header: {
                 Text("Clipboard")
             } footer: {
-                Text("What you copy on the computer arrives here by itself. Come back from another app with something new copied, and a button by the control strip offers to send it. Set Paste from Other Apps to Allow and iOS stops asking first.")
+                Text("The Clipboard button lets you paste from the computer or \(LocalDevice.this). When you return with something copied, the control strip can also offer to send it. Set Paste from Other Apps to Allow to skip the iOS prompt.")
             }
             #endif
 
@@ -898,7 +898,7 @@ extension HelpScreen {
     private static let typePasswordGesture = "choose Type Password in the Session menu (⌃⌥⌘P)"
     private static let receivedFilesPlace = "in this Mac's Downloads folder"
     private static let sendFilesAnswer = "Drag files onto a session window or onto a Mac in the sidebar, or choose Send Files… in the Session menu (⌃⌥⌘U) or Send Files… on the Mac's page. Transfers keep going after you disconnect or close the window; Transfers… shows their progress."
-    private static let clipboardAnswer = "What you copy on the other computer arrives on this Mac by itself. Going the other way, ⌘V in a session sends this Mac's clipboard just before it pastes, or choose Send Clipboard in the Session menu (⌃⌥⌘V). Text, rich text, and images are supported; files go through Send Files instead."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or Session menu. Choose the remote Mac or PC to paste what’s already there, or This Mac to send and paste what you copied here. Send Clipboard (⌃⌥⌘V) transfers it without pasting. ⌘V still sends a new copy from this Mac before it pastes. Copies from the computer arrive here automatically. For files, use Send Files."
     private static let controllingTheMac: [FAQEntry] = [
         FAQEntry("Which shortcuts go to the Mac?",
                  "While a session window is in front, almost all of them: ⌘Q, ⌘W, ⌘C and the rest act on the Mac you're controlling, not on Casement. Hold ⌃⌥⌘ with a key to reach Casement instead, for example ⌃⌥⌘W to disconnect. Turn this off in Settings → Controls to keep the usual shortcuts for Casement."),
@@ -951,9 +951,9 @@ extension HelpScreen {
     private static let sendFilesAnswer = "Use Send Files in the control strip to choose files or photos, pick Send Files… or Send Photos… in the session panel, in Transfers, or when you \(listMenuGesture) a computer in the list (without opening its screen at all), or drop files onto the computer's screen. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
     #endif
     #if os(visionOS)
-    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, choose Send Clipboard in the session menu. Text, rich text, and images are supported; files go through Send Files instead."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or session menu. Choose the Mac or PC to paste what’s already there, or This Apple Vision Pro to send and paste what you copied here. Send Clipboard transfers it without pasting. Copies from the computer arrive here automatically. For files, use Send Files."
     #else
-    private static let clipboardAnswer = "What you copy on the computer arrives on this device by itself, and never replaces something you've copied here since. Going the other way, come back to Casement after copying something in another app and a button by the control strip offers to send it (Send, or Paste to paste it on the computer too); it goes away by itself. Or use Send Clipboard in the control strip or the session panel. Casement only reads what you copied when you tap one of those. iOS asks before Casement reads another app's copy; to stop it asking, set Settings → Apps → Casement → Paste from Other Apps to Allow (Settings → Connection in Casement has a shortcut). Turn the offer off in Settings → Connection → Offer to Send What I Copy. Text, rich text, and images are supported; files go through Send Files instead."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or Files & Clipboard in the session panel. Choose the Mac or PC to paste what’s already there, or \(LocalDevice.thisCapitalized) to send and paste what you copied here. Send Clipboard transfers it without pasting. Copies from the computer arrive here automatically.\n\nWhen you return from another app, Casement can offer to send your new copy. It reads the contents only when you choose to send or paste from \(LocalDevice.this). Change the offer or paste permission in Settings → Connection → Clipboard. For files, use Send Files."
     #endif
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []

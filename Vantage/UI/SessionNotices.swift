@@ -427,12 +427,15 @@ struct ClipboardOfferPill: View {
 /// Once, after iOS first asked "Allow Paste?": where to make it stop asking.
 struct PastePermissionNote: View {
     let note: PasteNote
+    let host: HostNoun
+    let onPaste: (SystemClipboardItem?) -> Void
     let onOpenSettings: () -> Void
 
     private var text: String {
         switch note {
         case .declined: "Casement wasn't allowed to paste. Set Paste from Other Apps to Allow in Settings."
-        case .unreadable: "Casement couldn't read what you copied. Check Paste from Other Apps in Settings."
+        case .unreadable(let command, _, _):
+            command == .pasteFromDevice ? "Try Paste to insert your copy on \(host.the)." : "Try Paste to send your copy to \(host.the)."
         case .allowTip: "To send without iOS asking each time, set Paste from Other Apps to Allow."
         }
     }
@@ -451,6 +454,14 @@ struct PastePermissionNote: View {
                 .accessibilityHidden(true)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
+            if case .unreadable = note {
+                PasteButton(payloadType: SystemClipboardItem.self) { items in
+                    Task { @MainActor in onPaste(items.first) }
+                }
+                .labelStyle(.titleOnly)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("session.pasteNote.retry")
+            }
             Button("Settings", action: onOpenSettings)
                 .buttonStyle(.onCardProminent)
                 .prominentFill()

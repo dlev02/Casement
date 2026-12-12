@@ -292,7 +292,7 @@ struct RemoteSessionLayout: View {
                     }
                     #if os(iOS)
                     if let note = model.pastePermissionNote.value {
-                        PastePermissionNote(note: note) {
+                        PastePermissionNote(note: note, host: host, onPaste: { model.acceptSystemPaste($0, for: note) }) {
                             model.pastePermissionNote.clear()
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
@@ -623,7 +623,8 @@ struct RemoteSessionLayout: View {
             onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) },
             onShortcut: { model.sendShortcut($0) },
             onShowKeyboard: { showKeyboard.toggle() },
-            onSendClipboard: { model.sendClipboard() },
+            onClipboard: { model.performClipboardCommand($0) },
+            clipboardUnavailable: { model.clipboardUnavailableReason($0) },
             onSendPassword: { model.typePassword() },
             onHostCommand: { model.sendHostCommand($0) },
             onDisconnect: { model.disconnect() },
@@ -1136,13 +1137,14 @@ struct RemoteSessionLayout: View {
 
     /// "Send Link to Mac", by the strip, when the app came back with something new copied.
     @ViewBuilder private var clipboardOffer: some View {
-        if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive {
+        if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive,
+           model.clipboardUnavailableReason(.pasteFromDevice) == nil {
             ClipboardOfferPill(kind: kind, host: host,
                                onSend: {
                                    if model.sendClipboard() { Haptics.play(.success) }
                                },
                                onPaste: {
-                                   model.sendClipboardAndPaste()
+                                   model.sendClipboard(paste: true)
                                })
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
         }
