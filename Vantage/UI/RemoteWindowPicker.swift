@@ -122,7 +122,7 @@ struct RemoteWindowPicker: View {
 extension RemoteWindowPicker {
     fileprivate var macPicker: some View {
         List(results, selection: $selection) { item in
-            MacWindowChoiceRow(item: item, icon: icons[item.iconID], isSelected: item.id == selection)
+            MacWindowChoiceRow(item: item, icon: icons[item.iconID])
                 .tag(item.id)
                 .listRowSeparator(.hidden)
                 .typeSelectEquivalent(item.title.isEmpty ? item.app : item.title)
@@ -192,12 +192,10 @@ extension RemoteWindowPicker {
     }
 }
 
-/// App icon, window title and app name, with Return's glyph on the row it would open. Never a
-/// preview: the Mac sends only the icon.
+/// The picker receives an app icon and title, never a document preview.
 private struct MacWindowChoiceRow: View {
     let item: SharedWindow
     let icon: NSImage?
-    let isSelected: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -213,27 +211,19 @@ private struct MacWindowChoiceRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 36, height: 36)
+            .frame(width: 30, height: 30)
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: item.title.isEmpty ? item.app : item.title)
-                    .font(.title3.weight(.medium))
-                if !item.title.isEmpty, item.title != item.app {
-                    Text(verbatim: item.app)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+            Text(verbatim: item.title.isEmpty ? item.app : item.title)
+                .fontWeight(.medium)
+                .layoutPriority(1)
+            Spacer(minLength: 4)
+            if !item.title.isEmpty, item.title != item.app {
+                Text(verbatim: item.app).foregroundStyle(.secondary)
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
-            Spacer(minLength: 8)
-            Image(systemName: "return")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .opacity(isSelected ? 1 : 0)
-                .accessibilityHidden(true)
         }
-        .padding(.vertical, 7)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .padding(.vertical, 5)
         .padding(.horizontal, 4)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

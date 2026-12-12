@@ -29,6 +29,10 @@ final class GuestSharing: NSObject, NSWindowDelegate {
     private(set) var expires = Date()
     private(set) var error: String?
     private(set) var copied = false
+    var search = ""
+    var configuring = false {
+        didSet { updateToolbar() }
+    }
     var selection: UUID?
     var duration = 3600
     var server = ""
@@ -63,10 +67,12 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         window.isRestorable = false
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.delegate = self
-        window.setContentSize(NSSize(width: 520, height: 580))
+        window.toolbarStyle = .unified
+        window.setContentSize(NSSize(width: 560, height: 380))
+        self.window = window
+        updateToolbar()
         window.center()
         window.makeKeyAndOrderFront(nil)
-        self.window = window
         refresh()
     }
 
@@ -83,6 +89,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        search = ""
         stop()
         accessKey = ""
         error = nil
@@ -154,6 +161,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         // Only the shared window's name and icon remain while the link is active.
         windows = WindowList(windows: [choice], icons: windows?.icons.filter { $0.key == choice.iconID } ?? [:])
         runtime = broadcast
+        updateToolbar()
         work = Task { await broadcast.run() }
     }
 
@@ -236,6 +244,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         let old = runtime
         let picker = session
         runtime = nil
+        configuring = false
         session = nil
         accessKey = ""
         link = nil
@@ -249,5 +258,56 @@ final class GuestSharing: NSObject, NSWindowDelegate {
             if let old { await old.stop() }
             else { await picker?.stop() }
         }
+    }
+}
+
+// The host owns an AppKit window. Use the system toolbar search field so the
+// title, refresh action and search share the same baseline and keyboard behavior.
+extension GuestSharing: NSToolbarDelegate, NSSearchFieldDelegate {
+    private func updateToolbar() {
+        guard let window else { return }
+        window.title = configuring && !sharing ? "Link Settings" : "Share a Window"
+        if configuring || sharing {
+            window.toolbar = nil
+        } else {
+            let toolbar = NSToolbar(identifier: "CasementSharePicker")
+            toolbar.displayMode = .iconOnly
+            toolbar.delegate = self
+            window.toolbar = toolbar
+        }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, .init("Refresh"), .init("Search")]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "Search" {
+            let item = NSSearchToolbarItem(itemIdentifier: id)
+            item.searchField.delegate = self
+            item.searchField.stringValue = search
+            item.searchField.placeholderString = "Search"
+            item.preferredWidthForSearchField = 190
+            return item
+        }
+        guard id.rawValue == "Refresh" else { return nil }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = "Refresh"
+        item.toolTip = "Refresh Windows (⌘R)"
+        item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh Windows")
+        item.target = self
+        item.action = #selector(refreshFromToolbar)
+        return item
+    }
+
+    @objc private func refreshFromToolbar() { refresh() }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if let field = notification.object as? NSSearchField { search = field.stringValue }
     }
 }

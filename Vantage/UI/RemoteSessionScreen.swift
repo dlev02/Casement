@@ -461,6 +461,8 @@ struct RemoteSessionLayout: View {
                    session.resizeWindow(to: Viewport(widthPoints: size.width, heightPoints: size.height, scale: displayScale))
                } : nil)
         }
+        .ignoresSafeArea(.container, edges: showsRemoteChrome ? .top : [])
+        .modifier(WindowSessionControls(model: model, visible: showsRemoteChrome, fullScreen: windowShape.isFullScreen))
         .navigationTitle(macTitle)
         .onChange(of: AppLock.shared.isLocked ? nil : session.windowIcon, initial: true) { _, icon in
             if model.isWindowSession { MacWindowLaunch.setIcon(icon) }

@@ -154,13 +154,26 @@ struct WindowAspectMatcher: NSViewRepresentable {
         weak var shape: SessionWindowShape?
         var isAppWindow = false
         var showsRemoteChrome = false {
-            didSet { if showsRemoteChrome != oldValue { updateWindowButtons() } }
+            didSet {
+                guard showsRemoteChrome != oldValue else { return }
+                updateWindowButtons()
+                // The format can arrive before the first picture. Once the toolbar
+                // is gone, remove its old height without resizing the remote app.
+                guard showsRemoteChrome else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.showsRemoteChrome, !self.isFullScreen,
+                          let window = self.window, !window.inLiveResize else { return }
+                    self.resize(toPictureWidth: window.frame.width, animate: false)
+                }
+            }
         }
 
         // A captured title bar can also contain tabs and document controls. Keep its
-        // geometry intact. The local toolbar still supports dragging and Disconnect.
+        // geometry intact and let the picture fill the entire window.
         private func updateWindowButtons() {
             guard isAppWindow, let window else { return }
+            window.titleVisibility = showsRemoteChrome ? .hidden : .visible
+            window.titlebarAppearsTransparent = showsRemoteChrome
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(kind)?.isHidden = showsRemoteChrome
             }
@@ -198,8 +211,9 @@ struct WindowAspectMatcher: NSViewRepresentable {
             // send back a resize caused by a new stream config, Actual Size or full screen.
             observers.append(center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, !self.isFullScreen, let size = self.window?.contentLayoutRect.size,
-                          size.width > 0, size.height > 0 else { return }
+                    guard let self, !self.isFullScreen, let window = self.window else { return }
+                    let size = self.showsRemoteChrome ? window.contentView?.bounds.size : window.contentLayoutRect.size
+                    guard let size, size.width > 0, size.height > 0 else { return }
                     self.onWindowResize?(size)
                 }
             })
@@ -229,7 +243,7 @@ struct WindowAspectMatcher: NSViewRepresentable {
 
         /// Height of the title bar and toolbar the picture sits under.
         private func chromeHeight(of window: NSWindow) -> CGFloat {
-            guard let content = window.contentView else { return 0 }
+            guard !showsRemoteChrome, let content = window.contentView else { return 0 }
             return max(0, content.bounds.height - window.contentLayoutRect.height)
         }
 

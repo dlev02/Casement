@@ -2,7 +2,7 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
-**Share a Window…** opens the host-owned `GuestSharing` panel. Its picker shares the native
+**Share a Window…** opens the host-owned `GuestSharing` panel. Select a window and choose Next for Link Settings. The picker shares the native
 filter in `MacWindowSession`, then uses the isolated [guest protocol](../adr/0008-individual-windows-and-browser-links.md).
 Only an HTTPS origin chosen by the owner may receive a real window. Use [the relay guide](../../GuestRelay/README.md)
 for Quick Setup with the separate Tailscale Funnel helper or a custom HTTPS server. Closing this panel stops sharing. Minimize it to keep

@@ -139,9 +139,7 @@ private struct MacGeneralSettings: View {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(AppAppearance.allCases) { choice in Text(choice.label).tag(choice) }
                 }
-                .pickerStyle(.segmented)
-            } footer: {
-                Text("Changes Casement's own windows, not the computer's.")
+                .pickerStyle(.menu)
             }
         }
         .navigationTitle("General")

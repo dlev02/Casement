@@ -43,9 +43,7 @@ extension RemoteSessionLayout {
 
     var macTitle: String {
         if AppLock.shared.isLocked { return "Casement" }
-        if showsRemoteChrome, let app = session.selectedWindow?.app {
-            return "\(app) on \(device.name)"
-        }
+        if model.isChoosingWindow { return "Windows on \(device.name)" }
         return model.windowTitle
     }
 
@@ -54,7 +52,7 @@ extension RemoteSessionLayout {
         case .connected:
             var parts: [String] = []
             if model.isWindowSession {
-                if !showsRemoteChrome { parts.append(device.name) }
+                if !model.isChoosingWindow && !showsRemoteChrome { parts.append(device.name) }
             } else if let display = session.activeConfig?.display {
                 parts.append("\(Int(display.pointWidth)) × \(Int(display.pointHeight))")
             }
@@ -70,7 +68,7 @@ extension RemoteSessionLayout {
     }
 
     @ToolbarContentBuilder var macToolbar: some ToolbarContent {
-        if !model.isChoosingWindow && !AppLock.shared.isLocked {
+        if !model.isChoosingWindow && !showsRemoteChrome && !AppLock.shared.isLocked {
             ToolbarItemGroup(placement: .primaryAction) {
                 Toggle(isOn: $model.isViewOnly) {
                     Label("View Only", systemImage: "eye")
