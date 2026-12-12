@@ -477,9 +477,7 @@ actor HostSession {
             case .dictationControl(let control):
                 handleDictation(control)
             case .micAudio(let audio):
-                if dictationClips.append(audio) == .truncated {
-                    log.error("dictation clip reached the length cap; dropping later audio")
-                }
+                _ = dictationClips.append(audio)
             case .audioRequest(let request):
                 guard clientTakesAudio else { break } // never send audio kinds to a client that didn't ask for them
                 if isPaused {
@@ -1078,8 +1076,9 @@ actor HostSession {
                 let result: DictationResult
                 switch await dictation.transcribe(samples: clip.samples, requested: clip.engine, language: clip.language) {
                 case .text(let text, let engine):
-                    result = DictationResult(id: control.id, text: text, engine: engine)
-                    log.debug("dictation result: \(text, privacy: .private)")
+                    let incomplete = clip.isTruncated || clip.droppedPackets > 0
+                    let warning = incomplete ? "The Mac only received part of the recording. Check the text before sending." : nil
+                    result = DictationResult(id: control.id, text: text, engine: engine, error: warning)
                 case .failed(let message):
                     result = DictationResult(id: control.id, text: "", error: message)
                 }

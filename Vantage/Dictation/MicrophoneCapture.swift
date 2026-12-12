@@ -53,6 +53,7 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
     /// Paused: the engine keeps running so Resume is instant, but its audio goes nowhere.
     private var isMuted = false
     private var receivedTap = false
+    private var tapSinceCheck = false
     private var loggedTapSize = false
 
     // Owned exclusively by `lifecycleQueue`.
@@ -138,12 +139,15 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
     /// Drops the microphone's audio (and its level) until unmuted, leaving the engine and the
     /// audio session as they are.
     func setMuted(_ muted: Bool) {
-        lock.withLock { isMuted = muted }
+        lock.withLock {
+            isMuted = muted
+            tapSinceCheck = false
+        }
         lifecycleQueue.async { [weak self] in
             guard let self else { return }
             if muted {
                 self.cancelWatchdog()
-            } else if self.lock.withLock({ self.isRunning && !self.receivedTap }), !self.interrupted {
+            } else if self.lock.withLock({ self.isRunning }), !self.interrupted {
                 self.armTapWatchdog()
             }
         }
@@ -187,6 +191,7 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
             analyzerResampler = newAnalyzerResampler
             uplinkResampler = newUplinkResampler
             receivedTap = false
+            tapSinceCheck = false
             loggedTapSize = false
             isRunning = true
         }
@@ -318,8 +323,22 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
 
     private func handleTapWatchdog() {
         watchdogWork = nil
-        let (running, muted, gotTap) = lock.withLock { (isRunning, isMuted, receivedTap) }
-        guard running, !muted, !gotTap, !interrupted else { return }
+        let (running, muted, gotTap, started) = lock.withLock {
+            defer { tapSinceCheck = false }
+            return (isRunning, isMuted, tapSinceCheck, receivedTap)
+        }
+        guard running, !muted, !interrupted else { return }
+        // The engine can keep reporting "running" after buffers stop. Check delivery, not
+        // volume: even a silent room produces buffers. Never splice a lost stretch into Send.
+        if gotTap {
+            armTapWatchdog()
+            return
+        }
+        if started {
+            log.error("microphone stopped delivering audio while recording")
+            failCapture(CaptureError.noAudio)
+            return
+        }
 
         #if !os(macOS)
         let session = AVAudioSession.sharedInstance()
@@ -408,7 +427,8 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
         var firstTap = false
         lock.lock()
         defer { lock.unlock() }
-        guard isRunning, !isMuted else { return }
+        guard isRunning, !isMuted, buffer.frameLength > 0 else { return }
+        tapSinceCheck = true
         if !receivedTap {
             receivedTap = true
             firstTap = true
@@ -421,7 +441,6 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
         if firstTap {
             lifecycleQueue.async { [weak self] in
                 self?.stallRestarts = 0
-                self?.cancelWatchdog()
             }
         }
         onLevel(Self.level(of: buffer))

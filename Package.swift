@@ -18,7 +18,7 @@ let package = Package(
                     "Input/KeyTranslator.swift", "Input/KeyCapturePolicy.swift", "Input/ScrollTranslator.swift",
                     // The screen session model and what it drives (the picture, dictation, Type Password).
                     "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/OwnSystemPrompt.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/PictureCheck.swift", "Video/DisplayFrameRate.swift",
-                    "Dictation/DictationController.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
+                    "Dictation/DictationController.swift", "Dictation/DictationRecording.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
                     "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift", "Model/SessionHandoff.swift", "Model/ConnectingStages.swift"],
                 swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The Mac host's session (`HostSession`) with the synthetic stand-ins it runs on in tests

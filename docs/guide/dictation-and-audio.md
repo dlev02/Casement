@@ -62,8 +62,14 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   after 1.5 s unless something was copied meanwhile, never synced to the client). Never go back to
   typing long text: a burst of Unicode key events drops keys in Chromium and Electron apps (a
   98.7 s dictation lost letters mid-word; a 1,111-character burst kept only 32 in Chrome). Never log transcripts except `.private`.
-  **Startup**: the Mac route sends `begin` and opens the mic as soon as mic permission is known;
-  the on-iPad preview prepares alongside and attaches when ready, fed from the 16 kHz uplink with
+  **Long recordings** (2026-12-12). `DictationRecording` starts a new clip at a quarter-second
+  pause after three minutes of PCM or at four minutes of continuous sound. It uses the existing
+  protocol and the original language for every clip. The five-minute host buffer stays bounded,
+  including with older clients. Replies can arrive while recording or out of order. Only the
+  combined text can be sent, and missing audio or a failed pass leaves it for review. A client
+  receiving a result with both text and an error must treat that text as incomplete.
+  **Startup**. The Mac route opens the mic on permission and sends `begin` with the first audio.
+  The on-iPad preview prepares alongside and attaches when ready, fed from the 16 kHz uplink with
   the audio so far replayed (or, without Apple's model, this device's Parakeet previews instead). Never make the Mac route wait for `LiveTranscriber.make` again: its
   first call per launch can take many seconds on a device (the old 20 s "Getting ready…"). `make`
   shares one in-flight preparation per locale, and a cancelled attempt leaves its transcriber as a
@@ -80,8 +86,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   rebuilds a fresh `AVAudioEngine` on the new input format. A 1.5 s startup tap watchdog catches
   silent CoreAudio stalls (0 buffers delivered): it restarts once, falls back to the built-in mic
   if Bluetooth HFP still delivers no audio (resetting `preferredInput` on stop), and otherwise
-  surfaces `CaptureError.noAudio` instead of recording 0 bytes. Tests:
-  `Tests/HostDictationTests` (stub `mw`; `VANTAGE_TEST_REAL_MW=1` runs real MacWhisper and Apple on
+  surfaces `CaptureError.noAudio` instead of recording 0 bytes. The watchdog keeps checking buffer
+  delivery after startup, including after Resume. A stalled tap or an interrupted Apple speech
+  stream stops listening and keeps the available text for review. See `Tests/HostDictationTests` (stub `mw`; `VANTAGE_TEST_REAL_MW=1` runs real MacWhisper and Apple on
   `say` speech). Fixtures (`-VantageDictationFixture`) add `sent` (with Undo possible) and
   `sentReturn`.
   **Built-in Parakeet** (optional, off by default): Casement Host → Settings → Dictation toggles
@@ -151,9 +158,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   only Apple's engine, or "On this iPad"). `DictationRoute.resolve(…hasOnDeviceParakeet:)` returns
   `.onDeviceParakeet` in place of `.iPad` while `OnDeviceSpeechEngines.parakeet` is set, which
   `OnDeviceParakeet` does only when the model is installed and Use Parakeet is on. The route
-  records like the Mac one (16 kHz uplink into `localClip`) and writes the final text with one
-  pass over the whole clip when listening stops; if that pass fails, the live preview's text is
-  used, else the panel says so. **Live preview** (2026-11-29, `LiveClipPreview` in
+  uses the same recording boundaries as the Mac engine. Its live preview keeps an independent
+  rolling window across those boundaries. If a pass fails, the panel keeps available text for
+  review and explains the interruption. **Live preview** (2026-11-29, `LiveClipPreview` in
   `Model/Dictation.swift`, `OnDeviceSpeechEngine.preview`): while you speak, Parakeet itself
   re-reads the audio so far and the words appear as it hears them, with no Speech Recognition
   permission. Passes are driven by arriving audio (no timer): one at a time, at most every

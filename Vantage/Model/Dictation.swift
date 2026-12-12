@@ -104,7 +104,7 @@ extension OnDeviceSpeechEngine {
 /// the words that ended more than `keptTail` before its end are settled: they stay as they are
 /// and the next pass starts where the last of them ended. Each pass then reads little more than
 /// `windowLimit` of audio, inside Parakeet's single-chunk limit of 15 seconds, so it takes the
-/// same short time however long the clip runs. The final transcript is still one clean pass over the whole clip.
+/// same short time however long the clip runs. The final transcript is still one clean pass per completed clip.
 nonisolated struct LiveClipPreview: Equatable {
     struct Word: Equatable, Sendable {
         var text: String

@@ -172,6 +172,11 @@ struct DictationPanel: View {
     @ViewBuilder private var words: some View {
         switch dictation.phase {
         case .review:
+            if let interruption = dictation.interruption {
+                Label(interruption, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             TextField("Nothing was recognized. Try again, or type here.", text: $dictation.text, axis: .vertical)
                 // Seven lines at the largest sizes outgrew the panel and ran under its buttons; past
                 // the limit the field scrolls.

@@ -157,6 +157,44 @@ struct DictationClientTests {
         #expect(DictationLanguage.code(for: Locale(identifier: "de-CH")) == "de")
     }
 
+    @Test @MainActor func longDictationKeepsEverySampleAndOrdersLateTranscripts() throws {
+        var received = Data()
+        var commits = [UUID]()
+        var clipSizes = [Int]()
+        var size = 0
+        let recording = DictationRecording(.mac(.macWhisper)) { message in
+            switch message {
+            case .micAudio(let packet):
+                received.append(packet.samples)
+                size += packet.samples.count
+            case .dictationControl(let control) where control.action == .commit:
+                commits.append(control.id)
+                clipSizes.append(size)
+                size = 0
+            default: break
+            }
+        }
+        // Past both former cutoffs, in buffers that straddle clip and packet boundaries.
+        var samples = Data()
+        for second in 0..<(11 * 60) { samples.append(Data(repeating: UInt8(second % 200 + 3), count: 32_000)) }
+        samples.append(Data(repeating: 251, count: 42))
+        for offset in stride(from: 0, to: samples.count, by: 4094) {
+            recording.append(samples[offset..<min(samples.count, offset + 4094)])
+        }
+        let first = try #require(commits.first)
+        recording.receive(DictationResult(id: first, text: "First"))
+        var answer: String?
+        recording.finish { answer = $0.text }
+        #expect(received == samples)
+        #expect(clipSizes.allSatisfy { $0 > 0 && $0 < 5 * 60 * 32_000 })
+        try #require(commits.count == 3)
+        recording.receive(DictationResult(id: commits[2], text: "last."))
+        recording.receive(DictationResult(id: first, text: "duplicate"))
+        #expect(answer == nil)
+        recording.receive(DictationResult(id: commits[1], text: "middle"))
+        #expect(answer == "First middle last.")
+    }
+
     @Test @MainActor func dictationRoundTripsThroughTheSession() async throws {
         let id = UUID()
         let capabilities = HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 60,

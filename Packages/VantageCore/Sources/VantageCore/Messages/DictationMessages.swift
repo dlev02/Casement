@@ -130,7 +130,7 @@ public struct DictationResult: Codable, Sendable, Equatable {
     public var isFinal: Bool
     /// The engine that actually produced `text`.
     public var engine: DictationEngineID?
-    /// A user-facing explanation when transcription failed; `text` is empty then.
+    /// A user-facing failure or missing-audio warning. Any text is partial and needs review.
     public var error: String?
 
     public init(id: UUID, text: String, isFinal: Bool = true, engine: DictationEngineID? = nil, error: String? = nil) {
