@@ -2,6 +2,12 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**A window session** uses the normal authenticated file channel. `FileLink` tracks screen and
+window owners individually, so closing one leaves the others and their transfers alone. On a Mac,
+drop a file on the picture or paste a Finder copy with ⌘V to send it to the computer's receive
+folder. Reuse a received file from Transfers or its arrival notice with Copy or by dragging its
+name. Receiving a file never changes the clipboard by itself. A browser guest has no file channel.
+
 - **File transfer** (design in `docs/research/audio-dictation-files.md` §C/§D; no Taildrop, no
   Blip): a second TCP connection per session, the **file channel**. A client with
   `Hello.features.fileTransfer` gets a 32-byte `AuthResult.sessionToken` and

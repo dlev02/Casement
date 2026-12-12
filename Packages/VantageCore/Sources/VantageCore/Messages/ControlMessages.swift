@@ -161,9 +161,11 @@ public struct Challenge: Codable, Sendable {
     /// When present, `hostSignature` covers both shares (`AuthTranscript.encryptedHostDomain`) and
     /// every frame after this one is a sealed record.
     public var hostKeyShare: Data?
+    /// Echoed for a window handshake so an older host gets no pairing proof or signature.
+    public var windowSharing: Bool?
 
     public init(hostName: String, hostVersion: String, hostPublicKey: Data, nonce: Data, isPaired: Bool, peerTailnetName: String? = nil,
-                hostPlatform: HostPlatform? = nil, hostSignature: Data? = nil, hostKeyShare: Data? = nil) {
+                hostPlatform: HostPlatform? = nil, hostSignature: Data? = nil, hostKeyShare: Data? = nil, windowSharing: Bool? = nil) {
         self.hostName = hostName
         self.hostVersion = hostVersion
         self.hostPublicKey = hostPublicKey
@@ -173,6 +175,7 @@ public struct Challenge: Codable, Sendable {
         self.hostPlatform = hostPlatform
         self.hostSignature = hostSignature
         self.hostKeyShare = hostKeyShare
+        self.windowSharing = windowSharing
     }
 }
 
@@ -277,13 +280,15 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// touchscreen it makes for the streamed display (Casement Host for Mac on macOS 27, where it
     /// can make one). Nil from older hosts, which would drop the session on that kind, and from PCs.
     public var touch: Bool?
+    /// This session accepts only a window from its own picker as a picture source.
+    public var windowSharing: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
-                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil) {
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -308,6 +313,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.cursorVisibility = cursorVisibility
         self.stillFrame = stillFrame
         self.touch = touch
+        self.windowSharing = windowSharing
     }
 }
 
@@ -391,12 +397,18 @@ public struct StreamConfig: Codable, Sendable, Equatable {
     public var codec: VideoCodec
     public var fps: Int
     public var bitrateKbps: Int
+    /// Only for the selected window. Some apps expose no unambiguous Accessibility window or
+    /// have a fixed size. Absence never grants either ability on a window connection.
+    public var windowControl: Bool?
+    public var windowResize: Bool?
 
-    public init(display: DisplayInfo, codec: VideoCodec, fps: Int, bitrateKbps: Int) {
+    public init(display: DisplayInfo, codec: VideoCodec, fps: Int, bitrateKbps: Int, windowControl: Bool? = nil, windowResize: Bool? = nil) {
         self.display = display
         self.codec = codec
         self.fps = fps
         self.bitrateKbps = bitrateKbps
+        self.windowControl = windowControl
+        self.windowResize = windowResize
     }
 }
 
@@ -479,6 +491,8 @@ public struct HostStatus: Codable, Sendable, Equatable {
     /// The display is awake but the host has had no picture of it for a few seconds (capture
     /// won't start); it keeps trying. Nil from hosts that predate it.
     public var isScreenUnavailable: Bool?
+    /// The selected window is on the Stage Manager strip. Capture resumes when it returns.
+    public var isWindowPaused: Bool?
     /// A PC's host isn't elevated and the device's latest click or key press went to an app that
     /// runs as administrator, so Windows dropped it: that app's window title ("Task Manager").
     /// Nil once a press reaches an ordinary window, and from Macs and older hosts.
@@ -498,13 +512,15 @@ public struct HostStatus: Codable, Sendable, Equatable {
 
     public init(isScreenLocked: Bool, isSecureInputActive: Bool, inputPath: HostInputPath, message: String? = nil,
                 isDisplayAsleep: Bool? = nil, isScreenUnavailable: Bool? = nil, blockedAdminApp: String? = nil,
-                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil, canSendEscape: Bool? = nil) {
+                controlsSecureDesktop: Bool? = nil, goingAway: HostGoingAway? = nil, canSendEscape: Bool? = nil,
+                isWindowPaused: Bool? = nil) {
         self.isScreenLocked = isScreenLocked
         self.isSecureInputActive = isSecureInputActive
         self.inputPath = inputPath
         self.message = message
         self.isDisplayAsleep = isDisplayAsleep
         self.isScreenUnavailable = isScreenUnavailable
+        self.isWindowPaused = isWindowPaused
         self.blockedAdminApp = blockedAdminApp
         self.controlsSecureDesktop = controlsSecureDesktop
         self.canSendEscape = canSendEscape

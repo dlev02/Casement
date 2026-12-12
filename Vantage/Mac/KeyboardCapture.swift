@@ -54,7 +54,9 @@ final class KeyboardCapture {
     }
     /// Called just before ⌘V goes over (Ctrl+V to a PC), so a clipboard copied here since the
     /// last sync can go first and the paste there has it.
-    var onPaste: (() -> Void)?
+    /// The argument distinguishes a plain paste from a shortcut with extra modifiers.
+    /// Only a plain paste requests a file transfer.
+    var onPaste: ((_ plainPaste: Bool) -> Bool)?
     /// The host's paste chord's modifier, as sent (after any swap): ⌘ on a Mac, Ctrl on a PC.
     var pasteModifier: KeyModifiers = .command
     /// The keyboard went elsewhere: the view lets go of its mouse buttons too.
@@ -169,8 +171,15 @@ final class KeyboardCapture {
             guard KeyCapturePolicy.route(keyCode: event.keyCode, modifiers: pressed, capturesShortcuts: capturesShortcuts) == .forward else {
                 return false
             }
-            if event.keyCode == 0x09, !event.isARepeat, translator.modifiers(fromFlags: flags).contains(pasteModifier) {
-                onPaste?() // ⌘V on the remote Mac, Ctrl+V on a PC
+            if event.keyCode == 0x09, translator.modifiers(fromFlags: flags).contains(pasteModifier) {
+                // A file paste is a transfer. A repeat of a consumed paste mustn't type
+                // whatever happens to be on the other Mac's clipboard.
+                if event.isARepeat {
+                    if !translator.isHolding(keyCode: event.keyCode) { return true }
+                } else {
+                    let chord = translator.modifiers(fromFlags: flags).intersection([.command, .control, .option, .shift])
+                    if onPaste?(chord == pasteModifier) == true { return true }
+                }
             }
             send(translator.translate(.keyDown, keyCode: event.keyCode, flags: flags, isRepeat: event.isARepeat))
             return true

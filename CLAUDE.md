@@ -38,7 +38,7 @@ groups). Read this before working here.
 
 Inside them: the client is `Vantage/{Model, UI, Input, Video, Audio, Dictation, Transfer, Net,
 Intents, Mac}` (`Mac/` is the macOS-only shell); the host `VantageHost/{Engine, Input, System, UI,
-Net, Transfer, Dictation, Parakeet, Updates}` (`Engine/` is capture, encode, audio and adaptive bitrate,
+Net, Transfer, Dictation, Parakeet, Sharing, Updates}` (`Engine/` is capture, encode, audio and adaptive bitrate,
 `System/` power, lock, restart and virtual display); VantageCore
 `Sources/VantageCore/{Wire, Messages, Transport, Identity, ScreenSharing, Transfer}`.
 
@@ -55,6 +55,10 @@ Swift 6, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, `SWIFT_APPROACHABLE_CONCUR
 
 ## Architecture
 
+- **Individual windows** follow [ADR-0008](docs/adr/0008-individual-windows-and-browser-links.md).
+  Paired devices use a separate signed session purpose. The opt-in browser guest uses the
+  standalone `GuestRelay/` .NET 10 project. Changing the host listener or exposing it to the
+  internet is outside this decision. Public deployment needs Drew's approval.
 - **Transport**: one framed TCP stream per session over the tailnet (`MessageChannel`, an actor
   wrapping `NWConnection`). 8-byte header (magic, kind, flags, length) + payload. Control messages
   are JSON (kind < 100); hot-path video/cursor/input are hand-packed little-endian binary (kind ≥
@@ -91,6 +95,7 @@ changing an area, read its guide; a change that spans areas reads each one.
 
 | When the work touches | Read |
 | --- | --- |
+| Mac window sessions, browser guests, the HTTPS relay and public access boundary | [ADR-0008](docs/adr/0008-individual-windows-and-browser-links.md), [guest setup](GuestRelay/README.md) |
 | Pairing, trust and the auth handshake, the Tailscale API sign-in, the virtual display, display sleep or a missing picture | [`connection.md`](docs/guide/connection.md) |
 | The iPhone, iPad or Vision Pro client's UI: app lock, control strip, session menu, iPhone Duo, haptics, Siri and widgets, iCloud sync, visionOS, the iPad app on a Mac | [`client.md`](docs/guide/client.md) |
 | Pointer, touch, trackpad, scrolling, keyboard, shortcuts sent to the host, typing a saved password, Screen Sharing sign-in, the local pointer | [`input.md`](docs/guide/input.md) |
@@ -138,7 +143,7 @@ test-first work or a regression test for every fix.
   `PRIVACY.md`, `TERMS.md`, `SECURITY.md` (private vulnerability reporting), `CONTRIBUTING.md`,
   `.github/` (issue forms, `FUNDING.yml`). The policies list every network destination (the
   user's own hosts, Screen Sharing on 5900, `api.tailscale.com`, Hugging Face for Parakeet, GitHub
-  for host updates, Bonjour on the local network, agents on 127.0.0.1): a new
+  for host updates, Bonjour on the local network, agents on 127.0.0.1, the owner-chosen HTTPS guest relay): a new
   destination or a new stored secret means updating `PRIVACY.md` and the FAQ's Privacy answers.
 - **User-facing text moves with the behaviour**: a change to what someone sees or does updates, in
   the same change, every place that describes it: the in-app FAQ (`HelpScreen` in
@@ -195,7 +200,7 @@ pointer lock, `minimumIncompleteLength`, `tccutil`, `print`, …); `check.sh` an
 `claude/…` branches and commits from before the history rewrites. Reviews judge a diff against
 `CODING_STANDARDS.md`.
 
-Reuse `.deriveddata`; do not create per-task DerivedData trees. Use regular Xcode 27, not Xcode-beta. Set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for shell builds and `xcrun swift` for tests. `scripts/check.sh` runs both test suites, the host build, and the iOS and macOS client builds, and compiles the Mac UI tests.
+Reuse `.deriveddata`; do not create per-task DerivedData trees. Use regular Xcode 27, not Xcode-beta. Set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for shell builds and `xcrun swift` for tests. `scripts/check.sh` runs both test suites, the host build, and the iOS and macOS client builds. It also builds the visionOS client when its Simulator SDK is available and compiles the Mac UI tests.
 
 ## Research
 

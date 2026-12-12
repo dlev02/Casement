@@ -2,6 +2,22 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Open a Window…** is available on a Mac in the device list and Get Info, and in File (⌃⌥⌘O).
+`MacWindowLaunch` uses `NSWorkspace` to open another instance of the same signed app for a paired
+computer. A short-lived ticket in the app's sandbox names a device UUID and the parent process.
+Launch Services hands back the pid that must consume it. The child checks the parent bundle and
+expiry. The first unlock precedes any connection. Each such instance owns its keyboard focus,
+badged Dock icon, ⌘Tab entry and file transfers. Its saved device list is read-only. The picker
+has a different scene ID so its frame doesn't replace the list's. Unpaired Macs and failed launches
+use a separate SwiftUI window in the original process. The operating system still names the
+application Casement. The local title bar closes the session. The captured title bar belongs
+to the real app on the Mac.
+
+A resizable selection reports the content size when the person finishes a live resize.
+Stream-config changes, Actual Size and full screen don't send a resize back. The Mac window
+keeps system window and app shortcuts local. ⌘V with a file URL sends a file on the computer's
+file channel. App Audio starts off for every window session. See [the window decision](../adr/0008-individual-windows-and-browser-links.md).
+
 ## macOS client
 
 The `Vantage` target also builds a native, sandboxed Mac app (`Vantage/Mac/`, plus `#if os(macOS)`

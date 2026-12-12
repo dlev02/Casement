@@ -82,6 +82,9 @@ struct HelpSettingsTab: View {
                 LabeledContent("Help and FAQ") {
                     Link("Open", destination: URL(string: "https://github.com/dlev02/Casement#readme")!)
                 }
+                LabeledContent("Share a Window Guide") {
+                    Link("Open", destination: GuestSharing.guideURL)
+                }
                 LabeledContent("Privacy Policy") {
                     Link("Open", destination: URL(string: "https://github.com/dlev02/Casement/blob/main/PRIVACY.md")!)
                 }

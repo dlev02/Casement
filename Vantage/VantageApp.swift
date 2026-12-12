@@ -30,14 +30,20 @@ struct VantageApp: App {
         #if os(macOS)
         // One device list (⌘N adds a Mac rather than a second list); every link and opened file
         // lands here rather than in a session window.
-        Window("Casement", id: MacRootView.sceneID) {
-            MacRootView().macWindowRoot()
+        // A separate scene ID keeps a remote app's saved window frame out of the device list.
+        Window("Casement", id: MacWindowLaunch.isWindowProcess ? "paired-window" : MacRootView.sceneID) {
+            if MacWindowLaunch.isWindowProcess {
+                MacSingleWindow()
+            } else {
+                MacRootView().macWindowRoot()
+            }
         }
-        .defaultSize(width: 880, height: 580)
+        .defaultSize(width: MacWindowLaunch.isWindowProcess ? 660 : 880, height: MacWindowLaunch.isWindowProcess ? 490 : 580)
         // Always there at launch, even if it was closed when Vantage last quit (or the state
         // saved then can't be restored): a Mac app that opens to nothing looks broken.
         .defaultLaunchBehavior(.presented)
-        .handlesExternalEvents(matching: ["*"])
+        .restorationBehavior(MacWindowLaunch.isWindowProcess ? .disabled : .automatic)
+        .handlesExternalEvents(matching: MacWindowLaunch.isWindowProcess ? [] : ["*"])
         .commands { MacCommands() }
         #else
         WindowGroup {
@@ -56,6 +62,17 @@ struct VantageApp: App {
         #endif
 
         #if os(visionOS) || os(macOS)
+        WindowGroup(id: WindowSessionRequest.sceneID, for: WindowSessionRequest.self) { $request in
+            SessionWindow(deviceID: request?.deviceID, window: true)
+        }
+        .defaultSize(width: 660, height: 490)
+        .windowResizability(.contentMinSize)
+        .restorationBehavior(.disabled)
+        #if os(macOS)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
+        #endif
+
         WindowGroup(id: SessionWindow.sceneID, for: UUID.self) { $deviceID in
             SessionWindow(deviceID: deviceID)
         }

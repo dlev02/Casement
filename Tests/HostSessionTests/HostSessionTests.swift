@@ -10,6 +10,38 @@ import VantageCore
 /// Windows host's `HostListenerTests` check of its session, for the Mac's copy of the protocol.
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct HostSessionTests {
+    /// A signed window connection must never become a screen, even when the same key owns
+    /// both. Exercise the wire, source, encoder and handoff together, including a stale choice.
+    @Test func aWindowCannotTakeOverOrFallBackToTheDesktop() async throws {
+        let host = try await TestHost(stopDelay: .zero)
+        defer { host.stop() }
+        let client = TestClient()
+        let (desktop, _) = try await client.connect(to: host.port, pairingCode: "246810")
+        let screen = Message.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto))
+        try await desktop.send(screen)
+        _ = try await next(.videoFrame, on: desktop)
+        let (channel, result) = try await client.connect(to: host.port, pairingCode: nil, window: true)
+        #expect(result.status == .ok && result.displays == nil && result.capabilities?.windowSharing == true)
+        try await channel.send(screen)
+        try await channel.send(.windowRequest(WindowRequest()))
+        guard case .windowList(let list)? = try await channel.receive() else { throw Failure.unexpected }
+        let chosen = try #require(list.windows.first)
+        let other = try #require(list.windows.last)
+        try await channel.send(.windowRequest(WindowRequest(id: chosen.id)))
+        _ = try await next(.videoFrame, on: channel)
+        try await channel.send(.windowRequest(WindowRequest(id: chosen.id, resize: Viewport(widthPoints: 680, heightPoints: 440, scale: 2))))
+        guard case .streamConfig(let config) = try await next(.streamConfig, on: channel) else { throw Failure.unexpected }
+        #expect(config.display.pixelWidth == 1360 && config.display.pixelHeight == 880)
+        try await channel.send(screen)
+        try await channel.send(.windowRequest(WindowRequest(id: other.id)))
+        _ = try await next(.disconnect, on: channel)
+        #expect(host.captures.made == 1, "only the original desktop used the display capture factory")
+        try await desktop.send(.ping(Ping(sentAtNanos: 42)))
+        _ = try await next(.pong, on: desktop)
+        await channel.close()
+        await desktop.close()
+    }
+
     @Test func pairingThenStreamStartsWithStatusConfigAndAKeyframe() async throws {
         let host = try await TestHost()
         defer { host.stop() }
@@ -792,7 +824,7 @@ nonisolated final class TestClient: Sendable {
 
     /// A screen session, or a files-only one (Send Files from the device list).
     func connect(to port: UInt16, pairingCode: String?, filesOnly: Bool = false, name: String = "Test iPad",
-                 model: String = "iPad16,6") async throws -> (MessageChannel, AuthResult) {
+                 model: String = "iPad16,6", window: Bool = false) async throws -> (MessageChannel, AuthResult) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: VantageNetwork.tcpParameters())
         let channel = MessageChannel(connection: connection)
         try await channel.start()
@@ -804,12 +836,12 @@ nonisolated final class TestClient: Sendable {
             : Hello(clientName: name, deviceModel: model, appVersion: "1.0", clientPublicKey: identity.publicKeyData,
                     supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 4096,
                     viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
-                    features: ClientFeatures(curtain: true), clientNonce: nonce)
+                    features: ClientFeatures(curtain: true, windowSharing: window ? true : nil), clientNonce: nonce)
         try await channel.send(.hello(hello))
         guard case .challenge(let challenge)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         _ = try HostIdentityCheck.verify(challenge, clientNonce: nonce, clientPublicKey: identity.publicKeyData, expected: nil)
         let signature = try identity.sign(AuthTranscript.clientBytes(clientNonce: nonce, hostNonce: challenge.nonce, hostPublicKey: challenge.hostPublicKey,
-                                                                     clientPublicKey: identity.publicKeyData, purpose: filesOnly ? .files : .screen))
+                                                                     clientPublicKey: identity.publicKeyData, purpose: AuthPurpose(hello: hello)))
         try await channel.send(.authenticate(Authenticate(signature: signature, pairingCode: pairingCode)))
         guard case .authResult(let result)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         return (channel, result)

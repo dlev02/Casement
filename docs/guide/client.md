@@ -2,6 +2,14 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Open a Window…** in a Mac's actions or **Open a Window** in Info uses `RemoteWindowPicker`.
+Search filters the authenticated list of icons and titles locally. Refresh invalidates the old
+handles. iPhone and iPad present one selection in the normal session surface. Vision Pro opens a
+separate window. The window session removes desktop-only controls, the Apps rail and saved-password
+actions. **Resize to Fit** asks a resizable source to fit the device. **App Audio** starts off.
+A Stage Manager pause offers **Bring Forward**. A disconnected session asks for a new selection
+before showing a picture. A browser link opens directly in a browser and needs no paired device.
+
 - **App lock** (Face ID, Settings → Privacy & Security): on iOS the view tree stays alive while
   locked and a window above every sheet and cover hides it (`LockCurtain` in `UI/AppPresence.swift`).
   Never go back to swapping the root view for the lock screen: that dismissed open sheets

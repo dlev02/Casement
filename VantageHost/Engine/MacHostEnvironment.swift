@@ -31,6 +31,7 @@ nonisolated enum MacHostEnvironment {
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
                         naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
+                        makeWindowSession: { MacWindowSession() },
                         openSiri: { Task { @MainActor in openSiri() } })
     }
 

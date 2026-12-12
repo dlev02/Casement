@@ -46,7 +46,8 @@ struct MacRootView: View {
             FileTransferCenter.shared.onHostKeyVerified = { id, key in DeviceStore.shared.recordHostKey(key, for: id) }
             if let host = ClientOptions.takeAutoConnectHost(), let device = ClientOptions.savedDevice(host, in: listedDevices) {
                 selectionID = device.id.uuidString
-                MacWindowRouter.shared.connect(to: device)
+                if ClientOptions.autoConnectWindow { MacWindowRouter.shared.openWindowSession(on: device) }
+                else { MacWindowRouter.shared.connect(to: device) }
             }
             // Edit Computer → Connect When Casement Opens, on a cold launch only; never this Mac,
             // which an iPhone or iPad may have chosen for itself and synced here.
@@ -220,7 +221,7 @@ private struct MacSidebarRow: View {
         }
         .padding(.vertical, 3)
         .animation(.easeOut(duration: isDropTargeted ? 0.2 : 0.15), value: isDropTargeted)
-        .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: true, isTargeted: $isDropTargeted,
+        .onDrop(of: [.item], delegate: FileDropDelegate(isEnabled: !AppLock.shared.isLocked, isTargeted: $isDropTargeted,
                                                         files: { FileTransferCenter.shared.link(for: device).files }))
         .accessibilityElement(children: .combine)
         // Combining the row swallows the transfers line's own button; keep it as an action.
@@ -373,6 +374,13 @@ private struct MacDeviceDetail: View {
 
     @ViewBuilder private func secondaryButtons(canLogIn: Bool) -> some View {
         Group {
+            if device.platform == .macOS {
+                Button { actions.openWindow(on: device) } label: {
+                    Label("Open a Window…", systemImage: "macwindow")
+                }
+                .help("Open one window from \(device.name)")
+                .accessibilityIdentifier("macDetail.openWindow")
+            }
             Button { actions.sendFiles(to: device) } label: {
                 Label("Send Files…", systemImage: StripItem.sendFile.symbol)
             }
@@ -424,6 +432,14 @@ final class MacWindowRouter {
         openWindow?(id: SessionWindow.sceneID, value: device.id)
     }
 
+    func openWindowSession(on device: SavedDevice) {
+        guard device.platform == .macOS, !AppLock.shared.isLocked else { return }
+        MacWindowLaunch.launch(for: device) { [weak self] in
+            guard !AppLock.shared.isLocked else { return }
+            self?.openWindow?(id: WindowSessionRequest.sceneID, value: WindowSessionRequest(deviceID: device.id))
+        }
+    }
+
     func showDeviceList() {
         openWindow?(id: MacRootView.sceneID)
     }
@@ -432,7 +448,7 @@ final class MacWindowRouter {
     /// that no longer exists is dropped rather than left to fire later.
     func openPendingConnection() {
         let pending = PendingConnection.shared
-        guard let id = pending.requestedMacID, !AppLock.shared.isLocked, let openWindow else { return }
+        guard !MacWindowLaunch.isWindowProcess, let id = pending.requestedMacID, !AppLock.shared.isLocked, let openWindow else { return }
         pending.requestedMacID = nil
         guard DeviceStore.shared.devices.contains(where: { $0.id == id }) else { return }
         openWindow(id: SessionWindow.sceneID, value: id)
@@ -503,6 +519,7 @@ private struct MacWindowRoot: ViewModifier {
                 MacWindowRouter.shared.sendSharedFiles()
             }
             .onOpenURL { url in
+                guard !MacWindowLaunch.isWindowProcess else { return }
                 if url.isFileURL {
                     SharedFileInbox.shared.accept(url)
                     MacWindowRouter.shared.sendSharedFiles()
@@ -555,17 +572,34 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the device list shouldn't quit Vantage: sessions live in their own windows, and
     /// files keep moving with a Mac after its window closes. Quit with ⌘Q (from the device list;
     /// a session sends ⌘Q to the Mac it controls) or the Dock.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        guard MacWindowLaunch.isWindowProcess else { return false }
+        return transfersFinished()
+    }
 
     /// Clicking the Dock icon with every window closed brings the device list back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { MacWindowRouter.shared.showDeviceList() }
+        if !hasVisibleWindows, !MacWindowLaunch.isWindowProcess { MacWindowRouter.shared.showDeviceList() }
         return true
     }
 
     /// Keeps idle sleep and App Nap away from files and sessions in flight.
     func applicationDidFinishLaunching(_ notification: Notification) {
         MacTransferActivity.shared.start()
+    }
+
+    /// The paired window owns its file link. Let a transfer outlive the last window,
+    /// then retire the Dock tile unless someone opened another window in this app.
+    private func transfersFinished() -> Bool {
+        withObservationTracking {
+            !FileTransferCenter.shared.hasActiveTransfers
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.transfersFinished(),
+                      !NSApp.windows.contains(where: { $0.isMiniaturized || $0.isVisible && $0.canBecomeMain }) else { return }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     /// Siri and Shortcuts bring Vantage forward with a Mac to open, even with no window open to

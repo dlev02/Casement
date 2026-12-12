@@ -136,6 +136,8 @@ public class GoldenVectorTests
         }),
         ("selectDisplayId", new SelectDisplay { Selection = new DisplaySelection.Display(3), TargetFPS = 30, Quality = QualityPreset.Text }),
         ("streamConfig", new StreamConfig { Display = Display, Codec = VideoCodec.H264, Fps = 60, BitrateKbps = 39_813 }),
+        ("streamWindow", new StreamConfig { Display = Display, Codec = VideoCodec.Hevc, Fps = 60, BitrateKbps = 12_000,
+            WindowControl = true, WindowResize = false }),
         ("viewportChanged", new ViewportChanged { Viewport = new Viewport { WidthPoints = 1366, HeightPoints = 1024, Scale = 2 } }),
         ("qualityFeedback", new QualityFeedback
         {
@@ -150,6 +152,42 @@ public class GoldenVectorTests
         ("appCommandIcons", new AppCommand { Action = AppActions.Icons, IconIDs = ["3f2a9c01b7e4d5a6", "0011223344556677"] }),
         ("windowOptions", new WindowOptions { FillWindows = true, ReportTextFocus = false }),
         ("windowOptionsHideCursor", new WindowOptions { ShowsCursor = false }),
+        ("helloWindow", new Hello
+        {
+            ProtocolVersion = 2, ClientName = "iPad", DeviceModel = "iPad16,6", AppVersion = "1.0", ClientPublicKey = Key32,
+            SupportedCodecs = [VideoCodec.Hevc], MaxDecodeWidth = 4096, MaxDecodeHeight = 2304,
+            Features = new ClientFeatures { WindowSharing = true }, ClientNonce = Token,
+        }),
+        ("challengeWindow", new Challenge
+        {
+            HostName = "Studio", HostVersion = "1.0", HostPublicKey = Key32, Nonce = Token, IsPaired = true,
+            HostPlatform = "macos", HostSignature = Signature64, WindowSharing = true,
+        }),
+        ("authResultWindow", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120,
+                Platform = "macos", WindowSharing = true,
+            },
+        }),
+        ("windowList", new WindowList
+        {
+            Windows = [new SharedWindow { Id = Id, App = "Safari", Title = "Welcome", IconID = "a" }],
+            Icons = new Dictionary<string, byte[]> { ["a"] = [1, 2, 3] },
+        }),
+        ("windowRefresh", new WindowRequest { Quality = QualityPreset.Auto, TargetFPS = 60 }),
+        ("windowForward", new WindowRequest { Id = Id, Quality = QualityPreset.Auto, TargetFPS = 60, BringForward = true }),
+        ("windowPaused", new HostStatus
+        {
+            IsScreenLocked = false, IsSecureInputActive = false, InputPath = HostInputPath.Native, IsWindowPaused = true,
+        }),
+        ("windowRequest", new WindowRequest
+        {
+            Id = Id, Resize = new Viewport { WidthPoints = 820, HeightPoints = 610, Scale = 2 },
+            Quality = QualityPreset.Text, TargetFPS = 120, PreferredCodec = VideoCodec.H264,
+        }),
         ("appList", new AppList
         {
             Apps =

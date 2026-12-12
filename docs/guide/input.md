@@ -2,6 +2,14 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**A selected window** uses `WindowInputTarget`. Match one unambiguous live Accessibility window
+to its process and capture bounds. Verify focus for keys and check the hit window for pointer
+events, then post to that process. The desktop injector and virtual HID are off this path. Failure
+to match leaves the picture View Only. App switching and closing the local Mac window stay local.
+Browser guests have no native input protocol. The Mac may authorize Accessibility presses on
+enabled buttons, links, checkboxes and radio buttons inside the chosen foreground window. Recheck
+the grant and target after any Accessibility call that can block.
+
 - **Software keyboard**: `SoftwareKeyboardMode` (Unicode Text or Keystrokes). Keystrokes maps
   characters through `CharacterKeyMap` (US layout) to real key events; unmapped characters fall
   back to Unicode text. Held ⌘/⌥/⌃ from the control strip always route through keystrokes.

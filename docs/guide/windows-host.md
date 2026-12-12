@@ -591,7 +591,12 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 77 messages
+**Window sessions** use purpose byte 3. The Windows codec mirrors the optional negotiation
+fields, `windowRequest` (85), `windowList` (86), stream flags and pause state for wire parity.
+Windows admission refuses this hello before authentication. No Windows host advertises the
+capability, exposes its task list, or offers the browser share.
+
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 86 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

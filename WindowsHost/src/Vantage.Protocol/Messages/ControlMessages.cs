@@ -113,6 +113,7 @@ public sealed record DisplayInfo
 
 public sealed record ClientFeatures
 {
+    [JsonPropertyName("windowSharing")] public bool? WindowSharing { get; init; }
     [JsonPropertyName("dictation")] public bool? Dictation { get; init; }
     [JsonPropertyName("macAudio")] public bool? MacAudio { get; init; }
     [JsonPropertyName("fileTransfer")] public bool? FileTransfer { get; init; }
@@ -168,6 +169,7 @@ public sealed record Hello : IMessage
 
 public sealed record Challenge : IMessage
 {
+    [JsonPropertyName("windowSharing")] public bool? WindowSharing { get; init; }
     MessageKind IMessage.Kind => MessageKind.Challenge;
     [JsonPropertyName("hostName")] public required string HostName { get; init; }
     [JsonPropertyName("hostVersion")] public required string HostVersion { get; init; }
@@ -210,6 +212,7 @@ public sealed record Authenticate : IMessage
 
 public sealed record HostCapabilities
 {
+    [JsonPropertyName("windowSharing")] public bool? WindowSharing { get; init; }
     [JsonPropertyName("codecs")] public required IReadOnlyList<VideoCodec> Codecs { get; init; }
     [JsonPropertyName("canManageVirtualDisplay")] public required bool CanManageVirtualDisplay { get; init; }
     [JsonPropertyName("clipboard")] public required bool Clipboard { get; init; }
@@ -329,6 +332,8 @@ public sealed record DisplayList : IMessage
 
 public sealed record StreamConfig : IMessage
 {
+    [JsonPropertyName("windowControl")] public bool? WindowControl { get; init; }
+    [JsonPropertyName("windowResize")] public bool? WindowResize { get; init; }
     MessageKind IMessage.Kind => MessageKind.StreamConfig;
     [JsonPropertyName("display")] public required DisplayInfo Display { get; init; }
     [JsonPropertyName("codec")] public required VideoCodec Codec { get; init; }
@@ -397,6 +402,7 @@ public sealed record HostStatus : IMessage
     [JsonPropertyName("message")] public string? Message { get; init; }
     [JsonPropertyName("isDisplayAsleep")] public bool? IsDisplayAsleep { get; init; }
     [JsonPropertyName("isScreenUnavailable")] public bool? IsScreenUnavailable { get; init; }
+    [JsonPropertyName("isWindowPaused")] public bool? IsWindowPaused { get; init; }
     /// <summary>
     /// The app that the device's last click or key press went to runs as administrator and Windows
     /// dropped the input (its window title, "Task Manager"); null once a press reaches an ordinary

@@ -115,6 +115,8 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 78 | textFocus | JSON | H→C | only to a client whose `windowOptions.reportTextFocus` is true; never sent |
 | 79 | agentState | JSON | H→C | only to a client that said `features.agents`, from a host advertising `agents`; never sent |
 | 80–84 | fileOffer/Accept/Complete/Result/Cancel | JSON | both, file channel only | handle and send |
+| 85 | windowRequest | JSON | C→H | Mac window sessions only, ignore |
+| 86 | windowList | JSON | H→C | Mac window sessions only, never send |
 | 100 | videoFrame | bin | H→C | send |
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |
 | 102 | audioPacket | bin | H→C | send while audio is on (§9.5) |
@@ -143,6 +145,16 @@ message. The host must **never send** a kind the client didn't opt into.
   `guid.TryWriteBytes(span, bigEndian: true, out _)`. **`Guid.ToByteArray()` is wrong** (mixed-endian).
 
 ## 5. JSON encoding rules (Swift `JSONEncoder`/`JSONDecoder` as configured in `Message.swift`)
+
+**Individual windows (Mac only).** Swift and C# encode the same optional flags
+`Hello.features.windowSharing`, `Challenge.windowSharing`, `HostCapabilities.windowSharing`,
+`StreamConfig.windowControl`, `StreamConfig.windowResize` and `HostStatus.isWindowPaused`.
+The Windows host refuses a hello asking for a window. Only a successful Mac window login exchanges
+`WindowRequest` and `WindowList`. Requests carry `quality`, `targetFPS`, optional `preferredCodec`,
+`id` (UUID), `resize` (Viewport) and `bringForward`. No ID refreshes the picker until the client
+selects one. The response carries `windows` (each with a fresh `id`, `app`, `title` and `iconID`)
+and `icons` keyed by icon ID (base64 PNGs). A bound session cannot select another ID or display.
+Browser guests connect over an independent protocol described in [ADR-0008](../adr/0008-individual-windows-and-browser-links.md).
 
 - Keys are the Swift property names exactly, in camelCase. Key order doesn't matter. Unknown keys
   are **ignored** by Swift decoders, which makes adding optional fields safe.
@@ -435,7 +447,8 @@ and hides it on the next `videoFrame`, `videoConfig` or stream restart.
    `UTF8("vantage-auth-v2") ‖ clientNonce(32) ‖ nonce(32) ‖ hostPublicKey(32) ‖ clientPublicKey(32) ‖ purpose(1)`
    That's 15 + 128 + 1 = **144 bytes**, a plain concatenation with no lengths. `purpose` is what
    the hello declared (`AuthTranscript.Purpose`): 0 screen, 1 `isReadinessProbe`, 2
-   `features.filesOnly`; the host computes it from the hello, so a signature a client made for an
+   `features.filesOnly`, 3 `features.windowSharing` (Mac only, requires the client nonce).
+   The host computes it from the hello, so a signature a client made for an
    availability check can't open a screen session, and one made for another host (another
    `hostPublicKey`, another `nonce`) verifies nowhere else. A client that sent no nonce signs the
    older transcript, still accepted:

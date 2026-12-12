@@ -90,7 +90,7 @@ The key a computer proves it holds on every connection, remembered from the firs
 _Avoid_: fingerprint (that is how the identity is displayed), certificate
 
 **Admission**:
-What Casement Host decides when a device connects: refused (an older protocol, a bad signature, no or a wrong pairing code), or admitted as an availability check, a files-only session or a screen session, which the connection then runs as. Code name: `SessionAdmission` on Windows, the handshake in `HostSession` on the Mac.
+What Casement Host decides when a device connects: refused (an older protocol, a bad signature, no or a wrong pairing code), or admitted as an availability check, a files-only session, a screen session, a window session or Trackpad & Keyboard, which the connection then runs as. Code name: `SessionAdmission` on Windows, the handshake in `HostSession` on the Mac.
 _Avoid_: login, authentication (one step of it), handshake (the messages, not the decision)
 
 **Last screen**:
@@ -112,6 +112,18 @@ _Avoid_: ping, status check
 **Screen session**:
 A connection that shows a computer's screen and sends it input. With a current Casement Host, ending one doesn't stop files already moving.
 _Avoid_: stream, remote session, connection (when files-only sessions are also in play)
+
+**Window session** (Open a Window…):
+One window of an app running on a paired Mac, shown and controlled in Casement. Each connection has a fresh picker and keeps its own selection. Several can sit beside one another and a screen session.
+_Avoid_: moving the app, installing the app, Fill Windows (a different feature)
+
+**App Audio**:
+Sound from the app that owns the selected window, including that app's other windows. Off until the person turns it on.
+_Avoid_: tab audio, sound from only this window
+
+**Browser link** (Share a Window…):
+A temporary invitation from Casement Host for Mac. Anyone with it can see one window in a browser through a trusted sharing server, one guest at a time. The owner can allow clicks in that window after checking the guest's code.
+_Avoid_: pairing link (gives a device a way to pair), public desktop access
 
 **Handoff**:
 Another device opening a computer's screen takes it from the device that had it: one screen session per computer at a time. The device that had it says "Now on ⟨device⟩" and stays put until Use Here takes it back. Files-only sessions, availability checks and Trackpad & Keyboard never take or lose the screen. Code name: `SessionHandoff`, `ScreenHandoff`.

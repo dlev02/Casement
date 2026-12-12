@@ -263,6 +263,11 @@ struct DeviceInfoSheet: View {
             actions.closeInfo { actions.connectDevice = device }
         })
         #endif
+        if device.platform == .macOS {
+            items.append(ActionItem(id: "window", title: "Open a Window", symbol: "macwindow") {
+                actions.closeInfo { actions.openWindow(on: device) }
+            })
+        }
         #if os(iOS)
         if device.platform == .macOS {
             items.append(ActionItem(id: "trackpad", title: "Trackpad & Keyboard", symbol: "rectangle.and.hand.point.up.left") {

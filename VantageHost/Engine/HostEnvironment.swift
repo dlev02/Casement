@@ -61,6 +61,9 @@ nonisolated struct HostEnvironment: Sendable {
     var apps: (any HostApps)? = nil
     /// Fill Windows and text-field focus; nil when `apps` is nil.
     var windows: (any HostWindowAssist)? = nil
+    /// A private picker for one authenticated connection. This is deliberately separate from
+    /// HostScreen so it can neither enumerate nor fall back to a display.
+    var makeWindowSession: (@Sendable () -> any HostWindowSession)? = nil
     /// Starts Siri on this computer (`HostCommand.openSiri`); nil advertises no `siri`.
     var openSiri: (@Sendable () -> Void)? = nil
     /// Agents on this computer (Settings → Agents); nil on a host without them.

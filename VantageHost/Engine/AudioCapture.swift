@@ -30,7 +30,11 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
     /// it had before the move to the new team (harmless if nothing has it).
     static let clientBundleIDs = ["me.drewlevinson.casement", "com.benjaminlevinson.vantage"]
 
-    override init() {}
+    private let application: (pid: pid_t, bundleID: String)?
+
+    init(application: (pid: pid_t, bundleID: String)? = nil) {
+        self.application = application
+    }
 
     func start(onBlock: @escaping @Sendable (AudioBlock) -> Void, onStop: @escaping @Sendable (String) -> Void) async throws {
         audioQueue.sync {
@@ -41,8 +45,18 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
             throw CaptureError.displayNotFound
         }
-        let client = content.applications.filter { Self.clientBundleIDs.contains($0.bundleIdentifier) }
-        let filter = SCContentFilter(display: display, excludingApplications: client, exceptingWindows: [])
+        let filter: SCContentFilter
+        if let application {
+            // Sound belongs to an application, even when only one of its windows is shown.
+            // A vanished process never changes this into a system audio stream.
+            guard let owner = content.applications.first(where: {
+                $0.processID == application.pid && $0.bundleIdentifier == application.bundleID
+            }) else { throw WindowSessionError.unavailable }
+            filter = SCContentFilter(display: display, including: [owner], exceptingWindows: [])
+        } else {
+            let client = content.applications.filter { Self.clientBundleIDs.contains($0.bundleIdentifier) }
+            filter = SCContentFilter(display: display, excludingApplications: client, exceptingWindows: [])
+        }
         let config = SCStreamConfiguration()
         config.capturesAudio = true
         config.sampleRate = AudioBlock.sampleRate

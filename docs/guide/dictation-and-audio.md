@@ -2,6 +2,12 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**App Audio** is the separate per-window choice, initially off even when Mac Audio is normally
+on. `AudioCapture(application:)` includes the owning process on its own ScreenCaptureKit filter.
+An unavailable owner fails the request. Never fall back to display audio. Other windows and tabs
+of that app can be heard. The guest browser receives no audio. A native window session advertises
+no host dictation engines and exposes no saved-password action.
+
 - **Dictation** (`Vantage/Dictation`, `VantageHost/Dictation`, design in
   `docs/research/audio-dictation-files.md` §B/§D): the strip's mic button (hold to talk, tap to
   toggle) opens `DictationPanel` (redrawn 2026-11-29): the words are the card (`.title3`, `.title2`

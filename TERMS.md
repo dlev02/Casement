@@ -1,8 +1,8 @@
 # Terms of Use
 
-**Effective September 30, 2026**
+**Effective December 12, 2026**
 
-These terms cover the Casement apps and Casement Host (together, "Casement"), made by Drew Levinson. By using Casement you agree to them. They're short because Casement is free and has no accounts or servers.
+These terms cover the Casement apps and Casement Host (together, "Casement"), made by Drew Levinson. By using Casement you agree to them. They're short because Casement is free and has no Casement account or hosted service.
 
 ## The software license
 
@@ -16,6 +16,7 @@ Casement lets one device see and control another. You agree to:
 
 - Use it only with computers you own or have permission to control.
 - Pair only devices you trust. A paired device can see the screen, type, move files, and hear the sound of the computer it's paired with.
+- Use **Share a Window…** on a Mac only with a self-hosted HTTPS sharing server you trust, and share links only with people you intend to show that window to. Anyone with an active link can view the window, including new content that appears in it, until it expires or you stop sharing. Compare the connection code with your guest before allowing clicks.
 - Follow the laws that apply to you, and the terms of the services Casement relies on, such as [Tailscale's terms](https://tailscale.com/terms).
 
 ## No warranty

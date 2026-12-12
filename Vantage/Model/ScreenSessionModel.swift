@@ -320,11 +320,27 @@ final class ScreenSessionModel {
     /// This device is the computer's trackpad and keyboard, with no picture (Trackpad & Keyboard
     /// in a computer's menu).
     let isInputOnly: Bool
+    let isWindowSession: Bool
+    var isChoosingWindow: Bool { isWindowSession && isConnected && session.selectedWindow == nil }
+    var windowIsViewOnly: Bool { isWindowSession && session.activeConfig?.windowControl == false }
+    var windowTitle: String {
+        guard let selected = session.selectedWindow else { return isWindowSession ? "Open a Window" : device.name }
+        return selected.title.isEmpty ? selected.app : "\(selected.title) — \(selected.app)"
+    }
+
+    func fitWindowToViewer() {
+        session.resizeWindow(to: viewport)
+    }
 
     init(device: SavedDevice, store: any ScreenSessionStore, fileLink: FileLink? = nil,
          session: ClientSession = ClientSession(), viewport: Viewport = Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
-         inputOnly: Bool = false) {
-        self.isInputOnly = inputOnly
+         inputOnly: Bool = false, window: Bool = false) {
+        isWindowSession = window
+        #if os(macOS)
+        // A remote app has its own toolbar. Leave the whole picture free for the app.
+        areControlsHidden = window
+        #endif
+        self.isInputOnly = inputOnly && !window
         self.device = device
         self.store = store
         self.fileLink = fileLink
@@ -367,6 +383,13 @@ final class ScreenSessionModel {
         if !isSiriAvailable { unavailable.insert(.siri) } // a PC, an older host
         if appKeysHaveNothing { unavailable.insert(.appKeys) }
         if isInputOnly { unavailable.insert(.touchMode) } // the whole screen is the trackpad
+        if isWindowSession {
+            unavailable.formUnion([.spotlight, .missionControl, .applicationWindows, .showDesktop, .typePassword,
+                                   .curtain, .siri, .apps, .appKeys])
+            if windowIsViewOnly {
+                unavailable.formUnion(Set(StripItem.allCases).subtracting([.sendFile, .macAudio, .selectText, .disconnect]))
+            }
+        }
         if !offersSelectText { unavailable.insert(.selectText) } // no picture here, or no Live Text
         return unavailable
     }
@@ -460,7 +483,7 @@ final class ScreenSessionModel {
 
     /// A Trackpad & Keyboard session has no picture to keep.
     private func startLastScreen() {
-        guard !isInputOnly else { return }
+        guard !isInputOnly, !isWindowSession else { return }
         let recorder = LastScreenRecorder(deviceID: device.id, video: video) { [weak self] in
             guard let self else { return false }
             return isLive && store.savedDevice(device.id) != nil
@@ -558,7 +581,7 @@ final class ScreenSessionModel {
     func submitPairingCode(_ code: String) { connect(pairingCode: code) }
 
     private func connect(pairingCode: String?) {
-        session.connect(to: deviceToConnect, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+        session.connect(to: deviceToConnect, viewport: requestedViewport, pairingCode: pairingCode, inputOnly: isInputOnly, window: isWindowSession)
     }
 
     /// The computer as opened, with the identity on record now. Forget Identity (the identity-changed
@@ -702,7 +725,7 @@ final class ScreenSessionModel {
     var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
 
     /// The viewport the computer is asked to fit: this device's, scaled by Display Size.
-    var requestedViewport: Viewport { displaySize.applied(to: viewport) }
+    var requestedViewport: Viewport { isWindowSession ? viewport : displaySize.applied(to: viewport) }
 
     /// Display Size offers itself while the computer fits its display to this device.
     var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }
@@ -791,6 +814,7 @@ final class ScreenSessionModel {
         #if os(macOS)
         if isViewOnly { return "Turn off View Only first." }
         #endif
+        if !session.mayControlWindow { return "This window can’t take input right now." }
         if command != .pasteFromComputer, session.capabilities?.clipboard == false {
             return "This computer can't receive the clipboard."
         }
@@ -883,8 +907,20 @@ final class ScreenSessionModel {
     #if os(macOS)
     /// Just before a paste chord goes to the computer: something copied here since the last sync
     /// goes over first, so the paste there has it (the host writes it before it posts the key).
-    func pasteThroughClipboard() {
-        if let payload = ClipboardSync.changedPayload() { session.send(.clipboard(payload)) }
+    @discardableResult func pasteThroughClipboard(allowFiles: Bool = false) -> Bool {
+        if isWindowSession {
+            guard session.mayControlWindow, !isViewOnly else { return true }
+            let paste = ClipboardSync.windowPaste()
+            if !paste.files.isEmpty {
+                if allowFiles && canSendFiles { session.files.send(paste.files, securityScoped: true) }
+                return true
+            }
+            guard let payload = paste.payload, !payload.isEmpty else { return true }
+            session.send(.clipboard(payload))
+        } else if let payload = ClipboardSync.changedPayload() {
+            session.send(.clipboard(payload))
+        }
+        return false
     }
     #endif
 
@@ -916,6 +952,7 @@ final class ScreenSessionModel {
     }
 
     func refreshSavedSignIn() {
+        guard !isWindowSession else { return }
         let device = savedDevice
         hasSavedPassword = DeviceSecrets.hasPassword(for: device)
         hasSavedAccountName = !host.isWindows && DeviceSecrets.hasUsername(for: device)
@@ -923,7 +960,7 @@ final class ScreenSessionModel {
 
     /// Approvals cannot follow focus across a reconnect, a host edit or a dismissed dialog.
     private var passwordTarget: PasswordTarget? {
-        guard phase == .running, isConnected, !session.isHeldInBackground, !isSelectingText,
+        guard !isWindowSession, phase == .running, isConnected, !session.isHeldInBackground, !isSelectingText,
               !AutoUnlock.isAppLocked(), session.goingAway == nil else { return nil }
         #if os(macOS)
         guard !isViewOnly else { return nil }
@@ -1053,7 +1090,7 @@ final class ScreenSessionModel {
 
     /// The setting is on and what this computer's lock screen needs is saved.
     private var canUnlockAutomatically: Bool {
-        AutoUnlock.isOn && hasSavedPassword && (host.isWindows || hasSavedAccountName)
+        !isWindowSession && AutoUnlock.isOn && hasSavedPassword && (host.isWindows || hasSavedAccountName)
     }
 
     private func autoUnlockReadinessChanged(_ target: PasswordTarget?) {
@@ -1201,7 +1238,7 @@ final class ScreenSessionModel {
     // MARK: Files
 
     /// The computer takes files (the file channel comes up on demand).
-    var canSendFiles: Bool { isConnected && session.hostOffersFiles }
+    var canSendFiles: Bool { isConnected && !isChoosingWindow && session.hostOffersFiles }
 
     var sendFileAction: SendFileAction {
         let active = session.files.transfers.filter { $0.state == .active }
@@ -1231,7 +1268,7 @@ final class ScreenSessionModel {
 
     /// This computer's saved choice (from the store, so it follows edits and iCloud), unless a
     /// debug launch flag says otherwise.
-    var wantsMacAudio: Bool { macAudioOverride ?? savedDevice.playMacAudio ?? false }
+    var wantsMacAudio: Bool { macAudioOverride ?? (isWindowSession ? false : savedDevice.playMacAudio ?? false) }
 
     var macAudioFailed: Bool {
         if case .unavailable = macAudio.status { return true }
@@ -1239,7 +1276,7 @@ final class ScreenSessionModel {
     }
 
     var isMacAudioOn: Bool { wantsMacAudio && !macAudioFailed }
-    var isMacAudioAvailable: Bool { isConnected && session.hostOffersAudio }
+    var isMacAudioAvailable: Bool { isConnected && !isChoosingWindow && session.hostOffersAudio }
 
     var macAudioToggle: MacAudioToggle {
         MacAudioToggle(
@@ -1252,15 +1289,15 @@ final class ScreenSessionModel {
     /// Off → on, on → off, and a failed stream → try again (the choice itself stays on).
     func toggleMacAudio() {
         let on = macAudioFailed ? true : !wantsMacAudio
-        macAudioOverride = nil
-        store.setPlayMacAudio(on, for: device.id)
+        macAudioOverride = isWindowSession ? on : nil
+        if !isWindowSession { store.setPlayMacAudio(on, for: device.id) }
         macAudioNotice.clear()
         if on, macAudioFailed { macAudio.setWanted(false) } // start over
         macAudio.setWanted(on)
         session.setMacAudio(on)
     }
 
-    var wantsCurtain: Bool { savedDevice.curtain ?? false }
+    var wantsCurtain: Bool { !isWindowSession && savedDevice.curtain == true }
     /// Once the host has answered, it says; a local lock at the computer lowers it.
     var isCurtainOn: Bool { session.curtainStatus?.isUp ?? wantsCurtain }
     var isCurtainAvailable: Bool { isConnected && session.hostOffersCurtain }
@@ -1281,7 +1318,7 @@ final class ScreenSessionModel {
 
     /// The person's choice, or until they make one, on for a PC and off for a Mac
     /// (`SavedDevice.fitsDisplay`).
-    var wantsFitDisplay: Bool { savedDevice.fitsDisplay(on: hostPlatform) }
+    var wantsFitDisplay: Bool { !isWindowSession && savedDevice.fitsDisplay(on: hostPlatform) }
     var isFitDisplayAvailable: Bool { isConnected && session.hostOffersDisplayFitting }
     /// The host is fitting its display to this window, so the window shouldn't lock itself to the
     /// host's aspect ratio.
@@ -1814,6 +1851,10 @@ final class ScreenSessionModel {
         watch({ $0.session.activeConfig }) { model, config in
             if let config {
                 model.input.displayPointSize = CGSize(width: config.display.pointWidth, height: config.display.pointHeight)
+                if model.isWindowSession {
+                    model.sentWindowOptions = nil
+                    model.sendWindowOptions()
+                }
             }
         }
         watch({ $0.session.curtainStatus }) { model, status in
@@ -2039,7 +2080,7 @@ final class ScreenSessionModel {
 
     /// Something new was copied while the app was away: once the session is live, offer it.
     private func offerClipboardIfDue() {
-        guard Self.offersClipboard, isLive,
+        guard Self.offersClipboard, isLive, session.mayControlWindow,
               let kind = clipboardWatch.takeOffer(at: .now) else { return }
         Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied while away")
         clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))

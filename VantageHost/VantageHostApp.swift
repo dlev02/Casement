@@ -186,6 +186,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         ScreenCurtain.shared.hostWillQuit()
+        GuestSharing.shared.stop()
         controller.stop()
     }
 }

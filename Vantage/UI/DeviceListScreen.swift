@@ -46,7 +46,9 @@ struct DeviceListScreen: View {
                 if selectedDevice == nil, let host = ClientOptions.takeAutoConnectHost() {
                     let device = ClientOptions.savedDevice(host, in: store.devices)
                     #if os(iOS)
-                    if ClientOptions.autoConnectInputOnly { actions.inputOnlyDevice = device } else { selectedDevice = device }
+                    if ClientOptions.autoConnectWindow { actions.windowDevice = device }
+                    else if ClientOptions.autoConnectInputOnly { actions.inputOnlyDevice = device }
+                    else { selectedDevice = device }
                     #else
                     selectedDevice = device
                     #endif
@@ -252,6 +254,16 @@ final class DeviceActions {
     #endif
     /// Trackpad & Keyboard: this device as the Mac's trackpad and keyboard, with no picture.
     var inputOnlyDevice: SavedDevice?
+    var windowDevice: SavedDevice?
+
+    func openWindow(on device: SavedDevice) {
+        guard device.platform == .macOS else { return }
+        #if os(macOS)
+        MacWindowRouter.shared.openWindowSession(on: device)
+        #else
+        windowDevice = device
+        #endif
+    }
     /// Connect from a menu or Info: the list opens this computer's session and clears it.
     var connectDevice: SavedDevice?
     /// Info opens running Check Connection (the menu's Check Connection).
@@ -319,6 +331,9 @@ extension View {
 
 private struct DeviceActionPresentations: ViewModifier {
     @Bindable var actions: DeviceActions
+    #if os(visionOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(DeviceStore.self) private var store
     @Environment(TailscaleReachability.self) private var reachability
     private let transfers = FileTransferCenter.shared
@@ -336,6 +351,17 @@ private struct DeviceActionPresentations: ViewModifier {
                 RemoteSessionScreen(device: device, inputOnly: true)
                     .environment(store)
                     .environment(reachability)
+            }
+            .sessionCover(item: $actions.windowDevice, offersExternalDisplay: false) { device in
+                RemoteSessionScreen(device: device, window: true)
+                    .environment(store)
+                    .environment(reachability)
+            }
+            #elseif os(visionOS)
+            .onChange(of: actions.windowDevice) { _, device in
+                guard let device else { return }
+                actions.windowDevice = nil
+                openWindow(id: WindowSessionRequest.sceneID, value: WindowSessionRequest(deviceID: device.id))
             }
             #endif
             .sheet(isPresented: $actions.showSettings) {
@@ -421,6 +447,12 @@ struct DeviceMenu: View {
             #if !os(macOS) // the Mac's sidebar connects on selection and its own button
             Button { actions.connectDevice = device } label: { Label("Connect", systemImage: "play.fill") }
             #endif
+            if device.platform == .macOS {
+                Button { actions.openWindow(on: device) } label: {
+                    Label("Open a Window…", systemImage: "macwindow")
+                }
+                .accessibilityIdentifier("devices.openWindow")
+            }
             #if os(iOS)
             if device.platform == .macOS {
                 Button { actions.inputOnlyDevice = device } label: {

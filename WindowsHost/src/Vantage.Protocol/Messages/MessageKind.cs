@@ -71,6 +71,10 @@ public enum MessageKind : byte
     FileResult = 83,
     FileCancel = 84,
 
+    // Only on Mac window sessions.
+    WindowRequest = 85,
+    WindowList = 86,
+
     // Hot path (binary)
     VideoFrame = 100,
     CursorPosition = 101,

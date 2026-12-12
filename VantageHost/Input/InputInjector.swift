@@ -25,6 +25,9 @@ nonisolated final class InputInjector: @unchecked Sendable {
     private let queue = DispatchQueue(label: "vantage.input", qos: .userInteractive)
     private let source = CGEventSource(stateID: .combinedSessionState)
     private let tap: CGEventTapLocation = .cgSessionEventTap
+    private let windowTarget: WindowInputTarget?
+    private let windowClipboard: ClipboardBridge?
+    private var releasing = false
 
     /// Global frame (points) of the display being controlled.
     private var displayFrame: CGRect
@@ -79,10 +82,13 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// echo guard needs the stamp only CGEvents carry).
     /// `allowsTouch` lets the session make a touchscreen for the display it streams
     /// (`updateDisplay(id:frame:)`).
-    init(displayFrame: CGRect, naturalScroll: Bool = false, allowsVirtualHID: Bool = true, allowsTouch: Bool = false) {
+    init(displayFrame: CGRect, naturalScroll: Bool = false, allowsVirtualHID: Bool = true, allowsTouch: Bool = false,
+         windowTarget: WindowInputTarget? = nil, windowClipboard: ClipboardBridge? = nil) {
         self.displayFrame = displayFrame
+        self.windowTarget = windowTarget
+        self.windowClipboard = windowClipboard
         self.naturalScroll = naturalScroll
-        self.allowsTouch = allowsTouch
+        self.allowsTouch = allowsTouch && windowTarget == nil
         // Real (and virtual HID) input keeps working in the moment after each posted event.
         source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents], state: .eventSuppressionStateSuppressionInterval)
         let choice = InputPathChoice.current
@@ -91,6 +97,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
         #else
         logsPaths = false
         #endif
+        guard windowTarget == nil else { return }
         guard choice != .cgEvent else {
             log.info("input path: CGEvent (asked for)")
             return
@@ -171,6 +178,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
     }
 
     private func injectPointer(_ event: PointerEvent) {
+        guard event.x.isFinite, event.y.isFinite else { return }
+        if let windowTarget {
+            guard event.action != .moveBy, let frame = windowTarget.frameForPointer(press: event.action == .down) else { return }
+            displayFrame = frame
+        }
         let point: CGPoint
         if event.action == .moveBy {
             let from = currentPointer()
@@ -225,7 +237,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
         post(cgEvent)
         pointerEventCount += 1
-        if event.action == .down || event.action == .up || pointerEventCount == 1 {
+        if windowTarget == nil, event.action == .down || event.action == .up || pointerEventCount == 1 {
             log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) trusted=\(AXIsProcessTrusted()) path cgevent")
         }
     }
@@ -297,6 +309,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// accordingly (the iPad its own way, the Mac client so the posted event equals its own).
     /// Any scroll stops a glide still running.
     private func injectScroll(_ event: ScrollEvent) {
+        guard abs(event.deltaX) <= 1_000_000, abs(event.deltaY) <= 1_000_000,
+              abs(event.velocityX) <= 1_000_000, abs(event.velocityY) <= 1_000_000 else { return }
         stopMomentum()
         let flags = combinedFlags(with: event.modifiers)
         if event.isContinuous, event.phase == .ended, event.momentum == .began {
@@ -393,7 +407,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// flagsChanged presses, Fn on arrows and function keys. ⌘Space opens (or closes) Raycast
     /// directly when Raycast has taken it over, since Raycast ignores anything but a physical keyboard.
     private func injectKey(_ event: KeyEvent) {
-        if SearchShortcut.isCommandSpace(event, heldFlags: keyboard.modifierFlags), let url = SearchShortcut.launcherURL() {
+        if windowTarget == nil, SearchShortcut.isCommandSpace(event, heldFlags: keyboard.modifierFlags), let url = SearchShortcut.launcherURL() {
             keyboard.consume(event)
             log.info("⌘Space: \(url.absoluteString, privacy: .public)")
             DispatchQueue.main.async { RaycastToggle.press(opening: url) }
@@ -502,6 +516,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// Releases every held key and button and clears modifier state. Call on disconnect/focus loss.
     func releaseAll() {
         queue.async {
+            self.releasing = true
+            defer { self.releasing = false }
             self.stopMomentum()
             self.touchscreen?.liftAll(size: self.displayFrame.size)
             self.touchModifiers = 0
@@ -652,6 +668,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// Posts `event` stamped as Vantage's own (see `VantageProtocol.injectedEventMarker`).
     private func post(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: VantageProtocol.injectedEventMarker)
+        if let windowTarget {
+            windowTarget.post(event, lastPointer: lastPointer, releasing: releasing, clipboard: windowClipboard)
+            return
+        }
         event.post(tap: tap)
     }
 

@@ -240,6 +240,20 @@ enum ClipboardSync {
     /// For ⌘V paste-through: the clipboard, only if it changed since it was last sent or written
     /// here, else nil. Call only from the paste itself.
     static func changedPayload() -> ClipboardPayload? { general.changedPayload() }
+
+    /// Called only for a paste chord in an active Mac window session. A Finder copy should
+    /// transfer the files rather than sending the filenames as plain text.
+    static func windowPaste() -> (files: [URL], payload: ClipboardPayload?) {
+        let board = general.pasteboard
+        guard !general.isPrivate else { return ([], nil) }
+        if board.types?.contains(.fileURL) == true {
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            return (urls?.filter(\.isFileURL) ?? [], nil)
+        }
+        // The person may have copied this from a different window on a different Mac.
+        // Comparing against a process-wide last payload would paste that Mac's old clipboard.
+        return ([], payloadForSending().payload)
+    }
 }
 
 /// One pasteboard's side of clipboard sync, injectable for tests (`NSPasteboard(name:)`).
@@ -308,7 +322,13 @@ final class PasteboardSync {
         return fitted.isEmpty ? nil : fitted
     }
 
+    var isPrivate: Bool {
+        let types = pasteboard.types ?? []
+        return types.contains(.init("org.nspasteboard.ConcealedType")) || types.contains(.init("org.nspasteboard.TransientType"))
+    }
+
     private func read() -> ClipboardPayload {
+        guard !isPrivate else { return ClipboardPayload() }
         var payload = ClipboardPayload()
         payload.text = pasteboard.string(forType: .string)
         payload.rtf = pasteboard.data(forType: .rtf)

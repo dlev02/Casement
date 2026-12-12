@@ -62,6 +62,7 @@ struct ControlStrip: View {
     /// What the host runs: names the controls (Search or Spotlight, Win or ⌘) and picks the
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
+    var isWindowSession = false
     /// A picture of the strip for the controls editor: plain glass, and nothing for VoiceOver
     /// (the editor describes it instead).
     var isPreview = false
@@ -746,11 +747,13 @@ struct ControlStrip: View {
             }
             Menu {
                 appsRows
-                fitDisplayRow
+                if !isWindowSession { fitDisplayRow }
                 qualityPicker
                 connectionRow
-                passwordRow
-                hostRows
+                if !isWindowSession {
+                    passwordRow
+                    hostRows
+                }
             } label: {
                 Label(noun.name, systemImage: noun.symbol)
             }
@@ -781,15 +784,15 @@ struct ControlStrip: View {
         Section {
             audioAndCurtainRows
             appsRows
-            fitDisplayRow
+            if !isWindowSession { fitDisplayRow }
             qualityPicker
             connectionRow
             fileRows
             selectTextRow
-            passwordRow
+            if !isWindowSession { passwordRow }
         }
 
-        Section(noun.name) { hostRows }
+        if !isWindowSession { Section(noun.name) { hostRows } }
 
         Section { controlsRows }
 
@@ -799,15 +802,17 @@ struct ControlStrip: View {
     /// Any host may send sound; one that can't (`HostCapabilities.audio`) dims it.
     @ViewBuilder private var audioAndCurtainRows: some View {
         Toggle(isOn: Binding(get: { macAudio.isOn }, set: { _ in toggleMacAudio() })) {
-            Label(StripItem.macAudio.label(for: host), systemImage: StripItem.macAudio.symbol)
+            Label(isWindowSession ? "App Audio" : StripItem.macAudio.label(for: host), systemImage: StripItem.macAudio.symbol)
         }
         .disabled(macAudio.unavailableReason != nil)
         .accessibilityIdentifier("session.menu.macAudio")
-        Toggle(isOn: Binding(get: { curtain.isOn }, set: { _ in toggleCurtain() })) {
-            Label(StripItem.curtain.label, systemImage: curtain.isOn ? "curtains.closed" : StripItem.curtain.symbol)
+        if !isWindowSession {
+            Toggle(isOn: Binding(get: { curtain.isOn }, set: { _ in toggleCurtain() })) {
+                Label(StripItem.curtain.label, systemImage: curtain.isOn ? "curtains.closed" : StripItem.curtain.symbol)
+            }
+            .disabled(curtain.unavailableReason != nil)
+            .accessibilityIdentifier("session.menu.curtain")
         }
-        .disabled(curtain.unavailableReason != nil)
-        .accessibilityIdentifier("session.menu.curtain")
     }
 
     /// Apps (for people who took it off the strip) and Fill Windows, where the host offers them.

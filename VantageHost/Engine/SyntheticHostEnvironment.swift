@@ -26,6 +26,7 @@ nonisolated enum SyntheticHostEnvironment {
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
                         fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
                         apps: apps, windows: windows,
+                        makeWindowSession: { SyntheticWindowSession(apps: apps, picture: picture) },
                         openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") })
     }
 

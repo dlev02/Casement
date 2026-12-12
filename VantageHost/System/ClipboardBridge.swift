@@ -23,6 +23,8 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
                                  NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]
 
     private let pasteboard: NSPasteboard
+    private let mayReadChange: (@Sendable () -> Bool)?
+    private var expectedCopyUntil: ContinuousClock.Instant?
     /// Sizes and kinds at each crossing, never the content.
     private let log = Log(.clipboard)
     /// Main thread only.
@@ -34,12 +36,14 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     private var restoreWork: DispatchWorkItem?
     var onLocalChange: (@Sendable (ClipboardPayload) -> Void)?
 
-    init(pasteboard: NSPasteboard = .general) {
+    init(pasteboard: NSPasteboard = .general, mayReadChange: (@Sendable () -> Bool)? = nil) {
         self.pasteboard = pasteboard
+        self.mayReadChange = mayReadChange
         lastChangeCount = pasteboard.changeCount
     }
 
     func start() {
+        guard mayReadChange == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.poll() }
@@ -48,13 +52,35 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     }
 
     func stop() {
-        timer?.cancel()
-        timer = nil
+        onMain {
+            self.timer?.cancel()
+            self.timer = nil
+            self.expectedCopyUntil = nil
+        }
     }
 
     /// Reads the current pasteboard as a payload (used on session start and on change).
     func currentPayload() -> ClipboardPayload {
         onMain { self.read() }
+    }
+
+    /// A window can send just the change after an explicit Copy or Cut. Baseline
+    /// immediately before the key so a change waiting for the poll can't qualify.
+    func expectWindowCopy() {
+        onMain {
+            self.lastChangeCount = self.pasteboard.changeCount
+            self.expectedCopyUntil = .now + .seconds(1)
+            self.timer?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + .milliseconds(45), repeating: .milliseconds(80))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                if let deadline = self.expectedCopyUntil, deadline > .now { self.poll() }
+                else { self.stop() }
+            }
+            self.timer = timer
+            timer.resume()
+        }
     }
 
     /// Sends a change made on this Mac. Changes this bridge wrote itself are already counted.
@@ -63,7 +89,15 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             let count = self.pasteboard.changeCount
             guard count != self.lastChangeCount else { return }
             self.lastChangeCount = count
+            if let mayReadChange = self.mayReadChange {
+                let deadline = self.expectedCopyUntil
+                self.expectedCopyUntil = nil
+                guard let deadline, deadline > .now, mayReadChange(), self.pasteboard.changeCount == count else { return }
+                // File URLs and their text representations belong on the file channel.
+                guard self.pasteboard.availableType(from: [.fileURL]) == nil else { return }
+            }
             let payload = self.read()
+            guard self.pasteboard.changeCount == count else { return }
             if payload.isEmpty {
                 self.log.info("copied here: nothing to send (\(self.describeTypes(), privacy: .public))")
             } else {

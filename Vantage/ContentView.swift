@@ -297,9 +297,21 @@ struct DebugScreenView: View {
 
 #if os(visionOS) || os(macOS)
 /// visionOS and the Mac open each Mac in a window of its own, which the session shapes to the Mac's display.
+struct WindowSessionRequest: Codable, Hashable {
+    static let sceneID = "remote-window"
+    let deviceID: UUID
+    let instance: UUID
+
+    init(deviceID: UUID) {
+        self.deviceID = deviceID
+        instance = UUID()
+    }
+}
+
 struct SessionWindow: View {
     static let sceneID = "session"
     let deviceID: UUID?
+    var window = false
     #if os(visionOS) // the Mac's window root handles it
     @Environment(\.scenePhase) private var scenePhase
     #endif
@@ -339,7 +351,7 @@ struct SessionWindow: View {
 
     @ViewBuilder private var content: some View {
         if let device = store.devices.first(where: { $0.id == deviceID }) {
-            RemoteSessionScreen(device: device)
+            RemoteSessionScreen(device: device, window: window)
                 .environment(store)
                 #if os(visionOS)
                 .environment(TailscaleReachability.shared)

@@ -31,8 +31,13 @@ final class FileLink {
     /// What the Mac said last: it keeps file channels after sessions end and takes files-only
     /// sessions. Nil until a session with it has authenticated.
     private(set) var macKeepsFiles: Bool?
-    /// A screen session with this Mac is connected, or is reconnecting after a drop.
-    private(set) var screen: ScreenState = .none
+    /// A screen and several window scenes can share one device's queue. Ending one
+    /// shouldn't stop the others receiving files or change their reconnect behavior.
+    private var sessions: [ObjectIdentifier: ScreenState] = [:]
+    var screen: ScreenState {
+        if sessions.values.contains(.connected) { return .connected }
+        return sessions.isEmpty ? .none : .reconnecting
+    }
     enum ScreenState: Equatable { case none, connected, reconnecting }
     private var screenConnected: Bool { screen == .connected }
 
@@ -79,8 +84,8 @@ final class FileLink {
     /// The screen session authenticated. `token` is its file channel ticket, if it got one.
     /// `endpoint` is where the session's connection went (its resolved address), `keys` the
     /// session's when it's encrypted: the file channel is sealed too then.
-    func screenDidConnect(token: Data?, capabilities: HostCapabilities?, endpoint: NWEndpoint, keys: SessionKeys?) {
-        screen = .connected
+    func screenDidConnect(_ id: ObjectIdentifier, token: Data?, capabilities: HostCapabilities?, endpoint: NWEndpoint, keys: SessionKeys?) {
+        sessions[id] = .connected
         macKeepsFiles = capabilities?.filesOnlySessions == true
         guard capabilities?.fileTransfer == true else {
             files.failWaiting("The Mac's Casement Host can't receive files. Update Casement Host on the Mac.")
@@ -93,17 +98,17 @@ final class FileLink {
 
     /// The screen session ended. On a Mac that keeps files the channel stays for whatever is
     /// still moving; otherwise it goes with the screen.
-    func screenDidEnd() {
-        guard screen != .none else { return }
-        screen = .none
+    func screenDidEnd(_ id: ObjectIdentifier) {
+        guard sessions.removeValue(forKey: id) != nil, !screenConnected else { return }
         if macKeepsFiles != true { close() }
     }
 
     /// The screen session dropped and is reconnecting. An older Mac's channel goes with it and
     /// the files wait for the session's next one.
-    func screenDidDrop() {
-        guard screen == .connected else { return }
-        screen = .reconnecting
+    func screenDidDrop(_ id: ObjectIdentifier) {
+        guard sessions[id] == .connected else { return }
+        sessions[id] = .reconnecting
+        guard !screenConnected else { return }
         if macKeepsFiles != true { close() }
     }
 

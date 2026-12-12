@@ -346,7 +346,7 @@ struct ControlSettings: View {
         } header: {
             Text("Keyboard")
         } footer: {
-            Text("With a session window in front, shortcuts like ⌘Q, ⌘W and ⌘C go to the computer. Hold ⌃⌥⌘ with a key to reach Casement: ⌃⌥⌘W disconnects, ⌃⌥⌘K turns this on or off. macOS keeps ⌘Tab and ⌘Space; send them from the Session menu. Swap ⌘ and ⌃ is for a Mac; a PC has ⌘ Acts as Ctrl in its own settings.")
+            Text("In a screen session, ⌘Q, ⌘W and ⌘C go to the computer when Send Keyboard Shortcuts is on. In an individual window, ⌘Q and ⌘W stay on this Mac. Use ⌃⌥⌘W to disconnect. A PC has its own ⌘ Acts as Ctrl setting.")
         }
     }
     #endif
@@ -791,6 +791,16 @@ struct HelpScreen: View {
                      "The updated Casement Host for Windows includes Help & FAQ in its settings sidebar, covering pairing, devices, administrator access, files, audio, display fitting and updates. About offers logs and Report a problem."),
         ]),
         FAQSection("Controlling the Mac", controllingTheMac),
+        FAQSection("Window Sharing", [
+            FAQEntry("How do I open one window from a Mac?",
+                     "Select a paired Mac. Choose Open a Window… \(openWindowPlace), then pick the window you want. You can leave a full-screen session running on another device. \(openWindowResizeNote) If Stage Manager puts the window aside, choose Bring Forward. If Casement Host can’t match the window through Accessibility, you can still watch in View Only. Locking the Mac, putting its display to sleep, or closing, hiding or minimizing the window ends the session. Windows PCs share a full desktop."),
+            FAQEntry("How do App Audio, clipboard, and files work in a window?",
+                     "Turn on App Audio in \(appAudioPlace) to hear the app, including its other windows. It starts off for each window you open. Use Copy, Cut, Paste or Send Clipboard to move text, rich text or images. Casement skips items marked private. \(windowFilesNote)"),
+            FAQEntry("How does Share a Window… in Casement Host work?",
+                     "Choose Share a Window… from the Mac’s Casement Host menu. Select a window, enter the address and publisher key for a trusted HTTPS sharing server, and choose 1 hour, 1 day or 1 week. Casement doesn’t run a public server. Anyone with the link can watch that window, including new tabs or documents you open in it. One guest can join at a time without pairing. Use Stop Sharing or close the panel to end the link. Minimize the panel to keep sharing."),
+            FAQEntry("What can a browser guest do?",
+                     "Every visit starts in View Only. Compare the six digits with your guest before choosing Allow Clicks…. They can then press supported buttons and links while your window is in front, including controls that change or delete content. Choose Stop Allowing Clicks to take that permission away. Guests can’t type, hear audio, use the clipboard, transfer files or see the rest of the desktop."),
+        ]),
         FAQSection("Video & Displays", [
             FAQEntry("HEVC or H.264?",
                      "HEVC looks better at the same bandwidth and is the default. Choose H.264 only if something in the path can't decode HEVC."),
@@ -833,13 +843,13 @@ struct HelpScreen: View {
             FAQEntry("Do pairings expire, and how do I remove an old device?",
                      "Pairings do not expire automatically. Remove a lost, sold or unused device in Casement Host → Settings → Devices on the computer. Removing it disconnects it and requires a new pairing code next time, even if it's on your Apple Account. Removing a computer from Casement doesn't unpair this device in Casement Host."),
             FAQEntry("Does my screen go through a server?",
-                     "No. There is no Casement account or Casement relay. Video and input travel between your own devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted by Casement; Tailscale may relay encrypted traffic when a direct connection is unavailable. Casement has no ads, analytics, or tracking; the privacy policy is linked in About."),
+                     "A paired session uses Tailscale’s encrypted tunnel or Casement’s own encryption on your home network or VPN. Tailscale may relay encrypted traffic. Browser links use the HTTPS server you choose. The server relays encrypted pictures and clicks and can see network addresses, the room ID, share duration, traffic sizes and timing. Choose an operator you trust because they supply the viewer code that runs in the guest’s browser. Casement has no ads, analytics or tracking. See the privacy policy in About."),
             FAQEntry("Does Casement Host connect to anything else?",
-                     "Casement Host checks GitHub for its own updates about once a day, and downloads them from there. Nothing about you or your devices is sent, and each update is signed, so only a real release installs. You can turn it off in Casement Host's settings. On a Mac, if you turn on its built-in dictation model, that downloads from Hugging Face, and with Local and VPN Connections on, Casement Host announces itself to devices on your local network. The Casement app does the same only if you choose to download its own Parakeet model in Settings → Dictation."),
+                     "Casement Host checks GitHub for its own updates about once a day, and downloads them from there. Nothing about you or your devices is sent, and each update is signed, so only a real release installs. You can turn it off in Casement Host's settings. On a Mac, if you turn on its built-in dictation model, that downloads from Hugging Face, and with Local and VPN Connections on, Casement Host announces itself to devices on your local network. When you start Share a Window… on a Mac, Casement Host opens an outbound HTTPS connection to the self-hosted sharing server you enter and remembers that server address in preferences, keeping the publisher key and link keys in memory only. The Casement app downloads from Hugging Face only if you choose to download its own Parakeet model in Settings → Dictation."),
             FAQEntry("Can AI agents use my Mac?",
                      "Only if you turn on Let Agents Use This Mac in Casement Host → Settings → Agents (it's off). Each agent you connect gets its own token, and Casement Host listens for them on the Mac itself only. Agents see your screen and use your Mac with Casement Host's permissions, and what they see goes to their own AI provider; Casement sends nothing anywhere. They're kept out of password fields, password managers, security prompts and a locked Mac, anything you do pauses them, you answer their approvals here or on the Mac, and every call is logged on the Mac."),
             FAQEntry("Can someone else connect to my Mac or PC?",
-                     "Only a device you've paired, using a key the computer has already trusted. Casement Host refuses connections from the internet; with Local and VPN Connections on (Mac only), it also takes your home network and your own VPN, always encrypted by Casement."),
+                     "Native sessions accept only devices you have paired, using a key the computer has already trusted. Casement Host refuses inbound connections from the internet. With Local and VPN Connections on (Mac only), it also takes your home network and your own VPN, always encrypted by Casement. Separately, if you create a Share a Window… link in Casement Host on a Mac, anyone with that link can view that one window in a browser until it expires or you stop sharing."),
             FAQEntry("What does Casement store on this device?",
                      "Your saved computers (with any private address you added, and the model each one reported, such as MacBook Pro), the shortcuts you made (synced with your computers when iCloud sync is on) and preferences, plus keys in the Keychain: this device's identity and, if you added them, your Tailscale key, Mac account names and passwords, and PC PINs or passwords, readable only while this device is unlocked. Removing a computer forgets its saved secrets too. Unless you turn them off, it also keeps the last \(DictationHistory.limit) dictations you sent (Settings → Dictation) and a small picture of each computer's screen as you left it, for the list (Settings → Privacy & Security → Show Last Screen), both on this device only and never synced, as is any photo you chose as a computer's cover."),
             FAQEntry("Does Casement keep logs?",
@@ -893,17 +903,21 @@ extension HelpScreen {
     private static let logInGesture = "select the Mac in the sidebar"
     private static let listMenuAction = "right-click a computer in the sidebar"
     private static let infoTitle = "Get Info"
-    private static let infoAnswer = "Right-click a computer in the sidebar and choose Get Info for its live status, quick actions (Send Files and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this Mac paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let infoAnswer = "Right-click a computer in the sidebar and choose Get Info for its live status, quick actions (Open a Window for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this Mac paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let openWindowPlace = "from the sidebar menu, Get Info, the Mac's page, or File → Open a Window…"
+    private static let openWindowResizeNote = "On a Mac, a paired window normally has its own Dock icon and ⌘Tab entry. If macOS can’t start a separate instance, it opens inside Casement. Drag an edge to resize the original window when the app allows it."
+    private static let appAudioPlace = "the toolbar or the Session menu"
+    private static let windowFilesNote = "Drop files on the window or copy them in Finder and press ⌘V to send them to the other Mac’s receive folder. In Transfers or the arrival notice, drag a received filename into another window or click Copy."
     private static let leavingEntries: [FAQEntry] = [] // the Mac app isn't suspended when it's in the background
     private static let typePasswordGesture = "choose Type Password in the Session menu (⌃⌥⌘P)"
     private static let receivedFilesPlace = "in this Mac's Downloads folder"
     private static let sendFilesAnswer = "Drag files onto a session window or onto a Mac in the sidebar, or choose Send Files… in the Session menu (⌃⌥⌘U) or Send Files… on the Mac's page. Transfers keep going after you disconnect or close the window; Transfers… shows their progress."
-    private static let clipboardAnswer = "Open Clipboard in the control strip or Session menu. Choose the remote Mac or PC to paste what’s already there, or This Mac to send and paste what you copied here. Send Clipboard (⌃⌥⌘V) transfers it without pasting. ⌘V still sends a new copy from this Mac before it pastes. Copies from the computer arrive here automatically. For files, use Send Files."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or Session menu. Choose the remote Mac or PC to paste what’s already there, or This Mac to send and paste what you copied here. Send Clipboard (⌃⌥⌘V) transfers it without pasting. ⌘V still sends a new copy from this Mac before it pastes. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy. Paste a Finder copy into the window with ⌘V to send a file, or choose Send Files."
     private static let controllingTheMac: [FAQEntry] = [
         FAQEntry("Which shortcuts go to the Mac?",
-                 "While a session window is in front, almost all of them: ⌘Q, ⌘W, ⌘C and the rest act on the Mac you're controlling, not on Casement. Hold ⌃⌥⌘ with a key to reach Casement instead, for example ⌃⌥⌘W to disconnect. Turn this off in Settings → Controls to keep the usual shortcuts for Casement."),
+                 "In a screen session, ⌘Q, ⌘W, ⌘C and most other shortcuts go to the computer by default. Change this in Settings → Controls. When you open one Mac window, ⌘C still copies there and ⌘Q, ⌘W, ⌘H and ⌘M stay here. Hold ⌃⌥⌘ to reach Casement. Use ⌃⌥⌘W to disconnect and ⌃⌥⌘O to open another window."),
         FAQEntry("How do I send ⌘Tab or ⌘Space?",
-                 "macOS keeps those for itself, so Casement can't pass them along from the keyboard. Choose them from the Session menu's Mac submenu, or put Spotlight in the control strip."),
+                 "macOS keeps both shortcuts on this Mac. In a screen session, choose them from the Session menu’s Mac submenu, or put Spotlight in the control strip."),
         FAQEntry("Can I click Little Snitch alerts and other security prompts?",
                  "Sometimes. A Casement Host for Mac built for it clicks and types through a virtual mouse and keyboard that macOS treats like ones plugged into the Mac, and apps that ignore other remote-control input, such as Raycast, answer those. Whether Little Snitch's alerts do hasn't been confirmed yet. If one doesn't take a click, Little Snitch's Settings → Security → Allow GUI Scripting lets it through, but it lets every app on the Mac click its alerts."),
         FAQEntry("How do I right-click or scroll?",
@@ -925,7 +939,11 @@ extension HelpScreen {
     private static let logInGesture = "pinch and hold the Mac in the list"
     private static let listMenuAction = "pinch and hold a computer in the list"
     private static let infoTitle = "Info"
-    private static let infoAnswer = "Pinch and hold a computer in the list and choose Info for its live status, quick actions (Connect, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this device paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let infoAnswer = "Pinch and hold a computer in the list and choose Info for its live status, quick actions (Connect, Open a Window for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when this device paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let openWindowPlace = "from its menu in the list or on its Info page"
+    private static let openWindowResizeNote = "Each window opens in a window of its own on Apple Vision Pro."
+    private static let appAudioPlace = "the session menu"
+    private static let windowFilesNote = "Dropping files onto the window sends them to the remote Mac's receive folder, and files sent back land \(receivedFilesPlace)."
     private static let typePasswordGesture = "pinch Type Password (the key) in the control strip"
     private static let receivedFilesPlace = "in the Files app, under On My Apple Vision Pro › Casement › Received"
     private static let listMenuGesture = "pinch and hold"
@@ -940,7 +958,11 @@ extension HelpScreen {
     private static let logInGesture = "long-press the Mac in the list"
     private static let listMenuAction = "long-press a computer in the list"
     private static let infoTitle = "Info"
-    private static let infoAnswer = "Long-press a computer in the list and choose Info for its live status, quick actions (Connect, Trackpad & Keyboard for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when \(LocalDevice.this) paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let infoAnswer = "Long-press a computer in the list and choose Info for its live status, quick actions (Connect, Open a Window and Trackpad & Keyboard for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when \(LocalDevice.this) paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let openWindowPlace = "from its menu in the list or on its Info page"
+    private static let openWindowResizeNote = "Tap Resize to Fit in the session panel to size the remote Mac window to \(LocalDevice.this) when that app allows resizing."
+    private static let appAudioPlace = "the session panel"
+    private static let windowFilesNote = "Dropping files onto the window sends them to the remote Mac's receive folder, and files sent back land \(receivedFilesPlace)."
     private static let typePasswordGesture = "tap Type Password (the key) in the control strip"
     private static let receivedFilesPlace = "in the Files app, under On My iPad (or On My iPhone) › Casement › Received"
     private static let listMenuGesture = "long-press"
@@ -951,9 +973,9 @@ extension HelpScreen {
     private static let sendFilesAnswer = "Use Send Files in the control strip to choose files or photos, pick Send Files… or Send Photos… in the session panel, in Transfers, or when you \(listMenuGesture) a computer in the list (without opening its screen at all), or drop files onto the computer's screen. You can also pick Casement from Open In or the share sheet in another app. Transfers keep going after you disconnect, and if you leave Casement partway through, anything that pauses picks up where it stopped when you come back. Transfers in the \(sessionPlace) shows their progress."
     #endif
     #if os(visionOS)
-    private static let clipboardAnswer = "Open Clipboard in the control strip or session menu. Choose the Mac or PC to paste what’s already there, or This Apple Vision Pro to send and paste what you copied here. Send Clipboard transfers it without pasting. Copies from the computer arrive here automatically. For files, use Send Files."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or session menu. Choose the Mac or PC to paste what’s already there, or This Apple Vision Pro to send and paste what you copied here. Send Clipboard transfers it without pasting. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy. For files, use Send Files."
     #else
-    private static let clipboardAnswer = "Open Clipboard in the control strip or Files & Clipboard in the session panel. Choose the Mac or PC to paste what’s already there, or \(LocalDevice.thisCapitalized) to send and paste what you copied here. Send Clipboard transfers it without pasting. Copies from the computer arrive here automatically.\n\nWhen you return from another app, Casement can offer to send your new copy. It reads the contents only when you choose to send or paste from \(LocalDevice.this). Change the offer or paste permission in Settings → Connection → Clipboard. For files, use Send Files."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or Files & Clipboard in the session panel. Choose the Mac or PC to paste what’s already there, or \(LocalDevice.thisCapitalized) to send and paste what you copied here. Send Clipboard transfers it without pasting. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy.\n\nWhen you return from another app, Casement can offer to send your new copy. It reads the contents only when you choose to send or paste from \(LocalDevice.this). Change the offer or paste permission in Settings → Connection → Clipboard. For files, use Send Files."
     #endif
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []

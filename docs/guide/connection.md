@@ -2,6 +2,16 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
+**Individual Mac windows** follow [ADR-0008](../adr/0008-individual-windows-and-browser-links.md).
+`features.windowSharing` requests its own admission kind. Require a 32-byte client nonce, the host's
+`Challenge.windowSharing` echo, a Mac and purpose byte 3 in the v2 signature. Reject combined probe,
+files-only and input-only hellos. An accepted window login returns `HostCapabilities.windowSharing`
+and no display list. It skips `ScreenHandoff` and wake-on-connect. A request without an ID refreshes
+the session's picker. A selection consumes the other handles. Further requests can resize, bring
+forward a Stage Manager tile or change encoding for that same choice. Reconnection starts with a
+new picker. `HostSession` gates both messages and capture restarts. A lost selection must never
+choose a display. The browser relay speaks a separate protocol and never enters `SessionAdmission`.
+
 - **Auth**: Ed25519 device identities in Keychain, both ways (a synthetic host's lives in a key
   file of its own instead: Headless end-to-end testing in [testing.md](testing.md)). The client's `hello` carries a
   nonce; the host answers a challenge with its own nonce and `hostSignature` over both nonces and

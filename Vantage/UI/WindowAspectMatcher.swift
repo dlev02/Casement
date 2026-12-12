@@ -123,17 +123,21 @@ struct WindowAspectMatcher: NSViewRepresentable {
     /// True while the host is fitting its display to this window (Fit Display / Virtual Display).
     let fitsViewport: Bool
     let shape: SessionWindowShape
+    var isAppWindow = false
+    var onWindowResize: ((CGSize) -> Void)? = nil
 
     func makeNSView(context: Context) -> AspectMatchingView {
         let view = AspectMatchingView()
         shape.matcher = view
         view.shape = shape
+        view.isAppWindow = isAppWindow
         return view
     }
 
     func updateNSView(_ view: AspectMatchingView, context: Context) {
         shape.matcher = view
         view.shape = shape
+        view.onWindowResize = onWindowResize
         view.fitsViewport = fitsViewport
         view.displaySize = displaySize
     }
@@ -146,6 +150,8 @@ struct WindowAspectMatcher: NSViewRepresentable {
         private var hasFitted = false
         private var observers: [NSObjectProtocol] = []
         weak var shape: SessionWindowShape?
+        var isAppWindow = false
+        var onWindowResize: ((CGSize) -> Void)?
 
         var displaySize: CGSize? {
             didSet {
@@ -168,6 +174,17 @@ struct WindowAspectMatcher: NSViewRepresentable {
             stopObserving()
             guard let window else { return }
             let center = NotificationCenter.default
+            // Keep the local controls compact above the app's own title bar and buttons.
+            if isAppWindow { window.toolbarStyle = .unifiedCompact }
+            // A user dragging the corner changes the real window once the drag settles. Never
+            // send back a resize caused by a new stream config, Actual Size or full screen.
+            observers.append(center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isFullScreen, let size = self.window?.contentLayoutRect.size,
+                          size.width > 0, size.height > 0 else { return }
+                    self.onWindowResize?(size)
+                }
+            })
             for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification] {
                 observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.matchWindow(refit: false) }
@@ -200,6 +217,12 @@ struct WindowAspectMatcher: NSViewRepresentable {
         /// after that.
         private func matchWindow(refit: Bool) {
             guard let window, !isFullScreen else { return }
+            if onWindowResize != nil {
+                window.resizeIncrements = NSSize(width: 1, height: 1)
+                if refit && !window.inLiveResize && displaySize != nil { fitWindow(animate: hasFitted) }
+                hasFitted = displaySize != nil
+                return
+            }
             if fitsViewport {
                 // `resizeIncrements` clears `contentAspectRatio` in AppKit so the user can drag to
                 // any shape and let the host refit to it.
