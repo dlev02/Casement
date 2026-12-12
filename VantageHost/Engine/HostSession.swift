@@ -1077,7 +1077,7 @@ actor HostSession {
             }
             log.info("dictation clip committed: \(clip.samples.count, privacy: .public) bytes, \(clip.droppedPackets, privacy: .public) packets missing")
             // Transcription takes seconds; run it off the session so input keeps flowing.
-            Task.detached { [channel, log] in
+            Task.detached { [channel] in
                 let result: DictationResult
                 switch await dictation.transcribe(samples: clip.samples, requested: clip.engine, language: clip.language) {
                 case .text(let text, let engine):

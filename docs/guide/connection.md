@@ -600,6 +600,15 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   decoding a stream with every other frame skipped), so the change is just encoded again; a skipped
   forced keyframe is still owed, and any other failure (`.dropped`) still forces one.
   `VideoPacerTests` cover these on a fake encoder.
+  **Keep the callback stack bounded** (2026-12-12). A sustained stream to an iPad simulator
+  overflowed VideoToolbox's callback stack. Passing an optional function directly through
+  `Mutex.withLock`'s `inout` argument accumulated Swift reabstraction thunks even on reads.
+  The extra thread stack below cannot help a callback delivered on a different thread. Store
+  the function in `VideoEncoder.Receiver` and invoke it outside the lock. The regression in
+  `VideoPacerTests.encoderCallbackDepthStaysBounded` measures depth inside the real callback.
+  With the fix an optimized 3,000-frame run stayed at 18 frames of stack. This reproduces a
+  stack overflow, though the original #48 report had no trace to compare. Each submission
+  captures its own configuration and copies encoded bytes across all block-buffer segments.
   **Where VideoToolbox runs, and an encoder that stops working** (issue #48, 2026-12-09: Host 1.16
   overflowed a thread's stack inside VideoToolbox five times in 13 minutes on an M1 MacBook Air in
   Low Power Mode with an external display; the exact frames were never seen). Every call into

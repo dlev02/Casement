@@ -347,6 +347,26 @@ struct VideoPacerTests {
         #expect(encoder.encodes.count == 6 && encoder.encode(at: 5)?.forceKeyframe == true)
     }
 
+    /// VideoToolbox delivers on its own small stack. A callback wrapped anew on every
+    /// frame used several thousand stack frames in a sustained session, then crashed.
+    @Test(.timeLimit(.minutes(1))) func encoderCallbackDepthStaysBounded() async throws {
+        let encoder = VideoEncoder(configuration: .init(codec: .h264, width: 320, height: 240, fps: 30, bitrateKbps: 2_000, maxQP: nil))
+        let (depths, callback) = AsyncStream<Int>.makeStream()
+        try await encoder.start { _ in callback.yield(Thread.callStackReturnAddresses.count) }
+        defer { encoder.stop() }
+        let pixels = Self.pixelBuffer(width: 320, height: 240)
+        var iterator = depths.makeAsyncIterator()
+        var samples: [Int] = []
+        for index: UInt64 in 1...64 {
+            encoder.encode(pixels, ptsNanos: index * 33_333_333, forceKeyframe: true, encodeID: index)
+            samples.append(try #require(await iterator.next()))
+        }
+        // Allow normal variation between callback queues, but no accumulating wrappers.
+        let first = try #require(samples.prefix(8).max())
+        let last = try #require(samples.suffix(8).min())
+        #expect(last <= first + 32)
+    }
+
     @Test(.timeLimit(.minutes(1))) func theDecoderConfigurationReachesTheWireEvenWhenTheFirstEncodeWasWrittenOff() async throws {
         // The real VideoToolbox encoder: its first IDR carries the parameter sets. The pacer
         // writes that encode off before the answer arrives (the answer is late) and re-encodes as
