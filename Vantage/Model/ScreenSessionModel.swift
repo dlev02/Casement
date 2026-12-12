@@ -569,8 +569,7 @@ final class ScreenSessionModel {
     /// The saved computer's sound, Curtain and display-fitting choices, applied to the player and
     /// the connection.
     private func applySavedChoices() {
-        macAudio.setWanted(wantsMacAudio)
-        session.setMacAudio(wantsMacAudio)
+        applyAudioChoice()
         session.setCurtain(wantsCurtain)
         // Until the person chooses, the session decides from the platform its host names in the
         // handshake (a PC added by hand is saved as a Mac until it first answers).
@@ -1293,8 +1292,14 @@ final class ScreenSessionModel {
         if !isWindowSession { store.setPlayMacAudio(on, for: device.id) }
         macAudioNotice.clear()
         if on, macAudioFailed { macAudio.setWanted(false) } // start over
-        macAudio.setWanted(on)
-        session.setMacAudio(on)
+        applyAudioChoice(on)
+    }
+
+    /// Keep the user's choice, but stop both the player and the host stream behind App Lock.
+    private func applyAudioChoice(_ choice: Bool? = nil) {
+        let play = (choice ?? wantsMacAudio) && (!isWindowSession || !AutoUnlock.isAppLocked())
+        macAudio.setWanted(play)
+        session.setMacAudio(play)
     }
 
     var wantsCurtain: Bool { !isWindowSession && savedDevice.curtain == true }
@@ -1869,6 +1874,9 @@ final class ScreenSessionModel {
         }
         watch({ $0.macAudio.status }, same: { $0 == $1 }) { model, status in
             if case .unavailable(let reason) = status { model.showMacAudioNotice(reason) }
+        }
+        if isWindowSession {
+            watch({ _ in AutoUnlock.isAppLocked() }) { model, _ in model.applyAudioChoice() }
         }
         watch({ $0.screenNote }) { model, note in
             model.wakeRequest.clear()

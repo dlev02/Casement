@@ -26,7 +26,7 @@ struct GuestSharingView: View {
             Button("Cancel", role: .cancel) {}
             Button("Allow Clicks") { model.allowClicks(true, viewer: id) }
         } message: { _ in
-            Text("Compare the code with your guest first. They can press supported buttons and links, including ones that change or delete content. Keep this window in front to let them click.")
+            Text("Compare the code with your guest first. Buttons and links can show other pages, change content or delete it. Keep the shared window in front to let them click.")
         }
     }
 

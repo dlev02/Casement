@@ -8,7 +8,11 @@ Only an HTTPS origin chosen by the owner may receive a real window. Use [the rel
 for the publisher key, proxy and test setup. Closing this panel stops sharing. Minimize it to keep
 the link active. The owner compares the current guest's code before allowing Accessibility presses.
 `GuestBroadcast.Consent` is invalidated synchronously when the owner revokes it. Each join starts
-View Only. Server or viewer changes never widen `TailscaleListener`.
+View Only. The same acknowledged frame must still be current when the Accessibility press is made.
+Server or viewer changes never widen `TailscaleListener`.
+
+A single-window session counts input as user activity and leaves the Mac’s idle sleep timer in effect.
+It cannot wake a sleeping display. Keep that distinction when changing desktop recovery.
 
 - **Host menu** (`HostMenuView`, building blocks in `HostMenuComponents.swift`): one design
   language, System Settings' (the "linked devices" pattern: hero, one prominent button, inset
@@ -180,7 +184,7 @@ View Only. Server or viewer changes never widen `TailscaleListener`.
   itself has only been flipped in tests.
 - **Keep This Mac Awake** (General, `power.keepAwake`, off by default; `KeepAwake`, owned by
   `HostController` for the app's lifetime, unlike `PowerManager`, which is per session and keeps the
-  display awake while a device watches): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
+  display awake during a full desktop stream): one `kIOPMAssertionTypePreventUserIdleSystemSleep` assertion
   named "Casement Host: Keep This Mac Awake", taken when it turns on (or at launch with it on),
   released when it turns off and on quit (`HostController.stop`). The display still sleeps; closing
   the lid still sleeps the Mac unless it's on power with an external display (macOS's rule, the

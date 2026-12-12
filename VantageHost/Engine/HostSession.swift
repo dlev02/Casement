@@ -495,7 +495,14 @@ actor HostSession {
                 }
             case .clipboard(let payload):
                 // Awaited, so a ⌘V the client sends right behind its clipboard pastes this one.
-                if !windowInputPaused, let clipboard { await clipboard.apply(payload) }
+                if !windowInputPaused, let clipboard {
+                    let written = await clipboard.apply(payload)
+                    if !written, windowSession != nil {
+                        // Never let the queued ⌘V paste an earlier, unrelated item.
+                        await endBecause("Couldn’t safely paste into this window. Bring it forward on the Mac and open it again.")
+                        return
+                    }
+                }
             case .qualityFeedback(let feedback):
                 let waiting = videoBacklog.takePeak()
                 let backlogged = waiting >= SendBacklog.fullAt
@@ -791,14 +798,18 @@ actor HostSession {
 
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
         // The injector (and whatever keys it holds) survives capture restarts.
+        let capture: any FrameSource
         if let window {
             injector = window.input
-        } else if let makeInputSink = env.makeInputSink {
-            if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
-            injector?.updateDisplay(id: chosen.id, frame: frame)
+            capture = window.makeCapture(startFPS)
+        } else {
+            if let makeInputSink = env.makeInputSink {
+                if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
+                injector?.updateDisplay(id: chosen.id, frame: frame)
+            }
+            capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
         }
 
-        let capture = window?.makeCapture(startFPS) ?? env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
         let captureID = ObjectIdentifier(capture)
         // Known as the current capture before it starts, so a stop that fires while it's starting
         // (`captureStopped` checks the id) isn't lost.
@@ -1358,14 +1369,16 @@ actor HostSession {
                 if windowSession != nil { status.isWindowPaused = windowPaused }
                 channel.sendDetached(.hostStatus(status))
             case .wakeDisplay(let reason):
-                power.wakeDisplay(reason: reason, minimumInterval: .zero)
+                if windowSession == nil { power.wakeDisplay(reason: reason, minimumInterval: .zero) }
             case .sleepDisplay:
                 power.sleepDisplay()
             case .refreshStatus:
                 lockMonitor.refresh()
             case .beginMonitoring:
                 // Session-long pieces, set up with the first stream and kept through capture restarts.
-                power.keepAwake()
+                // An idle build log can stay open for hours. Only a desktop session
+                // keeps the display awake for its lifetime.
+                if windowSession == nil { power.keepAwake() }
                 lockMonitor.onChange = { [weak self] _ in
                     guard let self else { return }
                     Task { await self.hostStatusChanged() }
@@ -1401,8 +1414,8 @@ actor HostSession {
         // The lifecycle counts nothing as running from here on; the old capture goes before the
         // wait for the display, so none of its frames can pass for the new capture's first.
         await stopCapture()
-        if request.wakesSleepingDisplay, power.isDisplayAsleep { await wakeDisplayForStreaming() }
-        if request.wakesDarkPanel {
+        if windowSession == nil, request.wakesSleepingDisplay, power.isDisplayAsleep { await wakeDisplayForStreaming() }
+        if windowSession == nil, request.wakesDarkPanel {
             let panel = power.panel
             log.error("\(request.reason, privacy: .public): \(panel.text, privacy: .public); trying again")
             if panel.isOff { power.wakeDisplay(reason: "capture unavailable, display still off", minimumInterval: .seconds(2)) }
@@ -1466,9 +1479,12 @@ actor HostSession {
             return true
         }
         switch lifecycle.admitsInput(isRelease: isRelease, now: now) {
-        case .deliver: return true
+        case .deliver:
+            if windowSession != nil, !isRelease, injector != nil { power.noteWindowInput() }
+            return true
         case .drop: return false
         case .wakeThenDrop:
+            guard windowSession == nil else { return false }
             if power.wakeDisplay(reason: "input while asleep", minimumInterval: .seconds(1)) { lockMonitor.refresh() }
             return false
         }

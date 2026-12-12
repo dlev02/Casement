@@ -877,7 +877,7 @@ private nonisolated final class RecordingClipboard: HostClipboard, @unchecked Se
     func start() {}
     func stop() {}
     func currentPayload() -> ClipboardPayload { ClipboardPayload() }
-    func apply(_ payload: ClipboardPayload) async {}
+    func apply(_ payload: ClipboardPayload) async -> Bool { true }
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async { pressPaste() }
 }
 

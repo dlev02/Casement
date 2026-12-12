@@ -144,10 +144,14 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         return frame
     }
 
-    /// Only an explicit Copy or Cut delivered to this window can send a pasteboard change
-    /// back to this session. Other apps and other sessions don't get a clipboard mirror.
-    func canReadCopy() -> Bool {
-        !IsSecureEventInputEnabled() && focus(raise: false)
+    /// A deliberate paste may bring this window forward, just as its ⌘V would.
+    /// Polls and last-moment checks never raise it.
+    @concurrent func preparePaste() async -> Bool {
+        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: true)
+    }
+
+    func canAccessClipboard() -> Bool {
+        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: false)
     }
 
     func post(_ event: CGEvent, lastPointer: CGPoint, releasing: Bool, clipboard: ClipboardBridge?) {
@@ -236,10 +240,18 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         guard frame.contains(point), let button = hit(at: point),
               let role = Self.value(button, kAXRoleAttribute) as? String,
               [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, "AXLink"].contains(role),
-              Self.value(button, kAXSubroleAttribute) == nil,
+              Self.hasNoSubrole(button),
               Self.value(button, kAXEnabledAttribute) as? Bool == true,
               self.frame == frame, focused, approved() else { return false }
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
+    /// A timeout or inaccessible element tells us nothing about a button's subrole.
+    /// Only a definite absence rules out title-bar buttons and other special controls.
+    private static func hasNoSubrole(_ element: AXUIElement) -> Bool {
+        var result: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &result)
+        return status == .noValue || status == .attributeUnsupported
     }
 
     /// Hit test the frontmost element as well as the window. A sheet, menu, alert or overlay
@@ -249,7 +261,7 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.15)
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
-              let element else { return nil }
+              let element, AXUIElementSetMessagingTimeout(element, 0.15) == .success else { return nil }
         if CFEqual(element, window) { return element }
         guard let parent = Self.value(element, kAXWindowAttribute), CFEqual(parent, window) else { return nil }
         return element

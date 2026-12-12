@@ -26,7 +26,7 @@ nonisolated final class GuestLink: Sendable {
         if parts.scheme == "https" {
             socket.scheme = "wss"
         } else {
-            #if DEBUG
+            #if DEBUG && !SWIFT_PACKAGE
             guard parts.scheme == "http", host == "127.0.0.1", HostOptions.shared.syntheticCapture else { throw Failure.server }
             socket.scheme = "ws"
             #else
@@ -57,6 +57,11 @@ nonisolated final class GuestLink: Sendable {
     }
 
     func admit(_ response: Data, to invitation: P256.KeyAgreement.PrivateKey) throws -> GuestCipher {
+        try Self.admit(response, to: invitation, secret: secret)
+    }
+
+    /// Both the browser and the host check the same public handshake vector.
+    static func admit(_ response: Data, to invitation: P256.KeyAgreement.PrivateKey, secret: SymmetricKey) throws -> GuestCipher {
         guard response.count == 97 else { throw Failure.invalid }
         let remote = response.prefix(65)
         let publicKey = try P256.KeyAgreement.PublicKey(x963Representation: remote)

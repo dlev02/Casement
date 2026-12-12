@@ -273,6 +273,9 @@ proved are in [agents.md](agents.md).
   window and a dedicated pasteboard. Check foreground and obscured pictures, Stage Manager, live
   resizing, backgrounding, reactivation, Copy and Cut, Paste, file transfers and app-only audio.
   Hiding or closing the chosen source must stop it. A new choice takes a new session.
+- Run `node Tests/GuestHandshake/viewer.mjs` for the browser side of the public test vector.
+  `guestHandshakeMatchesBrowser` covers the other side in the Swift test run. The test credentials
+  are fixed sample bytes. Never reuse them in a live session.
 - Exercise browser links separately with the [relay instructions](../../GuestRelay/README.md).
   Verify that wrong proofs get no picture. Compare the two six-digit codes and check clicks before
   approval, after approval, after revocation and after rejoining. Check one-viewer admission,

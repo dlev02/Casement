@@ -28,12 +28,12 @@ let package = Package(
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements",
-                          "VantageHost-VirtualHID.entitlements", "Sharing", "Engine/MacWindowSession.swift", "Input/WindowInputTarget.swift"],
+                          "VantageHost-VirtualHID.entitlements", "Engine/MacWindowSession.swift", "Input/WindowInputTarget.swift"],
                 sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/ScreenHandoff.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/FrameSource.swift", "Engine/MonotonicClock.swift", "Engine/WindowSession.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift", "Engine/StillFrameEncoder.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
-                          "Dictation/DictationClip.swift"]),
+                          "Dictation/DictationClip.swift", "Sharing/GuestSecurity.swift"]),
         // Host dictation (WAV, MacWhisper `mw` and SpeechAnalyzer runners).
         .target(name: "VantageHostDictation", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),

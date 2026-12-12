@@ -31,8 +31,8 @@ jobs:
           fetch-depth: 0
       - name: Files
         run: scripts/lint.sh
-      - name: Browser viewer syntax
-        run: node --check GuestRelay/public/viewer.js
+      - name: Verify the browser viewer against the guest handshake vector
+        run: node Tests/GuestHandshake/viewer.mjs
       - name: New commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

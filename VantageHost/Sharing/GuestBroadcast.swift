@@ -41,7 +41,9 @@ actor GuestBroadcast {
     private var paused = false
     private var sequence: UInt32 = 0
     private var outstanding: UInt32?
-    private var displayed: UInt32?
+    // Accessibility rechecks this off the actor just before performing the press.
+    // A changed picture invalidates the previous target even during a slow AX call.
+    private nonisolated let displayed = Mutex<UInt32?>(nil)
     private var sentFrameAt: ContinuousClock.Instant?
 
     init(link: GuestLink, session: any HostWindowSession, selection: UUID, expires: Date,
@@ -165,17 +167,22 @@ actor GuestBroadcast {
                 if number <= sequence { return }
                 throw GuestLink.Failure.invalid
             }
-            displayed = number
+            displayed.withLock { $0 = number }
             outstanding = nil
             sentFrameAt = nil
             await picture?.acknowledged()
         case (17, 1): break
         case (32, 9):
-            guard !paused, let consent, let press = target?.pressButton, displayed == message.guestUInt32(at: 1),
+            guard !paused, let consent, let press = target?.pressButton,
                   lastPress.map({ .now - $0 >= .milliseconds(180) }) ?? true else { return }
             lastPress = .now
+            let number = message.guestUInt32(at: 1)
+            guard outstanding == nil, displayed.withLock({ $0 == number }) else {
+                try send(Data([3]))
+                return
+            }
             let point = CGPoint(x: Double(message.guestUInt16(at: 5)) / 65535, y: Double(message.guestUInt16(at: 7)) / 65535)
-            let accepted = await press(point, { consent.isCurrent })
+            let accepted = await press(point, { consent.isCurrent && self.displayed.withLock { $0 == number } })
             if !accepted, live, self.consent === consent { try send(Data([3])) }
         default: throw GuestLink.Failure.invalid
         }
@@ -247,6 +254,7 @@ actor GuestBroadcast {
         case .paused(let value):
             guard paused != value else { return }
             paused = value
+            if value { displayed.withLock { $0 = nil } }
             await update(.paused(value))
             guard live, paused == value, phase == .joined else { return }
             do { try await reportAccess() } catch { await stop(.relayUnavailable); return }
@@ -275,6 +283,7 @@ actor GuestBroadcast {
         guard live, !paused, self.viewer == viewer, self.pictureID == pictureID else { return }
         guard let jpeg, visible else { await stop(.windowUnavailable); return }
         sequence &+= 1
+        displayed.withLock { $0 = nil }
         outstanding = sequence
         sentFrameAt = .now
         do { try send(Data([1]) + sequence.guestBytes + jpeg) } catch { await stop(.relayUnavailable) }
@@ -285,7 +294,7 @@ actor GuestBroadcast {
         pictureID = UUID()
         picture = nil
         outstanding = nil
-        displayed = nil
+        displayed.withLock { $0 = nil }
         sentFrameAt = nil
         await old?.stop()
     }

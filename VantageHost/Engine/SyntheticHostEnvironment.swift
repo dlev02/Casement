@@ -301,6 +301,7 @@ nonisolated final class SyntheticPower: HostPowerControl, @unchecked Sendable {
 
     func keepAwake() {}
     func releaseKeepAwake() {}
+    func noteWindowInput() {}
 
     @discardableResult
     func wakeDisplay(reason: String, minimumInterval: Duration) -> Bool {

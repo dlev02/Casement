@@ -138,7 +138,8 @@ import VantageCore
             if let match {
                 control = match
                 if !browser {
-                    clipboard = ClipboardBridge(mayReadChange: { match.canReadCopy() })
+                    clipboard = ClipboardBridge(windowHasFocus: { match.canAccessClipboard() },
+                                                prepareWindowPaste: { await match.preparePaste() })
                     injector = InputInjector(displayFrame: frame, allowsVirtualHID: false, windowTarget: match, windowClipboard: clipboard)
                 }
             }
