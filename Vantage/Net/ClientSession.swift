@@ -842,8 +842,12 @@ final class ClientSession {
                             state = .handedOff(handoff)
                         } else {
                             log.notice("the computer ended the session")
-                            state = .failed(isWindowSession ? "This window is no longer available. Try again to choose another."
-                                            : "\(HostNoun(hostPlatform ?? .macOS).theCapitalized) ended the session.")
+                            if isWindowSession {
+                                let reason = WindowEndReason(rawValue: goodbye.reason) ?? .unavailable
+                                state = .failed(reason.rawValue)
+                            } else {
+                                state = .failed("\(HostNoun(hostPlatform ?? .macOS).theCapitalized) ended the session.")
+                            }
                         }
                         return
                     }

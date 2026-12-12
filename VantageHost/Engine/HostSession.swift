@@ -499,7 +499,7 @@ actor HostSession {
                     let written = await clipboard.apply(payload)
                     if !written, windowSession != nil {
                         // Never let the queued ⌘V paste an earlier, unrelated item.
-                        await endBecause("Couldn’t safely paste into this window. Bring it forward on the Mac and open it again.")
+                        await endBecause(WindowEndReason.pasteRefused.rawValue)
                         return
                     }
                 }
@@ -714,7 +714,13 @@ actor HostSession {
             windowEnding = true
             injector?.releaseAll()
             pacer?.pause()
-            await endBecause("This window is no longer available. Open a Window again to choose another.")
+            let status = lockMonitor.currentStatus()
+            let reason: WindowEndReason
+            if status.isScreenLocked { reason = .locked }
+            else if status.isDisplayAsleep == true { reason = .asleep }
+            else if windowID == nil { reason = .pickerUnavailable }
+            else { reason = .unavailable }
+            await endBecause(reason.rawValue)
         }
     }
 
