@@ -80,7 +80,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 - **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
 
 ### Individual Mac windows
-Choose **Open a Window…** from a paired Mac's menu, Info, or **File → Open a Window…** (⌃⌥⌘O) on a Mac. Pick the browser, build log or document you want. A full desktop can stay open on another device. Windows PCs keep their full-desktop sessions.
+Choose **Open a Window…** from a paired Mac's menu, Info, or **File → Open a Window…** (⌃⌥⌘O) on a Mac. Search by app or window name. On a Mac, press Return to open your selection or ⌘R to refresh. During a live session the traffic lights belong to the remote app. Use the red **Disconnect** icon to leave its window open. A full desktop can stay open on another device. Windows PCs keep their full-desktop sessions.
 
 - **On a Mac**, open several windows, even from different computers. A paired window normally has its own badged Dock icon and ⌘Tab entry. If macOS can't start another instance it opens in Casement. Drag an edge to resize the original window when the app supports it. On an iPhone or iPad, use **Resize to Fit** in the session panel.
 - **Control and sound.** If Casement Host can't identify the matching Accessibility window, it opens in **View Only**. Stage Manager can pause a window when it moves to the side. Choose **Bring Forward** to see it again. Turn on **App Audio** to hear the app, including its other windows.
@@ -88,7 +88,7 @@ Choose **Open a Window…** from a paired Mac's menu, Info, or **File → Open a
 
 ### Share one window with a guest
 
-Choose **Share a Window…** from Casement Host's menu on the Mac. You'll need a [trusted HTTPS sharing server and its publisher key](GuestRelay/README.md). Casement doesn't run a public server. Anyone with the link can see the chosen window, including new content you open in it, for **1 hour**, **1 day** or **1 week**. One browser can join at a time, without pairing or an account.
+Choose **Share a Window…** from Casement Host's menu on the Mac. For [Quick Setup](GuestRelay/README.md), run Casement Relay on this Mac or a Windows PC with Tailscale. Confirm public access through Funnel and paste the private setup code into Casement Host. Only send the guest the link. They can use current Safari, Edge, Chrome or Firefox. You can also use **Custom Server** with a trusted HTTPS relay and publisher key. Casement doesn't run a public server. Anyone with the link can see the chosen window, including new content you open in it, for **1 hour**, **1 day** or **1 week**. One browser can join at a time, without pairing or an account.
 
 Guests start in **View Only** every time. Compare the six digits with your guest before choosing **Allow Clicks…**. A guest can then press supported controls in the foreground window. Keyboard input, desktop access, audio, files and clipboard stay off. **Stop Sharing** or close the sharing panel to end the link. Minimize the panel to keep sharing.
 
@@ -233,7 +233,7 @@ Casement collects nothing, and there is no Casement-hosted server. The developer
 - Fit Display uses the best mode the PC offers and keeps the whole desktop visible. Black bars can remain if no mode matches. An exact fit requires a virtual display driver, available only in builds that include it.
 - Full-screen sessions stream one display (the main display, or a virtual display sized to your device), with no switching between several displays yet. Individual Mac windows can be opened separately with **Open a Window…**.
 - Windows PCs keep full-screen sessions over Tailscale. Individual window sessions and browser window sharing are available on Mac hosts.
-- Browser window sharing (**Share a Window…**) has no Casement-hosted server yet and requires a self-hosted HTTPS server you run and trust.
+- Browser window sharing (**Share a Window…**) has no Casement-hosted server yet and requires either Casement Relay with Tailscale Funnel or a trusted HTTPS server you configure.
 
 ## Support Casement
 

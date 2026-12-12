@@ -383,7 +383,7 @@ extension SettingsSearchItem {
             .init("App Audio", elsewhere: "In \(session) for a window",
                   keywords: "sound audio window app speakers"),
             .init("Share a Window", elsewhere: "In Casement Host on a Mac",
-                  keywords: "guest browser link relay web share window clicks code server"),
+                  keywords: "guest browser link relay web share window clicks code server quick setup tailscale funnel safari firefox edge chrome websocket web crypto"),
             .init("Quality", elsewhere: both, keywords: "picture sharp text fluid balanced bitrate bit rate blurry smooth"),
             .init("Codec", elsewhere: "In Edit Computer", keywords: "hevc h.264 h264 video encoding"),
             .init("Curtain", elsewhere: both, keywords: "privacy black screen hide blank"),

@@ -5,7 +5,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 **Share a Window…** opens the host-owned `GuestSharing` panel. Its picker shares the native
 filter in `MacWindowSession`, then uses the isolated [guest protocol](../adr/0008-individual-windows-and-browser-links.md).
 Only an HTTPS origin chosen by the owner may receive a real window. Use [the relay guide](../../GuestRelay/README.md)
-for the publisher key, proxy and test setup. Closing this panel stops sharing. Minimize it to keep
+for Quick Setup with the separate Tailscale Funnel helper or a custom HTTPS server. Closing this panel stops sharing. Minimize it to keep
 the link active. The owner compares the current guest's code before allowing Accessibility presses.
 `GuestBroadcast.Consent` is invalidated synchronously when the owner revokes it. Each join starts
 View Only. The same acknowledged frame must still be current when the Accessibility press is made.

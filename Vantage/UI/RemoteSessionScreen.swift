@@ -455,12 +455,13 @@ struct RemoteSessionLayout: View {
         .background {
             WindowAspectMatcher(displaySize: session.activeConfig.map {
                 CGSize(width: $0.display.pointWidth, height: $0.display.pointHeight)
-            }, fitsViewport: model.isFittingDisplay, shape: windowShape, isAppWindow: model.isWindowSession,
+            }, fitsViewport: model.isFittingDisplay, shape: windowShape,
+               isAppWindow: model.isWindowSession, showsRemoteChrome: showsRemoteChrome,
                onWindowResize: session.mayResizeWindow && !model.isViewOnly && !AppLock.shared.isLocked ? { size in
                    session.resizeWindow(to: Viewport(widthPoints: size.width, heightPoints: size.height, scale: displayScale))
                } : nil)
         }
-        .navigationTitle(AppLock.shared.isLocked ? "Casement" : model.windowTitle)
+        .navigationTitle(macTitle)
         .onChange(of: AppLock.shared.isLocked ? nil : session.windowIcon, initial: true) { _, icon in
             if model.isWindowSession { MacWindowLaunch.setIcon(icon) }
         }

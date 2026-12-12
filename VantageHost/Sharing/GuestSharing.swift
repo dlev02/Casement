@@ -34,6 +34,10 @@ final class GuestSharing: NSObject, NSWindowDelegate {
     var server = ""
     var accessKey = ""
 
+    var quick = true {
+        didSet { if oldValue != quick { accessKey = ""; error = nil } }
+    }
+
     var sharing: Bool { runtime != nil }
     var choice: SharedWindow? { windows?.windows.first { $0.id == selection } }
 
@@ -48,6 +52,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         if !HostOptions.shared.syntheticCapture {
             server = UserDefaults.standard.string(forKey: Self.serverKey) ?? ""
         }
+        quick = server.isEmpty
         let host = NSHostingController(rootView: GuestSharingView(model: self))
         // Resize after SwiftUI measures the new panel. Auto-sizing the hosting controller
         // during a picker → status transition can recurse through AppKit's constraint pass.
@@ -58,7 +63,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         window.isRestorable = false
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.delegate = self
-        window.setContentSize(NSSize(width: 500, height: 470))
+        window.setContentSize(NSSize(width: 520, height: 580))
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
@@ -120,7 +125,15 @@ final class GuestSharing: NSObject, NSWindowDelegate {
         guard !sharing, let choice, let session else { return }
         let link: GuestLink
         do {
-            link = try GuestLink(server: server, key: accessKey, duration: duration)
+            if quick {
+                guard let setup = GuestLink.quickSetup(accessKey) else {
+                    error = "Paste the complete private setup code from Casement Relay."
+                    return
+                }
+                link = try GuestLink(server: setup.origin, key: setup.key, duration: duration)
+            } else {
+                link = try GuestLink(server: server, key: accessKey, duration: duration)
+            }
         } catch GuestLink.Failure.key {
             error = "Enter the 43-character publisher key from your server."
             return
@@ -151,7 +164,7 @@ final class GuestSharing: NSObject, NSWindowDelegate {
             permission = nil
             viewer = nil
             connected = true
-            if !HostOptions.shared.syntheticCapture { UserDefaults.standard.set(link?.origin, forKey: Self.serverKey) }
+            if !quick, !HostOptions.shared.syntheticCapture { UserDefaults.standard.set(link?.origin, forKey: Self.serverKey) }
         case .viewer:
             viewer = update
         case .paused(let paused):
@@ -160,7 +173,10 @@ final class GuestSharing: NSObject, NSWindowDelegate {
             stop()
             switch update {
             case .windowUnavailable: error = "Sharing stopped. Open the window on this Mac and refresh."
-            case .relayUnavailable: error = "Sharing stopped. Check the server address, publisher key and connection, then refresh."
+            case .relayUnavailable:
+                error = quick
+                    ? "Check that Casement Relay is running. Refresh, then paste its current setup code."
+                    : "Sharing stopped. Check the server address, publisher key and connection, then refresh."
             default: error = "This link has expired. Refresh to share again."
             }
         }

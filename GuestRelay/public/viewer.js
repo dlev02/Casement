@@ -188,8 +188,8 @@
     if (!/^v1\.[A-Za-z0-9_-]{43}$/.test(part)) {
       return finish("Open a shared window", "Use the complete link from the person sharing their window.");
     }
-    if (!globalThis.crypto?.subtle || !globalThis.createImageBitmap || !output) {
-      return finish("Update your browser", "Open this link in a current browser with secure connections enabled.");
+    if (!globalThis.crypto?.subtle || !globalThis.WebSocket || !globalThis.createImageBitmap || !output) {
+      return finish("Update your browser", "Open the HTTPS link in a current version of Safari, Edge, Chrome or Firefox with secure WebSockets enabled.");
     }
     const text = part.slice(3);
     pendingSecret = decoded(text);

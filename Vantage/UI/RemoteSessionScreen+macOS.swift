@@ -37,12 +37,25 @@ extension RemoteSessionLayout {
         host.isWindows ? model.keyRemap.swapsCommandAndControl : macSwapsCommandAndControl
     }
 
+    var showsRemoteChrome: Bool {
+        model.isWindowSession && model.isLive && !session.windowPaused && !AppLock.shared.isLocked
+    }
+
+    var macTitle: String {
+        if AppLock.shared.isLocked { return "Casement" }
+        if showsRemoteChrome, let app = session.selectedWindow?.app {
+            return "\(app) on \(device.name)"
+        }
+        return model.windowTitle
+    }
+
     var windowSubtitle: String {
         switch session.state {
         case .connected:
             var parts: [String] = []
-            if model.isWindowSession { parts.append(device.name) }
-            else if let display = session.activeConfig?.display {
+            if model.isWindowSession {
+                if !showsRemoteChrome { parts.append(device.name) }
+            } else if let display = session.activeConfig?.display {
                 parts.append("\(Int(display.pointWidth)) × \(Int(display.pointHeight))")
             }
             if !model.isChoosingWindow && (model.isViewOnly || model.windowIsViewOnly) { parts.append("View Only") }
@@ -67,7 +80,7 @@ extension RemoteSessionLayout {
                 .disabled(!session.mayControlWindow)
                 if model.isWindowSession {
                     Toggle(isOn: Binding(get: { model.isMacAudioOn }, set: { _ in model.toggleMacAudio() })) {
-                        Label("App Audio", systemImage: model.isMacAudioOn ? "speaker.wave.2" : "speaker.slash")
+                        Label("App Audio", systemImage: model.isMacAudioOn ? "speaker.wave.2.fill" : "speaker.slash")
                     }
                     .disabled(!model.isMacAudioAvailable)
                     .help("Play sound from this app, including its other windows")
@@ -104,7 +117,7 @@ extension RemoteSessionLayout {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button { model.disconnect() } label: {
-                    Label("Disconnect", systemImage: "xmark.circle")
+                    Label { Text("Disconnect") } icon: { Image(systemName: StripItem.disconnect.symbol).foregroundStyle(.red) }
                 }
                 .help("Disconnect from \(device.name)")
                 .accessibilityIdentifier("session.toolbar.disconnect")
@@ -151,7 +164,7 @@ struct FullScreenExitPill: View {
             .help("Exit Full Screen (⌃⌥⌘F)")
             .accessibilityIdentifier("session.fullScreenExit.exit")
             Button(action: onDisconnect) {
-                Label("Disconnect", systemImage: "xmark.circle")
+                Label { Text("Disconnect") } icon: { Image(systemName: StripItem.disconnect.symbol).foregroundStyle(.red) }
             }
             .buttonStyle(.onCard)
             .help("Disconnect (⌃⌥⌘W)")

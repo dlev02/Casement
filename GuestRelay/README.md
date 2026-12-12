@@ -2,19 +2,41 @@
 
 **Open a Window…** in Casement connects your own devices directly. That feature works without this server. **Share a Window…** in Casement Host for Mac creates a temporary browser link for someone who can reach a server you run. The guest can be anywhere on the internet. There is no public Casement service to sign up for.
 
-A link opens one window in one browser at a time. Anyone with a copy can join while the link is active and the slot is free. A guest needs a current browser with JavaScript, Web Crypto and WebSockets. They can see new content that appears in that window, including other tabs you select. They can also save what they see.
+A link opens one window in one browser at a time. Anyone with a copy can join while the link is active and the slot is free. Guests can use current Safari (including iPad), Microsoft Edge, Google Chrome or Firefox. All four include JavaScript, [Web Crypto](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto) and [WebSockets](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket). Open the complete HTTPS link in the browser itself. Check content blockers or network rules if secure WebSockets are blocked. Guests need no app, account or Tailscale. They can see new content that appears in that window, including other tabs you select. They can also save what they see.
 
-## Share a window
+## Quick Setup with Tailscale
+
+Use your existing Mac or Windows PC. One Mac can run both Casement Host and Casement Relay. A PC can run the relay for a Mac share. It still shares its own desktop only through the paired app.
+
+1. On the computer running the relay, sign in to Tailscale and open **Casement Relay**. The standalone build includes its own runtime. Keep the computer awake.
+2. Check the public name shown in the terminal. Press Return to cancel or type **SHARE** and press Return to start [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). Follow Tailscale’s approval link if prompted. A tailnet administrator may need to enable MagicDNS, HTTPS certificates and Funnel. Windows may require administrator access.
+3. Copy the entire line beginning with `casement-relay`. This **private setup code** lets someone create links on your relay. Transfer it privately to your Mac. Avoid shared clipboards and terminal logs.
+4. On the Mac, open **Casement Host → Share a Window…**. Choose a window, **Quick Setup** and a duration. Paste the code and check the displayed server name against the terminal. Use **Create Link → Copy Link**. Send your guest only the resulting link.
+5. Keep the terminal open. **Stop Sharing** ends one link. **Control+C** in the terminal stops the relay and invalidates every link and setup code from this run. Clear any sensitive terminal or clipboard history.
+
+**Already using Casement Host 1.18?** If you see two fields instead of Quick Setup, paste the HTTPS address from the middle of the code into **Sharing server** and the last 43 characters into **Publisher key**. Leave out the word `casement-relay`. That version remembers the server address.
+
+Guests start in **View Only**. Compare the six digits with your guest before allowing clicks. See the [guest controls below](#share-a-window-with-a-custom-server) for the limits.
+
+Funnel makes the viewer public. The machine’s Tailscale name can remain visible in public certificate records after shutdown. Use a computer whose name you’re comfortable disclosing. Tailscale’s network approvals may persist. Funnel has bandwidth limits and DNS can take time to update. If the connection fails, check that the terminal is still open, then retry. The helper uses an unused port (8443 or 10000), leaves port 443 alone and never resets your Serve configuration.
+
+### Getting the helper
+
+The helper is a separate preview. If you have the source, use the .NET 10 SDK to run `dotnet run --project GuestRelay -- --check` for a local readiness check or `dotnet run --project GuestRelay -- --quick` to start the interactive setup. The check only verifies Tailscale status and port availability.
+
+To build standalone previews on a Mac, run `scripts/build-guest-relay.sh osx-arm64` or `scripts/build-guest-relay.sh win-x64` from the repository root. The ZIP files in `build/relay/` are local builds without distribution signing or notarization. The helper looks for Tailscale in Applications on macOS or Program Files on Windows.
+
+## Share a window with a custom server
 
 1. Get the HTTPS address and **Publisher key** from the person running the relay. Use an operator you trust. Their server delivers the code your guest runs.
-2. Open **Share a Window…** from the Casement Host menu on your Mac. Choose a window, enter the address and publisher key, then pick **1 hour**, **1 day** or **1 week**. You can search by app or window name.
+2. Open **Share a Window…** from the Casement Host menu on your Mac. Choose a window, select **Custom Server**, enter the address and publisher key, then pick **1 hour**, **1 day** or **1 week**. You can search by app or window name.
 3. Select **Create Link**, then **Copy Link**. Send the complete link privately, including the part after `#`. Only the person creating links needs the server key. Casement Host remembers the server address after a successful connection. It releases its in-memory copy of the publisher key after making the registration proof.
 4. Your guest starts in **View Only**. To give them clicks, compare the six-digit codes over a separate trusted conversation, choose **Allow Clicks…** and confirm. Keep the chosen window in front on the Mac. A guest can press supported buttons, checkboxes, radio buttons and links, including ones with consequences such as deleting a file. Keep View Only on if those actions would be unsafe.
 5. Use **Stop Allowing Clicks** to return to viewing. Permission expires when that guest leaves. **Stop Sharing** or close the sharing panel to end the link for everyone. Minimizing the sharing panel keeps the link active. Closing, hiding or minimizing the window being shared, locking the Mac or losing the publishing connection ends it. If Stage Manager puts the window aside, use **Bring Forward** on the Mac.
 
 Only the selected window's picture and the optional clicks cross this channel. The browser has no route to desktop control, keystrokes, audio, file transfer, clipboard, pairing or the list of other windows. A website displayed inside the shared window can still offer powerful actions. For your own computers and normal keyboard use, choose [Open a Window…](../README.md#individual-mac-windows).
 
-## Run the relay
+## Run a custom relay
 
 The relay and browser viewer are a separate .NET 10 project. Each Mac and browser makes an outbound WebSocket connection to it. Leave port 47820, Screen Sharing and all Casement discovery and pairing services private. **Never forward them to the internet.**
 

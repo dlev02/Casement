@@ -10,8 +10,10 @@ expiry. The first unlock precedes any connection. Each such instance owns its ke
 badged Dock icon, ⌘Tab entry and file transfers. Its saved device list is read-only. The picker
 has a different scene ID so its frame doesn't replace the list's. Unpaired Macs and failed launches
 use a separate SwiftUI window in the original process. The operating system still names the
-application Casement. The local title bar closes the session. The captured title bar belongs
-to the real app on the Mac.
+application Casement. The picker puts search, Refresh (⌘R) and Open (Return) in the toolbar.
+During live single-window viewing, the local window hides its traffic lights. The captured
+controls belong to the real app on the Mac. Use the red Disconnect icon to leave it open.
+Pausing, locking or leaving live viewing restores the local window controls.
 
 A resizable selection reports the content size when the person finishes a live resize.
 Stream-config changes, Actual Size and full screen don't send a resize back. The Mac window

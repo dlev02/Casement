@@ -8,18 +8,38 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 // participant. The Mac opens its own connection, as does the browser. No Casement listener,
 // device identity, discovery service or pairing protocol is exposed here.
 var loopback = args is ["--loopback"];
-if (!loopback && args.Length != 0) throw new ArgumentException("Use --loopback for a local test.");
+QuickRelay? quick = null;
+if (args is ["--quick"] or ["--check"] || args.Length == 0 && Environment.GetEnvironmentVariable("CASEMENT_PUBLIC_ORIGIN") == null)
+{
+    try
+    {
+        quick = await QuickRelay.Check();
+        if (args is ["--check"])
+        {
+            Console.WriteLine("Tailscale is connected and a port is available. Funnel has not been enabled or tested.");
+            return;
+        }
+        if (!quick.Confirm()) return;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error is InvalidOperationException ? error.Message : "Couldn’t read Tailscale status. Check the connection and update Tailscale.");
+        Fail();
+        return;
+    }
+}
+else if (!loopback && args.Length != 0) throw new ArgumentException("Use --quick, --check or --loopback.");
 if (!int.TryParse(Environment.GetEnvironmentVariable("CASEMENT_PORT") ?? "8097", out var port) || port is < 1 or > 65535)
     throw new ArgumentException("Set CASEMENT_PORT to the relay's local TCP port.");
-var publicOrigin = loopback ? $"http://127.0.0.1:{port}" : Environment.GetEnvironmentVariable("CASEMENT_PUBLIC_ORIGIN");
+var publicOrigin = quick?.Origin ?? (loopback ? $"http://127.0.0.1:{port}" : Environment.GetEnvironmentVariable("CASEMENT_PUBLIC_ORIGIN"));
 if (!Uri.TryCreate(publicOrigin, UriKind.Absolute, out var origin) ||
     !loopback && origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 ||
     origin.GetLeftPart(UriPartial.Authority) != publicOrigin)
     throw new ArgumentException("Set CASEMENT_PUBLIC_ORIGIN to an HTTPS origin without a path.");
-var keyFile = Environment.GetEnvironmentVariable("CASEMENT_PUBLISH_KEY_FILE")
+var keyFile = quick != null ? null : Environment.GetEnvironmentVariable("CASEMENT_PUBLISH_KEY_FILE")
     ?? throw new ArgumentException("Set CASEMENT_PUBLISH_KEY_FILE to a private server key file.");
-var relay = new WindowRelay(WindowRelay.Key(File.ReadAllText(keyFile).Trim()));
-var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
+var relay = new WindowRelay(quick?.Key ?? WindowRelay.Key(File.ReadAllText(keyFile!).Trim()));
+var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production, ContentRootPath = AppContext.BaseDirectory });
 builder.Logging.ClearProviders();
 builder.WebHost.UseSetting(WebHostDefaults.PreferHostingUrlsKey, "false");
 builder.WebHost.ConfigureKestrel(options =>
@@ -28,7 +48,7 @@ builder.WebHost.ConfigureKestrel(options =>
     // second, public listener. Only this loopback socket may receive proxy headers.
     options.Configure(new ConfigurationBuilder().Build(), reloadOnChange: false);
     options.AddServerHeader = false;
-    options.Listen(IPAddress.Loopback, port, listen => listen.Protocols = HttpProtocols.Http1);
+    options.Listen(IPAddress.Loopback, quick == null ? port : 0, listen => listen.Protocols = HttpProtocols.Http1);
     options.Limits.MaxConcurrentConnections = 128;
     options.Limits.MaxConcurrentUpgradedConnections = 64;
     options.Limits.MaxRequestBodySize = 0;
@@ -69,7 +89,7 @@ app.Run(async context =>
     IPAddress? remote = context.Connection.RemoteIpAddress;
     if (remote == null || !IPAddress.IsLoopback(remote) || request.Host.Value != origin.Authority || request.QueryString.HasValue ||
         !loopback && (request.Headers["X-Forwarded-Proto"] != "https" ||
-                      !IPAddress.TryParse(request.Headers["X-Real-IP"].ToString(), out remote)) || remote == null)
+                      !IPAddress.TryParse(request.Headers[quick == null ? "X-Real-IP" : "X-Forwarded-For"].ToString(), out remote)) || remote == null)
     {
         response.StatusCode = 400;
         return;
@@ -122,7 +142,26 @@ app.Run(async context =>
     }
     finally { admissions.Leave(remote); }
 });
-await app.RunAsync();
+if (quick == null) await app.RunAsync();
+else
+{
+    try { await quick.Run(app); }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error is InvalidOperationException ? error.Message : "Couldn’t start the relay. Check Tailscale’s Funnel permissions and try again.");
+        Fail();
+    }
+}
+
+void Fail()
+{
+    Environment.ExitCode = 1;
+    if (args.Length == 0 && !Console.IsInputRedirected && !Console.IsOutputRedirected)
+    {
+        Console.Write("Press Return to close.");
+        Console.ReadLine();
+    }
+}
 
 static byte[] Resource(string name)
 {
