@@ -212,7 +212,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   c→h), `audioConfig` (73, h→c; `unavailable` carries a user-facing reason), `audioPacket` (102,
   `seq u64 | captureNanos u64 | frameCount u16 | opus`). Gated both ways: the client sends
   `audioRequest` only when `HostCapabilities.audio == true`, the host answers only a client with
-  `Hello.features.macAudio`, and audio is off until asked. Client: `ClientSession.setMacAudio`
+  `Hello.features.macAudio`, and audio is off until asked. Windows receives the audio request
+  before the display request so loopback and mode switching can start together. A Mac receives
+  display first for compatibility. Its host opens audio in a separate task so input keeps flowing
+  and joins that task before releasing the source. `ClientSession.setMacAudio`
   (re-asks on every reconnect) → `MacAudioPlayer` (decode queue → `AudioJitterBuffer`, a lock-free
   SPSC ring pulled by an `AVAudioSourceNode`; target 40–80 ms, +10 ms per late underrun, −4 ms per
   10 s clean; a host pause (timeline jump) isn't counted; one-frame stretch/squeeze outside target

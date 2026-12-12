@@ -173,6 +173,28 @@ struct HostSessionTests {
     }
 
 
+    @Test func reconnectWaitsForAClosingCaptureToReleaseTheDisplay() async throws {
+        let host = try await TestHost(stopDelay: .milliseconds(550))
+        defer { host.stop() }
+        let device = TestClient()
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: device.identity.publicKeyData))
+        let (first, _) = try await device.connect(to: host.port, pairingCode: nil)
+        let stream = SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)
+        try await first.send(.selectDisplay(stream))
+        _ = try await next(.videoFrame, on: first)
+        await first.close()
+        try await Task.sleep(for: .milliseconds(50)) // teardown entered, capture still stopping
+
+        let (second, answer) = try await device.connect(to: host.port, pairingCode: nil)
+        #expect(answer.status == .ok)
+        #expect(host.captures.running == 0, "sign-in must wait for the old capture to let go")
+        try await second.send(.selectDisplay(stream))
+        _ = try await next(.videoFrame, on: second)
+        #expect(host.captures.running == 1)
+        await second.close()
+        try await host.captures.wait(until: { $0.running == 0 }, for: .seconds(3))
+    }
+
     @Test func aSlowStopNeverErasesTheCaptureThatReplacedIt() async throws {
         // Sleep Display stops capture, and the real capture takes a while to stop. Wake arrives
         // meanwhile and starts a replacement. When the older stop returns, it must not clear the
@@ -520,6 +542,8 @@ nonisolated final class TestFrameSource: FrameSource, @unchecked Sendable {
     private let startDelay: Duration?
     private let frameLimit: Int?
     private let ledger: CaptureLedger
+    // Addresses can be reused between fully torn-down and replacement sessions.
+    private let captureID = UUID()
     private let state = Mutex<(started: Bool, stops: Int, frames: Int)>((false, 0, 0))
 
     init(source: SyntheticFrameSource, stopDelay: Duration?, startDelay: Duration?, frameLimit: Int?, ledger: CaptureLedger) {
@@ -559,7 +583,7 @@ nonisolated final class TestFrameSource: FrameSource, @unchecked Sendable {
         }
         if first, let stopDelay { try? await Task.sleep(for: stopDelay) }
         await source.stop()
-        ledger.stopped(self)
+        ledger.stopped(captureID)
     }
 }
 
@@ -691,7 +715,7 @@ nonisolated final class CaptureLedger: Sendable {
     struct Counts: Equatable {
         var made = 0
         var started = 0
-        var stopped: Set<ObjectIdentifier> = []
+        var stopped: Set<UUID> = []
         var prematureStops = 0
         var unstopped: Int { made - stopped.count }
         /// Captures that finished starting and haven't been stopped since.
@@ -706,7 +730,7 @@ nonisolated final class CaptureLedger: Sendable {
     var prematureStops: Int { state.withLock { $0.prematureStops } }
     func record(_ source: AnyObject) { state.withLock { $0.made += 1 } }
     func started(_ source: AnyObject) { state.withLock { $0.started += 1 } }
-    func stopped(_ source: AnyObject) { state.withLock { _ = $0.stopped.insert(ObjectIdentifier(source)) } }
+    func stopped(_ id: UUID) { state.withLock { _ = $0.stopped.insert(id) } }
     func prematureStop(_ source: AnyObject) { state.withLock { $0.prematureStops += 1 } }
 
     /// Polls until the counts satisfy `condition`; throws when they don't within `limit`.

@@ -350,9 +350,7 @@ final class ClientSession {
         }
         // The view may have changed shape meanwhile (the app switcher's snapshots rotate it), and
         // Low Power Mode may have come or gone.
-        if wantsFitDisplay, hostOffersDisplayFitting, case .fitViewport(let asked)? = lastRequest?.selection, asked != viewport {
-            sendStreamRequest(useVirtualDisplay: true)
-        }
+        requestLatestFitIfNeeded()
         frameRateMayHaveChanged()
         watchForResumedPicture()
         return true
@@ -424,11 +422,19 @@ final class ClientSession {
     /// of keeping the old one's shape inside black bars. A host streaming its fixed display has
     /// its own shape whatever this view's is, so nothing is sent for it.
     func updateViewport(_ viewport: Viewport) {
-        guard viewport != self.viewport else { return }
+        guard viewport.widthPoints > 0, viewport.heightPoints > 0, viewport.scale > 0,
+              viewport != self.viewport else { return }
         self.viewport = viewport
-        guard state == .connected, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting else { return }
-        // Before the first picture the host's answer brings the refit: one request at a time.
-        guard !isAwaitingFittedStream else { return }
+        requestLatestFitIfNeeded()
+    }
+
+    /// Keep one resize in flight while a display mode changes. A fold or a rapid live
+    /// resize only needs the last shape once the host answers the previous request.
+    private func requestLatestFitIfNeeded() {
+        guard state == .connected, !isInputOnly, !isHeldInBackground, wantsFitDisplay, hostOffersDisplayFitting,
+              fitRequestedViewport == nil, case .fitViewport(let asked)? = lastRequest?.selection,
+              asked != viewport else { return }
+        awaitFittedStream(for: viewport, holdPicture: false)
         sendStreamRequest(useVirtualDisplay: true)
     }
 
@@ -486,18 +492,20 @@ final class ClientSession {
     private var fitRequestedViewport: Viewport?
     private var fitWaitLimit: Task<Void, Never>?
 
-    private func awaitFittedStream(for viewport: Viewport) {
-        isAwaitingFittedStream = true
+    private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true) {
+        isAwaitingFittedStream = holdPicture
         fitRequestedViewport = viewport
-        onFitRequested?()
+        if holdPicture { onFitRequested?() }
         fitWaitLimit?.cancel()
         let id = connectionID
         // A host that never answers (an older one, a capture that won't start) still gets its
         // picture shown once it has one.
         fitWaitLimit = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            do { try await Task.sleep(for: holdPicture ? .seconds(8) : .seconds(2)) } catch { return }
             guard let self, self.connectionID == id else { return }
             self.stopAwaitingFittedStream()
+            // A rotated viewport might otherwise be forgotten if the old request never answered.
+            self.requestLatestFitIfNeeded()
         }
     }
 
@@ -511,8 +519,8 @@ final class ClientSession {
     /// The host answered the fitted request: ask again if the view has changed shape since, else
     /// let the picture show.
     private func fittedStreamAnswered() {
-        if wantsFitDisplay, hostOffersDisplayFitting, viewport != fitRequestedViewport {
-            awaitFittedStream(for: viewport)
+        if wantsFitDisplay, hostOffersDisplayFitting, !isHeldInBackground, viewport != fitRequestedViewport {
+            awaitFittedStream(for: viewport, holdPicture: isAwaitingFittedStream)
             sendStreamRequest(useVirtualDisplay: true)
         } else {
             stopAwaitingFittedStream()
@@ -540,7 +548,7 @@ final class ClientSession {
         let enabled = wantsFitDisplay
         let changed = before != enabled
         if !enabled { stopAwaitingFittedStream() }
-        guard changed, state == .connected, hostOffersDisplayFitting else { return }
+        guard changed, state == .connected, !isInputOnly, hostOffersDisplayFitting else { return }
         sendStreamRequest(useVirtualDisplay: enabled)
         // On a Mac host, switch capture back to the main display first, then disconnect the now-
         // unused virtual display so capture isn't yanked out from under itself. A PC restores its
@@ -695,14 +703,21 @@ final class ClientSession {
                     let request = streamRequest(useVirtualDisplay: wantsFitDisplay)
                     lastRequest = request
                     if wantsFitDisplay, hostOffersDisplayFitting { awaitFittedStream(for: viewport) }
+                    // Windows can open loopback while its display driver settles. Older Macs
+                    // open sound on the receive loop, so their display request stays first.
+                    let audio = wantsMacAudio && hostOffersAudio
+                    if audio, hostPlatform == .windows {
+                        try await channel.send(.audioRequest(AudioRequest(enabled: true)))
+                    }
                     try await channel.send(.selectDisplay(request))
-                    if wantsMacAudio, hostOffersAudio {
+                    if audio, hostPlatform != .windows {
                         try await channel.send(.audioRequest(AudioRequest(enabled: true)))
                     }
                     if wantsCurtain, hostOffersCurtain {
                         try await channel.send(.curtainRequest(CurtainRequest(enabled: true)))
                     }
                 }
+                guard connectionID == id, !Task.isCancelled else { await channel.close(); return }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
@@ -1013,7 +1028,7 @@ final class ClientSession {
         case .streamConfig(let config):
             activeConfig = config
             streamStats = nil // a new stream starts at its own bitrate
-            if isAwaitingFittedStream { fittedStreamAnswered() }
+            if fitRequestedViewport != nil { fittedStreamAnswered() }
         case .streamStats(let stats):
             streamStats = stats
         case .hostStatus(var status):

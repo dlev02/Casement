@@ -447,7 +447,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   in one place (`watch`, built on `Observations`: a lost connection resets the first frame,
   dictation and sound; connecting records the platform and host identity; a refused Curtain clears
   the saved choice and says why), owns the notices that clear themselves (`TimedNotice`: received
-  file, sound, Wake), the 250 ms feedback loop and the 400 ms viewport debounce, Type Password's
+  file, sound, Wake), the 250 ms feedback loop and the 200 ms viewport debounce, Type Password's
   routing (`TypePasswordDecision`, pure, in `TypePassword.swift`), the Disconnect guard
   (`disconnectWouldStopFiles`), and every action the control strip, session menu, Mac menu bar,
   toolbar and visionOS ornament call. `start(viewport:)` and `stop()` are explicit and idempotent;

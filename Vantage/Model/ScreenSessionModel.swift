@@ -664,7 +664,8 @@ final class ScreenSessionModel {
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
     /// host is asked to fit the new shape, so a live resize asks once, not per frame.
     func viewportChanged(_ viewport: Viewport) {
-        guard viewport != self.viewport else { return }
+        guard viewport.widthPoints > 0, viewport.heightPoints > 0, viewport.scale > 0,
+              viewport != self.viewport else { return }
         self.viewport = viewport
         viewportDebounce?.cancel()
         // Select Text reads the picture as it was; the computer refits once it closes.
@@ -679,8 +680,9 @@ final class ScreenSessionModel {
             return
         }
         viewportDebounce = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             guard let self else { return }
+            if isSelectingText { viewportHeldForSelectText = true; return }
             session.updateViewport(requestedViewport)
         }
     }

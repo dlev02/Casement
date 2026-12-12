@@ -90,8 +90,10 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   key fingerprint) that signs in takes the screen. Every other device's screen session is sent
   `disconnect` with `movedToName`/`movedToModel` (the new device's `Hello.clientName` and
   `deviceModel`) and torn down, and the new session waits for that (≤ 4 s) before it lists displays
-  and answers, so a virtual display or fitted mode the old one made is back first (Mac
-  `ScreenHandoff`, claimed in `HostSession.handshake`; PC `HostListener.TakeOverScreenAsync`).
+  and answers (Mac `ScreenHandoff` in `HostSession.handshake`, PC `HostListener.TakeOverScreenAsync`).
+  A Mac keeps each closing session in the handoff until it releases capture, input and display
+  ownership. A third connection waits for both earlier sessions, even if the middle one was
+  still waiting. A warm virtual display can survive for the usual reconnect grace period.
   Availability checks and files-only sessions never claim, so they displace nothing and are never
   displaced, and a file channel carries on as always; a Mac's Trackpad & Keyboard session neither
   takes nor loses the screen (no picture to fight over). The same device's older screen session is
@@ -478,8 +480,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   `VideoStreamController.resetFirstFrame(epoch:requiringNewConfig:)`): only a frame after a
   `videoConfig` received since then counts (every new stream opens with one), so frames still
   coming from the stream it replaces stay hidden. An 8 s limit lets the picture through from a host
-  that never answers. Refits later in the session (a rotation, a resized window, Fit Display turned
-  on) keep showing the last picture until the new stream's frames replace it. Closing the screen
+  that never answers. Later resizes keep the previous picture, wait 200 ms for layout to settle
+  and coalesce changes while a refit is running. An answer or timeout (2 s during live resize)
+  requests the latest shape if it changed, including after a held session resumes. Closing the screen
   sends `disconnect` (`disconnect(endingSession: true)`), so a PC puts its mode back at once; a
   dropped connection or the app going to the background doesn't, and the PC holds the fitted mode
   for a reconnect (`DisplayHolds`, [windows-host.md](windows-host.md)).

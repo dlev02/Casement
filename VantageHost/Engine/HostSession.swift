@@ -101,6 +101,7 @@ actor HostSession {
     /// The client said it understands `audioConfig`/`audioPacket`; audio kinds go to no one else.
     private var clientTakesAudio = false
     private var audioSource: (any AudioSource)?
+    private var audioStartup: Task<Void, Never>?
     private var audioEncoder: AudioEncoder?
     private var audioStartedAt: UInt64 = 0
     /// The device is away for a moment (`streamPause`): no video or sound goes out until it's back.
@@ -287,16 +288,15 @@ actor HostSession {
                 throw SessionError.authFailed
             }
             // One screen at a time: another device's screen session hands over to this one and
-            // finishes tearing down first, so a virtual display it made is gone before this looks.
+            // releases its display before this session picks one.
             if let handoff {
-                await handoff.claim(self, key: DeviceIdentity.fingerprint(of: hello.clientPublicKey),
-                                    name: hello.clientName, model: hello.deviceModel)
-                // Handed on to yet another device (or removed) meanwhile.
-                guard state == .handshaking else { return false }
+                guard await handoff.claim(self, name: hello.clientName, model: hello.deviceModel),
+                      state == .handshaking else { return false }
             }
             // A sleeping display lists no displays at all, so wake it before looking.
             if power.isDisplayAsleep { await wakeDisplayForStreaming() }
             let displays = try await env.screen.displays()
+            guard state == .handshaking else { return false }
             clientTakesAudio = hello.features?.macAudio == true
             clientTakesFiles = hello.features?.fileTransfer == true
             clientTakesStillFrame = hello.features?.stillFrame == true && abilities.stillFrame
@@ -484,7 +484,7 @@ actor HostSession {
                     // Kept for the resume; nothing plays to a device that's away.
                     audioResumes = request.enabled
                     if !request.enabled { await stopAudio() }
-                } else if request.enabled { await startAudio() } else { await stopAudio() }
+                } else if request.enabled { startAudio() } else { await stopAudio() }
             case .curtainRequest(let request):
                 await handleCurtain(request.enabled)
             case .streamPause(let pause):
@@ -630,6 +630,7 @@ actor HostSession {
         // is no credit to this one.
         _ = lifecycle.handle(.captureAttemptBegan, now: now)
         if let captureFailsUntil, now < captureFailsUntil { throw CaptureError.displayNotFound }
+        let resolvingEpoch = captureEpoch
         let chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
         guard state == .streaming else {
             // Ended while displays were listed: the teardown's release ran before this session
@@ -638,6 +639,7 @@ actor HostSession {
             throw SessionError.closed
         }
 
+        guard resolvingEpoch == captureEpoch else { throw CaptureError.stoppedWhileStarting }
         let codec: VideoCodec = select.preferredCodec ?? .hevc
         let fpsCap = AdaptiveController.fpsCap(requested: select.targetFPS, displayRefresh: chosen.refreshRate)
         let adaptive = AdaptiveController(limits: .init(preset: select.quality),
@@ -717,6 +719,9 @@ actor HostSession {
 
         streamStartBitrateKbps = adaptive.bitrateKbps
         try await channel.send(.streamConfig(StreamConfig(display: chosen, codec: codec, fps: startFPS, bitrateKbps: adaptive.bitrateKbps)))
+        guard state == .streaming, epoch == captureEpoch, self.capture === capture else {
+            throw CaptureError.stoppedWhileStarting
+        }
         streamFacts = (chosen, codec, select.quality)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
@@ -1020,7 +1025,7 @@ actor HostSession {
             log.info("stream resumed with a keyframe")
             if audioResumes, clientTakesAudio, state == .streaming {
                 audioResumes = false
-                await startAudio()
+                startAudio()
             }
         }
     }
@@ -1092,8 +1097,8 @@ actor HostSession {
     /// Starts the audio stream: `audioConfig` first (awaited, so it is on the wire before any
     /// packet), then the source feeding the encoder, whose packets go out with `sendDetached`.
     /// Any failure answers with `audioConfig.unavailable` instead.
-    private func startAudio() async {
-        guard audioSource == nil else { return }
+    private func startAudio() {
+        guard state == .streaming, !isPaused, audioSource == nil else { return }
         let started = MonotonicClock.nanos()
         guard let encoder = AudioEncoder(onPacket: { [channel] packet in channel.sendDetached(.audioPacket(packet)) }) else {
             log.error("Opus encoder unavailable")
@@ -1103,27 +1108,33 @@ actor HostSession {
         let source = env.audio.makeSource()
         audioSource = source
         audioEncoder = encoder
+        // Opening the system audio device can take seconds. Keep receiving input, pings
+        // and display changes while it opens. A stop owns the source once it detaches it.
+        audioStartup = Task { await openAudio(source, encoder: encoder, started: started) }
+    }
+
+    private func openAudio(_ source: any AudioSource, encoder: AudioEncoder, started: UInt64) async {
+        defer { if audioSource === source { audioStartup = nil } }
         do {
+            try Task.checkCancellation()
             try await channel.send(.audioConfig(encoder.config))
+            try Task.checkCancellation()
             try await source.start(onBlock: { encoder.encode($0) }, onStop: { [weak self] reason in
                 guard let self else { return }
                 Task { await self.audioStopped(source, reason: reason) }
             })
         } catch {
+            guard audioSource === source, !Task.isCancelled else { return }
             let reason = env.audio.message(for: error)
             log.error("audio didn't start: \(error.localizedDescription, privacy: .public)")
-            if audioSource === source {
-                audioSource = nil
-                audioEncoder = nil
-                channel.sendDetached(.audioConfig(.unavailable(reason)))
-            }
+            audioSource = nil
+            audioEncoder = nil
+            audioStartup = nil
+            channel.sendDetached(.audioConfig(.unavailable(reason)))
             await source.stop()
             return
         }
-        guard audioSource === source else { // stopped while starting
-            await source.stop()
-            return
-        }
+        guard audioSource === source else { return }
         audioStartedAt = MonotonicClock.nanos()
         log.info("audio started in \((self.audioStartedAt - started) / 1_000_000, privacy: .public) ms")
     }
@@ -1133,6 +1144,10 @@ actor HostSession {
         let packets = audioEncoder?.packetCount ?? 0
         audioSource = nil
         audioEncoder = nil
+        let opening = audioStartup
+        audioStartup = nil
+        opening?.cancel()
+        await opening?.value
         await source.stop()
         log.info("audio stopped after \(packets, privacy: .public) packets")
     }
@@ -1493,7 +1508,6 @@ actor HostSession {
     nonisolated func abandon() async {
         let holder = ObjectIdentifier(self)
         attachTokens.revoke(owner: self)
-        await handoff?.release(self)
         await channel.close()
         let (injector, clipboard, capture, encoder) = held.withLock { ($0.injector, $0.clipboard, $0.capture, $0.encoder) }
         injector?.releaseAll()
@@ -1510,6 +1524,7 @@ actor HostSession {
         await env.windows?.sessionEnded(holder)
         await env.agents?.unsubscribe(holder)
         await env.screen.sessionEnded(holder, immediate: true)
+        await handoff?.release(self)
         onEnded(self)
     }
 
@@ -1518,7 +1533,6 @@ actor HostSession {
         let wasFilesOnly = state == .filesOnly
         state = .closed
         attachTokens.revoke(owner: self)
-        await handoff?.release(self)
         // The channel goes first, so a receive loop still running ends now and nothing it was
         // about to do (a curtain request, a display change, input) lands on a dead session.
         await channel.close()
@@ -1534,10 +1548,12 @@ actor HostSession {
         // files-only session never started anything else.
         if !wasFilesOnly {
             dictationClips.removeAll()
-            await stopAudio()
+            async let audioStopped: Void = stopAudio()
             await stopStreaming()
             await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediateDisplayRelease)
+            await audioStopped
         }
+        await handoff?.release(self)
         onEnded(self)
     }
 }
