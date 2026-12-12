@@ -47,6 +47,7 @@ struct RemoteSessionLayout: View {
     @Environment(DeviceStore.self) private var store
 
     @State private var showKeyboard = false
+    @FocusState private var transcriptFocused: Bool
     /// The software keyboard was up when the session panel opened, which lowered it; it comes
     /// back when the panel closes.
     @State private var keyboardDownForPanel = false
@@ -771,12 +772,11 @@ struct RemoteSessionLayout: View {
     private static let toolbarInsets = EdgeInsets(top: 44, leading: 12, bottom: 12, trailing: 12)
     #endif
 
-    /// The strip's margins from the safe area. An iPhone held upright has no window gestures to
-    /// keep clear of, so a strip at the top sits as close under the camera as one at the bottom
-    /// sits above the home indicator.
+    /// On a phone use the short margin in portrait, and while reviewing dictation so the
+    /// transcript and its actions have room above the landscape keyboard.
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
-        if isPhone && verticalSizeClass == .regular {
+        if isPhone && (verticalSizeClass == .regular || model.dictation.phase == .review) {
             var insets = Self.toolbarInsets
             insets.top = insets.bottom
             return insets
@@ -922,12 +922,17 @@ struct RemoteSessionLayout: View {
     }
 
     private var stripStepsAsideForKeyboard: Bool {
-        usesCompactKeyboardBar && showKeyboard && tabletop == nil
+        tabletop == nil && ((usesCompactKeyboardBar && showKeyboard) || editingLandscapeTranscript)
+    }
+
+    /// The local transcript editor owns the keyboard, leaving no room for the remote controls.
+    private var editingLandscapeTranscript: Bool {
+        verticalSizeClass == .compact && transcriptFocused && model.dictation.phase == .review
     }
 
     /// The App Keys row by the strip; on a compact screen with the keyboard up the keyboard's row has them.
     private var showsFloatingAppKeys: Bool {
-        model.isShowingAppKeys && model.isConnected && !(usesCompactKeyboardBar && showKeyboard)
+        model.isShowingAppKeys && model.isConnected && !(usesCompactKeyboardBar && showKeyboard) && !editingLandscapeTranscript
     }
 
     @ViewBuilder private var appKeysRow: some View {
@@ -1353,7 +1358,8 @@ struct RemoteSessionLayout: View {
                                Haptics.play(.tookBack)
                                model.undoDictation()
                            },
-                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) })
+                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) },
+                           editorFocused: $transcriptFocused)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: toolbarDock.isTop ? .top : .bottom)))
         }
     }

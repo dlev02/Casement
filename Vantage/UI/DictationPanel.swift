@@ -28,28 +28,48 @@ struct DictationPanel: View {
     @AppStorage(DictationHistory.enabledKey) private var savesHistory = true
     @AppStorage(DictationLanguage.key) private var languageIdentifier = ""
 
-    @FocusState private var editorFocused: Bool
+    @FocusState.Binding var editorFocused: Bool
     @State private var isChoosingLanguage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
 
+    /// Keep the field and its actions above a landscape phone's keyboard.
+    private var compactEditor: Bool {
+        #if os(iOS)
+        editorFocused && verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var compactReview: Bool {
+        #if os(iOS)
+        dictation.phase == .review && (compactEditor || dynamicTypeSize.isAccessibilitySize)
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            topLine
+        VStack(alignment: .leading, spacing: compactReview ? 6 : 12) {
+            if !compactEditor { topLine }
             words
-            if isTypingBlocked, canSend {
+            if isTypingBlocked, canSend, !compactReview {
                 Label("A password field on \(host.the) is blocking typing. Copy the text instead.", systemImage: "key.fill")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             buttons
+                .dynamicTypeSize(...(compactReview ? DynamicTypeSize.accessibility2 : .accessibility5))
         }
-        .padding(16)
-        .frame(maxWidth: 520, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, compactReview ? 8 : 16)
+        .frame(maxWidth: compactReview ? 800 : 520, alignment: .leading)
         .platformGlass(in: .rect(cornerRadius: 28))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: dictation.phase)
         .accessibilityElement(children: .contain)
@@ -169,18 +189,39 @@ struct DictationPanel: View {
         #endif
     }
 
+    private var reviewLines: Int {
+        if compactEditor { return 1 }
+        #if os(iOS)
+        if verticalSizeClass == .compact, dynamicTypeSize.isAccessibilitySize { return 2 }
+        #endif
+        return dynamicTypeSize.isAccessibilitySize ? 3 : 7
+    }
+
     @ViewBuilder private var words: some View {
         switch dictation.phase {
         case .review:
-            if let interruption = dictation.interruption {
+            if compactReview, dictation.interruption != nil || (isTypingBlocked && canSend) {
+                HStack(spacing: 12) {
+                    if let interruption = dictation.interruption {
+                        Label("Dictation interrupted.", systemImage: "exclamationmark.triangle")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(interruption)
+                    }
+                    if isTypingBlocked, canSend {
+                        Label("Password field. Copy only.", systemImage: "key.fill")
+                    }
+                }
+                .font(.footnote)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if let interruption = dictation.interruption {
                 Label(interruption, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             TextField("Nothing was recognized. Try again, or type here.", text: $dictation.text, axis: .vertical)
-                // Seven lines at the largest sizes outgrew the panel and ran under its buttons; past
-                // the limit the field scrolls.
-                .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 3 : 7))
+                // Scroll the text inside the field so the buttons always stay within reach.
+                .lineLimit(1...reviewLines)
                 .focused($editorFocused)
                 .font(wordsFont)
                 .accessibilityLabel("Transcript")

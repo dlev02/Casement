@@ -998,8 +998,11 @@ final class DictationController {
         case "macTranscribing":
             startedAt = .now.addingTimeInterval(-7)
             phase = .transcribing
-        case "review", "macReview":
+        case "review", "macReview", "interrupted":
             text = "Please move the design review to Thursday at three and send the updated agenda to the team."
+            if fixture == "interrupted" {
+                interruption = "The microphone stopped. Check the last words before sending."
+            }
             resultEngine = route == .iPad ? nil : .macWhisper
             phase = .review
         case "failed":

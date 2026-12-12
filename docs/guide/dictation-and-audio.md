@@ -68,6 +68,13 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   including with older clients. Replies can arrive while recording or out of order. Only the
   combined text can be sent, and missing audio or a failed pass leaves it for review. A client
   receiving a result with both text and an error must treat that text as incomplete.
+  A local check sent 11 minutes of synthetic speech in 20 ms packets through the client and
+  host clip buffers, then transcribed each section with Apple Speech on the Mac and returned
+  the four results in reverse. The PCM matched byte for byte. The merged text kept marker
+  phrases at 0:02, 5:14 and 10:50 in order. Use the `interrupted` fixture below to see the
+  review warning without a microphone. On a landscape iPhone, editing the transcript hides
+  the remote toolbar and keeps the local actions above the keyboard. At the largest text
+  size, test both Send and the Copy-only state when the computer reports a password field.
   **Startup**. The Mac route opens the mic on permission and sends `begin` with the first audio.
   The on-iPad preview prepares alongside and attaches when ready, fed from the 16 kHz uplink with
   the audio so far replayed (or, without Apple's model, this device's Parakeet previews instead). Never make the Mac route wait for `LiveTranscriber.make` again: its
@@ -121,7 +128,7 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Not Installing". Microphone and Speech permissions, Parakeet's download and the computer's
   answers (`HostTranscriber` maps its engines' errors) were already plain; deleting the device's
   Parakeet model no longer appends the system's error. Checked on the iPhone simulator (no internet)
-  against a synthetic host. Debug: `-VantageDictationFixture listening|paused|review|macTranscribing|macReview|failed|download`
+  against a synthetic host. Debug: `-VantageDictationFixture listening|paused|review|interrupted|macTranscribing|macReview|failed|download`
   shows the panel without the mic; `-VantageDictationSpeak "text"` sends TTS audio through the whole
   Mac path in the simulator against a real host (a synthetic host has had no dictation since the
   2026-11-07 session split, so there it reports "No Clip Engine"), or through

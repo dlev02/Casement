@@ -90,7 +90,7 @@ enum ClientOptions {
     /// back to the front, as if it had been turned on in the Tailscale app meanwhile (setup walks).
     static var tailscaleStartsOff: Bool { value(for: "-VantageTailscaleOff") == "1" }
 
-    /// `-VantageDictationFixture listening|paused|review|sent|sentReturn|macTranscribing|macReview|failed|download` shows the
+    /// `-VantageDictationFixture listening|paused|review|interrupted|sent|sentReturn|macTranscribing|macReview|failed|download` shows the
     /// dictation panel in that state once connected, without opening the microphone (screenshots).
     static var dictationFixture: String? { value(for: "-VantageDictationFixture") }
     /// `-VantageDictationSpeak "text"` dictates synthesized speech to the Mac engine once connected.
