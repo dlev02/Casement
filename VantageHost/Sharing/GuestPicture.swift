@@ -1,4 +1,5 @@
 import CoreImage
+import CryptoKit
 import Foundation
 import ImageIO
 
@@ -9,6 +10,8 @@ actor GuestPicture {
     private let encode = GuestJPEG()
     private let deliver: @Sendable (Data?) async -> Void
     private var latest: CapturedFrame?
+    private var lastDisplayTime: UInt64?
+    private var lastPicture: SHA256.Digest?
     private var waiting = false
     private var ended = false
     private var job: Task<Void, Never>?
@@ -30,7 +33,8 @@ actor GuestPicture {
     }
 
     private func offer(_ frame: CapturedFrame) {
-        guard !ended, frame.displayNanos >= latest?.displayNanos ?? 0 else { return }
+        guard !ended, frame.displayNanos >= lastDisplayTime ?? 0 else { return }
+        lastDisplayTime = frame.displayNanos
         latest = frame
         schedule()
     }
@@ -46,7 +50,20 @@ actor GuestPicture {
         latest = nil
         job = Task {
             let data = await encode.compress(frame)
-            if !Task.isCancelled, !ended { await deliver(data) }
+            guard !Task.isCancelled, !ended else { return }
+            // Some apps draw repeatedly without changing any visible pixels. Keep
+            // the viewer's acknowledged frame and send only the next change. Each
+            // new viewer or capture gets a fresh GuestPicture and a full first frame.
+            if let data {
+                let digest = SHA256.hash(data: data)
+                if digest == lastPicture {
+                    waiting = false
+                    schedule()
+                    return
+                }
+                lastPicture = digest
+            }
+            await deliver(data)
         }
     }
 

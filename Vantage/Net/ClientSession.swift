@@ -329,6 +329,10 @@ final class ClientSession {
     func holdForBackground() -> Bool {
         guard state == .connected, !isHeldInBackground else { return false }
         isHeldInBackground = true
+        if isWindowSession {
+            inputTargetRevision &+= 1
+            windowCopyDeadline = nil
+        }
         resumedPictureCheck?.cancel()
         awaitingResumedFrame = false
         if !isInputOnly, !isWindowSession || selectedWindow != nil {
@@ -1148,8 +1152,10 @@ final class ClientSession {
             }
             #endif
             let noun = HostNoun(hostPlatform ?? .macOS)
-            if PasswordFocus(hostStatus, host: noun) != PasswordFocus(status, host: noun) {
+            if PasswordFocus(hostStatus, host: noun) != PasswordFocus(status, host: noun) ||
+                (isWindowSession && windowPaused != (status.isWindowPaused == true)) {
                 inputTargetRevision &+= 1
+                windowCopyDeadline = nil
             }
             if let reason = status.goingAway {
                 goingAway = reason

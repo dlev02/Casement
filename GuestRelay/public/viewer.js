@@ -1,4 +1,4 @@
-(() => {
+(function showWindow() {
   "use strict";
 
   const byId = id => document.getElementById(id);
@@ -22,17 +22,23 @@
   let expires = Infinity, uninterruptedUntil = Infinity, lastRecord;
   let outbound = Promise.resolve(), inbound = Promise.resolve();
   let queued = 0, buffered = 0;
+  const events = new AbortController();
 
   function finish(title, detail = "") {
     if (closed) return;
     closed = true;
+    events.abort();
     clearTimeout(timeout);
     clearTimeout(feedbackTimeout);
     pendingSecret?.fill(0);
     keys = pendingSecret = null;
+    canClick = false;
+    shown = null;
     socket?.close();
     output?.clearRect(0, 0, canvas.width, canvas.height);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    byId("expand").title = "Full Screen";
+    byId("expand").setAttribute("aria-label", "Full Screen");
     canvas.width = canvas.height = 1;
     canvas.hidden = byId("leave").hidden = byId("session").hidden = byId("expand").hidden = byId("feedback").hidden = true;
     byId("compare").hidePopover?.();
@@ -188,6 +194,8 @@
     const text = part.slice(3);
     pendingSecret = decoded(text);
     if (encoded(pendingSecret) !== text) throw Error();
+    byId("status").textContent = "Opening window…";
+    byId("detail").textContent = "";
     const room = encoded(new Uint8Array(await crypto.subtle.digest("SHA-256", pendingSecret)));
     if (closed) return;
     socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/watch");
@@ -217,7 +225,7 @@
     view.setUint16(5, Math.round(x * 65535));
     view.setUint16(7, Math.round(y * 65535));
     send(click);
-  });
+  }, { signal: events.signal });
   byId("expand").onclick = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -228,9 +236,16 @@
     const title = document.fullscreenElement ? "Exit Full Screen" : "Full Screen";
     byId("expand").title = title;
     byId("expand").setAttribute("aria-label", title);
-  });
+  }, { signal: events.signal });
   byId("leave").onclick = () => finish("You left the window");
-  document.addEventListener("visibilitychange", () => { if (shown || paused) checkDeadline(); });
-  window.addEventListener("pagehide", () => finish("Sharing ended"));
+  document.addEventListener("visibilitychange", () => { if (shown || paused) checkDeadline(); }, { signal: events.signal });
+  window.addEventListener("pagehide", () => finish("Sharing ended"), { signal: events.signal });
+  // A second invitation in a tab already on this origin may change only the
+  // fragment. End the old connection and give the new one its own keys and timers.
+  window.onhashchange = () => {
+    if (!location.hash) return;
+    finish("Opening window…");
+    showWindow();
+  };
   open().catch(interrupted);
 })();

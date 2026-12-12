@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import ScreenCaptureKit
 import os
@@ -25,6 +26,7 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
     private var onStop: (@Sendable (String) -> Void)?
     private var loggedFormat = false
     private var stream: SCStream?
+    private var stopped = false
 
     /// The client app, left out of the capture if it runs here: Casement's bundle ID, and the one
     /// it had before the move to the new team (harmless if nothing has it).
@@ -32,12 +34,26 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
 
     private let application: (pid: pid_t, bundleID: String)?
 
+    private struct SharedAudioGroup: Error {}
+
+    // ScreenCaptureKit can group unrelated apps started by the same command-line
+    // launcher, even with distinct bundle IDs and an include-only filter. Restrict
+    // window sound to apps started independently by launchd, in their own group.
+    private static func hasIndependentLaunch(_ pid: pid_t) -> Bool {
+        guard pid > 1 else { return false }
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size &&
+            info.pbsi_pid == UInt32(pid) && info.pbsi_ppid == 1 && info.pbsi_pgid == UInt32(pid)
+    }
+
     init(application: (pid: pid_t, bundleID: String)? = nil) {
         self.application = application
     }
 
     func start(onBlock: @escaping @Sendable (AudioBlock) -> Void, onStop: @escaping @Sendable (String) -> Void) async throws {
-        audioQueue.sync {
+        try audioQueue.sync {
+            guard !stopped else { throw CancellationError() }
             self.onBlock = onBlock
             self.onStop = onStop
         }
@@ -52,6 +68,7 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
             guard let owner = content.applications.first(where: {
                 $0.processID == application.pid && $0.bundleIdentifier == application.bundleID
             }) else { throw WindowSessionError.unavailable }
+            guard Self.hasIndependentLaunch(application.pid) else { throw SharedAudioGroup() }
             filter = SCContentFilter(display: display, including: [owner], exceptingWindows: [])
         } else {
             let client = content.applications.filter { Self.clientBundleIDs.contains($0.bundleIdentifier) }
@@ -70,21 +87,37 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: screenQueue)
+        try Task.checkCancellation()
         try await stream.startCapture()
-        self.stream = stream
+        // A watchdog can stop a session while ScreenCaptureKit is opening. Whichever
+        // side sees the open stream last owns the one stop, even if the actor froze.
+        let kept = audioQueue.sync {
+            guard !stopped else { return false }
+            self.stream = stream
+            return true
+        }
+        guard kept else {
+            await close(stream)
+            throw CancellationError()
+        }
         log.info("audio capture started")
     }
 
     static let stopTimeout: Duration = .seconds(2)
 
     func stop() async {
-        audioQueue.sync {
+        let active = audioQueue.sync {
+            stopped = true
             onBlock = nil
             onStop = nil
             repacketizer.reset()
+            defer { stream = nil }
+            return stream
         }
-        guard let stream else { return }
-        self.stream = nil
+        if let active { await close(active) }
+    }
+
+    private func close(_ stream: SCStream) async {
         try? stream.removeStreamOutput(self, type: .audio)
         try? stream.removeStreamOutput(self, type: .screen)
         let started = ContinuousClock.now
@@ -98,6 +131,9 @@ nonisolated final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCS
 
     /// A user-facing explanation for a start failure or a stop.
     static func message(for error: any Error) -> String {
+        if error is SharedAudioGroup {
+            return "Casement can't isolate this app's sound. Reopen the app from Finder or the Dock to use App Audio."
+        }
         let nsError = error as NSError
         if nsError.domain == SCStreamErrorDomain, let code = SCStreamError.Code(rawValue: nsError.code) {
             switch code {

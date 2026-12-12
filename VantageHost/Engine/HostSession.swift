@@ -45,6 +45,7 @@ actor HostSession {
     private var windowAudio: (@Sendable () -> any AudioSource)?
     private var windowEnding = false
     private var windowPaused = false
+    private var windowInputPaused: Bool { windowSession != nil && (isPaused || windowPaused || windowEnding) }
     private let onEnded: @Sendable (HostSession) -> Void
 
     private var state: State = .handshaking
@@ -494,7 +495,7 @@ actor HostSession {
                 }
             case .clipboard(let payload):
                 // Awaited, so a ⌘V the client sends right behind its clipboard pastes this one.
-                if let clipboard { await clipboard.apply(payload) }
+                if !windowInputPaused, let clipboard { await clipboard.apply(payload) }
             case .qualityFeedback(let feedback):
                 let waiting = videoBacklog.takePeak()
                 let backlogged = waiting >= SendBacklog.fullAt
@@ -1147,7 +1148,7 @@ actor HostSession {
 
     /// Made to fit one frame first: an oversized one would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
-        guard !windowEnding, windowSession == nil || state == .streaming else { return }
+        guard !windowInputPaused, windowSession == nil || state == .streaming else { return }
         let (fitted, trimmed) = payload.fittingTheWire()
         if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
         guard !fitted.isEmpty else { return }
@@ -1458,6 +1459,7 @@ actor HostSession {
     /// Whether input may reach the screen: while the display is asleep it wakes it (at most once
     /// a second) instead, except releases, which still go through so nothing stays held.
     private func admitsInput(isRelease: Bool) -> Bool {
+        if !isRelease, windowInputPaused { return false }
         if isInputOnly {
             // No capture watches the display here; posted events don't light it, so input does.
             if !isRelease, power.isDisplayAsleep { _ = power.wakeDisplay(reason: "input-only session", minimumInterval: .seconds(1)) }
@@ -1636,8 +1638,7 @@ actor HostSession {
 
     /// Ends a session whose actor has stopped answering, from outside it: the connection closes
     /// and everything it holds on the Mac is let go (held keys, the clipboard watch, the display
-    /// kept awake, Curtain, filled windows, the virtual display), as `teardown` would. Whatever
-    /// only the actor can reach (its capture and encoder) is left behind with it. Safe beside a
+    /// kept awake, Curtain, filled windows, the virtual display), as `teardown` would. Safe beside a
     /// teardown that runs after all: every step here can be done twice.
     nonisolated func abandon() async {
         let holder = ObjectIdentifier(self)
@@ -1648,11 +1649,9 @@ actor HostSession {
         resources.clipboard?.stop()
         await resources.window?.stop()
         // On their own: whatever froze the session may be one of these.
-        Task.detached {
-            resources.encoder?.stop()
-            await resources.audio?.stop()
-            await resources.capture?.stop()
-        }
+        Task.detached { resources.encoder?.stop() }
+        Task.detached { await resources.audio?.stop() }
+        Task.detached { await resources.capture?.stop() }
         lockMonitor.stop()
         power.releaseKeepAwake()
         await env.curtain?.sessionEnded(holder)

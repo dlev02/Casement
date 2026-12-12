@@ -455,7 +455,7 @@ struct SettingsSearchResults: View {
                 Section("Help & FAQ") {
                     ForEach(help.prefix(6)) { entry in
                         NavigationLink {
-                            HelpScreen(query: query)
+                            HelpScreen(query: entry.question)
                         } label: {
                             Label {
                                 Text(entry.question)

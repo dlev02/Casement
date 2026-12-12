@@ -86,6 +86,14 @@ canvas.enabled { cursor: pointer; touch-action: manipulation }
   button { min-height: 44px; min-width: 44px }
   #compare { top: calc(66px + env(safe-area-inset-top)) }
 }
+/* iPad Safari draws its full-screen close button over the top left of the page. */
+@media (any-pointer: coarse) {
+  :root:fullscreen header { padding-left: max(82px, env(safe-area-inset-left)) }
+}
+@media (any-pointer: coarse) and (max-width: 540px) {
+  :root:fullscreen .brand { display: none }
+  :root:fullscreen #code svg { display: none }
+}
 @media (max-width: 540px) {
   strong { display: none }
   #session, header, .actions { gap: 7px }

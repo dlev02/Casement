@@ -1813,7 +1813,10 @@ final class ScreenSessionModel {
     /// self, never a cycle.
     private func wire() {
         session.onVideo = { [video] message in video.consume(message) }
-        session.onClipboard = { payload in ClipboardSync.apply(payload) }
+        session.onClipboard = { [weak self] payload in
+            guard let self, !self.isWindowSession || self.clipboardUnavailableReason(.sendClipboard) == nil else { return }
+            ClipboardSync.apply(payload)
+        }
         session.onCursorShape = { [input] shape in input.setCursorShape(shape) }
         session.onCursor = { [input] position in input.setCursorVisible(position.isVisible) }
         session.onDictationResult = { [dictation] result in dictation.handle(result) }

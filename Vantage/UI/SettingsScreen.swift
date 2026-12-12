@@ -729,17 +729,27 @@ struct HelpScreen: View {
     /// and accents, so "password restart" finds the restart answers that mention passwords.
     private var results: [FAQSection] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return Self.sections }
-        return Self.sections.compactMap { section in
-            let matches = section.entries.filter { $0.matches(words) }
-            return matches.isEmpty ? nil : FAQSection(section.title, matches)
-        }
+        return words.isEmpty ? Self.sections : Self.matchingSections(words)
     }
 
-    /// The answers that mention every word, for Settings' search.
+    // Keep command names like "Open a Window" ahead of answers that happen to
+    // contain "open" and "Windows". Settings shows only the first six matches.
+    private static func matchingSections(_ words: [String]) -> [FAQSection] {
+        let phrase = words.joined(separator: " ")
+        let ranked = sections.compactMap { section -> (rank: Int, section: FAQSection)? in
+            let entries = section.entries.compactMap { entry -> (rank: Int, entry: FAQEntry)? in
+                guard let rank = entry.matchRank(words, phrase: phrase) else { return nil }
+                return (rank, entry)
+            }.sorted { $0.rank > $1.rank }
+            guard let first = entries.first else { return nil }
+            return (first.rank, FAQSection(section.title, entries.map(\.entry)))
+        }
+        return ranked.sorted { $0.rank > $1.rank }.map(\.section)
+    }
+
     static func matching(_ words: [String]) -> [FAQEntry] {
         guard !words.isEmpty else { return [] }
-        return sections.flatMap(\.entries).filter { $0.matches(words) }
+        return matchingSections(words).flatMap(\.entries)
     }
 
     static let sections: [FAQSection] = [
@@ -792,11 +802,11 @@ struct HelpScreen: View {
         ]),
         FAQSection("Controlling the Mac", controllingTheMac),
         FAQSection("Window Sharing", [
-            FAQEntry("How do I open one window from a Mac?",
+            FAQEntry("How do I open a window from a Mac?",
                      "Select a paired Mac. Choose Open a Window… \(openWindowPlace), then pick the window you want. You can leave a full-screen session running on another device. \(openWindowResizeNote) If Stage Manager puts the window aside, choose Bring Forward. If Casement Host can’t match the window through Accessibility, you can still watch in View Only. Locking the Mac, putting its display to sleep, or closing, hiding or minimizing the window ends the session. Windows PCs share a full desktop."),
             FAQEntry("How do App Audio, clipboard, and files work in a window?",
-                     "Turn on App Audio in \(appAudioPlace) to hear the app, including its other windows. It starts off for each window you open. Use Copy, Cut, Paste or Send Clipboard to move text, rich text or images. Casement skips items marked private. \(windowFilesNote)"),
-            FAQEntry("How does Share a Window… in Casement Host work?",
+                     "Turn on App Audio in \(appAudioPlace) to hear the app, including its other windows. It starts off for each window you open. If Casement can't isolate its sound, reopen the app from Finder or the Dock. Use Copy, Cut, Paste or Send Clipboard to move text, rich text or images. Casement skips items marked private. \(windowFilesNote)"),
+            FAQEntry("How do I share a window in a browser?",
                      "Choose Share a Window… from the Mac’s Casement Host menu. Select a window, enter the address and publisher key for a trusted HTTPS sharing server, and choose 1 hour, 1 day or 1 week. Casement doesn’t run a public server. Anyone with the link can watch that window, including new tabs or documents you open in it. One guest can join at a time without pairing. Use Stop Sharing or close the panel to end the link. Minimize the panel to keep sharing."),
             FAQEntry("What can a browser guest do?",
                      "Every visit starts in View Only. Compare the six digits with your guest before choosing Allow Clicks…. They can then press supported buttons and links while your window is in front, including controls that change or delete content. Choose Stop Allowing Clicks to take that permission away. Guests can’t type, hear audio, use the clipboard, transfer files or see the rest of the desktop."),
@@ -1045,9 +1055,12 @@ struct FAQEntry: Identifiable {
         self.picture = picture
     }
 
-    func matches(_ words: [String]) -> Bool {
+    func matchRank(_ words: [String], phrase: String) -> Int? {
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        if question.range(of: phrase, options: options) != nil { return 2 }
+        if answer.range(of: phrase, options: options) != nil { return 1 }
         let text = question + " " + answer
-        return words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return words.allSatisfy { text.range(of: $0, options: options) != nil } ? 0 : nil
     }
 }
 
