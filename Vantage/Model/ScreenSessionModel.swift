@@ -261,7 +261,12 @@ final class ScreenSessionModel {
         }
     }
     /// Watch without sending the pointer or keys. On by default when the Mac is this one.
-    var isViewOnly = false
+    var isViewOnly = false {
+        didSet {
+            guard isViewOnly != oldValue else { return }
+            if isViewOnly { cancelPendingClipboardSend(flushHeldInput: false) }
+        }
+    }
     /// The session's Mac is the one this app runs on (see `ThisMac`).
     private(set) var viewsThisMac = false
     private var checkedThisMac = false
@@ -288,6 +293,10 @@ final class ScreenSessionModel {
     private var autoUnlockTask: Task<Void, Never>?
     private var dictationReturnTask: Task<Void, Never>?
     private var clipboardSendTask: Task<Void, Never>?
+    /// Input messages queued behind an in-flight async clipboard paste so typing, Return,
+    /// clicks, or modifier releases arrive after the paste rather than before it.
+    private var isHoldingInputForPaste = false
+    private var pendingInputAfterPaste: [Message] = []
     /// Suppresses clearing the `.sent(pressedReturn: true)` card when the dictation's own delayed
     /// Return fires through `input.send`.
     private var sendingDictationReturn = false
@@ -524,8 +533,7 @@ final class ScreenSessionModel {
         autoUnlockTask = nil
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
-        clipboardSendTask?.cancel()
-        clipboardSendTask = nil
+        cancelPendingClipboardSend(flushHeldInput: false)
         for watcher in watchers { watcher.cancel() }
         watchers = []
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -610,8 +618,7 @@ final class ScreenSessionModel {
     func suspend() {
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
-        clipboardSendTask?.cancel()
-        clipboardSendTask = nil
+        cancelPendingClipboardSend(flushHeldInput: false)
         input.cancelPendingMoves()
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
@@ -649,8 +656,7 @@ final class ScreenSessionModel {
         }
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
-        clipboardSendTask?.cancel()
-        clipboardSendTask = nil
+        cancelPendingClipboardSend(flushHeldInput: false)
         input.cancelPendingMoves()
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
@@ -859,10 +865,33 @@ final class ScreenSessionModel {
         }
     }
 
-    private func pasteOnComputer() {
+    private func pasteOnComputer(modifiers: KeyModifiers? = nil) {
         pastePermissionNote.clear()
         stickyModifiers = []
-        input.tapChord(keyCode: 0x09, modifiers: host.isWindows ? .control : .command)
+        input.tapChord(keyCode: 0x09, modifiers: modifiers ?? (host.isWindows ? .control : .command))
+    }
+
+    private func beginHoldingInputForPaste() {
+        input.flushPendingMoves()
+        isHoldingInputForPaste = true
+    }
+
+    private func releaseHeldInputAfterPaste(send: Bool) {
+        if send { input.flushPendingMoves() }
+        isHoldingInputForPaste = false
+        let queued = pendingInputAfterPaste
+        pendingInputAfterPaste.removeAll()
+        if send && !isSelectingText {
+            for message in queued { session.send(message) }
+        }
+    }
+
+    private func cancelPendingClipboardSend(flushHeldInput: Bool) {
+        clipboardSendTask?.cancel()
+        clipboardSendTask = nil
+        if isHoldingInputForPaste {
+            releaseHeldInputAfterPaste(send: flushHeldInput)
+        }
     }
 
     /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
@@ -875,8 +904,7 @@ final class ScreenSessionModel {
         let target = session.inputTargetRevision
         pastePermissionNote.clear()
         clipboardOffer.clear()
-        clipboardSendTask?.cancel()
-        clipboardSendTask = nil
+        cancelPendingClipboardSend(flushHeldInput: true)
 
         let started = ContinuousClock.now
         let prepared = ClipboardSync.preparePayloadForSending()
@@ -898,23 +926,43 @@ final class ScreenSessionModel {
             #endif
         }
 
+        if paste { beginHoldingInputForPaste() }
         clipboardSendTask = Task { [weak self] in
             #if os(macOS)
             let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
             guard let self, !Task.isCancelled else { return }
             self.clipboardSendTask = nil
-            guard target == self.session.inputTargetRevision, self.clipboardUnavailableReason(command) == nil else { return }
-            guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else { return }
+            guard target == self.session.inputTargetRevision, self.clipboardUnavailableReason(command) == nil else {
+                if paste { self.releaseHeldInputAfterPaste(send: false) }
+                return
+            }
+            guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else {
+                if paste { self.releaseHeldInputAfterPaste(send: true) }
+                return
+            }
+            if paste {
+                self.input.flushPendingMoves()
+                self.isHoldingInputForPaste = false
+            }
             self.finishClipboardSend(payload: finished.payload, problem: finished.problem, waited: waited,
                                      command: command, paste: paste, target: target, onSent: onSent)
+            if paste { self.releaseHeldInputAfterPaste(send: true) }
             #else
             let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
             guard let self, !Task.isCancelled else { return }
             self.clipboardSendTask = nil
-            guard target == self.session.inputTargetRevision, self.clipboardUnavailableReason(command) == nil else { return }
+            guard target == self.session.inputTargetRevision, self.clipboardUnavailableReason(command) == nil else {
+                if paste { self.releaseHeldInputAfterPaste(send: false) }
+                return
+            }
             if prepared.immediateProblem == nil { ClipboardSync.logSendResult(finished, waited: prepared.waited) }
+            if paste {
+                self.input.flushPendingMoves()
+                self.isHoldingInputForPaste = false
+            }
             self.finishClipboardSend(payload: finished.payload, problem: finished.problem, waited: waited,
                                      command: command, paste: paste, target: target, onSent: onSent)
+            if paste { self.releaseHeldInputAfterPaste(send: true) }
             #endif
         }
         return false
@@ -978,9 +1026,8 @@ final class ScreenSessionModel {
     /// goes over first, so the paste there has it (the host writes it before it posts the key).
     /// When a large TIFF needs PNG conversion, encoding runs off `@MainActor` and the paste chord
     /// is sent right after the clipboard payload arrives on the send queue.
-    @discardableResult func pasteThroughClipboard(allowFiles: Bool = false) -> Bool {
-        clipboardSendTask?.cancel()
-        clipboardSendTask = nil
+    @discardableResult func pasteThroughClipboard(allowFiles: Bool = false, modifiers: KeyModifiers? = nil) -> Bool {
+        cancelPendingClipboardSend(flushHeldInput: true)
         if isWindowSession {
             guard session.mayControlWindow, !isViewOnly else { return true }
             let paste = ClipboardSync.prepareWindowPaste()
@@ -997,15 +1044,25 @@ final class ScreenSessionModel {
                 return false
             }
             let target = session.inputTargetRevision
+            beginHoldingInputForPaste()
             clipboardSendTask = Task { [weak self] in
                 let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
                 guard let self, !Task.isCancelled else { return }
                 self.clipboardSendTask = nil
-                guard target == self.session.inputTargetRevision, self.session.mayControlWindow, !self.isViewOnly else { return }
+                guard target == self.session.inputTargetRevision, self.session.mayControlWindow, !self.isViewOnly else {
+                    self.releaseHeldInputAfterPaste(send: false)
+                    return
+                }
                 guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount),
-                      !finished.payload.isEmpty else { return }
+                      !finished.payload.isEmpty else {
+                    self.releaseHeldInputAfterPaste(send: true)
+                    return
+                }
+                self.input.flushPendingMoves()
                 self.session.send(.clipboard(finished.payload))
-                self.pasteOnComputer()
+                self.isHoldingInputForPaste = false
+                self.pasteOnComputer(modifiers: modifiers)
+                self.releaseHeldInputAfterPaste(send: true)
             }
             return true
         } else if let prepared = ClipboardSync.prepareChangedPayload() {
@@ -1017,17 +1074,27 @@ final class ScreenSessionModel {
                 return false
             }
             let target = session.inputTargetRevision
+            beginHoldingInputForPaste()
             clipboardSendTask = Task { [weak self] in
                 let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
                 guard let self, !Task.isCancelled else { return }
                 self.clipboardSendTask = nil
-                guard target == self.session.inputTargetRevision, !self.isViewOnly, !self.session.isHeldInBackground else { return }
+                guard target == self.session.inputTargetRevision, !self.isViewOnly, !self.session.isHeldInBackground else {
+                    self.releaseHeldInputAfterPaste(send: false)
+                    return
+                }
                 let isEcho = finished.raw == ClipboardSync.general.lastSynced
-                guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else { return }
+                guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else {
+                    self.releaseHeldInputAfterPaste(send: true)
+                    return
+                }
+                self.input.flushPendingMoves()
                 if !isEcho, !finished.payload.isEmpty {
                     self.session.send(.clipboard(finished.payload))
                 }
-                self.pasteOnComputer()
+                self.isHoldingInputForPaste = false
+                self.pasteOnComputer(modifiers: modifiers)
+                self.releaseHeldInputAfterPaste(send: true)
             }
             return true
         }
@@ -1947,6 +2014,10 @@ final class ScreenSessionModel {
             // Nothing reaches the computer while its picture is frozen for Select Text.
             guard let self, !isSelectingText else { return }
             inputSent(message)
+            if isHoldingInputForPaste {
+                pendingInputAfterPaste.append(message)
+                return
+            }
             session.send(message)
         }
         session.onApps = { [weak self] message in self?.appsMessage(message) }
@@ -2167,6 +2238,7 @@ final class ScreenSessionModel {
             }
             #endif
         } else {
+            cancelPendingClipboardSend(flushHeldInput: false)
             cancelPasswordEntry()
             announce(state)
             unlockStartedAt = nil
