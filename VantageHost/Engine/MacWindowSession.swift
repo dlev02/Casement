@@ -238,6 +238,7 @@ import VantageCore
                           fps: fps, window: capture.window)
         }, makeAudio: { AudioCapture(application: owner) }, clipboard: clipboard)
         target.stillVisible = { [active, currentVisibility] in active.isVisible && currentVisibility.isVisible }
+        target.liveVisible = { [active, currentVisibility] in active.isVisible && currentVisibility.isVisible && candidate.frame != nil }
         if browser, let control {
             target.pressButton = { point, approved in
                 await control.pressButton(at: point, size: size, approved: approved)

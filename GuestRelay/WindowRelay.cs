@@ -21,7 +21,7 @@ sealed class WindowRelay(byte[] publishKey)
         return bytes;
     }
 
-    internal async Task Publish(WebSocket socket, CancellationToken stop)
+    internal async Task Publish(WebSocket socket, bool hostSupportsH264, CancellationToken stop)
     {
         await using var host = new Endpoint(socket, stop);
         var challenge = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -36,7 +36,7 @@ sealed class WindowRelay(byte[] publishKey)
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         lifetime.CancelAfter(TimeSpan.FromSeconds(int.Parse(request[1])));
         using var lifetimeLink = host.BindLifetime(lifetime.Token);
-        var room = new Room(host, lifetime.Token);
+        var room = new Room(host, lifetime.Token, hostSupportsH264);
         lock (rooms)
         {
             if (rooms.Count >= 16 || !rooms.TryAdd(name, room)) return;
@@ -88,6 +88,7 @@ sealed class WindowRelay(byte[] publishKey)
         try
         {
             if (!await room.Host.TextAsync("join", room.End)) return;
+            if (room.HostSupportsH264 && !await viewer.TextAsync("caps h264", room.End)) return;
             while (true)
             {
                 var read = await viewer.ReadAsync(inputBuffer, MaxViewerMessage);
@@ -107,12 +108,13 @@ sealed class WindowRelay(byte[] publishKey)
         }
     }
 
-    private sealed class Room(Endpoint host, CancellationToken end)
+    private sealed class Room(Endpoint host, CancellationToken end, bool hostSupportsH264)
     {
         private bool listening;
         private Endpoint? viewer;
         internal Endpoint Host => host;
         internal CancellationToken End => end;
+        internal bool HostSupportsH264 => hostSupportsH264;
         internal Endpoint? Viewer { get { lock (this) return viewer; } }
 
         // No handover to another browser until the Mac has acknowledged the previous

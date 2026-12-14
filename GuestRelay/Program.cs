@@ -123,11 +123,14 @@ app.Run(async context =>
     }
     try
     {
+        var hostSupportsH264 = publishing && request.Headers["X-Casement-Host-Caps"].ToString()
+            .Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
+            .Contains("h264", StringComparer.Ordinal);
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, app.Lifetime.ApplicationStopping);
         try
         {
-            if (publishing) await relay.Publish(socket, lifetime.Token);
+            if (publishing) await relay.Publish(socket, hostSupportsH264, lifetime.Token);
             else await relay.Watch(socket, lifetime.Token);
         }
         catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException or

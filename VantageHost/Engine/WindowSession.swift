@@ -24,6 +24,7 @@ nonisolated struct WindowTarget: Sendable {
     // The browser adapter can check liveness and press a verified Accessibility button.
     // It never forwards a native input message, clipboard, sound or file channel.
     var stillVisible: @Sendable () -> Bool = { true }
+    var liveVisible: (@Sendable () -> Bool)? = nil
     var pressButton: (@Sendable (CGPoint, @Sendable () -> Bool) async -> Bool)?
 }
 

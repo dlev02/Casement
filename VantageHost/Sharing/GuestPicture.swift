@@ -78,6 +78,16 @@ actor GuestPicture {
     private static let maxH264InFlight = 8
     private static let maxH264EncodesInFlight = 2
     private static let maxH264FrameBytes = 1_900_000
+    private static let h264FailureLimit = 4
+    private static let h264SkipBackoffDelay: Duration = .milliseconds(50)
+    private static let h264FrameIntervalNanos: UInt64 = 16_666_667
+    /// 1-second sliding sent-byte ceiling for JPEG fallback, keeping well under WindowRelay's
+    /// 20 MiB/s limit after AES-GCM tags and WebSocket framing.
+    private static let jpegByteBudgetPerSecond = 14_000_000
+    private static let jpegBudgetWindow: Duration = .seconds(1)
+    private static let jpegPressureThresholdBytes = 9_100_000
+    private static let jpegMinBudgetFloorBytes = 220_000
+    private static let jpegFramingOverheadBytes = 21
 
     private let log = Log(.encoder)
     private let source: any FrameSource
@@ -87,8 +97,15 @@ actor GuestPicture {
     private var mode: GuestVideoMode
     private var encoder: VideoEncoder?
     private var encoderEpoch: UInt64 = 0
+    private var encoderStream: AsyncStream<(VideoEncoder.Outcome, UInt64)>.Continuation?
+    private var encoderConsumer: Task<Void, Never>?
     private var encodeSequence: UInt64 = 0
     private var encodesInFlight = 0
+    private var forcedKeyframeEncodeID: UInt64?
+    private var consecutiveH264Failures = 0
+    private var consecutiveH264Skips = 0
+    private var lastEncodedPTSNanos: UInt64 = 0
+    private var h264RetryJob: Task<Void, Never>?
     private var needsKeyframe = true
     private var sendConfigNext = true
     private var lastSentAVCC: Data?
@@ -100,6 +117,10 @@ actor GuestPicture {
     private var sentFirstJPEG = false
     private var lastJPEGData: Data?
     private var jpegEncoding = false
+    private var pendingJPEG: (data: Data, isFirst: Bool)?
+    private var jpegSentHistory: [(at: ContinuousClock.Instant, bytes: Int)] = []
+    private var jpegSentBytesInWindow = 0
+    private var jpegPaceJob: Task<Void, Never>?
     private var viewerInFlight = 0
     private var ended = false
     private var jpegJob: Task<Void, Never>?
@@ -138,24 +159,36 @@ actor GuestPicture {
 
     func setMode(_ next: GuestVideoMode) async {
         guard !ended, next != mode else { return }
+        viewerInFlight = 0
         if next == .h264 {
-            jpegJob?.cancel()
-            jpegJob = nil
-            jpegEncoding = false
+            cancelJPEGWork()
             lastJPEGData = nil
             guard await startH264Encoder(), !ended else {
                 log.error("guest H.264 switch failed; keeping JPEG")
+                if !ended {
+                    viewerInFlight = 0
+                    sentFirstJPEG = false
+                    if latest == nil { latest = lastFrame }
+                    schedule()
+                }
                 return
             }
+            cancelJPEGWork()
+            lastJPEGData = nil
+            viewerInFlight = 0
             mode = .h264
             source.updateFPS(Self.h264FPS)
             if latest == nil { latest = lastFrame }
             schedule()
         } else {
             stopEncoder()
+            viewerInFlight = 0
             mode = .jpeg
             sentFirstJPEG = false
             lastJPEGData = nil
+            pendingJPEG = nil
+            jpegPaceJob?.cancel()
+            jpegPaceJob = nil
             source.updateFPS(Self.jpegFPS)
             if latest == nil { latest = lastFrame }
             schedule()
@@ -164,8 +197,11 @@ actor GuestPicture {
 
     func requestKeyframe() {
         guard !ended, mode == .h264 else { return }
+        viewerInFlight = 0
         needsKeyframe = true
         sendConfigNext = true
+        h264RetryJob?.cancel()
+        h264RetryJob = nil
         if latest == nil { latest = lastFrame }
         schedule()
     }
@@ -189,6 +225,7 @@ actor GuestPicture {
         switch mode {
         case .jpeg:
             if sentFirstJPEG && frame.dirtyRatio == 0 { return }
+            pendingJPEG = nil
         case .h264:
             if !needsKeyframe && lastTimestampUs != nil && frame.dirtyRatio == 0 { return }
         }
@@ -196,27 +233,129 @@ actor GuestPicture {
         schedule()
     }
 
+    private func cancelJPEGWork() {
+        jpegJob?.cancel()
+        jpegJob = nil
+        jpegPaceJob?.cancel()
+        jpegPaceJob = nil
+        pendingJPEG = nil
+        jpegEncoding = false
+    }
+
+    private func pruneJPEGBudget(now: ContinuousClock.Instant = .now) {
+        let cutoff = now - Self.jpegBudgetWindow
+        var dropCount = 0
+        while dropCount < jpegSentHistory.count, jpegSentHistory[dropCount].at <= cutoff {
+            jpegSentBytesInWindow -= jpegSentHistory[dropCount].bytes
+            dropCount += 1
+        }
+        if dropCount > 0 {
+            jpegSentHistory.removeFirst(dropCount)
+        }
+    }
+
+    private func recordJPEGSent(bytes: Int, now: ContinuousClock.Instant = .now) {
+        pruneJPEGBudget(now: now)
+        jpegSentHistory.append((now, bytes))
+        jpegSentBytesInWindow += bytes
+    }
+
+    private func jpegBudgetDelay(for bytes: Int, now: ContinuousClock.Instant = .now) -> Duration? {
+        pruneJPEGBudget(now: now)
+        guard jpegSentBytesInWindow + bytes > Self.jpegByteBudgetPerSecond else { return nil }
+        var projected = jpegSentBytesInWindow
+        for entry in jpegSentHistory {
+            projected -= entry.bytes
+            if projected + bytes <= Self.jpegByteBudgetPerSecond {
+                let readyAt = entry.at + Self.jpegBudgetWindow
+                return readyAt > now ? readyAt - now : .milliseconds(1)
+            }
+        }
+        if let last = jpegSentHistory.last {
+            let readyAt = last.at + Self.jpegBudgetWindow
+            return readyAt > now ? readyAt - now : .milliseconds(1)
+        }
+        return nil
+    }
+
+    private func scheduleJPEGPace(_ delay: Duration) {
+        guard jpegPaceJob == nil else { return }
+        jpegPaceJob = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            await self?.paceTimerFired()
+        }
+    }
+
+    private func paceTimerFired() {
+        jpegPaceJob = nil
+        guard !ended, mode == .jpeg else { return }
+        schedule()
+    }
+
     private func schedule() {
-        guard !ended, !isBackpressured(), let frame = latest else { return }
+        guard !ended, !isBackpressured() else { return }
         switch mode {
         case .h264:
-            guard let encoder, encodesInFlight < Self.maxH264EncodesInFlight,
+            guard let frame = latest, let encoder,
+                  encodesInFlight < (needsKeyframe ? 1 : Self.maxH264EncodesInFlight),
                   viewerInFlight < Self.maxH264InFlight else { return }
+            h264RetryJob?.cancel()
+            h264RetryJob = nil
             latest = nil
             let forceKey = needsKeyframe
-            needsKeyframe = false
             encodesInFlight += 1
             encodeSequence &+= 1
-            encoder.encode(frame.pixelBuffer, ptsNanos: frame.displayNanos, forceKeyframe: forceKey, encodeID: encodeSequence)
+            if forceKey {
+                forcedKeyframeEncodeID = encodeSequence
+            }
+            let ptsNanos: UInt64
+            if lastEncodedPTSNanos > 0, frame.displayNanos <= lastEncodedPTSNanos {
+                ptsNanos = max(MonotonicClock.nanos(), lastEncodedPTSNanos &+ Self.h264FrameIntervalNanos)
+            } else {
+                ptsNanos = frame.displayNanos
+            }
+            lastEncodedPTSNanos = ptsNanos
+            encoder.encode(frame.pixelBuffer, ptsNanos: ptsNanos, forceKeyframe: forceKey, encodeID: encodeSequence)
 
         case .jpeg:
             guard !jpegEncoding, viewerInFlight < Self.maxJPEGInFlight else { return }
+            if latest == nil, let pending = pendingJPEG {
+                let wireBytes = pending.data.count + Self.jpegFramingOverheadBytes
+                if let delay = jpegBudgetDelay(for: wireBytes) {
+                    scheduleJPEGPace(delay)
+                    return
+                }
+                pendingJPEG = nil
+                jpegPaceJob?.cancel()
+                jpegPaceJob = nil
+                jpegEncoding = true
+                jpegJob = Task { [weak self] in
+                    guard let self else { return }
+                    await self.finishJPEG(pending.data, isFirst: pending.isFirst)
+                }
+                return
+            }
+            guard let frame = latest else { return }
+            let now = ContinuousClock.now
+            pruneJPEGBudget(now: now)
+            let remaining = Self.jpegByteBudgetPerSecond - jpegSentBytesInWindow
+            if remaining < Self.jpegMinBudgetFloorBytes,
+               let delay = jpegBudgetDelay(for: Self.jpegMinBudgetFloorBytes, now: now) {
+                scheduleJPEGPace(delay)
+                return
+            }
+            let budgetCeiling: Int? = jpegSentBytesInWindow >= Self.jpegPressureThresholdBytes
+                ? max(Self.jpegMinBudgetFloorBytes, remaining / 3)
+                : nil
             latest = nil
+            pendingJPEG = nil
+            jpegPaceJob?.cancel()
+            jpegPaceJob = nil
             jpegEncoding = true
             let isFirst = !sentFirstJPEG
             jpegJob = Task { [weak self] in
                 guard let self else { return }
-                let data = await self.encodeJPEG.compress(frame)
+                let data = await self.encodeJPEG.compress(frame, budgetCeiling: budgetCeiling)
                 guard !Task.isCancelled else { return }
                 await self.finishJPEG(data, isFirst: isFirst)
             }
@@ -233,6 +372,15 @@ actor GuestPicture {
                 schedule()
                 return
             }
+            let wireBytes = data.count + Self.jpegFramingOverheadBytes
+            if let delay = jpegBudgetDelay(for: wireBytes) {
+                if latest == nil {
+                    pendingJPEG = (data, isFirst)
+                }
+                scheduleJPEGPace(delay)
+                return
+            }
+            recordJPEGSent(bytes: wireBytes)
             sentFirstJPEG = true
             lastJPEGData = data
             viewerInFlight += 1
@@ -250,24 +398,38 @@ actor GuestPicture {
         let height = min(2048, max(2, Int((Double(rawH) * scale / 2.0).rounded()) * 2))
         let bitrateKbps = min(8_000, max(1_500, Int(Double(width * height) / 350.0)))
         let epoch = encoderEpoch
+        let (stream, continuation) = AsyncStream<(VideoEncoder.Outcome, UInt64)>.makeStream()
         let next = VideoEncoder(configuration: .init(codec: .h264, width: width, height: height,
                                                      fps: Self.h264FPS, bitrateKbps: bitrateKbps, maxQP: 30))
         do {
-            try await next.start { [weak self] outcome in
-                Task { await self?.handleEncoded(outcome, epoch: epoch) }
+            try await next.start { outcome in
+                continuation.yield((outcome, epoch))
             }
         } catch {
+            continuation.finish()
             next.stop()
             log.error("guest H.264 encoder start failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
         guard !ended, epoch == encoderEpoch else {
+            continuation.finish()
             next.stop()
             return false
+        }
+        encoderStream = continuation
+        encoderConsumer = Task { [weak self] in
+            for await (outcome, outcomeEpoch) in stream {
+                guard !Task.isCancelled else { break }
+                await self?.handleEncoded(outcome, epoch: outcomeEpoch)
+            }
         }
         encoder = next
         needsKeyframe = true
         sendConfigNext = true
+        forcedKeyframeEncodeID = nil
+        consecutiveH264Failures = 0
+        consecutiveH264Skips = 0
+        lastEncodedPTSNanos = 0
         lastSentAVCC = nil
         firstDisplayNanos = nil
         lastTimestampUs = nil
@@ -279,26 +441,107 @@ actor GuestPicture {
         encoderEpoch &+= 1
         encoder?.stop()
         encoder = nil
+        encoderStream?.finish()
+        encoderStream = nil
+        encoderConsumer?.cancel()
+        encoderConsumer = nil
+        h264RetryJob?.cancel()
+        h264RetryJob = nil
         encodesInFlight = 0
+        forcedKeyframeEncodeID = nil
+        consecutiveH264Failures = 0
+        consecutiveH264Skips = 0
+        lastEncodedPTSNanos = 0
         lastSentAVCC = nil
         firstDisplayNanos = nil
         lastTimestampUs = nil
     }
 
+    private func fallbackToJPEG(reason: String) {
+        log.error("guest H.264 failed (\(reason, privacy: .public)); falling back to JPEG")
+        stopEncoder()
+        mode = .jpeg
+        viewerInFlight = 0
+        sentFirstJPEG = false
+        lastJPEGData = nil
+        pendingJPEG = nil
+        jpegPaceJob?.cancel()
+        jpegPaceJob = nil
+        source.updateFPS(Self.jpegFPS)
+        if latest == nil { latest = lastFrame }
+        schedule()
+    }
+
+    private func rescheduleH264StaticFrame(afterSkip: Bool) {
+        if latest == nil { latest = lastFrame }
+        if afterSkip, consecutiveH264Skips > 1 {
+            h264RetryJob?.cancel()
+            h264RetryJob = Task { [weak self] in
+                do { try await Task.sleep(for: Self.h264SkipBackoffDelay) } catch { return }
+                await self?.retryH264AfterSkip()
+            }
+        } else {
+            schedule()
+        }
+    }
+
+    private func retryH264AfterSkip() {
+        h264RetryJob = nil
+        guard !ended, mode == .h264 else { return }
+        if latest == nil { latest = lastFrame }
+        schedule()
+    }
+
     private func handleEncoded(_ outcome: VideoEncoder.Outcome, epoch: UInt64) async {
         guard !ended, epoch == encoderEpoch, mode == .h264 else { return }
         encodesInFlight = max(0, encodesInFlight - 1)
+        let wasForcedKeyframe = (outcome.encodeID == forcedKeyframeEncodeID)
+        if wasForcedKeyframe {
+            forcedKeyframeEncodeID = nil
+        }
         switch outcome {
         case .skipped:
-            schedule()
-        case .dropped:
+            consecutiveH264Skips += 1
+            if wasForcedKeyframe {
+                needsKeyframe = true
+            }
+            rescheduleH264StaticFrame(afterSkip: true)
+        case .dropped(let reason, _):
             needsKeyframe = true
-            schedule()
+            consecutiveH264Skips = 0
+            consecutiveH264Failures += 1
+            if consecutiveH264Failures >= Self.h264FailureLimit {
+                fallbackToJPEG(reason: "\(consecutiveH264Failures) consecutive drops: \(reason)")
+                return
+            }
+            rescheduleH264StaticFrame(afterSkip: false)
         case .encoded(let output, _):
+            if needsKeyframe && !output.frame.isKeyframe {
+                if wasForcedKeyframe {
+                    consecutiveH264Failures += 1
+                    if consecutiveH264Failures >= Self.h264FailureLimit {
+                        fallbackToJPEG(reason: "\(consecutiveH264Failures) consecutive non-keyframe responses")
+                        return
+                    }
+                }
+                rescheduleH264StaticFrame(afterSkip: false)
+                return
+            }
             guard output.frame.data.count <= Self.maxH264FrameBytes else {
                 needsKeyframe = true
-                schedule()
+                consecutiveH264Skips = 0
+                consecutiveH264Failures += 1
+                if consecutiveH264Failures >= Self.h264FailureLimit {
+                    fallbackToJPEG(reason: "\(consecutiveH264Failures) consecutive oversized frames (\(output.frame.data.count) B)")
+                    return
+                }
+                rescheduleH264StaticFrame(afterSkip: false)
                 return
+            }
+            consecutiveH264Failures = 0
+            consecutiveH264Skips = 0
+            if output.frame.isKeyframe {
+                needsKeyframe = false
             }
             var configMessage: Data?
             if output.frame.isKeyframe, let vc = output.config,
@@ -331,8 +574,7 @@ actor GuestPicture {
         latest = nil
         lastFrame = nil
         lastJPEGData = nil
-        jpegJob?.cancel()
-        jpegJob = nil
+        cancelJPEGWork()
         stopEncoder()
         await source.stop()
     }
@@ -355,11 +597,13 @@ private actor GuestJPEG {
     private var tierIndex = 0
     private var consecutiveSmall = 0
 
-    func compress(_ frame: CapturedFrame) -> Data? {
+    func compress(_ frame: CapturedFrame, budgetCeiling: Int? = nil) -> Data? {
         autoreleasepool {
             let source = CIImage(cvPixelBuffer: frame.pixelBuffer)
             let longSide = max(source.extent.width, source.extent.height)
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+            let targetMax = min(Self.maxBytes, budgetCeiling ?? Self.maxBytes)
+            var fallbackUnderHardCap: (index: Int, data: Data)?
             for index in tierIndex ..< Self.tiers.count {
                 let (limit, compression) = Self.tiers[index]
                 let image: CIImage
@@ -371,13 +615,15 @@ private actor GuestJPEG {
                 } else {
                     image = source
                 }
-                if let data = context.jpegRepresentation(of: image, colorSpace: sRGB,
-                                                         options: [quality: compression]),
-                   data.count < Self.maxBytes {
+                guard let data = context.jpegRepresentation(of: image, colorSpace: sRGB,
+                                                            options: [quality: compression]) else {
+                    continue
+                }
+                if data.count < targetMax {
                     if index > tierIndex {
                         tierIndex = index
                         consecutiveSmall = 0
-                    } else if tierIndex > 0 {
+                    } else if tierIndex > 0, budgetCeiling == nil {
                         if data.count < Self.promoteThresholdBytes {
                             consecutiveSmall += 1
                             if consecutiveSmall >= Self.promoteAfterFrames {
@@ -387,9 +633,21 @@ private actor GuestJPEG {
                         } else {
                             consecutiveSmall = 0
                         }
+                    } else if budgetCeiling != nil {
+                        consecutiveSmall = 0
                     }
                     return data
                 }
+                if data.count < Self.maxBytes {
+                    fallbackUnderHardCap = (index, data)
+                }
+            }
+            if let fallback = fallbackUnderHardCap {
+                if fallback.index > tierIndex {
+                    tierIndex = fallback.index
+                    consecutiveSmall = 0
+                }
+                return fallback.data
             }
             return nil
         }

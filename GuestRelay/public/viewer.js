@@ -26,7 +26,7 @@
   let outbound = Promise.resolve(), inbound = Promise.resolve();
   let queued = 0, buffered = 0;
   let decoder = null, lastVideoConfig = null, needKeyframe = true;
-  let decoderErrors = 0, idrSinceFrame = 0, videoFailed = false, announcedCaps = false;
+  let decoderErrors = 0, idrSinceFrame = 0, videoFailed = false, announcedCaps = false, hostSupportsH264 = false;
   let codecProbe = null;
   const pendingFrames = new Map();
   const events = new AbortController();
@@ -335,7 +335,7 @@
         byId("mode").textContent = canClick ? "Clicks Allowed" : "View Only";
         byId("mode").classList.toggle("enabled", canClick);
         canvas.classList.toggle("enabled", canClick);
-        if (!announcedCaps && codecProbe) {
+        if (hostSupportsH264 && !announcedCaps && codecProbe) {
           announcedCaps = true;
           codecProbe.then(flags => {
             if (!closed && keys && !videoFailed && (flags & 1)) send(Uint8Array.of(18, flags));
@@ -438,6 +438,13 @@
     socket.onclose = socket.onerror = interrupted;
     socket.onmessage = event => {
       const data = event.data;
+      if (typeof data === "string") {
+        if (!keys && !hostSupportsH264 && data === "caps h264") {
+          hostSupportsH264 = true;
+          return;
+        }
+        return interrupted();
+      }
       if (!(data instanceof ArrayBuffer) || data.byteLength > 2097152 || ++buffered > 64) return interrupted();
       inbound = inbound.then(() => receive(data)).then(() => buffered--).catch(interrupted);
     };

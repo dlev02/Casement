@@ -74,7 +74,9 @@ actor GuestBroadcast {
         config.timeoutIntervalForRequest = 25
         let client = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         self.client = client
-        socket = client.webSocketTask(with: link.endpoint)
+        var request = URLRequest(url: link.endpoint)
+        request.setValue("h264", forHTTPHeaderField: "X-Casement-Host-Caps")
+        socket = client.webSocketTask(with: request)
         socket.maximumMessageSize = 512
     }
 
@@ -203,11 +205,17 @@ actor GuestBroadcast {
             guard wantsH264 != viewerSupportsH264, modeSwitches < Self.maxModeSwitchesPerViewer else { return }
             modeSwitches += 1
             viewerSupportsH264 = wantsH264
+            pictureStartSequence = sequence
+            displayed.withLock { $0 = nil }
+            oldestUnackedAt = nil
             await picture?.setMode(wantsH264 ? .h264 : .jpeg)
         case (19, 1):
             guard !paused, viewerSupportsH264,
                   lastIDRRequest.map({ .now - $0 >= Self.minIDRInterval }) ?? true else { return }
             lastIDRRequest = .now
+            pictureStartSequence = sequence
+            displayed.withLock { $0 = nil }
+            oldestUnackedAt = nil
             await picture?.requestKeyframe()
         case (32, 9):
             guard !paused, let consent, let press = target?.pressButton,
@@ -326,9 +334,22 @@ actor GuestBroadcast {
         }
     }
 
+    @concurrent private nonisolated static func checkVisible(_ check: @Sendable () -> Bool) async -> Bool {
+        check()
+    }
+
     private func deliver(_ media: GuestMedia, viewer: UUID, pictureID: UUID) async {
         guard live, !paused, self.viewer == viewer, self.pictureID == pictureID, let target else { return }
+        if case .failed = media {
+            await stop(.windowUnavailable)
+            return
+        }
         guard target.stillVisible() else { await stop(.windowUnavailable); return }
+        if let liveVisible = target.liveVisible {
+            let visible = await Self.checkVisible(liveVisible)
+            guard live, !paused, self.viewer == viewer, self.pictureID == pictureID else { return }
+            guard visible else { await stop(.windowUnavailable); return }
+        }
         switch media {
         case .failed:
             await stop(.windowUnavailable)

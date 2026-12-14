@@ -72,7 +72,7 @@ public actor MessageChannel {
     ///   `pending`) if earlier control messages establish state needed by fast-path messages.
     /// - The handler must be non-blocking and must not call `receive()`.
     public nonisolated func setFastPathHandler(_ handler: (@Sendable (Message) -> Bool)?) {
-        receiver.fastPath.withLock { $0 = handler }
+        receiver.fastPath.withLock { $0 = handler.map(FastPathHandler.init) }
     }
 
     /// A host allows full-size frames once the peer has signed in (or proved its file channel token).
@@ -128,7 +128,7 @@ public actor MessageChannel {
         if let immediate { return try immediate.get() }
 
         return try await withCheckedThrowingContinuation { cont in
-            let (resolved, resumeBackpressure): (Result<Message?, any Error>?, Bool) = pump.inbound.withLock { state in
+            let (resolved, shouldResume): (Result<Message?, any Error>?, Bool) = pump.inbound.withLock { state in
                 if let message = state.pending.popFirst() {
                     let resume = state.shouldResumeBackpressure()
                     return (.success(message), resume)
@@ -137,9 +137,13 @@ public actor MessageChannel {
                 if state.isClosed { return (.success(nil), false) }
                 precondition(state.waiter == nil, "MessageChannel.receive() called concurrently")
                 state.waiter = cont
+                if state.pausedAtEncryptionBoundary {
+                    state.pausedAtEncryptionBoundary = false
+                    return (nil, true)
+                }
                 return (nil, false)
             }
-            if resumeBackpressure {
+            if shouldResume {
                 queue.async { pump.resumeFromBackpressure() }
             }
             if let resolved { cont.resume(with: resolved) }
@@ -224,18 +228,31 @@ public actor MessageChannel {
 
     private func installOpener(_ keys: SessionKeys) {
         let pump = receiver
-        let shouldWake: Bool = pump.inbound.withLock { state in
+        enum Action { case none, wake, failPlaintext }
+        let action: Action = pump.inbound.withLock { state in
             precondition(!state.isEncrypted, "MessageChannel is already encrypted")
             state.isEncrypted = true
+            let wasPausedAtBoundary = state.pausedAtEncryptionBoundary
+            state.pausedAtEncryptionBoundary = false
             state.installedOpener = RecordOpener(key: keys.receiveKey)
-            if state.waitingForKeys && !state.isClosed {
-                state.waitingForKeys = false
-                return true
+            if !state.pending.isEmpty {
+                state.pending = MessageRingBuffer()
+                return .failPlaintext
             }
-            return false
+            let wasWaitingForKeys = state.waitingForKeys
+            state.waitingForKeys = false
+            if (wasWaitingForKeys || wasPausedAtBoundary) && !state.isClosed {
+                return .wake
+            }
+            return .none
         }
-        if shouldWake {
+        switch action {
+        case .none:
+            break
+        case .wake:
             queue.async { pump.onKeysAvailable() }
+        case .failPlaintext:
+            pump.finish(error: RecordError.plaintextAfterEncryption, dropPending: true)
         }
     }
 
@@ -318,6 +335,12 @@ private final class SendState: @unchecked Sendable {
     var sealer: RecordSealer?
 }
 
+/// Keep the fast-path closure inside a concrete value. Passing a bare optional closure through
+/// `Mutex.withLock`'s `inout` parameter accumulates Swift reabstraction thunks on every read.
+private struct FastPathHandler: Sendable {
+    let handle: @Sendable (Message) -> Bool
+}
+
 /// Shared synchronization state between the receive queue (`ReceivePump`) and actor callers.
 private struct InboundState: ~Copyable {
     var pending = MessageRingBuffer()
@@ -326,6 +349,7 @@ private struct InboundState: ~Copyable {
     var isClosed = false
     let maxBufferedMessages: Int?
     var pausedForBackpressure = false
+    var pausedAtEncryptionBoundary = false
     var isEncrypted = false
     var installedOpener: RecordOpener?
     var waitingForKeys = false
@@ -410,7 +434,7 @@ private final class ReceivePump: @unchecked Sendable {
     private let connection: NWConnection
     private let queue: DispatchQueue
     let inbound: Mutex<InboundState>
-    let fastPath = Mutex<(@Sendable (Message) -> Bool)?>(nil)
+    let fastPath = Mutex<FastPathHandler?>(nil)
     private let log: Log
 
     // Queue-confined state.
@@ -447,12 +471,14 @@ private final class ReceivePump: @unchecked Sendable {
     }
 
     /// Safe to call from any thread/actor.
-    func finish(error: (any Error)?) {
+    func finish(error: (any Error)?, dropPending: Bool = false) {
         let (didClose, waiter): (Bool, CheckedContinuation<Message?, any Error>?) = inbound.withLock { state in
             guard !state.isClosed else { return (false, nil) }
             state.isClosed = true
             state.terminalError = error
+            if dropPending { state.pending = MessageRingBuffer() }
             state.pausedForBackpressure = false
+            state.pausedAtEncryptionBoundary = false
             state.waitingForKeys = false
             let waiter = state.waiter
             state.waiter = nil
@@ -471,7 +497,7 @@ private final class ReceivePump: @unchecked Sendable {
 
     private func scheduleReceiveIfNeeded() {
         guard !receiveInFlight else { return }
-        let shouldStop = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys }
+        let shouldStop = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys || $0.pausedAtEncryptionBoundary }
         guard !shouldStop else { return }
         if sawEOF {
             finish(error: nil)
@@ -544,7 +570,7 @@ private final class ReceivePump: @unchecked Sendable {
     private func drainBufferAndContinue() {
         do {
             while true {
-                let pausedOrClosed = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys }
+                let pausedOrClosed = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys || $0.pausedAtEncryptionBoundary }
                 if pausedOrClosed { return }
 
                 guard unreadCount >= Frame.headerLength else { break }
@@ -552,6 +578,7 @@ private final class ReceivePump: @unchecked Sendable {
                 let headerStart = buffer.startIndex + readOffset
                 let firstByte = buffer[headerStart]
                 let message: Message
+                let isEncryptionBoundary: Bool
 
                 if firstByte == SessionCrypto.recordMagic {
                     let headerSlice = buffer[headerStart ..< headerStart + Frame.headerLength]
@@ -589,6 +616,7 @@ private final class ReceivePump: @unchecked Sendable {
                     let frame = try opener!.open(header: headerSlice, sealed: sealedSlice)
                     advanceBuffer(by: totalLength)
                     message = try Self.decodeFrame(frame)
+                    isEncryptionBoundary = false
                 } else {
                     if opener == nil {
                         let installed: RecordOpener? = inbound.withLock { state in
@@ -630,12 +658,18 @@ private final class ReceivePump: @unchecked Sendable {
                     }
                     advanceBuffer(by: totalLength)
                     message = try Message.decode(kind: header.kind, payload: payload)
+                    switch message {
+                    case .challenge, .attachMedia:
+                        isEncryptionBoundary = true
+                    default:
+                        isEncryptionBoundary = false
+                    }
                 }
 
-                if let handler = fastPath.withLock({ $0 }), handler(message) {
+                if !isEncryptionBoundary, let fast = fastPath.withLock({ $0 }), fast.handle(message) {
                     continue
                 }
-                deliver(message)
+                deliver(message, pauseAtBoundary: isEncryptionBoundary)
             }
         } catch {
             if !inbound.withLock({ $0.isClosed }) {
@@ -654,9 +688,12 @@ private final class ReceivePump: @unchecked Sendable {
         }
     }
 
-    private func deliver(_ message: Message) {
+    private func deliver(_ message: Message, pauseAtBoundary: Bool) {
         let waiter: CheckedContinuation<Message?, any Error>? = inbound.withLock { state in
             guard !state.isClosed else { return nil }
+            if pauseAtBoundary && !state.isEncrypted {
+                state.pausedAtEncryptionBoundary = true
+            }
             if let waiter = state.waiter {
                 state.waiter = nil
                 return waiter
