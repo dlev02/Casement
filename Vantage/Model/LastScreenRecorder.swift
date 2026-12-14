@@ -17,6 +17,9 @@ final class LastScreenRecorder {
     private var periodic: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
     private var lastCapture: ContinuousClock.Instant?
+    private var captureInFlight = false
+    private var captureSequence: UInt64 = 0
+    private var latestSavedSequence: UInt64 = 0
 
     static let interval: Duration = .seconds(60)
 
@@ -60,21 +63,34 @@ final class LastScreenRecorder {
 
     private func capture(throttled: Bool) {
         guard store.isEnabled, canCapture() else { return }
-        if throttled, let lastCapture, ContinuousClock.now - lastCapture < Self.interval - .seconds(1) { return }
+        if throttled {
+            guard !captureInFlight else { return }
+            if let lastCapture, ContinuousClock.now - lastCapture < Self.interval - .seconds(1) { return }
+        }
         lastCapture = .now
+        captureInFlight = true
+        captureSequence &+= 1
+        let sequence = captureSequence
         let id = deviceID
-        video.captureDisplayedPicture { [store] data in
-            guard let data else { return }
-            Task { @MainActor in store.saveIfStillListed(data, for: id) }
+        video.captureDisplayedPicture { [weak self, store] data in
+            Task { @MainActor in
+                if let self {
+                    if sequence == self.captureSequence { self.captureInFlight = false }
+                    guard sequence > self.latestSavedSequence else { return }
+                    self.latestSavedSequence = sequence
+                }
+                guard let data else { return }
+                store.saveIfStillListed(data, for: id)
+            }
         }
     }
 }
 
 extension LastScreenStore {
-    /// Saves unless the computer was removed while the picture was being made.
+    /// Saves off `@MainActor` unless the computer was removed while the picture was being made.
     func saveIfStillListed(_ data: Data, for id: UUID) {
         guard LastScreenStore.isListed?(id) ?? true else { return }
-        save(data, for: id)
+        saveInBackground(data, for: id)
     }
 
     /// Whether a computer is still in the list; the app's `DeviceStore` sets it.

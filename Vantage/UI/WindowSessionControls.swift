@@ -8,7 +8,6 @@ struct WindowSessionControls: ViewModifier {
     let visible: Bool
     let fullScreen: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @State private var height: CGFloat = 0
     @State private var nearEdge = false
     @State private var introducing = false
 
@@ -20,15 +19,7 @@ struct WindowSessionControls: ViewModifier {
                     controls.padding(.bottom, 12)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            .onContinuousHover { phase in
-                guard visible else { return }
-                switch phase {
-                case .active(let point):
-                    nearEdge = height - point.y < (nearEdge || introducing ? 68 : 14)
-                case .ended: nearEdge = false
-                }
-            }
+            .modifier(BottomEdgeHoverDetector(isActive: visible, introducing: introducing, nearEdge: $nearEdge))
             .task(id: visible) {
                 nearEdge = false
                 introducing = visible
@@ -91,6 +82,36 @@ struct WindowSessionControls: ViewModifier {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .glassEffect(in: .capsule)
+    }
+}
+
+/// Only installs `.onContinuousHover` while remote-window chrome is active so normal full-screen
+/// desktop sessions pay zero SwiftUI hover overhead, and only writes `nearEdge` on transitions.
+private struct BottomEdgeHoverDetector: ViewModifier {
+    let isActive: Bool
+    let introducing: Bool
+    @Binding var nearEdge: Bool
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                    if height != newHeight { height = newHeight }
+                }
+                .onContinuousHover { phase in
+                    let next: Bool
+                    switch phase {
+                    case .active(let point):
+                        next = height - point.y < (nearEdge || introducing ? 68 : 14)
+                    case .ended:
+                        next = false
+                    }
+                    if next != nearEdge { nearEdge = next }
+                }
+        } else {
+            content
+        }
     }
 }
 #endif

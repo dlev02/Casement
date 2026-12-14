@@ -139,6 +139,82 @@ final class InputController {
 
     var send: ((Message) -> Void)?
 
+    /// Minimum interval between consecutive move-only pointer/stylus wire messages.
+    /// `.zero` sends every move immediately (the default for unit tests); live sessions set this
+    /// (~8 ms / 125 Hz) so 500–1000 Hz `GCMouse`, Apple Pencil, and macOS pointer streams don't
+    /// flood the channel. Clicks, scrolls, touches, and keys always flush pending moves first so
+    /// wire ordering stays strict.
+    var moveCoalescingInterval: Duration = .zero
+
+    private enum PendingMove {
+        case absolute(x: Float, y: Float, button: PointerButton, modifiers: KeyModifiers)
+        case relative(dx: Double, dy: Double, button: PointerButton, modifiers: KeyModifiers)
+    }
+
+    private var pendingMove: PendingMove?
+    private var pendingStylus: StylusEvent?
+    private var moveFlushWork: DispatchWorkItem?
+    private var lastMoveSentNanos: UInt64 = 0
+    private var lastStylusSentNanos: UInt64 = 0
+    private var lastSentAbsoluteMove: (x: Float, y: Float, modifiers: KeyModifiers)?
+
+    private var coalescingIntervalNanos: UInt64 {
+        let components = moveCoalescingInterval.components
+        guard components.seconds > 0 || components.attoseconds > 0 else { return 0 }
+        let secs = UInt64(max(0, components.seconds))
+        let nanos = UInt64(max(0, components.attoseconds / 1_000_000_000))
+        return secs &* 1_000_000_000 &+ nanos
+    }
+
+    /// Sends any coalesced pointer or stylus move immediately, preserving strict ordering before
+    /// clicks, scrolls, touches, and keys.
+    func flushPendingMoves() {
+        moveFlushWork?.cancel()
+        moveFlushWork = nil
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let move = pendingMove {
+            pendingMove = nil
+            lastMoveSentNanos = now
+            switch move {
+            case .absolute(let x, let y, let button, let modifiers):
+                lastSentAbsoluteMove = (x, y, modifiers)
+                send?(.pointerEvent(PointerEvent(action: .move, button: button, x: x, y: y, clickCount: 1, modifiers: modifiers)))
+            case .relative(let dx, let dy, let button, let modifiers):
+                lastSentAbsoluteMove = nil
+                if dx != 0 || dy != 0 {
+                    send?(.pointerEvent(PointerEvent(action: .moveBy, button: button, x: Float(dx), y: Float(dy), modifiers: modifiers)))
+                }
+            }
+        }
+        if let stylus = pendingStylus {
+            pendingStylus = nil
+            lastStylusSentNanos = now
+            send?(.stylusEvent(stylus))
+        }
+    }
+
+    /// Drops any deferred moves without sending (session teardown, backgrounding, or View Only).
+    func cancelPendingMoves() {
+        moveFlushWork?.cancel()
+        moveFlushWork = nil
+        pendingMove = nil
+        pendingStylus = nil
+        lastSentAbsoluteMove = nil
+    }
+
+    private func scheduleMoveFlush(now: UInt64, lastSent: UInt64, intervalNanos: UInt64) {
+        guard moveFlushWork == nil else { return }
+        let elapsed = now &- lastSent
+        let remainingNanos = elapsed < intervalNanos ? (intervalNanos - elapsed) : 0
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.flushPendingMoves()
+            }
+        }
+        moveFlushWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(Int(min(remainingNanos, UInt64(Int.max)))), execute: work)
+    }
+
     /// The host's pointer when this device draws it (nil: it's in the video).
     private(set) var localCursor: LocalCursor?
     /// The host hides its pointer (a game, typing): don't draw ours either.
@@ -188,8 +264,7 @@ final class InputController {
     func moveRelative(translation: CGSize, action: PointerAction = .move, button: PointerButton = .left, modifiers: KeyModifiers = []) {
         if relativeOnly, action == .move {
             let gain = Self.acceleratedGain(sensitivity: trackpadSensitivity, step: hypot(translation.width, translation.height))
-            send?(.pointerEvent(PointerEvent(action: .moveBy, button: button, x: Float(translation.width * gain), y: Float(translation.height * gain),
-                                             modifiers: modifiers)))
+            emitRelativeMove(dx: translation.width * gain, dy: translation.height * gain, button: button, modifiers: modifiers)
             return
         }
         let scale = Self.trackpadGain(sensitivity: trackpadSensitivity, step: hypot(translation.width, translation.height))
@@ -238,8 +313,71 @@ final class InputController {
         emitPointer(action: .up, button: button, clickCount: clickCount, modifiers: modifiers)
     }
 
+    private func emitRelativeMove(dx: Double, dy: Double, button: PointerButton, modifiers: KeyModifiers) {
+        guard dx != 0 || dy != 0 else { return }
+        let interval = coalescingIntervalNanos
+        guard interval > 0 else {
+            send?(.pointerEvent(PointerEvent(action: .moveBy, button: button, x: Float(dx), y: Float(dy), modifiers: modifiers)))
+            return
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if pendingMove == nil, now &- lastMoveSentNanos >= interval {
+            lastMoveSentNanos = now
+            lastSentAbsoluteMove = nil
+            send?(.pointerEvent(PointerEvent(action: .moveBy, button: button, x: Float(dx), y: Float(dy), modifiers: modifiers)))
+            return
+        }
+        switch pendingMove {
+        case .relative(let prevX, let prevY, _, _):
+            pendingMove = .relative(dx: prevX + dx, dy: prevY + dy, button: button, modifiers: modifiers)
+        case .absolute:
+            flushPendingMoves()
+            lastMoveSentNanos = now
+            send?(.pointerEvent(PointerEvent(action: .moveBy, button: button, x: Float(dx), y: Float(dy), modifiers: modifiers)))
+            return
+        case nil:
+            pendingMove = .relative(dx: dx, dy: dy, button: button, modifiers: modifiers)
+        }
+        scheduleMoveFlush(now: now, lastSent: lastMoveSentNanos, intervalNanos: interval)
+    }
+
     private func emitPointer(action: PointerAction, button: PointerButton, clickCount: Int, modifiers: KeyModifiers) {
-        send?(.pointerEvent(PointerEvent(action: action, button: button, x: Float(cursorPoint.x), y: Float(cursorPoint.y), clickCount: UInt8(max(1, clickCount)), modifiers: modifiers)))
+        let x = Float(cursorPoint.x), y = Float(cursorPoint.y)
+        let interval = coalescingIntervalNanos
+        if action == .move, interval > 0 {
+            if let last = lastSentAbsoluteMove, pendingMove == nil,
+               last.x == x, last.y == y, last.modifiers == modifiers {
+                return
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if pendingMove == nil, now &- lastMoveSentNanos >= interval {
+                lastMoveSentNanos = now
+                lastSentAbsoluteMove = (x, y, modifiers)
+                send?(.pointerEvent(PointerEvent(action: .move, button: button, x: x, y: y, clickCount: UInt8(max(1, clickCount)), modifiers: modifiers)))
+            } else {
+                if case .relative = pendingMove { flushPendingMoves() }
+                pendingMove = .absolute(x: x, y: y, button: button, modifiers: modifiers)
+                scheduleMoveFlush(now: now, lastSent: lastMoveSentNanos, intervalNanos: interval)
+            }
+            if localCursor != nil { onLocalCursorChange?() }
+            onPointerMoved?()
+            return
+        }
+        if action != .move {
+            // Non-move pointer actions carry the current absolute coordinates; flush any relative
+            // delta first and drop any superseded absolute move so clicks stay strictly ordered.
+            if case .relative = pendingMove {
+                flushPendingMoves()
+            } else {
+                pendingMove = nil
+                if pendingStylus == nil {
+                    moveFlushWork?.cancel()
+                    moveFlushWork = nil
+                }
+            }
+            lastSentAbsoluteMove = nil
+        }
+        send?(.pointerEvent(PointerEvent(action: action, button: button, x: x, y: y, clickCount: UInt8(max(1, clickCount)), modifiers: modifiers)))
         if localCursor != nil { onLocalCursorChange?() }
         onPointerMoved?()
     }
@@ -255,8 +393,22 @@ final class InputController {
                 modifiers: KeyModifiers = []) {
         guard let point = pointerMapping.displayPoint(forViewPoint: viewPoint) else { return }
         cursorPoint = point
-        send?(.stylusEvent(StylusEvent(phase: phase, x: Float(point.x), y: Float(point.y), pressure: Float(pressure), altitude: Float(altitude),
-                                       azimuth: Float(azimuth), clickCount: UInt8(clamping: max(1, clickCount)), modifiers: modifiers)))
+        let event = StylusEvent(phase: phase, x: Float(point.x), y: Float(point.y), pressure: Float(pressure), altitude: Float(altitude),
+                                azimuth: Float(azimuth), clickCount: UInt8(clamping: max(1, clickCount)), modifiers: modifiers)
+        let interval = coalescingIntervalNanos
+        if interval > 0, phase == .move || phase == .hover {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if pendingStylus == nil, now &- lastStylusSentNanos >= interval {
+                lastStylusSentNanos = now
+                send?(.stylusEvent(event))
+            } else {
+                pendingStylus = event
+                scheduleMoveFlush(now: now, lastSent: lastStylusSentNanos, intervalNanos: interval)
+            }
+            return
+        }
+        flushPendingMoves()
+        send?(.stylusEvent(event))
     }
 
     // MARK: Touches
@@ -272,6 +424,7 @@ final class InputController {
             return TouchContact(id: finger.id, phase: finger.phase, x: Float(point.x), y: Float(point.y))
         }
         guard !contacts.isEmpty else { return }
+        flushPendingMoves()
         if let landed { cursorPoint = landed }
         send?(.touchEvent(TouchEvent(contacts: contacts, modifiers: modifiers)))
         if landed != nil { onPointerMoved?() }
@@ -313,6 +466,7 @@ final class InputController {
         let dy = ScrollSpeed.scaled(deltaY, speed: speed, remainder: &scrollRemainder.y)
         // A gesture's begin, end and momentum events carry no distance and always go out.
         if dx == 0, dy == 0, phase == .none || phase == .changed, momentum == .none, deltaX != 0 || deltaY != 0 { return }
+        flushPendingMoves()
         send?(.scrollEvent(ScrollEvent(
             phase: phase, momentum: momentum, isContinuous: continuous,
             deltaX: Float(dx), deltaY: Float(dy),
@@ -341,8 +495,7 @@ final class InputController {
         guard delta != .zero else { return }
         let gain = Self.acceleratedGain(sensitivity: trackpadSensitivity, step: hypot(delta.width, delta.height))
         if relativeOnly {
-            send?(.pointerEvent(PointerEvent(action: .moveBy, x: Float(delta.width * gain), y: Float(delta.height * gain),
-                                             modifiers: modifiers)))
+            emitRelativeMove(dx: delta.width * gain, dy: delta.height * gain, button: .left, modifiers: modifiers)
             return
         }
         cursorPoint.x = (cursorPoint.x + delta.width * gain).clamped(0, displayPointSize.width - 1)
@@ -371,17 +524,20 @@ final class InputController {
     /// `modifiers` are sent as given.
     func key(hidUsage: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
         guard let keyCode = HIDKeyMap.virtualKey(forHIDUsage: hidUsage) else { return }
+        flushPendingMoves()
         send?(.keyEvent(KeyEvent(keyCode: keyRemap.keyCode(keyCode), isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
     }
 
     /// A key by macOS virtual key code, the wire's own format (the Mac client's `NSEvent.keyCode`).
     func keyCode(_ keyCode: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
+        flushPendingMoves()
         send?(.keyEvent(KeyEvent(keyCode: keyCode, isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
     }
 
     /// Sends a modifier key as a discrete press+release (for the on-screen modifier strip acting
     /// as a sticky modifier is handled in the view; this is for one-shot chords).
     func tapChord(keyCode: UInt16, modifiers: KeyModifiers) {
+        flushPendingMoves()
         send?(.keyEvent(KeyEvent(keyCode: keyCode, isDown: true, modifiers: modifiers)))
         send?(.keyEvent(KeyEvent(keyCode: keyCode, isDown: false, modifiers: modifiers)))
     }
@@ -393,6 +549,7 @@ final class InputController {
     }
 
     func typeText(_ text: String) {
+        flushPendingMoves()
         send?(.textInput(TextInput(text: text)))
     }
 

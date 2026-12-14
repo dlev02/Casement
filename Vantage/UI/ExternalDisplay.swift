@@ -53,6 +53,7 @@ final class ExternalDisplay {
         self.screen = screen
         Self.log.notice("External display connected: \(Int(screen.size.width), privacy: .public)×\(Int(screen.size.height), privacy: .public) pt @\(screen.scale, privacy: .public)x")
         controller.update()
+        NotificationCenter.default.post(name: DisplayFrameRate.externalDisplayDidChangeNotification, object: nil)
     }
 
     fileprivate func resize(_ screen: Screen) {
@@ -66,6 +67,7 @@ final class ExternalDisplay {
         self.controller = nil
         screen = nil
         Self.log.notice("External display disconnected")
+        NotificationCenter.default.post(name: DisplayFrameRate.externalDisplayDidChangeNotification, object: nil)
     }
 
     /// A session puts its picture on the display, or takes it back (nil). Taking it back is
@@ -85,13 +87,16 @@ final class ExternalDisplay {
     }
 }
 
-/// What a session lends the external display: its picture's layer, and the input controller whose
-/// pointer the display draws for a PC (`LocalCursor`).
+/// What a session lends the external display: its video controller (whose display layer moves here
+/// and whose frame timestamps drive `StreamRefreshHint`), and the input controller whose pointer
+/// the display draws for a PC (`LocalCursor`).
 struct ExternalPicture {
     let owner: ObjectIdentifier
-    let layer: AVSampleBufferDisplayLayer
+    let video: VideoStreamController
     let input: InputController
     var isReady: Bool
+
+    var layer: AVSampleBufferDisplayLayer { video.displayLayer }
 }
 
 /// Takes the external display's scene (`UIWindowSceneSessionRoleExternalDisplayNonInteractive`).
@@ -171,6 +176,8 @@ final class ExternalPictureController: UIViewController {
 /// the way the session view does on the device (`RemoteInteractionView.updateLocalCursor`).
 private final class ExternalPictureView: UIView {
     private var picture: ExternalPicture?
+    private var refreshHint: StreamRefreshHint?
+    private weak var refreshVideo: VideoStreamController?
     private let blackout = CALayer()
     private let cursorLayer = CALayer()
     private var cursorImage: CGImage?
@@ -192,6 +199,7 @@ private final class ExternalPictureView: UIView {
         }
         picture = next
         guard let next else {
+            stopRefreshHint()
             blackout.removeFromSuperlayer()
             cursorLayer.removeFromSuperlayer()
             return
@@ -204,8 +212,37 @@ private final class ExternalPictureView: UIView {
         blackout.isHidden = next.isReady
         CATransaction.commit()
         next.input.onLocalCursorChange = { [weak self] in self?.updateCursor() }
+        updateRefreshHint()
         setNeedsLayout()
         updateCursor()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRefreshHint()
+    }
+
+    private func updateRefreshHint() {
+        guard let picture, window != nil else {
+            stopRefreshHint()
+            return
+        }
+        guard refreshVideo !== picture.video || refreshHint == nil else { return }
+        stopRefreshHint()
+        let hint = StreamRefreshHint(video: picture.video) { [weak self] in
+            self?.window?.windowScene?.screen.maximumFramesPerSecond ?? DisplayFrameRate.screenMaximum()
+        }
+        hint.start { [weak self] target, selector in
+            self?.window?.windowScene?.screen.displayLink(withTarget: target, selector: selector)
+        }
+        refreshHint = hint
+        refreshVideo = picture.video
+    }
+
+    private func stopRefreshHint() {
+        refreshHint?.stop()
+        refreshHint = nil
+        refreshVideo = nil
     }
 
     override func layoutSubviews() {
@@ -284,7 +321,7 @@ struct SessionOnExternalDisplay: ViewModifier {
                 model.isPictureOnExternalDisplay = lends
                 if lends {
                     ExternalDisplay.log.notice("Showing the picture on the connected display")
-                    ExternalDisplay.shared.show(ExternalPicture(owner: owner, layer: model.video.displayLayer, input: model.input,
+                    ExternalDisplay.shared.show(ExternalPicture(owner: owner, video: model.video, input: model.input,
                                                                 isReady: model.hasPicture), from: owner)
                 } else {
                     ExternalDisplay.shared.show(nil, from: owner)

@@ -10,6 +10,9 @@ struct RemoteWindowPicker: View {
     #if os(macOS)
     @State private var icons: [String: NSImage] = [:]
     @FocusState private var listFocused: Bool
+    #else
+    @State private var icons: [String: UIImage] = [:]
+    @State private var iconData: [String: Data] = [:]
     #endif
 
     private var list: WindowList? { model.session.windowChoices }
@@ -45,6 +48,26 @@ struct RemoteWindowPicker: View {
                     Button("Cancel", role: .cancel) { model.disconnect() }
                 }
                 ToolbarItem(placement: .primaryAction) { refresh }
+            }
+            // Decode each app icon once per list (reusing unchanged entries and pruning removed ones)
+            // rather than decoding PNG data on every search keystroke or row re-render.
+            .onChange(of: list, initial: true) { _, newList in
+                let incoming = newList?.icons ?? [:]
+                var nextIcons: [String: UIImage] = [:]
+                var nextData: [String: Data] = [:]
+                nextIcons.reserveCapacity(incoming.count)
+                nextData.reserveCapacity(incoming.count)
+                for (key, data) in incoming {
+                    if iconData[key] == data, let cached = icons[key] {
+                        nextIcons[key] = cached
+                        nextData[key] = data
+                    } else if let decoded = UIImage(data: data) {
+                        nextIcons[key] = decoded
+                        nextData[key] = data
+                    }
+                }
+                icons = nextIcons
+                iconData = nextData
             }
         }
         #endif
@@ -83,7 +106,7 @@ struct RemoteWindowPicker: View {
     private func row(_ item: SharedWindow) -> some View {
         HStack(spacing: 12) {
             Group {
-                if let data = list?.icons[item.iconID], let icon = UIImage(data: data) {
+                if let icon = icons[item.iconID] {
                     Image(uiImage: icon).resizable()
                 } else { fallback }
             }

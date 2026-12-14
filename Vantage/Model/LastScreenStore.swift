@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import ImageIO
 import Observation
+import Synchronization
 import UniformTypeIdentifiers
 import os
 import VantageCore
@@ -26,6 +27,10 @@ final class LastScreenStore {
         didSet {
             guard isEnabled != oldValue else { return }
             defaults.set(isEnabled, forKey: Self.settingKey)
+            writeState.withLock { state in
+                state.isEnabled = isEnabled
+                if !isEnabled { state.globalGeneration &+= 1 }
+            }
             if !isEnabled { removeAll() }
         }
     }
@@ -34,8 +39,22 @@ final class LastScreenStore {
     /// The computers with a picture on disk.
     private(set) var stored: Set<UUID> = []
 
+    private struct WriteState: Sendable {
+        var isEnabled: Bool
+        var globalGeneration: UInt64 = 0
+        var deviceGenerations: [UUID: UInt64] = [:]
+    }
+
+    private nonisolated final class WriteStateBox: Sendable {
+        private let lock: Mutex<WriteState>
+        init(_ initial: WriteState) { lock = Mutex(initial) }
+        func withLock<R: Sendable>(_ body: (inout WriteState) -> R) -> R { lock.withLock { body(&$0) } }
+    }
+
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let ioQueue = DispatchQueue(label: "vantage.lastscreen.io", qos: .utility)
+    @ObservationIgnored private let writeState: WriteStateBox
     /// Decoded pictures, one per computer in the list at most.
     @ObservationIgnored private var cache: [UUID: CGImage] = [:]
     @ObservationIgnored private var loading: Set<UUID> = []
@@ -45,7 +64,9 @@ final class LastScreenStore {
     init(directory: URL = LastScreenStore.defaultDirectory, defaults: UserDefaults = .standard) {
         self.directory = directory
         self.defaults = defaults
-        isEnabled = defaults.object(forKey: Self.settingKey) as? Bool ?? true
+        let enabled = defaults.object(forKey: Self.settingKey) as? Bool ?? true
+        isEnabled = enabled
+        writeState = WriteStateBox(WriteState(isEnabled: enabled))
         stored = storedIDs()
     }
 
@@ -68,13 +89,15 @@ final class LastScreenStore {
     /// Keeps `data` (an encoded picture, `LastScreenEncoder`) as the computer's last screen.
     func save(_ data: Data, for id: UUID) {
         guard isEnabled else { return }
+        let directory = self.directory
+        let url = fileURL(for: id)
+        writeState.withLock { state in
+            state.deviceGenerations[id, default: 0] &+= 1
+        }
         do {
-            try prepareDirectory()
-            #if os(iOS) || os(visionOS)
-            try data.write(to: fileURL(for: id), options: [.atomic, .completeFileProtection])
-            #else
-            try data.write(to: fileURL(for: id), options: .atomic)
-            #endif
+            try ioQueue.sync {
+                try Self.writeFile(data, to: url, directory: directory)
+            }
             cache[id] = nil
             missing.remove(id)
             stored.insert(id)
@@ -84,16 +107,67 @@ final class LastScreenStore {
         }
     }
 
+    /// Writes `data` off `@MainActor` on the serial I/O queue, dropping stale writes if a newer
+    /// save, removal, or disable happened before the write reached disk.
+    func saveInBackground(_ data: Data, for id: UUID) {
+        guard isEnabled else { return }
+        let directory = self.directory
+        let url = fileURL(for: id)
+        let (globalGen, deviceGen): (UInt64, UInt64) = writeState.withLock { state in
+            let next = state.deviceGenerations[id, default: 0] &+ 1
+            state.deviceGenerations[id] = next
+            return (state.globalGeneration, next)
+        }
+        let stateLock = writeState
+        let log = self.log
+        ioQueue.async { [weak self] in
+            let stillCurrent = stateLock.withLock { state in
+                state.isEnabled && state.globalGeneration == globalGen && state.deviceGenerations[id] == deviceGen
+            }
+            guard stillCurrent else { return }
+            do {
+                try Self.writeFile(data, to: url, directory: directory)
+                Task { @MainActor [weak self] in
+                    guard let self, self.isEnabled, LastScreenStore.isListed?(id) ?? true else { return }
+                    let current = self.writeState.withLock { state in
+                        state.isEnabled && state.globalGeneration == globalGen && state.deviceGenerations[id] == deviceGen
+                    }
+                    guard current else { return }
+                    self.cache[id] = nil
+                    self.missing.remove(id)
+                    self.stored.insert(id)
+                    self.revisions[id, default: 0] += 1
+                }
+            } catch {
+                log.error("couldn't keep a last screen: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// Deletes one computer's picture (the computer was removed).
     func remove(_ id: UUID) {
-        try? FileManager.default.removeItem(at: fileURL(for: id))
+        let url = fileURL(for: id)
+        writeState.withLock { state in
+            state.deviceGenerations[id, default: 0] &+= 1
+        }
+        ioQueue.sync {
+            try? FileManager.default.removeItem(at: url)
+        }
         forget(id)
     }
 
     /// Deletes every picture (the setting was turned off).
     func removeAll() {
-        let ids = storedIDs().union(cache.keys)
-        try? FileManager.default.removeItem(at: directory)
+        let directory = self.directory
+        writeState.withLock { state in
+            state.globalGeneration &+= 1
+            state.deviceGenerations.removeAll()
+        }
+        let ids: Set<UUID> = ioQueue.sync {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+            try? FileManager.default.removeItem(at: directory)
+            return Set(names.compactMap(UUID.init(uuidString:)))
+        }.union(cache.keys).union(stored)
         for id in ids { forget(id) }
         log.info("deleted every last screen")
     }
@@ -131,13 +205,19 @@ final class LastScreenStore {
         if revisions[id] != nil { revisions[id, default: 0] += 1 }
     }
 
-    private func prepareDirectory() throws {
-        guard !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var url = directory
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try url.setResourceValues(values)
+    nonisolated private static func writeFile(_ data: Data, to url: URL, directory: URL) throws {
+        if !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var dirURL = directory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try dirURL.setResourceValues(values)
+        }
+        #if os(iOS) || os(visionOS)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: url, options: .atomic)
+        #endif
     }
 
     nonisolated private static func decode(_ url: URL) -> CGImage? {

@@ -482,55 +482,17 @@ struct ControlStrip: View {
     }
 
     /// Opens the Files picker (on iPhone and iPad, a compact popover choosing Files or Photos).
-    /// While files are moving, a thin ring round the glyph fills with their progress. Dimmed, with
-    /// the reason as its VoiceOver hint, when the computer can't take files.
-    private var sendFileButton: some View {
-        Button {
-            guarded {
-                #if os(iOS)
-                isChoosingSendSource = true
-                #else
-                files.onSend()
-                afterAction(.sendFile)
-                #endif
-            }
-        } label: {
-            Image(systemName: StripItem.sendFile.symbol)
-                .overlay {
-                    if let fraction = files.progress {
-                        SendFileProgressRing(fraction: fraction)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(.easeOut(duration: 0.2), value: files.progress == nil)
-        }
-        .buttonStyle(StripButtonStyle(isDimmed: files.unavailableReason != nil))
-        .disabled(files.unavailableReason != nil)
-        .help(StripItem.sendFile.label)
-        .accessibilityLabel(StripItem.sendFile.label)
-        .accessibilityValue(files.progress.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
+    /// Isolated in its own leaf view so 10 Hz transfer progress updates only re-evaluate this
+    /// button rather than `ControlStrip` or `RemoteSessionLayout`.
+    @ViewBuilder private var sendFileButton: some View {
         #if os(iOS)
-        .accessibilityHint(files.unavailableReason ?? "Choose files or photos on \(LocalDevice.this) to send to \(noun.the).")
-        .popover(isPresented: $isChoosingSendSource) {
-            SendSourcePopover(hasTransfers: files.hasTransfers,
-                              onChooseFiles: { pickSendSource { files.onSend() } },
-                              onChoosePhotos: { pickSendSource { files.onSendPhotos() } },
-                              onShowTransfers: { pickSendSource { files.onShowTransfers() } })
-                .presentationCompactAdaptation(.popover)
-        }
+        SendFileStripButton(files: files, noun: noun, tapGuard: tapGuard,
+                            isChoosingSendSource: $isChoosingSendSource,
+                            onPickSource: { pickSendSource($0) })
         #else
-        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.the).")
-        .contextMenu {
-            Button(action: files.onSend) {
-                Label("Send Files…", systemImage: StripItem.sendFile.symbol)
-            }
-            .disabled(files.unavailableReason != nil)
-            Button(action: files.onShowTransfers) {
-                Label("Transfers…", systemImage: "arrow.up.arrow.down")
-            }
-        }
+        SendFileStripButton(files: files, noun: noun, tapGuard: tapGuard,
+                            onAfterSend: { afterAction(.sendFile) })
         #endif
-        .accessibilityIdentifier("session.toolbar.sendFile")
     }
 
     #if os(iOS)
@@ -1200,6 +1162,70 @@ private struct DictationStripButton: View {
             .accessibilityHint("Hold to talk, or \(LocalDevice.tap) to start and \(LocalDevice.tap) again to stop.")
             .accessibilityAction { onPress(.toggle) }
             .accessibilityIdentifier("session.toolbar.dictate")
+    }
+}
+
+/// Leaf button for Send File so 10 Hz `FileTransferController.transfers` progress ticks only
+/// invalidate this button instead of `ControlStrip` or `RemoteSessionLayout`.
+private struct SendFileStripButton: View {
+    let files: SendFileAction
+    let noun: HostNoun
+    let tapGuard: StripTapGuard?
+    #if os(iOS)
+    @Binding var isChoosingSendSource: Bool
+    let onPickSource: (@escaping @MainActor () -> Void) -> Void
+    #else
+    let onAfterSend: () -> Void
+    #endif
+
+    var body: some View {
+        let fraction = files.liveProgress
+        Button {
+            if tapGuard?.allowsTap ?? true {
+                #if os(iOS)
+                isChoosingSendSource = true
+                #else
+                files.onSend()
+                onAfterSend()
+                #endif
+            }
+        } label: {
+            Image(systemName: StripItem.sendFile.symbol)
+                .overlay {
+                    if let fraction {
+                        SendFileProgressRing(fraction: fraction)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: fraction == nil)
+        }
+        .buttonStyle(StripButtonStyle(isDimmed: files.unavailableReason != nil))
+        .disabled(files.unavailableReason != nil)
+        .help(StripItem.sendFile.label)
+        .accessibilityLabel(StripItem.sendFile.label)
+        .accessibilityValue(fraction.map { "Sending, \(Int(($0 * 100).rounded())) percent" } ?? "")
+        #if os(iOS)
+        .accessibilityHint(files.unavailableReason ?? "Choose files or photos on \(LocalDevice.this) to send to \(noun.the).")
+        .popover(isPresented: $isChoosingSendSource) {
+            SendSourcePopover(hasTransfers: files.liveHasTransfers,
+                              onChooseFiles: { onPickSource { files.onSend() } },
+                              onChoosePhotos: { onPickSource { files.onSendPhotos() } },
+                              onShowTransfers: { onPickSource { files.onShowTransfers() } })
+                .presentationCompactAdaptation(.popover)
+        }
+        #else
+        .accessibilityHint(files.unavailableReason ?? "Choose files on \(LocalDevice.this) to send to \(noun.the).")
+        .contextMenu {
+            Button(action: files.onSend) {
+                Label("Send Files…", systemImage: StripItem.sendFile.symbol)
+            }
+            .disabled(files.unavailableReason != nil)
+            Button(action: files.onShowTransfers) {
+                Label("Transfers…", systemImage: "arrow.up.arrow.down")
+            }
+        }
+        #endif
+        .accessibilityIdentifier("session.toolbar.sendFile")
     }
 }
 

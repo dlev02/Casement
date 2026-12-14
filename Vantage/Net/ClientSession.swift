@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import Synchronization
 import VantageCore
 import os
 
@@ -109,7 +110,25 @@ final class ClientSession {
         /// Too many wrong pairing codes: someone at the computer must allow pairing again.
         case pairingLocked
     }
-    private(set) var lastRTTMillis: Double = 0
+    private struct FastPathState: Sendable {
+        var isHeldInBackground = false
+        var awaitingResumedFrame = false
+        var needsStreamAnswerNotification = false
+        var lastRTTMillis: Double = 0
+    }
+
+    private nonisolated final class FastPathStateBox: Sendable {
+        private let lock = Mutex(FastPathState())
+        func withLock<R: Sendable>(_ body: (inout FastPathState) -> R) -> R { lock.withLock { body(&$0) } }
+    }
+
+    @ObservationIgnored private let fastPathState = FastPathStateBox()
+
+    /// Latest round-trip time measured from ping/pong, stored off `@Observable` so 4 Hz pongs
+    /// never invalidate SwiftUI views; `ConnectionDetails` snapshots it at 1 Hz.
+    var lastRTTMillis: Double {
+        fastPathState.withLock { $0.lastRTTMillis }
+    }
     /// How the current connection reaches the computer; nil until one is open.
     private(set) var route: HostRoute?
     /// Where the current connection actually goes (Tailscale, a private network, …); nil until one is open.
@@ -148,7 +167,13 @@ final class ClientSession {
     /// answers the stream request (status, stream config, or video) or it has lasted a while, not
     /// merely once the handshake passes: an older host whose display is asleep accepts, then
     /// drops every stream request, and resetting at the handshake retried it every 1.6 s forever.
-    private(set) var reconnectAttempts = 0
+    private(set) var reconnectAttempts = 0 {
+        didSet {
+            if reconnectAttempts == 0 {
+                fastPathState.withLock { $0.needsStreamAnswerNotification = false }
+            }
+        }
+    }
     /// Wait before reconnect attempt `n` (tests shorten it).
     var reconnectDelay: (Int) -> Duration = { attempt in .seconds(min(pow(1.6, Double(attempt)), 15)) }
     private var connectionTask: Task<Void, Never>?
@@ -157,6 +182,10 @@ final class ClientSession {
 
     /// Called with each decoded video message (config/frame) so the renderer can consume it.
     var onVideo: ((Message) -> Void)?
+    /// Inline fast-path for video messages (`.videoConfig`, `.videoFrame`, `.stillFrame`), invoked
+    /// synchronously on the channel's serial receive queue without hopping to `@MainActor`. When
+    /// nil, video messages fall through to `onVideo` on `@MainActor`.
+    var onVideoFastPath: (@Sendable (Message) -> Void)?
     /// Where the host's pointer is and whether it shows (hosts with `cursorShapes` only).
     var onCursor: ((CursorPosition) -> Void)?
     /// The host's pointer for this view to draw itself, so it moves with the mouse at once instead
@@ -168,6 +197,10 @@ final class ClientSession {
     /// Mac audio (`audioConfig`, then `audioPacket`s) for the player. Only flows after
     /// `setMacAudio(true)` on a host that offers audio.
     var onAudio: ((Message) -> Void)?
+    /// Inline fast-path for audio messages (`.audioConfig`, `.audioPacket`), invoked synchronously
+    /// on the channel's serial receive queue. When nil, audio falls through to `onAudio` on
+    /// `@MainActor`.
+    var onAudioFastPath: (@Sendable (Message) -> Void)?
     /// The Apps rail and text focus (`appList`, `appIcon`, `textFocus`). Only flows after the
     /// device subscribed or asked (`appCommand`, `windowOptions`).
     var onApps: ((Message) -> Void)?
@@ -202,6 +235,8 @@ final class ClientSession {
     /// False for Macs and hosts that don't say.
     var hostBlocksAdminApps: Bool { capabilities?.canControlAdminApps == false }
 
+    @ObservationIgnored private var frameRateObservers: [any NSObjectProtocol] = []
+
     init(identity: DeviceIdentity? = nil, files: FileTransferController? = nil) {
         let identity = identity ?? ClientIdentity.current
         self.identity = identity
@@ -210,10 +245,18 @@ final class ClientSession {
         self.fileLink = FileLink(files: files ?? FileTransferController(), identity: identity,
                                  clientName: deviceName, clientModel: deviceModel)
         for name in DisplayFrameRate.changeNotifications {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.frameRateMayHaveChanged() }
             }
+            frameRateObservers.append(observer)
         }
+    }
+
+    isolated deinit {
+        for observer in frameRateObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        frameRateObservers.removeAll()
     }
 
     /// Moves files to `link` (the Mac's shared one) before connecting.
@@ -312,11 +355,19 @@ final class ClientSession {
     /// Connected After Leaving): the state stays `connected`, so nothing on screen changes, and
     /// the host is asked to hold the stream. Ended by `resumeFromHold` (back in time) or
     /// `suspendForBackground` (the time ran out).
-    private(set) var isHeldInBackground = false
+    private(set) var isHeldInBackground = false {
+        didSet {
+            fastPathState.withLock { $0.isHeldInBackground = isHeldInBackground }
+        }
+    }
     /// The host holds video and sound on request (`streamPause`). False for older hosts and a PC.
     var hostOffersStreamPause: Bool { capabilities?.streamPause == true }
     /// Since the resume, no frame has come yet; checked by `watchForResumedPicture`.
-    private var awaitingResumedFrame = false
+    private var awaitingResumedFrame = false {
+        didSet {
+            fastPathState.withLock { $0.awaitingResumedFrame = awaitingResumedFrame }
+        }
+    }
     private var resumedPictureCheck: Task<Void, Never>?
     /// How long the picture may stay as it was left after a resume before the connection is
     /// taken for dead and made again (tests shorten it).
@@ -402,6 +453,7 @@ final class ClientSession {
         fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a Mac that allows it
         let oldChannel = channel
         channel = nil
+        oldChannel?.setFastPathHandler(nil)
         state = .idle
         clearWindow()
         activeConfig = nil
@@ -592,6 +644,7 @@ final class ClientSession {
             self.stopAwaitingFittedStream()
             // A rotated viewport might otherwise be forgotten if the old request never answered.
             self.requestLatestFitIfNeeded()
+            self.frameRateMayHaveChanged()
         }
     }
 
@@ -610,6 +663,7 @@ final class ClientSession {
             sendStreamRequest(useVirtualDisplay: true)
         } else {
             stopAwaitingFittedStream()
+            frameRateMayHaveChanged()
         }
     }
 
@@ -730,7 +784,8 @@ final class ClientSession {
                 var identityChanged: ProtocolErrorMessage?
                 while opened == nil, !remaining.isEmpty {
                     var refused = false
-                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session", refused: &refused) else {
+                    guard let (index, connected) = await HostRoute.connectFirst(remaining, label: "vantage.client.session",
+                                                                                maxBufferedMessages: 128, refused: &refused) else {
                         if let identityChanged { throw identityChanged }
                         // Logged, so no name: "refused" is what `failure(of:)` looks for.
                         throw ChannelError.connectionFailed(refused ? "the computer refused the connection" : "no route to the computer answered")
@@ -779,6 +834,7 @@ final class ClientSession {
                     return // Leave the pairing prompt visible until the user submits a code.
                 }
                 curtainStatus = nil
+                installFastPath(on: channel, connectionID: id)
                 if isWindowSession {
                     guard capabilities?.windowSharing == true, hostPlatform == .macOS, displays.isEmpty else {
                         throw ProtocolErrorMessage(code: "window", message: "Update Casement Host on the Mac to open a window.")
@@ -809,7 +865,11 @@ final class ClientSession {
                         try await channel.send(.curtainRequest(CurtainRequest(enabled: true)))
                     }
                 }
-                guard connectionID == id, !Task.isCancelled else { await channel.close(); return }
+                guard connectionID == id, !Task.isCancelled else {
+                    channel.setFastPathHandler(nil)
+                    await channel.close()
+                    return
+                }
                 remoteAddress = channel.remoteEndpoint.flatMap(Self.address(of:))
                 let routeName = route?.description ?? "?", pathName = path?.description ?? "?"
                 log.info("signed in over the \(routeName, privacy: .public) route (\(pathName, privacy: .public)\(keys == nil ? "" : ", sealed by Casement", privacy: .public))")
@@ -835,6 +895,7 @@ final class ClientSession {
                 while let message = try await channel.receive() {
                     guard connectionID == id, !Task.isCancelled else { break }
                     if case .disconnect(let goodbye) = message {
+                        channel.setFastPathHandler(nil)
                         await channel.close()
                         self.channel = nil
                         isHeldInBackground = false
@@ -860,6 +921,7 @@ final class ClientSession {
             } catch let handedOff as HandedOff {
                 // Another device's screen signed in while this one was still signing in.
                 timeout?.cancel()
+                channel?.setFastPathHandler(nil)
                 await channel?.close()
                 guard connectionID == id, !Task.isCancelled else { return }
                 log.notice("the screen moved to another device while signing in; not reconnecting")
@@ -869,6 +931,7 @@ final class ClientSession {
                 return
             } catch let error as ProtocolErrorMessage {
                 timeout?.cancel()
+                channel?.setFastPathHandler(nil)
                 await channel?.close()
                 guard connectionID == id, !Task.isCancelled else { return }
                 // The words name the computer ("Studio Mac's identity has changed…"); the code says which refusal.
@@ -886,6 +949,7 @@ final class ClientSession {
                 log.error("connection error: \(error)\(connectedAt.map { " after \(($0.duration(to: .now)).components.seconds) s connected" } ?? "", privacy: .public)")
             }
             timeout?.cancel()
+            channel?.setFastPathHandler(nil)
             await channel?.close()
             guard connectionID == id, !Task.isCancelled else { return }
             self.channel = nil
@@ -1183,9 +1247,90 @@ final class ClientSession {
             displays = list.displays
         case .pong(let pong):
             let now = DispatchTime.now().uptimeNanoseconds
-            lastRTTMillis = Double(now &- pong.echoNanos) / 1_000_000
+            let rtt = Double(now &- pong.echoNanos) / 1_000_000
+            fastPathState.withLock { $0.lastRTTMillis = rtt }
         default:
             break
+        }
+    }
+
+    /// Installs the inline fast-path handler on `channel` right after sign-in and before streaming
+    /// begins so hot-path video, audio, and pong messages bypass `@MainActor` while keeping strict
+    /// wire FIFO order and falling back cleanly when fast-path hooks are nil.
+    private func installFastPath(on channel: MessageChannel, connectionID id: UUID) {
+        let onVideo = onVideoFastPath
+        let onAudio = onAudioFastPath
+        let state = fastPathState
+        state.withLock { s in
+            s.isHeldInBackground = isHeldInBackground
+            s.awaitingResumedFrame = awaitingResumedFrame
+            s.needsStreamAnswerNotification = reconnectAttempts > 0
+        }
+        channel.setFastPathHandler { [weak self] message in
+            switch message {
+            case .pong(let pong):
+                let now = DispatchTime.now().uptimeNanoseconds
+                let rtt = Double(now &- pong.echoNanos) / 1_000_000
+                state.withLock { $0.lastRTTMillis = rtt }
+                return true
+            case .videoConfig, .videoFrame, .stillFrame:
+                guard let onVideo else { return false }
+                let (drop, clearResumed, clearReconnect): (Bool, Bool, Bool) = state.withLock { s in
+                    if s.isHeldInBackground {
+                        switch message {
+                        case .videoFrame, .stillFrame:
+                            return (true, false, false)
+                        default:
+                            break
+                        }
+                    }
+                    var clearResumed = false
+                    if case .videoFrame = message, s.awaitingResumedFrame {
+                        s.awaitingResumedFrame = false
+                        clearResumed = true
+                    }
+                    var clearReconnect = false
+                    if s.needsStreamAnswerNotification {
+                        switch message {
+                        case .videoConfig, .videoFrame:
+                            s.needsStreamAnswerNotification = false
+                            clearReconnect = true
+                        default:
+                            break
+                        }
+                    }
+                    return (false, clearResumed, clearReconnect)
+                }
+                if drop { return true }
+                if clearResumed || clearReconnect {
+                    Task { @MainActor [weak self] in
+                        self?.noteFastPathActivity(connectionID: id, clearedResumedFrame: clearResumed, answeredStream: clearReconnect)
+                    }
+                }
+                onVideo(message)
+                return true
+            case .audioConfig, .audioPacket:
+                guard let onAudio else { return false }
+                if case .audioPacket = message, state.withLock({ $0.isHeldInBackground }) {
+                    return true
+                }
+                onAudio(message)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private func noteFastPathActivity(connectionID id: UUID, clearedResumedFrame: Bool, answeredStream: Bool) {
+        guard connectionID == id else { return }
+        if clearedResumedFrame {
+            awaitingResumedFrame = false
+            resumedPictureCheck?.cancel()
+            resumedPictureCheck = nil
+        }
+        if answeredStream, reconnectAttempts > 0 {
+            reconnectAttempts = 0
         }
     }
 

@@ -819,11 +819,16 @@ final class RemoteInteractionView: UIView {
         input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: heldModifiers)
     }
 
-    /// Every sample UIKit has for `touch` since the last event (up to 240 a second), so a stroke
-    /// keeps its shape at 120 Hz delivery.
+    /// Sends the latest Pencil sample for `touch` (coalescing redundant intermediate sub-frame
+    /// samples when move coalescing is active so 240 Hz Pencil bursts don't flood the channel).
     private func sendStylus(_ touch: UITouch, phase: StylusPhase, event: UIEvent?) {
         stylusLeave?.cancel()
-        let samples = phase == .move ? (event?.coalescedTouches(for: touch) ?? [touch]) : [touch]
+        let samples: [UITouch]
+        if phase == .move, input.moveCoalescingInterval == .zero {
+            samples = event?.coalescedTouches(for: touch) ?? [touch]
+        } else {
+            samples = [touch]
+        }
         for sample in samples {
             let pressure = sample.maximumPossibleForce > 0 ? Double(sample.force / sample.maximumPossibleForce) : (phase == .up ? 0 : 0.5)
             input.stylus(viewPoint: sample.location(in: self), phase: phase, pressure: min(max(pressure, 0), 1), altitude: sample.altitudeAngle,

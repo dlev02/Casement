@@ -58,6 +58,7 @@ final class MacAudioPlayer {
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var statsTask: Task<Void, Never>?
     @ObservationIgnored private var wanted = false
+    @ObservationIgnored private let wantedMirror = Atomic<Bool>(false)
     @ObservationIgnored private var microphoneActive = false
     @ObservationIgnored private var interrupted = false
 
@@ -72,6 +73,7 @@ final class MacAudioPlayer {
     func setWanted(_ on: Bool) {
         guard on != wanted else { return }
         wanted = on
+        wantedMirror.store(on, ordering: .releasing)
         if on {
             status = .starting
             observeSession()
@@ -108,6 +110,44 @@ final class MacAudioPlayer {
         } else if status == .paused {
             startOutput()
         }
+    }
+
+    /// Thread-safe fast-path entry point invoked directly on the transport receive queue.
+    /// Steady-state `.audioPacket` messages decode straight on `MacAudioPipeline` with zero
+    /// `@MainActor` hops; `.audioConfig` configures the decoder inline (preserving FIFO order
+    /// before following packets) and dispatches output setup to `@MainActor`.
+    nonisolated func consumeFastPath(_ message: Message) {
+        switch message {
+        case .audioPacket(let packet):
+            guard wantedMirror.load(ordering: .acquiring) else { return }
+            pipeline.enqueue(packet)
+        case .audioConfig(let config):
+            guard wantedMirror.load(ordering: .acquiring) else { return }
+            if config.unavailable != nil {
+                Task { @MainActor [weak self] in self?.handle(.audioConfig(config)) }
+                return
+            }
+            let configured = pipeline.configureAsync(config)
+            Task { @MainActor [weak self] in
+                self?.finishFastPathAudioConfig(config, configured: configured)
+            }
+        default:
+            break
+        }
+    }
+
+    private func finishFastPathAudioConfig(_ config: AudioConfig, configured: Bool) {
+        guard wanted else {
+            pipeline.stop()
+            return
+        }
+        guard configured else {
+            stopOutput()
+            status = .unavailable("This version of Casement can't play the computer's audio (\(config.codec)). Update Casement.")
+            return
+        }
+        log.info("Mac audio: \(config.codec, privacy: .public) \(config.sampleRate, privacy: .public) Hz, \(config.channels, privacy: .public) ch, \(config.framesPerPacket, privacy: .public) frames/packet, \(config.bitrate / 1000, privacy: .public) kbps")
+        if microphoneActive { status = .paused } else { startOutput() }
     }
 
     /// `audioConfig` and `audioPacket` from `ClientSession.onAudio`.
@@ -163,6 +203,7 @@ final class MacAudioPlayer {
         switch result {
         case .running(let engine, let details):
             self.engine = engine
+            pipeline.setOutputRunning(true)
             status = .playing
             log.info("Mac audio playing: \(details, privacy: .public), started in \(milliseconds, privacy: .public) ms")
         case .failed(let step, let error):
@@ -171,6 +212,7 @@ final class MacAudioPlayer {
             log.info("Mac audio: no audio device in this simulator; playing into a null output")
             pipeline.buffer.reset()
             nullOutput = NullAudioOutput(buffer: pipeline.buffer)
+            pipeline.setOutputRunning(true)
             status = .playing
             #else
             status = .unavailable("This \(LocalDevice.noun) couldn't start playing the computer's sound.")
@@ -179,6 +221,7 @@ final class MacAudioPlayer {
     }
 
     private func stopOutput(releaseSession: Bool = true) {
+        pipeline.setOutputRunning(false)
         #if DEBUG && targetEnvironment(simulator)
         nullOutput?.stop()
         nullOutput = nil
@@ -404,17 +447,39 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
         var jitterP95Ms = 0.0
     }
 
+    /// Fixed-capacity O(1) ring buffer of packet transit times, replacing `Array.removeFirst` and
+    /// allowing lock-free-of-decode-queue stats snapshots without `queue.sync` on `@MainActor`.
+    private struct TransitRing: Sendable {
+        static let capacity = 1_000
+        var samples = [Double](repeating: 0, count: capacity)
+        var writeIndex = 0
+        var count = 0
+        var packets = 0
+
+        mutating func record(_ ms: Double) {
+            packets += 1
+            samples[writeIndex] = ms
+            writeIndex += 1
+            if writeIndex == Self.capacity { writeIndex = 0 }
+            if count < Self.capacity { count += 1 }
+        }
+    }
+
     let buffer = AudioJitterBuffer()
     private let queue = DispatchQueue(label: "vantage.audio.decode", qos: .userInteractive)
     // Queue-confined.
     private var decoder: OpusDecoder?
     private var channels = 2
     private var lastSequence: UInt64?
-    private var packets = 0
-    private var transit: [Double] = []
+    private let transitRing = Mutex(TransitRing())
     private let configured = Atomic(false)
+    private let outputRunning = Atomic(false)
 
     var isConfigured: Bool { configured.load(ordering: .acquiring) }
+
+    func setOutputRunning(_ running: Bool) {
+        outputRunning.store(running, ordering: .releasing)
+    }
 
     /// Nil-safe: returns false for a format this build can't decode.
     func configure(_ config: AudioConfig) -> Bool {
@@ -428,6 +493,19 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
         return true
     }
 
+    /// Non-blocking configuration for the transport fast path: builds the decoder and schedules
+    /// installation on the serial decode queue ahead of any subsequent `enqueue` packets.
+    func configureAsync(_ config: AudioConfig) -> Bool {
+        guard let decoder = OpusDecoder(config: config) else { return false }
+        configured.store(true, ordering: .releasing)
+        queue.async {
+            self.decoder = decoder
+            self.channels = config.channels
+            self.lastSequence = nil
+        }
+        return true
+    }
+
     func stop() {
         configured.store(false, ordering: .releasing)
         queue.async {
@@ -436,9 +514,18 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
         }
     }
 
+    /// Decodes on the queue using the live `outputRunning` flag (fast path).
+    func enqueue(_ packet: AudioPacket) {
+        enqueue(packet, playingOverride: nil)
+    }
+
     /// Decodes on the queue. While output is stopped the packet is still decoded (keeping the
     /// decoder's state continuous) but not buffered.
     func enqueue(_ packet: AudioPacket, playing: Bool) {
+        enqueue(packet, playingOverride: playing)
+    }
+
+    private func enqueue(_ packet: AudioPacket, playingOverride: Bool?) {
         let arrival = DispatchTime.now().uptimeNanoseconds
         queue.async { [self] in
             guard let decoder else { return }
@@ -446,21 +533,22 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
                 decoder.reset() // a gap (shouldn't happen over TCP): don't blend unrelated audio
             }
             lastSequence = packet.sequence
-            packets += 1
-            transit.append(Double(Int64(bitPattern: arrival &- packet.captureNanos)) / 1e6)
-            if transit.count > 1_000 { transit.removeFirst(transit.count - 1_000) }
+            let transitMs = Double(Int64(bitPattern: arrival &- packet.captureNanos)) / 1e6
+            transitRing.withLock { $0.record(transitMs) }
+            let playing = playingOverride ?? outputRunning.load(ordering: .acquiring)
             guard let pcm = decoder.decode(packet.data), playing else { return }
             buffer.push(pcm, channels: channels, captureNanos: packet.captureNanos)
         }
     }
 
     func transitSnapshot() -> Transit {
-        queue.sync {
-            guard !transit.isEmpty else { return Transit(packets: packets) }
-            let sorted = transit.sorted()
-            let p50 = sorted[sorted.count / 2], p95 = sorted[sorted.count * 95 / 100]
-            return Transit(packets: packets, p50Ms: p50, p95Ms: p95, jitterP95Ms: p95 - sorted[0])
+        let (packets, samples): (Int, [Double]) = transitRing.withLock { ring in
+            (ring.packets, ring.count > 0 ? Array(ring.samples[0..<ring.count]) : [])
         }
+        guard !samples.isEmpty else { return Transit(packets: packets) }
+        let sorted = samples.sorted()
+        let p50 = sorted[sorted.count / 2], p95 = sorted[sorted.count * 95 / 100]
+        return Transit(packets: packets, p50Ms: p50, p95Ms: p95, jitterP95Ms: p95 - sorted[0])
     }
 }
 

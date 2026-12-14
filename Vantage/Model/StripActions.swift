@@ -152,11 +152,27 @@ nonisolated enum ClipboardOfferKind: Equatable, Sendable {
 struct SendFileAction {
     /// Nil when the Mac can take files; otherwise why Send File is dimmed.
     var unavailableReason: String?
-    /// Progress of the files moving now (0…1), or nil when nothing is.
+    /// Live transfer controller, read only inside dedicated leaf views so 10 Hz progress updates
+    /// never invalidate `RemoteSessionLayout` or `ControlStrip`.
+    var controller: FileTransferController?
+    /// Fallback progress (0…1) when `controller` is nil (e.g. previews).
     var progress: Double?
-    /// Something has moved (or is moving) this session, so Transfers… is worth offering.
+    /// Fallback flag when `controller` is nil (e.g. previews).
     var hasTransfers = false
     var onSend: () -> Void = {}
     var onSendPhotos: () -> Void = {}
     var onShowTransfers: () -> Void = {}
+
+    /// Reads active transfer progress directly from `controller` (call inside leaf views only).
+    var liveProgress: Double? {
+        guard let controller else { return progress }
+        let active = controller.transfers.filter { $0.state == .active }
+        guard !active.isEmpty else { return nil }
+        return Double(active.reduce(0) { $0 + $1.bytesDone }) / Double(max(1, active.reduce(0) { $0 + $1.byteCount }))
+    }
+
+    /// Reads whether any transfer exists from `controller` (call inside leaf views only).
+    var liveHasTransfers: Bool {
+        controller?.hasTransfers ?? hasTransfers
+    }
 }
