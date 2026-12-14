@@ -851,6 +851,8 @@ nonisolated final class TestClient: Sendable {
 /// Records typed text, paste chords, and key presses with timestamps so tests can verify settle delays.
 private nonisolated final class RecordingInputSink: InputSink, @unchecked Sendable {
     enum Entry: Sendable {
+        case pointer(PointerEvent, ContinuousClock.Instant)
+        case scroll(ScrollEvent, ContinuousClock.Instant)
         case text(String, ContinuousClock.Instant)
         case paste(ContinuousClock.Instant)
         case key(KeyEvent, ContinuousClock.Instant)
@@ -862,10 +864,10 @@ private nonisolated final class RecordingInputSink: InputSink, @unchecked Sendab
     func updateDisplayFrame(_ frame: CGRect) {}
     func updateDisplay(id: UInt32, frame: CGRect) {}
     func followPointer() {}
-    func handle(_ event: PointerEvent) {}
+    func handle(_ event: PointerEvent) { entries.withLock { $0.append(.pointer(event, .now)) } }
     func handle(_ event: StylusEvent) {}
     func handle(_ event: TouchEvent) {}
-    func handle(_ event: ScrollEvent) {}
+    func handle(_ event: ScrollEvent) { entries.withLock { $0.append(.scroll(event, .now)) } }
     func handle(_ event: KeyEvent) { entries.withLock { $0.append(.key(event, .now)) } }
     func typeText(_ text: String) { entries.withLock { $0.append(.text(text, .now)) } }
     func pressPaste() { entries.withLock { $0.append(.paste(.now)) } }
@@ -921,6 +923,48 @@ extension HostSessionTests {
         #expect(firstReturnAt - typedAt >= HostSession.typeTextSettleDelay - .milliseconds(15))
         #expect(secondReturn.keyCode == 0x24 && secondReturn.isDown)
         #expect(secondReturnAt - pastedAt >= HostSession.pasteSettleDelay - .milliseconds(15))
+        await connection.close()
+    }
+
+    /// Fast-path inline handling of pointer moves, scrolls, and pings must preserve strict wire
+    /// FIFO ordering relative to clicks, releases, keys, and control messages.
+    @Test func fastPathInputPreservesStrictFIFOOrderWithClicksAndKeys() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(makeInputSink: { _, _ in sink })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+
+        // Back-to-back mixed fast-path (move/scroll/ping) and slow-path (down/up/key) stream.
+        try await connection.send(.pointerEvent(PointerEvent(action: .move, button: .left, x: 10, y: 10, clickCount: 0, modifiers: [])))
+        try await connection.send(.pointerEvent(PointerEvent(action: .down, button: .left, x: 20, y: 20, clickCount: 1, modifiers: [])))
+        try await connection.send(.pointerEvent(PointerEvent(action: .move, button: .left, x: 30, y: 30, clickCount: 0, modifiers: [])))
+        try await connection.send(.pointerEvent(PointerEvent(action: .up, button: .left, x: 40, y: 40, clickCount: 1, modifiers: [])))
+        try await connection.send(.scrollEvent(ScrollEvent(phase: .changed, momentum: .none, isContinuous: true, deltaX: 0, deltaY: 12, x: 40, y: 40, modifiers: [])))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x00, isDown: true, modifiers: [])))
+        try await connection.send(.pointerEvent(PointerEvent(action: .move, button: .left, x: 50, y: 50, clickCount: 0, modifiers: [])))
+        try await connection.send(.ping(Ping(sentAtNanos: 123_456)))
+        guard case .pong(let pong) = try await next(.pong, on: connection) else { throw Failure.unexpected }
+        #expect(pong.echoNanos == 123_456)
+
+        let deadline = ContinuousClock.now + .seconds(3)
+        while sink.recorded.count < 7, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let log = sink.recorded
+        #expect(log.count == 7)
+        let labels = log.map { entry -> String in
+            switch entry {
+            case .pointer(let e, _): "\(e.action):\(Int(e.x))"
+            case .scroll: "scroll"
+            case .key(let e, _): "key:\(e.keyCode)"
+            case .text: "text"
+            case .paste: "paste"
+            }
+        }
+        #expect(labels == ["move:10", "down:20", "move:30", "up:40", "scroll", "key:0", "move:50"])
         await connection.close()
     }
 }

@@ -78,4 +78,11 @@ struct StillFrameEncoderTests {
         #expect(StillFrameEncoder.encode(Self.photo, maxBytes: 50_000) == nil)
         #expect(StillFrameEncoder.encode(Self.interface, maxBytes: 0) == nil)
     }
+
+    @Test func byteBudgetIsOneSixthSecondOfBitrateCappedAtHardCap() {
+        #expect(StillFrameEncoder.byteBudget(forBitrateKbps: 0) == 0)
+        #expect(StillFrameEncoder.byteBudget(forBitrateKbps: 12_000) == 250_000)
+        #expect(StillFrameEncoder.byteBudget(forBitrateKbps: 24_000) == 500_000)
+        #expect(StillFrameEncoder.byteBudget(forBitrateKbps: 60_000) == StillFrameEncoder.hardCap)
+    }
 }

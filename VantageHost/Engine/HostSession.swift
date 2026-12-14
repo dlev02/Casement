@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreVideo
+import Darwin
 import Foundation
 import Synchronization
 import VantageCore
@@ -39,16 +40,22 @@ actor HostSession {
     /// An input-only session: no capture, input from wherever the pointer is.
     private var isInputOnly = false
     /// Non-nil for the entire lifetime of a window session, including its empty picker.
-    private var windowSession: (any HostWindowSession)? { didSet { held.withLock { $0.window = windowSession } } }
-    private var windowID: UUID?
+    private var windowSession: (any HostWindowSession)? { didSet { held.withLock { $0.window = windowSession }; fastPath.setWindowSession(windowSession != nil) } }
+    private var windowID: UUID? { didSet { fastPath.setHasSelectedWindow(windowID != nil) } }
     private var pendingResize: Viewport?
     private var windowAudio: (@Sendable () -> any AudioSource)?
-    private var windowEnding = false
-    private var windowPaused = false
+    private var windowEnding = false { didSet { fastPath.setWindowEnding(windowEnding) } }
+    private var windowPaused = false { didSet { fastPath.setWindowPaused(windowPaused) } }
+    private var windowStillVisible: (@Sendable () -> Bool)? { didSet { fastPath.setWindowStillVisible(windowStillVisible) } }
     private var windowInputPaused: Bool { windowSession != nil && (isPaused || windowPaused || windowEnding) }
     private let onEnded: @Sendable (HostSession) -> Void
 
-    private var state: State = .handshaking
+    private var state: State = .handshaking {
+        didSet {
+            fastPath.setSessionState(streaming: state == .streaming, filesOnly: state == .filesOnly)
+            videoPipeline.setStreaming(state == .streaming)
+        }
+    }
     private var capture: (any FrameSource)? { didSet { if let capture { held.withLock { $0.capture = capture } } } }
     /// Whether the picture shows the pointer (`WindowOptions.showsCursor`): off while the device
     /// is in Direct Touch, where the finger is the pointer. Every capture starts with it.
@@ -57,11 +64,12 @@ actor HostSession {
     /// Bumped by every `stopCapture`; frame, encoder and stall callbacks carry the epoch they were
     /// made in, so a late one from a stopped capture or encoder can't touch its replacement's state.
     private var captureEpoch: UInt64 = 0
-    /// The lifecycle has heard that this capture's encoder works (its first frame); once per capture.
-    private var encoderWorkedNoted = false
-    /// The lifecycle has heard that this capture's encoder failed; once per capture.
-    private var encoderFailureNoted = false
-    private var injector: (any InputSink)? { didSet { held.withLock { $0.injector = injector } } }
+    private var injector: (any InputSink)? {
+        didSet {
+            held.withLock { $0.injector = injector }
+            fastPath.setInjector(injector)
+        }
+    }
     /// The injector, clipboard, capture and encoder again, where `abandon` reaches them without
     /// the actor. Capture and encoder stay until `stopCapture` has finished stopping them, so a
     /// session frozen halfway through a stop can still have them stopped from outside.
@@ -74,9 +82,13 @@ actor HostSession {
         var audio: (any AudioSource)?
     }
     private let held = Mutex(Resources())
-    /// From captured frames to wire frames: two encodes in flight, the latest frame wins, idle
-    /// suppression, keyframes on demand, the adaptive rate and bitrate. One per capture.
-    private var pacer: VideoPacer?
+    /// Off-actor capture → pacer → encoder → send hot path: eliminates per-frame unstructured Tasks
+    /// and `HostSession` actor hops while preserving strict FIFO order and epoch fencing.
+    private let videoPipeline: VideoPipeline
+    /// Nonisolated inbound fast-path gate installed on `MessageChannel`: handles high-rate
+    /// `.pointerEvent` (`.move`/`.moveBy`), `.scrollEvent`, and `.ping` inline on `vantage.channel`
+    /// only when zero slow-path messages are ahead of them, preserving strict wire FIFO order.
+    private let fastPath: InboundFastPath
     /// What is streaming now and the last sample of the pacer's counters, for `liveStats`.
     private var streamFacts: (display: DisplayInfo, codec: VideoCodec, quality: QualityPreset)?
     /// The bitrate this stream started at (its `streamConfig`), what `streamStats` is measured against.
@@ -92,17 +104,10 @@ actor HostSession {
     private var sharpenWatch: Task<Void, Never>?
     /// The client shows a full-RGB still over the video until the next frame (`Hello.features.stillFrame`).
     private var clientTakesStillFrame = false
-    /// When the settled screen's still is due; nil when none is waiting (`armStill`).
-    private var stillDueAt: ContinuousClock.Instant?
     /// Waits for `stillDueAt` and sends the still (`watchStill`).
     private var stillWatch: Task<Void, Never>?
-    /// Bumped by whatever makes a still on its way stale: a change on screen, input, a keyframe
-    /// request, the pointer shown or hidden, a pause or a stop. Checked after every await of the pass.
-    private var stillGeneration: UInt64 = 0
-    /// The video frame the last still was taken over (or given up on), so a still screen gets one.
-    private var stillTakenOver: UInt64?
-    /// How many times the still now due has waited for the link to clear.
-    private var stillLinkWaited = 0
+    /// Off-actor clipboard read/fit task; cancelled on newer copy or teardown.
+    private var clipboardTask: Task<Void, Never>?
     private let power: any HostPowerControl
     private var clipboard: (any HostClipboard)? { didSet { held.withLock { $0.clipboard = clipboard } } }
     private let lockMonitor: any HostStatusMonitor
@@ -121,7 +126,7 @@ actor HostSession {
     private var audioEncoder: AudioEncoder?
     private var audioStartedAt: UInt64 = 0
     /// The device is away for a moment (`streamPause`): no video or sound goes out until it's back.
-    private var isPaused = false
+    private var isPaused = false { didSet { fastPath.setPaused(isPaused) } }
     /// Sound was on (or asked for) when the pause began, so the resume starts it again, fresh.
     private var audioResumes = false
     /// The clipboard as the session started has gone to the device (once; capture restarts don't resend it).
@@ -181,7 +186,8 @@ actor HostSession {
         self.identity = identity
         self.trust = trust
         self.env = environment
-        self.power = environment.makePower()
+        let power = environment.makePower()
+        self.power = power
         self.lockMonitor = environment.makeStatusMonitor()
         self.lifecycle = CaptureLifecycle(restartsByDisplayID: environment.screen.canRestartByDisplayID)
         self.peerDescription = peerDescription
@@ -191,6 +197,9 @@ actor HostSession {
         self.onFileChannel = onFileChannel
         self.onStreaming = onStreaming
         self.onEnded = onEnded
+        let pipeline = VideoPipeline(channel: channel, backlog: videoBacklog, clock: environment.clock)
+        self.videoPipeline = pipeline
+        self.fastPath = InboundFastPath(channel: channel, videoPipeline: pipeline, power: power, agents: environment.agents)
     }
 
     private var now: ContinuousClock.Instant { env.clock.now }
@@ -198,6 +207,32 @@ actor HostSession {
     /// Runs the session on a started channel whose first message, `hello`, the controller has
     /// already read (it reads one message to tell sessions from file channels).
     func run(hello: Hello) async {
+        videoPipeline.setSessionCallbacks(
+            onFrameArrived: { [weak self] epoch in
+                guard let self else { return }
+                Task { await self.firstFrameArrived(epoch: epoch) }
+            },
+            onEncoderWorked: { [weak self] epoch in
+                guard let self else { return }
+                Task { await self.encoderWorked(epoch: epoch) }
+            },
+            onEncoderFailed: { [weak self] reason, epoch in
+                guard let self else { return }
+                Task { await self.encoderFailed(reason: reason, epoch: epoch) }
+            },
+            onStartStallWatch: { [weak self] epoch in
+                guard let self else { return }
+                Task { await self.watchStall(epoch: epoch) }
+            },
+            onStartSharpenWatch: { [weak self] epoch in
+                guard let self else { return }
+                Task { await self.watchSharpen(epoch: epoch) }
+            },
+            onStartStillWatch: { [weak self] epoch in
+                guard let self else { return }
+                Task { await self.watchStill(epoch: epoch) }
+            }
+        )
         // A peer that says hello and then nothing (or never signs in) would otherwise hold a
         // session, and its buffers, open for as long as it liked; the whole handshake gets one limit.
         let deadline = Task { [channel, clock = env.clock] in
@@ -242,6 +277,11 @@ actor HostSession {
             }
             throw SessionError.versionMismatch
         }
+        // Install the inline fast-path gate before sending the challenge: the client cannot send
+        // `authenticate` or any post-auth traffic until it receives `challenge.nonce`, so every
+        // subsequent message is tracked by `fastPath` in strict wire FIFO order.
+        let fastPath = self.fastPath
+        channel.setFastPathHandler { message in fastPath.tryConsume(message) }
         if let keys = pending.sessionKeys {
             // Everything after the challenge is sealed; the device's answer already is.
             sessionKeys = keys
@@ -249,7 +289,9 @@ actor HostSession {
         } else {
             try await channel.send(.challenge(challenge))
         }
-        guard case let .authenticate(auth)? = try await channel.receive() else { throw SessionError.badHandshake }
+        let authMessage = try await channel.receive()
+        fastPath.finishSlowMessage()
+        guard case let .authenticate(auth)? = authMessage else { throw SessionError.badHandshake }
         let kind: SessionAdmission.Kind
         switch pending.finish(auth, pairing: trust) {
         case .refused(let result, let delay):
@@ -366,6 +408,7 @@ actor HostSession {
             clientModel = hello.deviceModel
             clientKey = DeviceIdentity.fingerprint(of: hello.clientPublicKey)
             isInputOnly = true
+            fastPath.setInputOnly(true)
             // No display list (that would need Screen Recording) and no capture: positions are
             // the pointer's own from here on.
             if let makeInputSink = env.makeInputSink {
@@ -393,6 +436,7 @@ actor HostSession {
     /// of awaiting checks the state again before it acts.
     private func receiveLoop() async throws {
         while state == .streaming, let message = try await channel.receive() {
+            defer { fastPath.finishSlowMessage() }
             guard state == .streaming, !windowEnding else { return }
             if windowSession != nil {
                 // No desktop commands, display requests, agent approvals, virtual touch, apps,
@@ -419,8 +463,7 @@ actor HostSession {
                 }
                 await dispatch(.selectionRequested(select))
             case .pointerEvent(let event):
-                pacer?.noteInput()
-                interruptStill()
+                videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
                 if event.action == .down, usesWindowAssist {
@@ -429,13 +472,11 @@ actor HostSession {
                     env.windows?.clicked(ObjectIdentifier(self), at: point)
                 }
             case .scrollEvent(let event):
-                pacer?.noteInput()
-                interruptStill()
+                videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
             case .keyEvent(let event):
-                pacer?.noteInput()
-                interruptStill()
+                videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if event.isDown, let deadline = textSettleDeadline {
                     textSettleDeadline = nil
@@ -458,13 +499,11 @@ actor HostSession {
                 }
                 #endif
             case .stylusEvent(let event):
-                pacer?.noteInput()
-                interruptStill()
+                videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.phase == .up || event.phase == .leave) { injector?.handle(event) }
             case .touchEvent(let event):
-                pacer?.noteInput()
-                interruptStill()
+                videoPipeline.noteInput()
                 env.agents?.humanInput()
                 let lifting = event.contacts.allSatisfy { $0.phase == .up || $0.phase == .cancel }
                 if admitsInput(isRelease: lifting) { injector?.handle(event) }
@@ -482,7 +521,7 @@ actor HostSession {
                 #endif
             case .textInput(let input):
                 env.agents?.humanInput()
-                interruptStill()
+                videoPipeline.interruptStill()
                 guard admitsInput(isRelease: false), let injector else { break }
                 // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
                 // Chromium and Electron apps drop keys from a fast burst of typed text.
@@ -507,9 +546,9 @@ actor HostSession {
                 let waiting = videoBacklog.takePeak()
                 let backlogged = waiting >= SendBacklog.fullAt
                 if backlogged { log.info("send backlog: \(waiting) video frames waiting for the network") }
-                let before = pacer?.bitrateKbps
-                pacer?.apply(feedback: feedback, backlogged: backlogged)
-                reportBitrate(since: before)
+                if let stats = videoPipeline.apply(feedback: feedback, backlogged: backlogged) {
+                    reportBitrate(stats)
+                }
             case .requestKeyframe:
                 requestKeyframe()
             case .hostCommand(let command):
@@ -623,8 +662,7 @@ actor HostSession {
             log.info("pointer \(shows ? "shown" : "hidden", privacy: .public) in the picture")
             capture?.updateShowsCursor(shows)
             // A still already on the device shows the pointer as it was: take another.
-            stillTakenOver = nil
-            interruptStill()
+            videoPipeline.clearStillTakenOverAndInterrupt()
         }
         guard windowSession == nil, let windows = env.windows else { return }
         usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
@@ -648,6 +686,7 @@ actor HostSession {
     private func filesOnlyLoop() async throws {
         var ignored = 0
         while state == .filesOnly, let message = try await channel.receive() {
+            defer { fastPath.finishSlowMessage() }
             switch message {
             case .ping(let ping):
                 channel.sendDetached(.pong(Pong(echoNanos: ping.sentAtNanos)))
@@ -703,7 +742,7 @@ actor HostSession {
             windowPaused = paused
             if paused {
                 injector?.releaseAll()
-                interruptStill()
+                videoPipeline.interruptStill()
             } else {
                 requestKeyframe()
             }
@@ -713,7 +752,7 @@ actor HostSession {
         case .unavailable:
             windowEnding = true
             injector?.releaseAll()
-            pacer?.pause()
+            videoPipeline.pause()
             let status = lockMonitor.currentStatus()
             let reason: WindowEndReason
             if status.isScreenLocked { reason = .locked }
@@ -753,8 +792,10 @@ actor HostSession {
             window = target
             chosen = target.geometry
             windowAudio = target.makeAudio
+            windowStillVisible = target.stillVisible
         } else {
             window = nil
+            windowStillVisible = nil
             chosen = try await env.screen.resolve(select, for: ObjectIdentifier(self))
         }
         guard state == .streaming else {
@@ -775,11 +816,11 @@ actor HostSession {
         let epoch = captureEpoch
         let encoder = env.makeVideoEncoder(.init(codec: codec, width: chosen.pixelWidth, height: chosen.pixelHeight, fps: startFPS,
                                                  bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP))
+        let pipeline = videoPipeline
         // VideoToolbox makes the session on the encoder's own thread; this actor waits without
-        // lending it its thread. Answers come back through a task, never inside a call to it.
-        try await encoder.start { [weak self] outcome in
-            guard let self else { return }
-            Task { await self.emit(outcome, epoch: epoch) }
+        // lending it its thread. Outcomes flow straight into `VideoPipeline` without actor hops.
+        try await encoder.start { outcome in
+            pipeline.emit(outcome, epoch: epoch)
         }
         guard epoch == captureEpoch, state == .streaming else {
             // Stopped or ended while the encoder was starting: this encoder belongs to nothing.
@@ -787,19 +828,10 @@ actor HostSession {
             throw state == .streaming ? CaptureError.stoppedWhileStarting : SessionError.closed
         }
         self.encoder = encoder
-        let backlog = videoBacklog
-        pacer = VideoPacer(encoder: encoder, adaptive: adaptive, fps: startFPS, maxInFlight: 2,
-                           waitForFirstFrame: window != nil, isLinkFull: { backlog.isCapped }) { [weak self, channel] message in
-            guard case .videoFrame = message else { channel.sendDetached(message); return }
-            backlog.sent()
-            channel.send(message) { [weak self] _ in
-                if backlog.taken(), let self {
-                    Task { await self.linkDrained() }
-                }
-            }
-        }
-        // A stream (re)started while the device is away stays quiet until it's back.
-        if isPaused { pacer?.pause() }
+        pipeline.prepare(epoch: epoch, encoder: encoder, adaptive: adaptive, fps: startFPS,
+                         waitForFirstFrame: window != nil, quality: select.quality,
+                         startBitrateKbps: adaptive.bitrateKbps,
+                         clientTakesStillFrame: clientTakesStillFrame, isPaused: isPaused)
         // A frame may arrive before `start` returns; the lifecycle credits it to this start.
 
         let frame = CGRect(x: chosen.originX, y: chosen.originY, width: Double(chosen.pointWidth), height: Double(chosen.pointHeight))
@@ -820,11 +852,11 @@ actor HostSession {
         // Known as the current capture before it starts, so a stop that fires while it's starting
         // (`captureStopped` checks the id) isn't lost.
         self.capture = capture
+        pipeline.attachCapture(capture, epoch: epoch)
         capture.updateShowsCursor(wantsShowsCursor)
         do {
-            try await capture.start(onFrame: { [weak self] frame in
-                guard let self else { return }
-                Task { await self.ingest(frame, epoch: epoch) }
+            try await capture.start(onFrame: { frame in
+                pipeline.ingest(frame, epoch: epoch)
             }, onStop: { [weak self] error in
                 guard let self else { return }
                 let reason = error.map { Self.describe($0) } ?? "stopped"
@@ -856,6 +888,7 @@ actor HostSession {
             throw CaptureError.stoppedWhileStarting
         }
         streamFacts = (chosen, codec, select.quality)
+        pipeline.beginEmitting(epoch: epoch)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
     }
@@ -875,78 +908,53 @@ actor HostSession {
         // copied on the device since.
         guard !sentInitialClipboard, windowSession == nil else { return }
         sentInitialClipboard = true
-        let initial = clipboard.currentPayload()
-        if !initial.isEmpty { sendClipboard(initial) }
+        clipboardTask?.cancel()
+        clipboardTask = Task { [weak self] in
+            let initial = await Self.readAndFitInitialClipboard(clipboard)
+            guard !Task.isCancelled, let self, let initial else { return }
+            await self.deliverFittedClipboard(initial.payload, trimmed: initial.trimmed)
+        }
     }
 
-    private func ingest(_ frame: CapturedFrame, epoch: UInt64) {
-        guard epoch == captureEpoch else { return } // a frame from a capture that was stopped
+    private func firstFrameArrived(epoch: UInt64) async {
+        guard epoch == captureEpoch, state == .streaming else { return }
         let decisions = lifecycle.handle(.frameArrived, now: now)
-        if !decisions.isEmpty { Task { await self.apply(decisions) } }
+        fastPath.setDisplayAsleep(lifecycle.isDisplayAsleep)
+        if !decisions.isEmpty { await apply(decisions) }
         if !lifecycle.wantsTicks { syncTicker() }
-        if frame.dirtyRatio > VideoPacer.idleDirtyRatio { interruptStill() }
-        if let fps = pacer?.ingest(frame, now: now) { capture?.updateFPS(fps) }
-        checkEncoder()
-        watchStall()
-        watchSharpen()
     }
 
-    private func emit(_ outcome: VideoEncoder.Outcome, epoch: UInt64) {
-        guard epoch == captureEpoch else { return } // a stopped encoder's late word
-        pacer?.encoderReported(outcome, now: now)
-        if case .encoded = outcome, !encoderWorkedNoted {
-            encoderWorkedNoted = true
-            Task { await dispatch(.encoderWorked) }
-        }
-        checkEncoder()
-        watchStall()
-        watchSharpen()
-        armStill()
+    private func encoderWorked(epoch: UInt64) async {
+        guard epoch == captureEpoch, state == .streaming else { return }
+        await dispatch(.encoderWorked)
     }
 
-    /// The pacer gave up on this capture's encoder (`VideoPacer.failureLimit`): the lifecycle
-    /// replaces it after its backoff, or ends the session after `encoderFailureLimit` in a row.
-    /// Through a task, so nothing that reported the failure is re-entered.
-    private func checkEncoder() {
-        guard let pacer, pacer.hasFailed, !encoderFailureNoted else { return }
-        encoderFailureNoted = true
-        let reason = pacer.failureReason, epoch = captureEpoch
+    private func encoderFailed(reason: String, epoch: UInt64) async {
+        guard epoch == captureEpoch, state == .streaming else { return }
         log.error("the video encoder failed: \(reason, privacy: .public)")
-        Task {
-            guard epoch == captureEpoch else { return }
-            await dispatch(.encoderFailed(reason: reason))
-        }
-    }
-
-    private func linkDrained() {
-        pacer?.linkDrained(now: now)
-        watchStall()
-        watchSharpen()
+        await dispatch(.encoderFailed(reason: reason))
     }
 
     /// Tells the device the stream's bitrate whenever it moves (the connection lost frames, or a
     /// quality change moved its floor), measured against what the stream started at, so the
     /// device can say honestly when the picture is held back for the connection. Devices before
     /// this ignore the kind, which they have always decoded.
-    private func reportBitrate(since before: Int?) {
-        guard let pacer, let before, pacer.bitrateKbps != before, streamStartBitrateKbps > 0 else { return }
-        channel.sendDetached(.streamStats(StreamStats(captureFPS: Double(pacer.frameRate), encodeMillis: 0,
-                                                      bitrateKbps: pacer.bitrateKbps, targetBitrateKbps: streamStartBitrateKbps,
-                                                      framesSent: pacer.framesSent, framesSkipped: 0)))
+    private func reportBitrate(_ change: VideoPipeline.BitrateChange) {
+        guard streamStartBitrateKbps > 0 else { return }
+        channel.sendDetached(.streamStats(StreamStats(captureFPS: Double(change.frameRate), encodeMillis: 0,
+                                                      bitrateKbps: change.bitrateKbps, targetBitrateKbps: streamStartBitrateKbps,
+                                                      framesSent: change.framesSent, framesSkipped: 0)))
     }
 
     private func requestKeyframe() {
-        interruptStill()
-        pacer?.requestKeyframe(now: now)
-        watchStall()
-        watchSharpen()
+        videoPipeline.requestKeyframe()
     }
 
     // MARK: Full-RGB still
 
     /// How long a settled screen waits for its full-RGB still: soon on Sharp Text, longer on
     /// Balanced (a pause between keystrokes shouldn't pay for one); Fluid never sends one.
-    static func stillDelay(for quality: QualityPreset) -> Duration? {
+    nonisolated static func stillDelay(for quality: QualityPreset) -> Duration? {
         switch quality {
         case .text, .maximum: .milliseconds(350)
         case .auto: .milliseconds(600)
@@ -954,111 +962,53 @@ actor HostSession {
         }
     }
 
-    /// Whether the screen as the device has it now should get a still: a client that shows them,
-    /// on a quality that sends them, the picture settled (the sharper pass done or given up) and
-    /// not yet covered by one, and the bitrate not held back for the connection. (Whether the
-    /// link is clear is asked when it's due: the frame that settled it is still going out now.)
-    private func stillWanted() -> Bool {
-        guard clientTakesStillFrame, !isPaused, state == .streaming, let pacer, pacer.isSettled,
-              let sequence = pacer.lastSentVideoSequence, sequence != stillTakenOver,
-              let quality = streamFacts?.quality, Self.stillDelay(for: quality) != nil else { return false }
-        return pacer.bitrateKbps * 100 >= streamStartBitrateKbps * 80
-    }
-
-    /// Nothing sent is still waiting for the network.
-    private var linkIsClear: Bool { videoBacklog.waiting == 0 }
-    /// A still that finds the link busy waits this long, at most `stillLinkWaits` times.
-    private static let stillLinkWait: Duration = .milliseconds(100)
-    private static let stillLinkWaits = 10
-
-    /// Starts the wait for a still once `stillWanted`; a wait already running keeps its time.
-    private func armStill() {
-        guard stillDueAt == nil, stillWanted(), let quality = streamFacts?.quality, let delay = Self.stillDelay(for: quality) else { return }
-        stillDueAt = now + delay
-        watchStill()
-    }
-
-    /// Something made a still on its way stale: it's dropped, and the wait starts over from now.
-    private func interruptStill() {
-        stillGeneration &+= 1
-        stillDueAt = nil
-        stillLinkWaited = 0
-        armStill()
-    }
-
     /// Keeps one timer on `stillDueAt`. Input moves the time on without waking it more than once
     /// per delay; it ends once nothing is waiting.
-    private func watchStill() {
-        guard stillDueAt != nil, stillWatch == nil else { return }
-        let epoch = captureEpoch
+    private func watchStill(epoch: UInt64) {
+        guard epoch == captureEpoch, state == .streaming else { return }
+        stillWatch?.cancel()
+        let pipeline = videoPipeline
         stillWatch = Task { [weak self, clock = env.clock] in
             while !Task.isCancelled {
-                guard let self, let due = await self.stillToWatch(epoch: epoch) else { return }
+                guard let due = pipeline.stillToWatch(epoch: epoch) else { return }
                 try? await clock.sleep(for: due - clock.now)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self else { return }
                 await self.sendStillIfDue(epoch: epoch)
             }
         }
-    }
-
-    /// The time the still timer waits for next; nil ends it, with no await between the check and
-    /// clearing it, so a still armed meanwhile starts a new one.
-    private func stillToWatch(epoch: UInt64) -> ContinuousClock.Instant? {
-        guard epoch == captureEpoch, let due = stillDueAt else {
-            if epoch == captureEpoch { stillWatch = nil }
-            return nil
-        }
-        return due
     }
 
     /// The still is due: the screen in full RGB, compressed off the actor, sent only if nothing
     /// changed meanwhile (the generation, the capture, the last frame sent, the link). One that
     /// can't be taken or won't fit is given up on until the screen changes.
     private func sendStillIfDue(epoch: UInt64) async {
-        guard epoch == captureEpoch, let due = stillDueAt, now >= due else { return }
-        stillDueAt = nil
-        guard stillWanted(), let capture, let pacer, let sequence = pacer.lastSentVideoSequence else { return }
-        guard linkIsClear else {
-            // Video still going out: wait for it a little, then leave this picture as it is.
-            stillLinkWaited += 1
-            if stillLinkWaited <= Self.stillLinkWaits { stillDueAt = now + Self.stillLinkWait } else { stillTakenOver = sequence }
-            return
-        }
-        stillLinkWaited = 0
-        let generation = stillGeneration
-        // Half a second of the stream's own bitrate at most: a still never holds the video up longer.
-        let maxBytes = min(StillFrameEncoder.hardCap, pacer.bitrateKbps * 1000 / 8 / 2)
+        guard epoch == captureEpoch, let plan = videoPipeline.beginStillCapture(epoch: epoch) else { return }
+        let maxBytes = StillFrameEncoder.byteBudget(forBitrateKbps: plan.bitrateKbps)
         let started = MonotonicClock.nanos()
-        let image = await capture.captureStillImage()
-        guard stillIsCurrent(epoch: epoch, generation: generation, sequence: sequence) else { return }
+        let image = await plan.capture.captureStillImage()
+        guard videoPipeline.isStillCurrent(epoch: epoch, generation: plan.generation, sequence: plan.sequence) else { return }
         guard let image else {
-            stillTakenOver = sequence
+            videoPipeline.markStillTakenOver(epoch: epoch, generation: plan.generation, sequence: plan.sequence)
             return
         }
         let captured = MonotonicClock.nanos()
         let encoded = await Self.compressStill(image, maxBytes: maxBytes)
-        guard stillIsCurrent(epoch: epoch, generation: generation, sequence: sequence) else { return }
-        stillTakenOver = sequence
+        guard videoPipeline.completeStillCapture(epoch: epoch, generation: plan.generation, sequence: plan.sequence) else { return }
         let millis = { (from: UInt64, to: UInt64) in (to - from) / 1_000_000 }
         guard let encoded else {
             log.info("still of \(image.width)x\(image.height) not sent: over \(maxBytes) bytes (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
             return
         }
-        let still = StillFrame(sequence: sequence, width: UInt32(image.width), height: UInt32(image.height), format: encoded.format, data: encoded.data)
+        let still = StillFrame(sequence: plan.sequence, width: UInt32(image.width), height: UInt32(image.height), format: encoded.format, data: encoded.data)
         let backlog = videoBacklog
+        let pipeline = videoPipeline
         backlog.sent()
-        channel.send(.stillFrame(still)) { [weak self] _ in
-            if backlog.taken(), let self {
-                Task { await self.linkDrained() }
+        channel.send(.stillFrame(still)) { _ in
+            if backlog.taken() {
+                pipeline.linkDrained()
             }
         }
-        log.debug("still \(encoded.format == .png ? "PNG" : "JPEG", privacy: .public) \(encoded.data.count) bytes over frame \(sequence) (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
-    }
-
-    /// Nothing has made the still being taken stale since it began: same capture, no change or
-    /// input since, still wanted, the link clear, and the device's newest frame the one it covers.
-    private func stillIsCurrent(epoch: UInt64, generation: UInt64, sequence: UInt64) -> Bool {
-        epoch == captureEpoch && generation == stillGeneration && stillWanted() && linkIsClear && pacer?.lastSentVideoSequence == sequence
+        log.debug("still \(encoded.format == .png ? "PNG" : "JPEG", privacy: .public) \(encoded.data.count) bytes over frame \(plan.sequence) (capture \(millis(started, captured)) ms, compress \(millis(captured, MonotonicClock.nanos())) ms)")
     }
 
     /// PNG or 4:4:4 JPEG, on a background thread: a 5K PNG takes a third of a second.
@@ -1071,33 +1021,21 @@ actor HostSession {
     /// While frames keep changing the deadline keeps moving and the timer just sleeps again, at
     /// most once per `sharpenDelay`; it ends once nothing is owed or an encode is in flight (the
     /// encoder's answer starts it again).
-    private func watchSharpen() {
-        guard pacer?.sharpenDeadline != nil, sharpenWatch == nil else { return }
-        let epoch = captureEpoch
-        sharpenWatch = Task { [weak self, clock = env.clock] in
+    private func watchSharpen(epoch: UInt64) {
+        guard epoch == captureEpoch, state == .streaming else { return }
+        sharpenWatch?.cancel()
+        let pipeline = videoPipeline
+        let log = self.log
+        sharpenWatch = Task { [clock = env.clock] in
             while !Task.isCancelled {
-                guard let self, let deadline = await self.sharpenToWatch(epoch: epoch) else { return }
+                guard let deadline = pipeline.sharpenToWatch(epoch: epoch) else { return }
                 try? await clock.sleep(for: deadline - clock.now)
                 guard !Task.isCancelled else { return }
-                await self.sharpenIfDue(epoch: epoch)
+                if let qp = pipeline.sharpenIfDue(epoch: epoch) {
+                    log.debug("still screen re-encoded at max QP \(qp)")
+                }
             }
         }
-    }
-
-    /// The deadline the sharpen timer waits for next; nil ends it, with no await between the
-    /// check and clearing it, so a deadline set meanwhile starts a new one.
-    private func sharpenToWatch(epoch: UInt64) -> ContinuousClock.Instant? {
-        guard epoch == captureEpoch, let deadline = pacer?.sharpenDeadline else {
-            if epoch == captureEpoch { sharpenWatch = nil }
-            return nil
-        }
-        return deadline
-    }
-
-    private func sharpenIfDue(epoch: UInt64) {
-        guard epoch == captureEpoch else { return }
-        if let qp = pacer?.sharpenIfDue(now: now) { log.debug("still screen re-encoded at max QP \(qp)") }
-        watchStall()
     }
 
     /// Keeps one timer on the encode the pacer is waiting for. The watch sleeps until the deadline
@@ -1105,34 +1043,18 @@ actor HostSession {
     /// encode was answered does nothing (the pacer checks the id and the deadline); it then
     /// sleeps for the next encode, and ends once the pacer owes nothing. Nothing is made per
     /// frame: one task serves every encode of a capture.
-    private func watchStall() {
-        guard pacer?.outstanding != nil, stallWatch == nil else { return }
-        let epoch = captureEpoch
-        stallWatch = Task { [weak self, clock = env.clock] in
+    private func watchStall(epoch: UInt64) {
+        guard epoch == captureEpoch, state == .streaming else { return }
+        stallWatch?.cancel()
+        let pipeline = videoPipeline
+        stallWatch = Task { [clock = env.clock] in
             while !Task.isCancelled {
-                guard let self, let watch = await self.encodeToWatch(epoch: epoch) else { return }
+                guard let watch = pipeline.encodeToWatch(epoch: epoch) else { return }
                 try? await clock.sleep(for: watch.deadline - clock.now)
                 guard !Task.isCancelled else { return }
-                await self.encodeTimedOut(watch.encodeID, epoch: epoch)
+                pipeline.encodeTimedOut(watch.encodeID, epoch: epoch)
             }
         }
-    }
-
-    /// The encode the watch should wait on next; nil ends the watch, and lets the next encode start
-    /// a new one (no await between the two, so no encode slips through unwatched).
-    private func encodeToWatch(epoch: UInt64) -> (encodeID: UInt64, deadline: ContinuousClock.Instant)? {
-        guard epoch == captureEpoch else { return nil } // a stopped capture's watch
-        guard let outstanding = pacer?.outstanding else {
-            stallWatch = nil
-            return nil
-        }
-        return outstanding
-    }
-
-    private func encodeTimedOut(_ encodeID: UInt64, epoch: UInt64) {
-        guard epoch == captureEpoch else { return } // a stopped capture's timer
-        pacer?.encodeTimedOut(encodeID, now: now)
-        checkEncoder()
     }
 
     /// Holds or brings back the stream for a device that left its screen for a moment. Capture
@@ -1144,17 +1066,14 @@ actor HostSession {
         guard paused != isPaused else { return }
         isPaused = paused
         if paused {
-            pacer?.pause()
+            videoPipeline.pause()
             sharpenWatch?.cancel()
             sharpenWatch = nil
-            interruptStill()
             audioResumes = audioSource != nil
             await stopAudio()
             log.info("stream paused: the device is away")
         } else {
-            pacer?.resume(now: now)
-            watchStall()
-            watchSharpen()
+            videoPipeline.resume()
             log.info("stream resumed with a keyframe")
             if audioResumes, clientTakesAudio, state == .streaming {
                 audioResumes = false
@@ -1163,13 +1082,35 @@ actor HostSession {
         }
     }
 
-    /// Made to fit one frame first: an oversized one would close the connection at the device.
+    /// Made to fit one frame off the session actor first: large images can take tens of
+    /// milliseconds to size/encode, and an oversized frame would close the connection at the device.
     private func sendClipboard(_ payload: ClipboardPayload) {
         guard !windowInputPaused, windowSession == nil || state == .streaming else { return }
-        let (fitted, trimmed) = payload.fittingTheWire()
+        clipboardTask?.cancel()
+        clipboardTask = Task { [weak self] in
+            let (fitted, trimmed) = await Self.fitClipboard(payload)
+            guard !Task.isCancelled, let self else { return }
+            await self.deliverFittedClipboard(fitted, trimmed: trimmed)
+        }
+    }
+
+    private func deliverFittedClipboard(_ fitted: ClipboardPayload, trimmed: ClipboardPayload.Trimmed) {
+        guard !windowInputPaused, windowSession == nil || state == .streaming else { return }
         if !trimmed.isEmpty { log.info("clipboard too large for one message; left out \(trimmed.rawValue, privacy: .public) (1 image, 2 rich text, 4 text)") }
         guard !fitted.isEmpty else { return }
         channel.sendDetached(.clipboard(fitted))
+    }
+
+    @concurrent
+    private nonisolated static func fitClipboard(_ payload: ClipboardPayload) async -> (payload: ClipboardPayload, trimmed: ClipboardPayload.Trimmed) {
+        payload.fittingTheWire()
+    }
+
+    @concurrent
+    private nonisolated static func readAndFitInitialClipboard(_ clipboard: any HostClipboard) async -> (payload: ClipboardPayload, trimmed: ClipboardPayload.Trimmed)? {
+        let initial = clipboard.currentPayload()
+        guard !initial.isEmpty else { return nil }
+        return initial.fittingTheWire()
     }
 
     private func handle(_ command: HostCommand) async {
@@ -1358,7 +1299,9 @@ actor HostSession {
         guard state == .streaming else { return }
         // ScreenCaptureKit intentionally sends no frames for a Stage Manager tile.
         if case .tick = event, windowPaused { return }
-        await apply(lifecycle.handle(event, now: now))
+        let decisions = lifecycle.handle(event, now: now)
+        fastPath.setDisplayAsleep(lifecycle.isDisplayAsleep)
+        await apply(decisions)
         syncTicker()
     }
 
@@ -1397,13 +1340,10 @@ actor HostSession {
                 log.error("giving up on the virtual display for this session (\(reason, privacy: .public)); streaming the main display")
                 await env.screen.restoreDisplays()
             case .applyQuality(let preset):
-                let before = pacer?.bitrateKbps
-                if let fps = pacer?.setQuality(preset, now: now) { capture?.updateFPS(fps) }
-                reportBitrate(since: before)
+                if let change = videoPipeline.setQuality(preset) {
+                    reportBitrate(change)
+                }
                 streamFacts?.quality = preset
-                watchSharpen()
-                stillTakenOver = nil
-                interruptStill()
                 log.info("quality \(preset.rawValue, privacy: .public)")
             case .note(let text):
                 log.info("\(text, privacy: .public)")
@@ -1479,6 +1419,7 @@ actor HostSession {
     /// a second) instead, except releases, which still go through so nothing stays held.
     private func admitsInput(isRelease: Bool) -> Bool {
         if !isRelease, windowInputPaused { return false }
+        if !isRelease, windowSession != nil, windowStillVisible?() == false { return false }
         if isInputOnly {
             // No capture watches the display here; posted events don't light it, so input does.
             if !isRelease, power.isDisplayAsleep { _ = power.wakeDisplay(reason: "input-only session", minimumInterval: .seconds(1)) }
@@ -1545,21 +1486,17 @@ actor HostSession {
     /// mistaken for it, and only the detached objects are stopped.
     private func stopCapture() async {
         captureEpoch &+= 1
-        encoderWorkedNoted = false
-        encoderFailureNoted = false
         let capture = self.capture, encoder = self.encoder
         self.capture = nil
         self.encoder = nil
-        pacer = nil
+        windowStillVisible = nil
+        videoPipeline.reset(toEpoch: captureEpoch)
         stallWatch?.cancel()
         stallWatch = nil
         sharpenWatch?.cancel()
         sharpenWatch = nil
         stillWatch?.cancel()
         stillWatch = nil
-        stillDueAt = nil
-        stillTakenOver = nil
-        stillGeneration &+= 1
         encoder?.stop()
         await capture?.stop()
         held.withLock { $0.capture = self.capture; $0.encoder = self.encoder }
@@ -1568,6 +1505,8 @@ actor HostSession {
     private func stopStreaming() async {
         ticker?.cancel()
         ticker = nil
+        clipboardTask?.cancel()
+        clipboardTask = nil
         // Release local Mac state (held input, clipboard watcher, lock monitor, power assertion)
         // before awaiting ScreenCaptureKit teardown so a slow capture stop can never leak them.
         injector?.releaseAll()
@@ -1635,8 +1574,8 @@ actor HostSession {
     /// frames and bits a second sent since the last call (nil on the first call or after a
     /// capture restart, which starts the pacer's counts over). Nil while nothing streams.
     func liveStats() -> HostSessionStats? {
-        guard state == .streaming, let facts = streamFacts, let pacer else { statsSample = nil; return nil }
-        let sample = (frames: pacer.framesSent, bytes: pacer.bytesSent, at: now)
+        guard state == .streaming, let facts = streamFacts, let counts = videoPipeline.liveCounts() else { statsSample = nil; return nil }
+        let sample = (frames: counts.framesSent, bytes: counts.bytesSent, at: now)
         defer { statsSample = sample }
         var rates: (fps: Double, kbps: Double)?
         if let last = statsSample, sample.frames >= last.frames, sample.bytes >= last.bytes {
@@ -1646,7 +1585,7 @@ actor HostSession {
             }
         }
         return HostSessionStats(display: facts.display, codec: facts.codec, quality: facts.quality, reach: reach,
-                                framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: pacer.bitrateKbps)
+                                framesPerSecond: rates?.fps, kilobitsPerSecond: rates?.kbps, targetKbps: counts.bitrateKbps)
     }
 
     /// Whether the session's actor answers within `limit`. A call that blocks its thread for good
@@ -1680,6 +1619,8 @@ actor HostSession {
     nonisolated func abandon() async {
         let holder = ObjectIdentifier(self)
         attachTokens.revoke(owner: self)
+        channel.setFastPathHandler(nil)
+        videoPipeline.markClosed()
         await channel.close()
         let resources = held.withLock { $0 }
         resources.injector?.releaseAll()
@@ -1705,6 +1646,10 @@ actor HostSession {
         let wasFilesOnly = state == .filesOnly
         state = .closed
         attachTokens.revoke(owner: self)
+        channel.setFastPathHandler(nil)
+        videoPipeline.markClosed()
+        clipboardTask?.cancel()
+        clipboardTask = nil
         // The channel goes first, so a receive loop still running ends now and nothing it was
         // about to do (a curtain request, a display change, input) lands on a dead session.
         await channel.close()
@@ -1816,5 +1761,858 @@ nonisolated final class SendBacklog: Sendable {
             defer { counts.peak = counts.waiting }
             return counts.peak
         }
+    }
+}
+
+/// Runs the capture → `VideoPacer` → `VideoEncoder` → `MessageChannel` hot path behind a `Mutex`
+/// and a serial drain-owner loop, keeping per-frame capture/encode callbacks completely off the
+/// `HostSession` actor (zero per-frame unstructured `Task`s during steady-state streaming).
+///
+/// Rare lifecycle transitions (first frame arrived, first encode succeeded, encoder failed, watch
+/// timers arming from idle) are surfaced back to `HostSession` via callbacks.
+private nonisolated final class VideoPipeline: @unchecked Sendable {
+    struct BitrateChange: Sendable {
+        let frameRate: Int
+        let bitrateKbps: Int
+        let framesSent: UInt64
+    }
+
+    struct StillPlan: Sendable {
+        let capture: any FrameSource
+        let sequence: UInt64
+        let generation: UInt64
+        let bitrateKbps: Int
+    }
+
+    private struct SessionCallbacks: Sendable {
+        var onFrameArrived: (@Sendable (UInt64) -> Void)?
+        var onEncoderWorked: (@Sendable (UInt64) -> Void)?
+        var onEncoderFailed: (@Sendable (String, UInt64) -> Void)?
+        var onStartStallWatch: (@Sendable (UInt64) -> Void)?
+        var onStartSharpenWatch: (@Sendable (UInt64) -> Void)?
+        var onStartStillWatch: (@Sendable (UInt64) -> Void)?
+    }
+
+    private struct Signals: Sendable {
+        var frameArrivedEpoch: UInt64?
+        var encoderWorkedEpoch: UInt64?
+        var encoderFailed: (reason: String, epoch: UInt64)?
+        var startStallWatchEpoch: UInt64?
+        var startSharpenWatchEpoch: UInt64?
+        var startStillWatchEpoch: UInt64?
+    }
+
+    private enum Action: @unchecked Sendable {
+        case encode(CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64)
+        case setBitrate(Int)
+        case setMaxQP(Int)
+        case setExpectedFrameRate(Int)
+        case sendMessage(Message)
+        case updateCaptureFPS(Int)
+    }
+
+    private struct QueuedAction: @unchecked Sendable {
+        let action: Action
+        let encoder: (any VideoEncoding)?
+        let capture: (any FrameSource)?
+    }
+
+    /// Captures `VideoPacer`'s encoder/send calls synchronously while `VideoPipeline.state` is locked,
+    /// so actual `VideoEncoding` / `MessageChannel` I/O executes immediately after lock release in
+    /// strict FIFO order without ever holding the `Mutex` across external calls.
+    private final class ActionCollector: VideoEncoding, @unchecked Sendable {
+        var actions: [Action] = []
+
+        func start(onOutcome: @escaping @Sendable (VideoEncoder.Outcome) -> Void) async throws {}
+        func stop() {}
+
+        func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
+            actions.append(.encode(pixelBuffer, ptsNanos: ptsNanos, forceKeyframe: forceKeyframe, encodeID: encodeID))
+        }
+
+        func setBitrate(kbps: Int) {
+            actions.append(.setBitrate(kbps))
+        }
+
+        func setMaxQP(_ maxQP: Int) {
+            actions.append(.setMaxQP(maxQP))
+        }
+
+        func setExpectedFrameRate(_ fps: Int) {
+            actions.append(.setExpectedFrameRate(fps))
+        }
+
+        func recordSend(_ message: Message) {
+            actions.append(.sendMessage(message))
+        }
+
+        func takeActions() -> [Action] {
+            guard !actions.isEmpty else { return [] }
+            let taken = actions
+            actions.removeAll(keepingCapacity: true)
+            return taken
+        }
+    }
+
+    private struct State: @unchecked Sendable {
+        var epoch: UInt64 = 0
+        var isStreaming = false
+        var isPaused = false
+        var readyToEmit = false
+        var preReadyFrames: [CapturedFrame] = []
+        var pacer: VideoPacer?
+        var collector: ActionCollector?
+        var encoder: (any VideoEncoding)?
+        var capture: (any FrameSource)?
+        var frameArrivedNoted = false
+        var encoderWorkedNoted = false
+        var encoderFailureNoted = false
+        var stallWatchActive = false
+        var sharpenWatchActive = false
+
+        var clientTakesStillFrame = false
+        var stillDelay: Duration?
+        var streamStartBitrateKbps = 0
+        var stillDueAt: ContinuousClock.Instant?
+        var stillWatchActive = false
+        var stillGeneration: UInt64 = 0
+        var stillTakenOver: UInt64?
+        var stillLinkWaited = 0
+
+        var actionQueue: [QueuedAction] = []
+        var isDraining = false
+        var callbacks = SessionCallbacks()
+    }
+
+    private static let stillLinkWait: Duration = .milliseconds(100)
+    private static let stillLinkWaits = 10
+    private static let encodeThreadFlag = ThreadLocalFlag()
+
+    private let channel: MessageChannel
+    private let backlog: SendBacklog
+    private let clock: any HostClock
+    private let reentrancyQueue = DispatchQueue(label: "vantage.video.reentrant", qos: .userInteractive)
+    private let state = Mutex(State())
+
+    init(channel: MessageChannel, backlog: SendBacklog, clock: any HostClock) {
+        self.channel = channel
+        self.backlog = backlog
+        self.clock = clock
+    }
+
+    func setSessionCallbacks(onFrameArrived: @escaping @Sendable (UInt64) -> Void,
+                             onEncoderWorked: @escaping @Sendable (UInt64) -> Void,
+                             onEncoderFailed: @escaping @Sendable (String, UInt64) -> Void,
+                             onStartStallWatch: @escaping @Sendable (UInt64) -> Void,
+                             onStartSharpenWatch: @escaping @Sendable (UInt64) -> Void,
+                             onStartStillWatch: @escaping @Sendable (UInt64) -> Void) {
+        state.withLock { s in
+            s.callbacks = SessionCallbacks(onFrameArrived: onFrameArrived, onEncoderWorked: onEncoderWorked,
+                                           onEncoderFailed: onEncoderFailed, onStartStallWatch: onStartStallWatch,
+                                           onStartSharpenWatch: onStartSharpenWatch, onStartStillWatch: onStartStillWatch)
+        }
+    }
+
+    func setStreaming(_ streaming: Bool) {
+        state.withLock { $0.isStreaming = streaming }
+    }
+
+    func prepare(epoch: UInt64, encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int,
+                 waitForFirstFrame: Bool, quality: QualityPreset, startBitrateKbps: Int,
+                 clientTakesStillFrame: Bool, isPaused: Bool) {
+        let backlog = self.backlog
+        let collector = ActionCollector()
+        var pacer = VideoPacer(encoder: collector, adaptive: adaptive, fps: fps, maxInFlight: 2,
+                               waitForFirstFrame: waitForFirstFrame, isLinkFull: { backlog.isCapped }) { message in
+            collector.recordSend(message)
+        }
+        if isPaused { pacer.pause() }
+        state.withLock { s in
+            s.epoch = epoch
+            s.readyToEmit = false
+            s.preReadyFrames.removeAll(keepingCapacity: true)
+            s.encoder = encoder
+            s.collector = collector
+            s.pacer = pacer
+            s.frameArrivedNoted = false
+            s.encoderWorkedNoted = false
+            s.encoderFailureNoted = false
+            s.stallWatchActive = false
+            s.sharpenWatchActive = false
+            s.isPaused = isPaused
+            s.clientTakesStillFrame = clientTakesStillFrame
+            s.stillDelay = HostSession.stillDelay(for: quality)
+            s.streamStartBitrateKbps = startBitrateKbps
+            s.stillDueAt = nil
+            s.stillWatchActive = false
+            s.stillTakenOver = nil
+            s.stillLinkWaited = 0
+            s.stillGeneration &+= 1
+        }
+    }
+
+    func attachCapture(_ capture: any FrameSource, epoch: UInt64) {
+        state.withLock { s in
+            guard s.epoch == epoch else { return }
+            s.capture = capture
+        }
+    }
+
+    /// Called once `.streamConfig` has been sent: enables video emission and drains any frame that
+    /// arrived while `.streamConfig` was in flight so `.streamConfig` always precedes `.videoConfig`.
+    func beginEmitting(epoch: UInt64) {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch else { return (false, Signals(), s.callbacks) }
+            s.readyToEmit = true
+            var signals = Signals()
+            let buffered = s.preReadyFrames
+            s.preReadyFrames.removeAll(keepingCapacity: false)
+            for frame in buffered {
+                if frame.dirtyRatio > VideoPacer.idleDirtyRatio {
+                    interruptStillLocked(&s, now: now, signals: &signals)
+                }
+                if let fps = s.pacer?.ingest(frame, now: now) {
+                    s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                }
+                collectPendingActions(&s)
+                checkTransitionsLocked(&s, signals: &signals)
+            }
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func ingest(_ frame: CapturedFrame, epoch: UInt64) {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            if !s.frameArrivedNoted {
+                s.frameArrivedNoted = true
+                signals.frameArrivedEpoch = epoch
+            }
+            guard s.readyToEmit else {
+                // Keep at most 2 frames until `.streamConfig` finishes sending: preserves frame 1
+                // and latest frame for short finite captures without ever queuing unbounded buffers.
+                if s.preReadyFrames.count < 2 {
+                    s.preReadyFrames.append(frame)
+                } else {
+                    s.preReadyFrames[1] = frame
+                }
+                return (false, signals, s.callbacks)
+            }
+            if frame.dirtyRatio > VideoPacer.idleDirtyRatio {
+                interruptStillLocked(&s, now: now, signals: &signals)
+            }
+            if let fps = s.pacer?.ingest(frame, now: now) {
+                s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+            }
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func emit(_ outcome: VideoEncoder.Outcome, epoch: UInt64) {
+        if Self.encodeThreadFlag.isActive {
+            // An encoder answered synchronously from inside `encode(...)` (e.g. FailingEncoder or a
+            // synchronous VideoToolbox error): break recursion so `encode` unwinds before retry.
+            reentrancyQueue.async { [weak self] in self?.emit(outcome, epoch: epoch) }
+            return
+        }
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            s.pacer?.encoderReported(outcome, now: now)
+            if case .encoded = outcome, !s.encoderWorkedNoted {
+                s.encoderWorkedNoted = true
+                signals.encoderWorkedEpoch = epoch
+            }
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            armStillLocked(&s, now: now, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func linkDrained() {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.isStreaming, s.pacer != nil else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            s.pacer?.linkDrained(now: now)
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    /// Wakes target FPS immediately on input when throttled to text mode and interrupts any pending still.
+    func noteInput() {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.isStreaming else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            if let fps = s.pacer?.noteInput() {
+                s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                collectPendingActions(&s)
+            }
+            interruptStillLocked(&s, now: now, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func interruptStill() {
+        let now = clock.now
+        let (signals, callbacks): (Signals, SessionCallbacks) = state.withLock { s in
+            var signals = Signals()
+            interruptStillLocked(&s, now: now, signals: &signals)
+            return (signals, s.callbacks)
+        }
+        deliver(signals, to: callbacks)
+    }
+
+    func clearStillTakenOverAndInterrupt() {
+        let now = clock.now
+        let (signals, callbacks): (Signals, SessionCallbacks) = state.withLock { s in
+            s.stillTakenOver = nil
+            var signals = Signals()
+            interruptStillLocked(&s, now: now, signals: &signals)
+            return (signals, s.callbacks)
+        }
+        deliver(signals, to: callbacks)
+    }
+
+    func requestKeyframe() {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.isStreaming else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            interruptStillLocked(&s, now: now, signals: &signals)
+            s.pacer?.requestKeyframe(now: now)
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func pause() {
+        let now = clock.now
+        let (signals, callbacks): (Signals, SessionCallbacks) = state.withLock { s in
+            s.isPaused = true
+            s.pacer?.pause()
+            s.sharpenWatchActive = false
+            var signals = Signals()
+            interruptStillLocked(&s, now: now, signals: &signals)
+            return (signals, s.callbacks)
+        }
+        deliver(signals, to: callbacks)
+    }
+
+    func resume() {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            s.isPaused = false
+            var signals = Signals()
+            s.pacer?.resume(now: now)
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func apply(feedback: QualityFeedback, backlogged: Bool) -> BitrateChange? {
+        let (change, shouldDrain): (BitrateChange?, Bool) = state.withLock { s in
+            guard var pacer = s.pacer else { return (nil, false) }
+            let before = pacer.bitrateKbps
+            pacer.apply(feedback: feedback, backlogged: backlogged)
+            s.pacer = pacer
+            collectPendingActions(&s)
+            let drain = claimDrainLocked(&s)
+            let change: BitrateChange? = pacer.bitrateKbps != before
+                ? BitrateChange(frameRate: pacer.frameRate, bitrateKbps: pacer.bitrateKbps, framesSent: pacer.framesSent)
+                : nil
+            return (change, drain)
+        }
+        if shouldDrain { drainLoop() }
+        return change
+    }
+
+    func setQuality(_ preset: QualityPreset) -> BitrateChange? {
+        let now = clock.now
+        let (change, shouldDrain, signals, callbacks): (BitrateChange?, Bool, Signals, SessionCallbacks) = state.withLock { s in
+            s.stillDelay = HostSession.stillDelay(for: preset)
+            s.stillTakenOver = nil
+            var signals = Signals()
+            var change: BitrateChange?
+            if var pacer = s.pacer {
+                let before = pacer.bitrateKbps
+                if let fps = pacer.setQuality(preset, now: now) {
+                    s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                }
+                s.pacer = pacer
+                collectPendingActions(&s)
+                if pacer.bitrateKbps != before {
+                    change = BitrateChange(frameRate: pacer.frameRate, bitrateKbps: pacer.bitrateKbps, framesSent: pacer.framesSent)
+                }
+            }
+            checkTransitionsLocked(&s, signals: &signals)
+            interruptStillLocked(&s, now: now, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (change, drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+        return change
+    }
+
+    func encodeToWatch(epoch: UInt64) -> (encodeID: UInt64, deadline: ContinuousClock.Instant)? {
+        state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return nil }
+            guard let outstanding = s.pacer?.outstanding else {
+                s.stallWatchActive = false
+                return nil
+            }
+            return outstanding
+        }
+    }
+
+    func encodeTimedOut(_ encodeID: UInt64, epoch: UInt64) {
+        let now = clock.now
+        let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return (false, Signals(), s.callbacks) }
+            var signals = Signals()
+            s.pacer?.encodeTimedOut(encodeID, now: now)
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+    }
+
+    func sharpenToWatch(epoch: UInt64) -> ContinuousClock.Instant? {
+        state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return nil }
+            guard let deadline = s.pacer?.sharpenDeadline else {
+                s.sharpenWatchActive = false
+                return nil
+            }
+            return deadline
+        }
+    }
+
+    func sharpenIfDue(epoch: UInt64) -> Int? {
+        let now = clock.now
+        let (qp, shouldDrain, signals, callbacks): (Int?, Bool, Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming else { return (nil, false, Signals(), s.callbacks) }
+            var signals = Signals()
+            let qp = s.pacer?.sharpenIfDue(now: now)
+            collectPendingActions(&s)
+            checkTransitionsLocked(&s, signals: &signals)
+            let drain = claimDrainLocked(&s)
+            return (qp, drain, signals, s.callbacks)
+        }
+        if shouldDrain { drainLoop() }
+        deliver(signals, to: callbacks)
+        return qp
+    }
+
+    func stillToWatch(epoch: UInt64) -> ContinuousClock.Instant? {
+        state.withLock { s in
+            guard s.epoch == epoch, s.isStreaming, let due = s.stillDueAt else {
+                if s.epoch == epoch { s.stillWatchActive = false }
+                return nil
+            }
+            return due
+        }
+    }
+
+    func beginStillCapture(epoch: UInt64) -> StillPlan? {
+        let now = clock.now
+        let linkClear = backlog.waiting == 0
+        return state.withLock { s in
+            guard s.epoch == epoch, let due = s.stillDueAt, now >= due else { return nil }
+            s.stillDueAt = nil
+            guard stillWantedLocked(s), let capture = s.capture, let pacer = s.pacer,
+                  let sequence = pacer.lastSentVideoSequence else { return nil }
+            guard linkClear else {
+                s.stillLinkWaited += 1
+                if s.stillLinkWaited <= Self.stillLinkWaits {
+                    s.stillDueAt = now + Self.stillLinkWait
+                } else {
+                    s.stillTakenOver = sequence
+                }
+                return nil
+            }
+            s.stillLinkWaited = 0
+            return StillPlan(capture: capture, sequence: sequence, generation: s.stillGeneration, bitrateKbps: pacer.bitrateKbps)
+        }
+    }
+
+    func isStillCurrent(epoch: UInt64, generation: UInt64, sequence: UInt64) -> Bool {
+        let linkClear = backlog.waiting == 0
+        return state.withLock { s in
+            s.epoch == epoch && s.stillGeneration == generation && stillWantedLocked(s) && linkClear
+                && s.pacer?.lastSentVideoSequence == sequence
+        }
+    }
+
+    func markStillTakenOver(epoch: UInt64, generation: UInt64, sequence: UInt64) {
+        state.withLock { s in
+            guard s.epoch == epoch, s.stillGeneration == generation else { return }
+            s.stillTakenOver = sequence
+        }
+    }
+
+    func completeStillCapture(epoch: UInt64, generation: UInt64, sequence: UInt64) -> Bool {
+        let linkClear = backlog.waiting == 0
+        return state.withLock { s in
+            guard s.epoch == epoch, s.stillGeneration == generation, stillWantedLocked(s), linkClear,
+                  s.pacer?.lastSentVideoSequence == sequence else { return false }
+            s.stillTakenOver = sequence
+            return true
+        }
+    }
+
+    func liveCounts() -> (framesSent: UInt64, bytesSent: UInt64, bitrateKbps: Int)? {
+        state.withLock { s in
+            guard let pacer = s.pacer else { return nil }
+            return (pacer.framesSent, pacer.bytesSent, pacer.bitrateKbps)
+        }
+    }
+
+    func reset(toEpoch nextEpoch: UInt64) {
+        state.withLock { s in
+            s.epoch = nextEpoch
+            s.readyToEmit = false
+            s.preReadyFrames.removeAll(keepingCapacity: false)
+            s.pacer = nil
+            s.collector = nil
+            s.encoder = nil
+            s.capture = nil
+            s.frameArrivedNoted = false
+            s.encoderWorkedNoted = false
+            s.encoderFailureNoted = false
+            s.stallWatchActive = false
+            s.sharpenWatchActive = false
+            s.stillDueAt = nil
+            s.stillWatchActive = false
+            s.stillTakenOver = nil
+            s.stillLinkWaited = 0
+            s.stillGeneration &+= 1
+            s.actionQueue.removeAll(keepingCapacity: false)
+        }
+    }
+
+    func markClosed() {
+        state.withLock { s in
+            s.isStreaming = false
+            s.epoch &+= 1
+            s.readyToEmit = false
+            s.preReadyFrames.removeAll(keepingCapacity: false)
+            s.pacer = nil
+            s.collector = nil
+            s.encoder = nil
+            s.capture = nil
+            s.stallWatchActive = false
+            s.sharpenWatchActive = false
+            s.stillDueAt = nil
+            s.stillWatchActive = false
+            s.stillGeneration &+= 1
+            s.actionQueue.removeAll(keepingCapacity: false)
+            s.callbacks = SessionCallbacks()
+        }
+    }
+
+    // MARK: Lock-confined helpers
+
+    private func collectPendingActions(_ s: inout State) {
+        guard let collector = s.collector else { return }
+        let actions = collector.takeActions()
+        guard !actions.isEmpty else { return }
+        let encoder = s.encoder
+        let capture = s.capture
+        for action in actions {
+            s.actionQueue.append(QueuedAction(action: action, encoder: encoder, capture: capture))
+        }
+    }
+
+    private func checkTransitionsLocked(_ s: inout State, signals: inout Signals) {
+        if let pacer = s.pacer {
+            if pacer.hasFailed, !s.encoderFailureNoted {
+                s.encoderFailureNoted = true
+                signals.encoderFailed = (pacer.failureReason, s.epoch)
+            }
+            if pacer.outstanding != nil, !s.stallWatchActive {
+                s.stallWatchActive = true
+                signals.startStallWatchEpoch = s.epoch
+            }
+            if pacer.sharpenDeadline != nil, !s.sharpenWatchActive {
+                s.sharpenWatchActive = true
+                signals.startSharpenWatchEpoch = s.epoch
+            }
+        }
+    }
+
+    private func stillWantedLocked(_ s: State) -> Bool {
+        guard s.clientTakesStillFrame, !s.isPaused, s.isStreaming, let pacer = s.pacer, pacer.isSettled,
+              let sequence = pacer.lastSentVideoSequence, sequence != s.stillTakenOver,
+              s.stillDelay != nil else { return false }
+        return pacer.bitrateKbps * 100 >= s.streamStartBitrateKbps * 80
+    }
+
+    private func armStillLocked(_ s: inout State, now: ContinuousClock.Instant, signals: inout Signals) {
+        guard s.stillDueAt == nil, stillWantedLocked(s), let delay = s.stillDelay else { return }
+        s.stillDueAt = now + delay
+        if !s.stillWatchActive {
+            s.stillWatchActive = true
+            signals.startStillWatchEpoch = s.epoch
+        }
+    }
+
+    private func interruptStillLocked(_ s: inout State, now: ContinuousClock.Instant, signals: inout Signals) {
+        s.stillGeneration &+= 1
+        s.stillDueAt = nil
+        s.stillLinkWaited = 0
+        armStillLocked(&s, now: now, signals: &signals)
+    }
+
+    private func claimDrainLocked(_ s: inout State) -> Bool {
+        guard !s.isDraining, !s.actionQueue.isEmpty else { return false }
+        s.isDraining = true
+        return true
+    }
+
+    // MARK: Out-of-lock execution
+
+    private func drainLoop() {
+        while true {
+            let batch: [QueuedAction] = state.withLock { s in
+                if s.actionQueue.isEmpty {
+                    s.isDraining = false
+                    return []
+                }
+                let next = s.actionQueue
+                s.actionQueue.removeAll(keepingCapacity: true)
+                return next
+            }
+            if batch.isEmpty { return }
+            for item in batch {
+                execute(item)
+            }
+        }
+    }
+
+    private func execute(_ item: QueuedAction) {
+        switch item.action {
+        case .encode(let pixelBuffer, let ptsNanos, let forceKeyframe, let encodeID):
+            guard let encoder = item.encoder else { return }
+            Self.encodeThreadFlag.withActive {
+                encoder.encode(pixelBuffer, ptsNanos: ptsNanos, forceKeyframe: forceKeyframe, encodeID: encodeID)
+            }
+        case .setBitrate(let kbps):
+            item.encoder?.setBitrate(kbps: kbps)
+        case .setMaxQP(let maxQP):
+            item.encoder?.setMaxQP(maxQP)
+        case .setExpectedFrameRate(let fps):
+            item.encoder?.setExpectedFrameRate(fps)
+        case .updateCaptureFPS(let fps):
+            item.capture?.updateFPS(fps)
+        case .sendMessage(let message):
+            guard case .videoFrame = message else {
+                channel.sendDetached(message)
+                return
+            }
+            let backlog = self.backlog
+            backlog.sent()
+            channel.send(message) { [weak self] _ in
+                if backlog.taken() {
+                    self?.linkDrained()
+                }
+            }
+        }
+    }
+
+    private func deliver(_ signals: Signals, to callbacks: SessionCallbacks) {
+        if let epoch = signals.frameArrivedEpoch { callbacks.onFrameArrived?(epoch) }
+        if let epoch = signals.encoderWorkedEpoch { callbacks.onEncoderWorked?(epoch) }
+        if let failed = signals.encoderFailed { callbacks.onEncoderFailed?(failed.reason, failed.epoch) }
+        if let epoch = signals.startStallWatchEpoch { callbacks.onStartStallWatch?(epoch) }
+        if let epoch = signals.startSharpenWatchEpoch { callbacks.onStartSharpenWatch?(epoch) }
+        if let epoch = signals.startStillWatchEpoch { callbacks.onStartStillWatch?(epoch) }
+    }
+}
+
+/// Nonisolated inbound fast-path handler for `MessageChannel.setFastPathHandler`: consumes
+/// high-rate `.pointerEvent` (`.move` / `.moveBy`), `.scrollEvent`, and `.ping` inline on
+/// `vantage.channel` ONLY when `pendingSlow == 0` (no earlier control, click, key, clipboard,
+/// pause, or disconnect message is queued or executing on `HostSession`).
+///
+/// This guarantees strict wire FIFO ordering across every message kind while avoiding `HostSession`
+/// actor hops for steady-state pointer motion, trackpad scrolling, and keepalive pings.
+private nonisolated final class InboundFastPath: @unchecked Sendable {
+    private struct State: @unchecked Sendable {
+        var isStreaming = false
+        var isFilesOnly = false
+        var isInputOnly = false
+        var isWindowSession = false
+        var hasSelectedWindow = false
+        var isPaused = false
+        var windowPaused = false
+        var windowEnding = false
+        var displayAsleep = false
+        var injector: (any InputSink)?
+        var windowStillVisible: (@Sendable () -> Bool)?
+        /// Slow-path messages decoded on `vantage.channel` that `HostSession` has not finished yet.
+        var pendingSlow = 0
+    }
+
+    private let channel: MessageChannel
+    private let videoPipeline: VideoPipeline
+    private let power: any HostPowerControl
+    private let agents: (any HostAgents)?
+    private let state = Mutex(State())
+
+    init(channel: MessageChannel, videoPipeline: VideoPipeline, power: any HostPowerControl, agents: (any HostAgents)?) {
+        self.channel = channel
+        self.videoPipeline = videoPipeline
+        self.power = power
+        self.agents = agents
+    }
+
+    func setSessionState(streaming: Bool, filesOnly: Bool) {
+        state.withLock { s in
+            s.isStreaming = streaming
+            s.isFilesOnly = filesOnly
+        }
+    }
+
+    func setInputOnly(_ value: Bool) { state.withLock { $0.isInputOnly = value } }
+    func setWindowSession(_ value: Bool) { state.withLock { $0.isWindowSession = value } }
+    func setHasSelectedWindow(_ value: Bool) { state.withLock { $0.hasSelectedWindow = value } }
+    func setWindowPaused(_ value: Bool) { state.withLock { $0.windowPaused = value } }
+    func setWindowEnding(_ value: Bool) { state.withLock { $0.windowEnding = value } }
+    func setPaused(_ value: Bool) { state.withLock { $0.isPaused = value } }
+    func setDisplayAsleep(_ value: Bool) { state.withLock { $0.displayAsleep = value } }
+    func setInjector(_ injector: (any InputSink)?) { state.withLock { $0.injector = injector } }
+    func setWindowStillVisible(_ check: (@Sendable () -> Bool)?) { state.withLock { $0.windowStillVisible = check } }
+
+    func finishSlowMessage() {
+        state.withLock { s in
+            s.pendingSlow = max(0, s.pendingSlow - 1)
+        }
+    }
+
+    /// Runs synchronously on `MessageChannel`'s serial receive queue (`vantage.channel`).
+    func tryConsume(_ message: Message) -> Bool {
+        switch message {
+        case .ping(let ping):
+            let allowed = state.withLock { s -> Bool in
+                guard s.pendingSlow == 0, s.isStreaming || s.isFilesOnly, !s.windowEnding else {
+                    s.pendingSlow += 1
+                    return false
+                }
+                return true
+            }
+            guard allowed else { return false }
+            channel.sendDetached(.pong(Pong(echoNanos: ping.sentAtNanos)))
+            return true
+
+        case .pointerEvent(let event) where event.action == .move || event.action == .moveBy:
+            guard let target = acquireInlineInputTarget() else { return false }
+            videoPipeline.noteInput()
+            agents?.humanInput()
+            if target.isWindow {
+                guard target.stillVisible?() != false else { return true }
+                power.noteWindowInput()
+            }
+            target.injector.handle(event)
+            return true
+
+        case .scrollEvent(let event):
+            guard let target = acquireInlineInputTarget() else { return false }
+            videoPipeline.noteInput()
+            agents?.humanInput()
+            if target.isWindow {
+                guard target.stillVisible?() != false else { return true }
+                power.noteWindowInput()
+            }
+            target.injector.handle(event)
+            return true
+
+        default:
+            state.withLock { $0.pendingSlow += 1 }
+            return false
+        }
+    }
+
+    private func acquireInlineInputTarget() -> (injector: any InputSink, isWindow: Bool, stillVisible: (@Sendable () -> Bool)?)? {
+        state.withLock { s in
+            guard s.pendingSlow == 0, s.isStreaming, !s.windowEnding, let injector = s.injector else {
+                s.pendingSlow += 1
+                return nil
+            }
+            if s.isInputOnly {
+                guard !power.isDisplayAsleep else {
+                    s.pendingSlow += 1
+                    return nil
+                }
+            } else if s.displayAsleep {
+                s.pendingSlow += 1
+                return nil
+            }
+            if s.isWindowSession {
+                guard s.hasSelectedWindow, !s.isPaused, !s.windowPaused else {
+                    s.pendingSlow += 1
+                    return nil
+                }
+            }
+            return (injector, s.isWindowSession, s.windowStillVisible)
+        }
+    }
+}
+
+/// Per-thread boolean flag backed by a POSIX TLS slot; detects synchronous encoder callbacks
+/// invoked from inside `VideoEncoding.encode(...)` without heap allocations.
+private nonisolated final class ThreadLocalFlag: Sendable {
+    private let key: pthread_key_t = {
+        var key = pthread_key_t()
+        pthread_key_create(&key, nil)
+        return key
+    }()
+
+    var isActive: Bool {
+        pthread_getspecific(key) != nil
+    }
+
+    func withActive<T>(_ body: () -> T) -> T {
+        let previous = pthread_getspecific(key)
+        pthread_setspecific(key, UnsafeRawPointer(bitPattern: 1))
+        defer { pthread_setspecific(key, previous) }
+        return body()
     }
 }

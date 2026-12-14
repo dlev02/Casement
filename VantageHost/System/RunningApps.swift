@@ -13,6 +13,14 @@ import os
 @MainActor final class RunningApps {
     static let shared = RunningApps()
 
+    private nonisolated struct AppSnapshot: Sendable {
+        let pid: pid_t
+        let bundleID: String?
+        let bundleURL: URL?
+        let name: String
+        let isHidden: Bool
+    }
+
     private let log = Log(.apps)
     private var subscribers: [ObjectIdentifier: @Sendable ([RunningApp]) -> Void] = [:]
     private var observers: [any NSObjectProtocol] = []
@@ -26,13 +34,23 @@ import os
     private var icons: [String: Data] = [:]
     private var iconOrder: [String] = []
     private static let iconCacheLimit = 48
-    static let iconPixels = 120
+    nonisolated static let iconPixels = 120
 
-    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable ([RunningApp]) -> Void) {
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable ([RunningApp]) -> Void) async {
         let first = subscribers.isEmpty
         subscribers[holder] = onChange
-        if first { startWatching() }
-        onChange(lastSent ?? currentList())
+        if first {
+            await startWatching()
+        }
+        guard subscribers[holder] != nil else { return }
+        if let lastSent {
+            onChange(lastSent)
+        } else {
+            let list = await currentList()
+            guard subscribers[holder] != nil else { return }
+            lastSent = list
+            onChange(list)
+        }
     }
 
     func unsubscribe(_ holder: ObjectIdentifier) {
@@ -42,8 +60,7 @@ import os
 
     // MARK: Watching
 
-    private func startWatching() {
-        seedRecentFromWindowOrder()
+    private func startWatching() async {
         let center = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
             NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
@@ -56,8 +73,17 @@ import os
                 MainActor.assumeIsolated { self?.workspaceChanged(name, pid: pid) }
             }
         }
-        lastSent = currentList()
-        log.info("watching running apps for the Apps rail (\(self.lastSent?.count ?? 0) apps)")
+        let order = await Self.windowOrder()
+        guard !subscribers.isEmpty else { return }
+        if recent.isEmpty {
+            recent = order
+        } else {
+            for pid in order where !recent.contains(pid) { recent.append(pid) }
+        }
+        let list = await currentList()
+        guard !subscribers.isEmpty else { return }
+        lastSent = list
+        log.info("watching running apps for the Apps rail (\(list.count) apps)")
     }
 
     private func stopWatching() {
@@ -83,20 +109,22 @@ import os
         publish?.cancel()
         publish = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-            self?.sendIfChanged()
+            guard let self, !Task.isCancelled else { return }
+            await self.sendIfChanged()
         }
     }
 
-    private func sendIfChanged() {
-        let list = currentList()
-        guard list != lastSent else { return }
+    private func sendIfChanged() async {
+        let list = await currentList()
+        guard !subscribers.isEmpty, list != lastSent else { return }
         lastSent = list
         for send in subscribers.values { send(list) }
     }
 
     /// The order windows are stacked in is the best guess at recent use when watching starts
-    /// (owner pids need no Screen Recording grant; window titles would).
-    private func seedRecentFromWindowOrder() {
+    /// (owner pids need no Screen Recording grant; window titles would). Runs off `@MainActor`.
+    @concurrent
+    private nonisolated static func windowOrder() async -> [pid_t] {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         var order: [pid_t] = []
         for window in windows {
@@ -104,38 +132,51 @@ import os
                   let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, !order.contains(pid) else { continue }
             order.append(pid)
         }
-        recent = order
+        return order
     }
 
     // MARK: The list
 
-    func currentList() -> [RunningApp] {
+    func currentList() async -> [RunningApp] {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let own = ProcessInfo.processInfo.processIdentifier
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != own
+        let snapshots: [AppSnapshot] = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, !app.isTerminated, app.processIdentifier != own else { return nil }
+            let url = app.bundleURL
+            let name = app.localizedName ?? url?.deletingPathExtension().lastPathComponent ?? "App"
+            return AppSnapshot(pid: app.processIdentifier, bundleID: app.bundleIdentifier,
+                               bundleURL: url, name: name, isHidden: app.isHidden)
         }
+        let recentSnapshot = recent
+        let (list, owners) = await Self.buildList(from: snapshots, front: front, recent: recentSnapshot)
+        for (iconID, url) in owners { iconOwners[iconID] = url }
+        return list
+    }
+
+    @concurrent
+    private nonisolated static func buildList(from snapshots: [AppSnapshot], front: pid_t?, recent: [pid_t]) async -> ([RunningApp], [String: URL]) {
         // Front first, then by recent use, then the rest in launch order.
         let rank = Dictionary(recent.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let sorted = apps.enumerated().sorted { a, b in
+        let sorted = snapshots.enumerated().sorted { a, b in
             let (ia, appA) = a, (ib, appB) = b
-            if appA.processIdentifier == front { return true }
-            if appB.processIdentifier == front { return false }
-            let ra = rank[appA.processIdentifier] ?? Int.max, rb = rank[appB.processIdentifier] ?? Int.max
+            if appA.pid == front { return true }
+            if appB.pid == front { return false }
+            let ra = rank[appA.pid] ?? Int.max, rb = rank[appB.pid] ?? Int.max
             return ra != rb ? ra < rb : ia < ib
         }.map(\.element)
-        return sorted.map { app in
-            let iconID = Self.iconID(for: app)
-            if let url = app.bundleURL { iconOwners[iconID] = url }
-            return RunningApp(pid: app.processIdentifier, bundleID: app.bundleIdentifier,
-                              name: app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "App",
-                              isFront: app.processIdentifier == front, isHidden: app.isHidden, iconID: iconID)
+        var owners: [String: URL] = [:]
+        let list = sorted.map { app in
+            let iconID = iconID(for: app)
+            if let url = app.bundleURL { owners[iconID] = url }
+            return RunningApp(pid: app.pid, bundleID: app.bundleID, name: app.name,
+                              isFront: app.pid == front, isHidden: app.isHidden, iconID: iconID)
         }
+        return (list, owners)
     }
 
     /// Changes when the app's bundle does (an update can bring a new icon), without drawing it.
-    private static func iconID(for app: NSRunningApplication) -> String {
-        guard let url = app.bundleURL else { return "pid-\(app.processIdentifier)" }
+    private nonisolated static func iconID(for app: AppSnapshot) -> String {
+        guard let url = app.bundleURL else { return "pid-\(app.pid)" }
         let info = url.appending(path: "Contents/Info.plist")
         let modified = (try? info.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -145,27 +186,38 @@ import os
 
     // MARK: Icons
 
-    func icon(_ iconID: String) -> Data? {
+    func icon(_ iconID: String) async -> Data? {
         if let cached = icons[iconID] { return cached }
-        let image: NSImage
-        if let url = iconOwners[iconID] {
-            image = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
-        } else if iconID.hasPrefix("pid-"), let pid = pid_t(iconID.dropFirst(4)),
-                  let app = NSRunningApplication(processIdentifier: pid), let appIcon = app.icon {
-            image = appIcon
-        } else {
-            return nil
+        let ownerURL = iconOwners[iconID]
+        guard ownerURL != nil || iconID.hasPrefix("pid-") else { return nil }
+        guard let png = await Self.renderIcon(url: ownerURL, iconID: iconID) else { return nil }
+        if icons[iconID] == nil {
+            icons[iconID] = png
+            iconOrder.append(iconID)
+            if iconOrder.count > Self.iconCacheLimit { icons[iconOrder.removeFirst()] = nil }
         }
-        guard let png = Self.png(of: image, pixels: Self.iconPixels) else { return nil }
-        icons[iconID] = png
-        iconOrder.append(iconID)
-        if iconOrder.count > Self.iconCacheLimit { icons[iconOrder.removeFirst()] = nil }
-        return png
+        return icons[iconID]
+    }
+
+    @concurrent
+    private nonisolated static func renderIcon(url: URL?, iconID: String) async -> Data? {
+        autoreleasepool {
+            let image: NSImage?
+            if let url {
+                image = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
+            } else if iconID.hasPrefix("pid-"), let pid = pid_t(iconID.dropFirst(4)) {
+                image = NSRunningApplication(processIdentifier: pid)?.icon
+            } else {
+                image = nil
+            }
+            guard let image else { return nil }
+            return png(of: image, pixels: iconPixels)
+        }
     }
 
     /// The icon drawn into an sRGB square of that many pixels, as PNG. At 120 px real icons came
     /// to 13–17 KB each (128 px reached 19 KB).
-    static func png(of image: NSImage, pixels: Int) -> Data? {
+    nonisolated static func png(of image: NSImage, pixels: Int) -> Data? {
         var rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
         guard let source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -206,37 +258,40 @@ import os
     /// minimized window back and raises the main one (`raiseWindow`).
     private func activate(_ app: NSRunningApplication) {
         if app.isHidden { app.unhide() }
+        let pid = app.processIdentifier
         let name = app.localizedName ?? "app"
+        let log = self.log
         guard let url = app.bundleURL else {
             app.activate(options: [.activateAllWindows])
-            raiseWindow(of: app, name: name)
+            Task { await Self.raiseWindow(pid: pid, name: name, log: log) }
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.addsToRecentItems = false
         let started = Date()
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self, log] opened, error in
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { opened, error in
             let millis = Int(Date().timeIntervalSince(started) * 1000)
             if let error {
                 log.error("activating \(name, privacy: .public) failed after \(millis) ms: \(error.localizedDescription, privacy: .public); trying activate")
             } else {
                 log.info("activated \(name, privacy: .public) (pid \(opened?.processIdentifier ?? 0)) in \(millis) ms")
             }
-            Task { @MainActor [weak self] in
+            Task { @MainActor in
                 app.activate(options: [.activateAllWindows])
-                self?.raiseWindow(of: app, name: name)
+                Task { await Self.raiseWindow(pid: pid, name: name, log: log) }
             }
         }
     }
 
-    /// Brings the app's window to the front through Accessibility (the grant the host has for
-    /// input; without it this does nothing): when every window is minimized the first comes
-    /// back, then the main window (else the first one showing) is raised and the app made
+    /// Brings the app's window to the front through Accessibility off `@MainActor` (the grant the
+    /// host has for input; without it this does nothing): when every window is minimized the first
+    /// comes back, then the main window (else the first one showing) is raised and the app made
     /// frontmost. Answers within a quarter second or not at all, so a hung app can't hold the host.
-    private func raiseWindow(of app: NSRunningApplication, name: String) {
-        guard AXIsProcessTrusted(), !app.isTerminated else { return }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
+    @concurrent
+    private nonisolated static func raiseWindow(pid: pid_t, name: String, log: Log) async {
+        guard AXIsProcessTrusted(), let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
+        let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.25)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
