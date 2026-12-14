@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using Vantage.Host.Windows.Encode;
 using Vantage.Host.Windows.Interop;
+using Vantage.Protocol.Messages;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -114,6 +116,66 @@ public sealed class GpuDevice : IDisposable
         {
             return Create(chosen, log);
         }
+    }
+
+    /// <summary>
+    /// Selects the preferred hardware DXGI adapter LUID for rendering virtual displays: prefers the
+    /// hardware adapter with the largest dedicated VRAM that exposes a hardware HEVC/H.264 encoder,
+    /// falling back to the largest-VRAM hardware adapter. Null if no hardware adapter exists.
+    /// </summary>
+    public static long? PreferredEncodeAdapterLuid(ILogger log)
+    {
+        try
+        {
+            using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            long? bestEncoderLuid = null;
+            ulong bestEncoderVram = 0;
+            string? bestEncoderName = null;
+            long? bestHardwareLuid = null;
+            ulong bestHardwareVram = 0;
+            string? bestHardwareName = null;
+
+            for (uint index = 0; factory.EnumAdapters1(index, out var adapter).Success; index++)
+            {
+                using (adapter)
+                {
+                    var description = adapter.Description1;
+                    if ((description.Flags & AdapterFlags.Software) != 0) continue;
+                    var luid = ((long)description.Luid.HighPart << 32) | description.Luid.LowPart;
+                    var vram = (ulong)description.DedicatedVideoMemory;
+                    if (bestHardwareLuid is null || vram > bestHardwareVram)
+                    {
+                        bestHardwareLuid = luid;
+                        bestHardwareVram = vram;
+                        bestHardwareName = description.Description;
+                    }
+                    var canEncode = MfVideoEncoder.HasHardwareEncoderOnAdapter(VideoCodec.Hevc, luid)
+                        || MfVideoEncoder.HasHardwareEncoderOnAdapter(VideoCodec.H264, luid);
+                    if (canEncode && (bestEncoderLuid is null || vram > bestEncoderVram))
+                    {
+                        bestEncoderLuid = luid;
+                        bestEncoderVram = vram;
+                        bestEncoderName = description.Description;
+                    }
+                }
+            }
+
+            if (bestEncoderLuid is { } chosen)
+            {
+                log.LogInformation("preferred virtual display render adapter: {Adapter} (LUID {Luid:X})", bestEncoderName, chosen);
+                return chosen;
+            }
+            if (bestHardwareLuid is { } fallback)
+            {
+                log.LogInformation("preferred virtual display render adapter (fallback): {Adapter} (LUID {Luid:X})", bestHardwareName, fallback);
+                return fallback;
+            }
+        }
+        catch (Exception ex)
+        {
+            log.LogDebug("couldn't enumerate preferred render adapter: {Message}", ex.Message);
+        }
+        return null;
     }
 
     private static GpuDevice Create(IDXGIAdapter1 adapter, ILogger log)

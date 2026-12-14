@@ -243,16 +243,21 @@ extension HostRoute {
     /// The first to connect wins and the rest are closed; only the TCP connect races, so the
     /// computer never sees two sign-ins. Nil when none connected within its `connectTimeout`.
     static func connectFirst(_ routes: [HostRoute], label: String,
-                             stagger: Duration = .milliseconds(750)) async -> (index: Int, channel: MessageChannel)? {
+                             stagger: Duration = .milliseconds(750),
+                             maxBufferedMessages: Int? = nil) async -> (index: Int, channel: MessageChannel)? {
         var refused = false
-        return await connectFirst(routes, label: label, stagger: stagger, refused: &refused)
+        return await connectFirst(routes, label: label, stagger: stagger, maxBufferedMessages: maxBufferedMessages, refused: &refused)
     }
 
     /// As above; `refused` says whether any route was turned away outright (nothing listening
     /// there) rather than left unanswered, so a failure can say which.
     static func connectFirst(_ routes: [HostRoute], label: String, stagger: Duration = .milliseconds(750),
+                             maxBufferedMessages: Int? = nil,
                              refused: inout Bool) async -> (index: Int, channel: MessageChannel)? {
-        let channels = routes.map { MessageChannel(connection: NWConnection(to: $0.endpoint, using: VantageNetwork.tcpParameters()), label: label) }
+        let channels = routes.map {
+            MessageChannel(connection: NWConnection(to: $0.endpoint, using: VantageNetwork.tcpParameters()),
+                           label: label, maxBufferedMessages: maxBufferedMessages)
+        }
         enum Event: Sendable { case connected(Int), failed(Int, refused: Bool), tick(after: Int) }
         let (winner, wasRefused): (Int?, Bool) = await withTaskGroup(of: Event.self) { group in
             var wasRefused = false

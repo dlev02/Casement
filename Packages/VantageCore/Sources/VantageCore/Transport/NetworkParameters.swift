@@ -63,11 +63,12 @@ public enum VantageNetwork {
         return parameters
     }
 
-    /// The session's file channel: the same TCP tuning, but marked as bulk background traffic so
-    /// the stack (and any DSCP-aware hop) favours the main stream's video and input over it.
-    public static func bulkParameters() -> NWParameters {
+    /// The session's file channel: the same TCP tuning, marked as background traffic while a live
+    /// screen stream shares the link so video and input win, or `.responsiveData` when files move
+    /// without a screen so LEDBAT doesn't hold the transfer back.
+    public static func bulkParameters(serviceClass: NWParameters.ServiceClass = .background) -> NWParameters {
         let parameters = tcpParameters()
-        parameters.serviceClass = .background
+        parameters.serviceClass = serviceClass
         return parameters
     }
 

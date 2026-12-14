@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.Clipboard;
+using Vantage.Host.Windows.Interop;
 using Vantage.Protocol.Host;
 using Vantage.Protocol.Messages;
 using Windows.Win32;
@@ -26,10 +28,12 @@ public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
     private sealed class Watcher : IDisposable
     {
         private static readonly TimeSpan s_interval = TimeSpan.FromMilliseconds(8);
+        private static readonly long s_intervalTimestamps = (long)(Stopwatch.Frequency * s_interval.TotalSeconds);
         private readonly DisplayInfo _display;
         private readonly Action<CursorState> _onChange;
         private readonly ILogger _log;
         private readonly Dictionary<nint, CursorShape?> _shapes = [];
+        private readonly ManualResetEvent _stopEvent = new(false);
         private readonly Thread _thread;
         private volatile bool _stopped;
 
@@ -42,38 +46,57 @@ public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
             _thread.Start();
         }
 
-        public void Dispose() => _stopped = true;
+        public void Dispose()
+        {
+            if (_stopped) return;
+            _stopped = true;
+            try { _stopEvent.Set(); }
+            catch (ObjectDisposedException) { }
+        }
 
         private void Run()
         {
+            using var timer = new HighResTimer();
             nint lastHandle = -1;
             bool? lastVisible = null;
-            while (!_stopped)
+            var nextTick = Stopwatch.GetTimestamp();
+            try
             {
-                try
+                while (!_stopped)
                 {
-                    if (Read(out var handle, out var visible, out var x, out var y) && (handle != lastHandle || visible != lastVisible))
+                    try
                     {
-                        CursorShape? shape = null;
-                        if (visible && handle != lastHandle)
+                        if (Read(out var handle, out var visible, out var x, out var y) && (handle != lastHandle || visible != lastVisible))
                         {
-                            if (!_shapes.TryGetValue(handle, out shape))
+                            CursorShape? shape = null;
+                            if (visible && handle != lastHandle)
                             {
-                                shape = Draw(handle);
-                                if (_shapes.Count > 64) _shapes.Clear();
-                                _shapes[handle] = shape;
+                                if (!_shapes.TryGetValue(handle, out shape))
+                                {
+                                    shape = Draw(handle);
+                                    if (_shapes.Count > 64) _shapes.Clear();
+                                    _shapes[handle] = shape;
+                                }
+                                lastHandle = handle;
                             }
-                            lastHandle = handle;
+                            lastVisible = visible;
+                            _onChange(new CursorState(shape, visible && lastHandle != 0, x, y));
                         }
-                        lastVisible = visible;
-                        _onChange(new CursorState(shape, visible && lastHandle != 0, x, y));
                     }
+                    catch (Exception error)
+                    {
+                        _log.LogDebug("reading the cursor failed: {Message}", error.Message);
+                    }
+                    nextTick += s_intervalTimestamps;
+                    var now = Stopwatch.GetTimestamp();
+                    if (nextTick < now - s_intervalTimestamps) nextTick = now + s_intervalTimestamps;
+                    var remaining = Stopwatch.GetElapsedTime(now, nextTick);
+                    if (remaining > TimeSpan.Zero && !timer.Wait(remaining, _stopEvent)) break;
                 }
-                catch (Exception error)
-                {
-                    _log.LogDebug("reading the cursor failed: {Message}", error.Message);
-                }
-                Thread.Sleep(s_interval);
+            }
+            finally
+            {
+                _stopEvent.Dispose();
             }
         }
 

@@ -80,7 +80,7 @@ share.example.com {
 }
 ```
 
-Avoid response rewriting, caching, request tracing, WebSocket recording and extra intermediaries. Treat the proxy, server, viewer assets and deployment account as trusted. The service embeds the viewer at build time and serves only four static files. Its connection limit is 16 simultaneous publishers, one viewer per room, with additional per-address and per-message limits. A busy server or a proxy that closes long-lived WebSockets can interrupt a share.
+Avoid response rewriting, caching, request tracing, WebSocket recording and extra intermediaries. Treat the proxy, server, viewer assets and deployment account as trusted. The service embeds the viewer at build time and serves only four static files. Its connection limit is 16 simultaneous publishers, one viewer per room, a 32-message outbound queue per socket, and per-socket rate limits of 240 messages/s and 20 MiB/s (plus per-address admission limits). A busy server or a proxy that closes long-lived WebSockets can interrupt a share.
 
 ### Try it on one Mac
 
@@ -94,7 +94,7 @@ This test mode accepts only `http://127.0.0.1:48069` with that port setting. Onl
 
 ## What the server can see
 
-The server sees addresses, a random-looking room identifier, lifetime, message sizes and timing. It authenticates publishers using a fresh challenge and an HMAC. Each guest proves knowledge of the separate secret in the link's URL fragment. The Mac and browser derive fresh keys for each join using P-256, HKDF-SHA256 and that secret. Pictures, clicks and acknowledgments use AES-256-GCM with independent direction keys. The relay forwards encrypted bytes and has no screen-capture credentials or Mac device keys.
+The server sees addresses, a random-looking room identifier, lifetime, message sizes and timing, and whether a publisher advertises H.264 support (`X-Casement-Host-Caps: h264`). It authenticates publishers using a fresh challenge and an HMAC. Each guest proves knowledge of the separate secret in the link's URL fragment. The Mac and browser derive fresh keys for each join using P-256, HKDF-SHA256 and that secret. When both the Mac host and the browser support WebCodecs H.264 (negotiated via the relay's `caps h264` notice and an encrypted capability message), the stream uses H.264 video with automatic fallback to JPEG; older hosts and browsers without WebCodecs stay on JPEG. Video frames, clicks, capability messages and acknowledgments use AES-256-GCM with independent direction keys. The relay forwards encrypted bytes and has no screen-capture credentials or Mac device keys.
 
 The browser removes the fragment from its address bar when the viewer opens. A link can still be exposed through sharing apps, browser extensions, clipboard history, screenshots or a modified viewer. Encryption cannot protect against an operator who serves a malicious viewer. The six digits are for confirming the current guest before granting clicks. They do not make it safe to share the link publicly.
 

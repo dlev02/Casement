@@ -10,6 +10,7 @@ actor SyntheticWindowSession {
     private var available: [UUID: CGSize] = [:]
     private var selected: UUID?
     private var stopped = false
+    private nonisolated let visibility = WindowVisibility()
 
     init(apps: any HostApps, picture: CGImage?) {
         self.apps = apps
@@ -44,15 +45,18 @@ actor SyntheticWindowSession {
         let actual = try resize.map(WindowGeometry.requestedSize) ?? size
         available = [id: actual]
         let geometry = try WindowGeometry.stream(size: actual, scale: 2)
-        return WindowTarget(geometry: geometry, input: nil, canControl: true, canResize: true, makeCapture: { [picture] fps in
+        var target = WindowTarget(geometry: geometry, input: nil, canControl: true, canResize: true, makeCapture: { [picture] fps in
             SyntheticFrameSource(pixelWidth: geometry.pixelWidth, pixelHeight: geometry.pixelHeight, fps: fps, picture: picture)
         }, makeAudio: { SyntheticAudioSource() })
+        target.stillVisible = { [visibility] in visibility.isVisible }
+        return target
     }
 
     func bringForward() {}
 
     func stop() {
         stopped = true
+        visibility.invalidate()
         available.removeAll()
     }
 }

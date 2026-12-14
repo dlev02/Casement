@@ -477,4 +477,128 @@ struct VideoPacerTests {
         #expect(!backlog.taken()) // already below maxWaiting
         #expect(backlog.takePeak() == SendBacklog.maxWaiting + 1)
     }
+
+    @Test func machTickConversionMatchesMonotonicNanosecondsWithoutOverflow() {
+        // Apple Silicon 24 MHz timebase (125 / 3 ns per tick): 24_000_000 ticks = 1 second.
+        #expect(MonotonicClock.nanos(fromMachTicks: 24_000_000, numer: 125, denom: 3) == 1_000_000_000)
+        // Intel 1 GHz timebase (1 / 1).
+        #expect(MonotonicClock.nanos(fromMachTicks: 123_456_789, numer: 1, denom: 1) == 123_456_789)
+        // High tick count where naive `ticks * 125` would overflow UInt64.
+        let largeTicks: UInt64 = 150_000_000_000_000_000 // > UInt64.max / 125
+        #expect(MonotonicClock.nanos(fromMachTicks: largeTicks, numer: 125, denom: 3) == 6_250_000_000_000_000_000)
+        // Live mach_absolute_time() converted through MonotonicClock matches MonotonicClock.nanos().
+        let before = MonotonicClock.nanos()
+        let converted = MonotonicClock.nanos(fromMachTicks: mach_absolute_time())
+        let after = MonotonicClock.nanos()
+        #expect(converted + 5_000_000 >= before && converted <= after + 5_000_000)
+    }
+
+    @Test func pacerTimestampsStayStrictlyMonotonicAcrossReencodesAndLaggingFrames() throws {
+        let encoder = FakeEncoder(), wire = Wire()
+        var pacer = pacer(encoder, wire)
+        let base = MonotonicClock.nanos()
+        _ = pacer.ingest(frame(at: base), now: t0)
+        pacer.encoderReported(encoded(sequence: 0, keyframe: true), now: t0)
+        // Keyframe request re-encodes using MonotonicClock.nanos(); timestamp must advance.
+        pacer.requestKeyframe(now: t0 + .milliseconds(10))
+        let reencoded = try #require(encoder.encode(at: 1))
+        #expect(reencoded.ptsNanos > base)
+        pacer.encoderReported(encoded(sequence: 1, keyframe: true), now: t0 + .milliseconds(15))
+        // A frame whose capture displayTime lags the re-encode timestamp must never move PTS backwards.
+        _ = pacer.ingest(frame(at: base + 1_000), now: t0 + .milliseconds(20))
+        let next = try #require(encoder.encode(at: 2))
+        #expect(next.ptsNanos > reencoded.ptsNanos)
+    }
+
+    @Test func noteInputWakesThrottledFrameRateImmediately() {
+        let encoder = FakeEncoder(), wire = Wire()
+        var pacer = pacer(encoder, wire, fps: 120)
+        let now = Date()
+        for index in 0..<25 {
+            _ = pacer.ingest(frame(dirty: 0.001, at: UInt64(index + 1)), now: t0)
+            pacer.encoderReported(encoded(sequence: UInt64(index), keyframe: index == 0), now: t0)
+        }
+        #expect(pacer.frameRate == 30)
+        let wokeFPS = pacer.noteInput(now: now)
+        #expect(wokeFPS == 120)
+        #expect(pacer.frameRate == 120)
+        #expect(encoder.frameRates.last == 120)
+        // Calling again while already at motion FPS is a no-op.
+        #expect(pacer.noteInput(now: now.addingTimeInterval(0.05)) == nil)
+    }
+}
+
+/// AdaptiveController stability: loss cooldown, baseline-relative RTT reaction, dirty-ratio
+/// hysteresis, and immediate input frame-rate wakeup.
+struct AdaptiveControllerTests {
+    private func feedback(rtt: Double = 15, dropped: UInt64 = 0, queueDepth: Int = 0) -> QualityFeedback {
+        QualityFeedback(rttMillis: rtt, decodeMillis: 2, framesReceived: 60, framesDropped: dropped,
+                        queueDepth: queueDepth, bytesReceived: 100_000, windowSeconds: 1)
+    }
+
+    @Test func lossCooldownPreventsBackToBackBitrateCollapse() {
+        var controller = AdaptiveController(startBitrateKbps: 20_000)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        // First loss cuts 30% (20_000 -> 14_000).
+        #expect(controller.apply(feedback: feedback(dropped: 3), now: t0) == 14_000)
+        // Clustered losses within lossCooldown do not cut again.
+        #expect(controller.apply(feedback: feedback(dropped: 2), now: t0.addingTimeInterval(0.3)) == nil)
+        #expect(controller.apply(feedback: feedback(queueDepth: 4), backlogged: true, now: t0.addingTimeInterval(0.9)) == nil)
+        #expect(controller.bitrateKbps == 14_000)
+        // Once lossCooldown passes, a new loss cuts again (14_000 -> 9_800).
+        #expect(controller.apply(feedback: feedback(dropped: 1), now: t0.addingTimeInterval(AdaptiveController.lossCooldown)) == 9_800)
+    }
+
+    @Test func rttElevationHoldsProbingAndSevereRttSpikeCutsBitrate() {
+        var controller = AdaptiveController(startBitrateKbps: 20_000)
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        // Seed baseline RTT at 20 ms (also triggers first upward probe since lastAdjustment is distantPast).
+        _ = controller.apply(feedback: feedback(rtt: 20), now: t0)
+        let afterBaseline = controller.bitrateKbps
+        // Moderate RTT elevation (+25 ms above 20 ms baseline): pauses probing without cutting.
+        #expect(controller.apply(feedback: feedback(rtt: 45), now: t0.addingTimeInterval(3)) == nil)
+        #expect(controller.bitrateKbps == afterBaseline)
+        // Severe RTT spike (+60 ms and >= 1.8x baseline): triggers congestion backoff.
+        let cut = controller.apply(feedback: feedback(rtt: 80), now: t0.addingTimeInterval(4))
+        #expect(cut == Int(Double(afterBaseline) * 0.7))
+        // Clean low-RTT feedback after probe hold allows upward probing again.
+        let probed = controller.apply(feedback: feedback(rtt: 20), now: t0.addingTimeInterval(7))
+        #expect(probed != nil && probed! > controller.limits.minBitrateKbps)
+    }
+
+    @Test func dirtyRatioHysteresisPreventsFlappingBetweenTextAndMotion() {
+        var controller = AdaptiveController(startBitrateKbps: 20_000, fpsCap: 120)
+        let t0 = Date(timeIntervalSince1970: 3_000)
+        // Start in .motion; drive smoothed dirty into text mode (< 0.015).
+        let (mode1, fps1) = controller.observe(dirtyRatio: 0.0, now: t0)
+        #expect(mode1 == .text && fps1 == 30)
+        // Feed dirty ratios around 0.025 (inside the 0.015...0.03 hysteresis band): must stay .text.
+        for _ in 0..<40 {
+            let (mode, _) = controller.observe(dirtyRatio: 0.025, now: t0)
+            #expect(mode == .text)
+        }
+        // Sustained higher motion (> 0.03) transitions cleanly to .motion.
+        var enteredMotion = false
+        for _ in 0..<20 {
+            if controller.observe(dirtyRatio: 0.08, now: t0).mode == .motion { enteredMotion = true; break }
+        }
+        #expect(enteredMotion)
+        // Slightly lower dirty ratio (0.02, inside hysteresis band) stays .motion without flapping.
+        for _ in 0..<40 {
+            let (mode, _) = controller.observe(dirtyRatio: 0.02, now: t0)
+            #expect(mode == .motion)
+        }
+    }
+
+    @Test func noteInputImmediatelyRaisesTargetFPSAndRespectsCap() {
+        var controller = AdaptiveController(startBitrateKbps: 20_000, fpsCap: 60)
+        let t0 = Date(timeIntervalSince1970: 4_000)
+        _ = controller.observe(dirtyRatio: 0.0, now: t0)
+        #expect(controller.mode == .text && controller.fps(now: t0) == 30)
+        // Input immediately wakes target FPS to motionFPS clamped by fpsCap (60), keeping text mode.
+        #expect(controller.noteInput(now: t0) == 60)
+        #expect(controller.mode == .text && controller.fps(now: t0) == 60)
+        // After the 1 s input hold expires, FPS settles back to 30.
+        #expect(controller.fps(now: t0.addingTimeInterval(1.1)) == 30)
+    }
 }

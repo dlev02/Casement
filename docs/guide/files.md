@@ -12,7 +12,8 @@ name. Receiving a file never changes the clipboard by itself. A browser guest ha
   Blip): a second TCP connection per session, the **file channel**. A client with
   `Hello.features.fileTransfer` gets a 32-byte `AuthResult.sessionToken` and
   `HostCapabilities.fileTransfer`; it opens connection #2 to the same host/port
-  (`VantageNetwork.bulkParameters()`, `.background` service class) and sends `attachMedia{token}`
+  (`VantageNetwork.bulkParameters(serviceClass:)`: `.background` while a screen session shares the
+  link, `.responsiveData` for a files-only session) and sends `attachMedia{token}`
   first. `HostController.accept` reads every connection's first message: `hello` starts a
   `HostSession`, `attachMedia` goes through `AttachTokenRegistry` (VantageCore: constant-time
   compare, single use, same peer address, 60 s, revoked when the session ends) to
@@ -29,7 +30,8 @@ name. Receiving a file never changes the clipboard by itself. A browser guest ha
   80, `fileAccept` 81 (`resumeOffset`, or `rejected`), `fileComplete` 82 (SHA-256),
   `fileResult` 83, `fileCancel` 84, `fileChunkToClient` 103 / `fileChunkToHost` 124
   (`id 16 B | offset u64 | bytes`, 256 KiB). Both ends run `FileTransferEngine` (VantageCore): one
-  send at a time per direction (FIFO), 4 chunks in flight through `MessageChannel.send(_:completion:)`,
+  send at a time per direction (FIFO), 12 chunks in flight through `MessageChannel.send(_:completion:)`
+  fed by a bounded disk-read and SHA-256 prefetch pipeline (`ChunkPipeline`, 4 chunks buffered ahead),
   incremental SHA-256 on both sides, receives into a hidden `.vantage-<id>.partial` renamed to a
   Finder-style unique name (`FileNames.sanitize`/`uniqueURL`: last path component only, no
   control/bidi characters or leading dots, ≤ 200 UTF-8 bytes; it works by Unicode scalar, since a

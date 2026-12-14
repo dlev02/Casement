@@ -11,6 +11,7 @@ import VantageCore
     private final class Sent {
         var messages: [Message] = []
         var pointers: [PointerEvent] { messages.compactMap { if case .pointerEvent(let e) = $0 { e } else { nil } } }
+        var stylus: [StylusEvent] { messages.compactMap { if case .stylusEvent(let e) = $0 { e } else { nil } } }
         var scrolls: [ScrollEvent] { messages.compactMap { if case .scrollEvent(let e) = $0 { e } else { nil } } }
         var keys: [KeyEvent] { messages.compactMap { if case .keyEvent(let e) = $0 { e } else { nil } } }
     }
@@ -175,5 +176,27 @@ import VantageCore
         let fast = try #require(sent.pointers.last)
         #expect(abs(Double(fast.y) - (start.y + 16.4 + 104)) < 0.001)
         #expect(InputController.trackpadGain(sensitivity: 1.8, step: 1) == 1.8)
+    }
+
+    /// Pen-down Apple Pencil motion never coalesces so drawing strokes keep every sample, while
+    /// Pencil hover still respects `moveCoalescingInterval`.
+    @Test func stylusMoveNeverCoalescesWhileHoverDoes() {
+        let (input, sent) = controller(relativeOnly: false)
+        input.viewSize = CGSize(width: 1000, height: 800)
+        input.moveCoalescingInterval = .milliseconds(50)
+
+        for i in 1...5 {
+            input.stylus(viewPoint: CGPoint(x: Double(i * 10), y: 100), phase: .hover, pressure: 0, altitude: 1, azimuth: 0)
+        }
+        #expect(sent.stylus.count == 1, "hover samples within the coalescing window are coalesced")
+
+        sent.messages.removeAll()
+        input.stylus(viewPoint: CGPoint(x: 50, y: 100), phase: .down, pressure: 0.5, altitude: 1, azimuth: 0)
+        for i in 1...5 {
+            input.stylus(viewPoint: CGPoint(x: Double(50 + i * 2), y: 100), phase: .move, pressure: 0.5, altitude: 1, azimuth: 0)
+        }
+        input.stylus(viewPoint: CGPoint(x: 60, y: 100), phase: .up, pressure: 0, altitude: 1, azimuth: 0)
+        let moves = sent.stylus.filter { $0.phase == .move }
+        #expect(moves.count == 5, "pen-down moves are never coalesced")
     }
 }

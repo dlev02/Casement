@@ -38,6 +38,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     private readonly IVirtualDisplayTopology _topology;
     private readonly TimeProvider _time;
     private readonly ILogger _log;
+    private readonly Func<long?>? _preferredRenderAdapter;
     private readonly Lock _lock = new();
     private IVirtualDisplayDriver? _driver;
     private bool _driverChecked;
@@ -52,8 +53,9 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     /// <param name="topology">Windows' display configuration.</param>
     /// <param name="time">The clock for waits and the watchdog.</param>
     /// <param name="logging">Loggers (category <c>Vantage.Display</c>).</param>
+    /// <param name="preferredRenderAdapter">Optional provider of the preferred hardware-encoding GPU LUID for <see cref="IVirtualDisplayDriver.SetRenderAdapter"/>.</param>
     public VirtualDisplayFitter(IDisplayFitter modes, Func<bool> enabled, Func<IVirtualDisplayDriver?> open, IVirtualDisplayTopology topology,
-                                TimeProvider time, ILoggerFactory logging)
+                                TimeProvider time, ILoggerFactory logging, Func<long?>? preferredRenderAdapter = null)
     {
         _modes = modes;
         _enabled = enabled;
@@ -61,6 +63,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         _topology = topology;
         _time = time;
         _log = logging.CreateLogger("Vantage.Display");
+        _preferredRenderAdapter = preferredRenderAdapter;
     }
 
     /// <summary>The monitors this host has added, by target (for <see cref="DisplayEnumerator"/>, which names them).</summary>
@@ -183,7 +186,17 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             _log.LogWarning("the virtual display driver didn't open: {Error}", error.Message);
             _driver = null;
         }
-        if (_driver is null) _log.LogInformation("no virtual display driver; devices get the monitor's own modes");
+        if (_driver is null)
+        {
+            _log.LogInformation("no virtual display driver; devices get the monitor's own modes");
+        }
+        else if (_preferredRenderAdapter?.Invoke() is { } luid)
+        {
+            if (_driver.SetRenderAdapter(luid))
+                _log.LogInformation("virtual display driver {Name} bound to render adapter LUID {Luid:X}", _driver.Name, luid);
+            else
+                _log.LogDebug("virtual display driver {Name} declined SetRenderAdapter(LUID {Luid:X})", _driver.Name, luid);
+        }
         return _driver;
     }
 

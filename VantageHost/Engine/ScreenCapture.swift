@@ -38,6 +38,8 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     private var onStop: (@Sendable ((any Error)?) -> Void)?
     /// Apps left out of the picture (the Vantage client when it runs on this Mac).
     private let excludedBundleIDs: [String]
+    /// Strictly non-decreasing capture timestamp on `sampleQueue` (nanoseconds, same basis as `MonotonicClock.nanos()`).
+    private var lastDisplayNanos: UInt64 = 0
 
     init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true,
          excludingBundleIDs: [String] = [], window: SCWindow? = nil) {
@@ -75,6 +77,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
             applied = wanted
             return wanted
         }
+        lastDisplayNanos = 0
         let stream = SCStream(filter: filter, configuration: makeConfiguration(settings), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
         try await stream.startCapture()
@@ -311,10 +314,33 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         guard status == .complete else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-        let displayNanos = (attachment[.displayTime] as? UInt64) ?? MonotonicClock.nanos()
+        let displayNanos = nextDisplayNanos(attachment: attachment, sampleBuffer: sampleBuffer)
         let dirtyRatio = Self.dirtyRatio(attachment, pixelWidth: pixelWidth, pixelHeight: pixelHeight)
         let callback = configLock.withLock { onFrame }
         callback?(Frame(pixelBuffer: pixelBuffer, displayNanos: displayNanos, dirtyRatio: dirtyRatio))
+    }
+
+    /// Converts ScreenCaptureKit's frame timestamp into monotonic nanoseconds on the exact same
+    /// clock basis as `MonotonicClock.nanos()`. `SCStreamFrameInfo.displayTime` is raw
+    /// `mach_absolute_time()` ticks (24 MHz on Apple Silicon), not nanoseconds.
+    private func nextDisplayNanos(attachment: [SCStreamFrameInfo: Any], sampleBuffer: CMSampleBuffer) -> UInt64 {
+        let rawNanos: UInt64
+        if let displayTicks = attachment[.displayTime] as? UInt64, displayTicks > 0 {
+            rawNanos = MonotonicClock.nanos(fromMachTicks: displayTicks)
+        } else {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            if pts.isValid, pts.isNumeric, pts.value > 0 {
+                let scaled = pts.timescale == 1_000_000_000
+                    ? pts.value
+                    : CMTimeConvertScale(pts, timescale: 1_000_000_000, method: .default).value
+                rawNanos = scaled > 0 ? UInt64(scaled) : MonotonicClock.nanos()
+            } else {
+                rawNanos = MonotonicClock.nanos()
+            }
+        }
+        let clamped = max(lastDisplayNanos, rawNanos)
+        lastDisplayNanos = clamped
+        return clamped
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

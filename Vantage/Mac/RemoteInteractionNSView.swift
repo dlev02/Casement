@@ -26,7 +26,11 @@ final class RemoteInteractionNSView: NSView {
     var sendsInput = false {
         didSet {
             guard sendsInput != oldValue else { return }
-            if !sendsInput { releaseButtons() }
+            if !sendsInput {
+                input.cancelPendingMoves()
+                releaseButtons()
+            }
+            lastOverlayCheckTime = 0
             keyboard.isActive = sendsInput
             window?.invalidateCursorRects(for: self)
             updateCursor(overPicture: sendsInput)
@@ -42,6 +46,12 @@ final class RemoteInteractionNSView: NSView {
     private var trackingArea: NSTrackingArea?
     private var shownCursor: NSCursor?
     private var isOverPicture = false
+    /// Cached result of `isOverOverlay` so high-rate mouse moves don't walk `NSThemeFrame.hitTest`
+    /// on every event; refreshed immediately on `mouseEntered`, `cursorUpdate`, and titlebar crossings.
+    private var cachedOverOverlay = false
+    private var lastOverlayCheckTime: TimeInterval = 0
+    private var wasInContentLayoutRect = true
+    private static let overlayCheckInterval: TimeInterval = 0.032
     /// The host's pointer as an `NSCursor`, rebuilt when its image or the picture's scale changes.
     private var remoteCursor: NSCursor?
     private var remoteCursorKey: (image: CGImage, scale: CGFloat)?
@@ -104,7 +114,9 @@ final class RemoteInteractionNSView: NSView {
             refreshHint?.stop()
             return
         }
-        refreshHint?.start { displayLink(target: $0, selector: $1) }
+        refreshHint?.start { [weak self] target, selector in
+            self?.displayLink(target: target, selector: selector)
+        }
         displayLayer.contentsScale = window.backingScaleFactor
         keyboard.attach(to: window)
         window.makeFirstResponder(self)
@@ -130,23 +142,38 @@ final class RemoteInteractionNSView: NSView {
         trackingArea = area
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        refreshOverlay(for: event)
+    }
+
     override func cursorUpdate(with event: NSEvent) {
-        updateCursor(overPicture: !isOverOverlay(event))
+        refreshOverlay(for: event)
     }
 
     override func mouseExited(with event: NSEvent) {
+        lastOverlayCheckTime = 0
+        cachedOverOverlay = true
         updateCursor(overPicture: false)
+    }
+
+    private func refreshOverlay(for event: NSEvent) {
+        let overlay = isOverOverlay(event)
+        cachedOverOverlay = overlay
+        lastOverlayCheckTime = event.timestamp
+        if let window {
+            wasInContentLayoutRect = window.contentLayoutRect.contains(event.locationInWindow)
+        }
+        updateCursor(overPicture: !overlay)
     }
 
     // MARK: Full screen's way out
 
     /// Feeds the top-edge rest while full screen hides the toolbar. Pointer input keeps going to
     /// the computer until the pill is actually up.
-    private func followTopEdge(_ event: NSEvent) {
+    private func followTopEdge(point: CGPoint, timestamp: TimeInterval) {
         guard keyboard.capturesFullScreen else { return }
-        let point = point(of: event)
         let wasShown = topEdge.isShown
-        topEdge.pointerMoved(to: point, at: event.timestamp)
+        topEdge.pointerMoved(to: point, at: timestamp)
         scheduleTopEdgeCheck()
         if topEdge.isShown != wasShown { onTopEdgeReveal?(topEdge.isShown) }
     }
@@ -219,11 +246,27 @@ final class RemoteInteractionNSView: NSView {
     // MARK: Pointer
 
     override func mouseMoved(with event: NSEvent) {
-        followTopEdge(event)
-        let overlay = isOverOverlay(event)
+        let localPoint = point(of: event)
+        followTopEdge(point: localPoint, timestamp: event.timestamp)
+        let overlay: Bool
+        if !bounds.contains(localPoint) {
+            overlay = true
+            cachedOverOverlay = true
+            lastOverlayCheckTime = 0
+        } else {
+            let inContentLayout = window?.contentLayoutRect.contains(event.locationInWindow) ?? true
+            let crossedLayoutBoundary = inContentLayout != wasInContentLayoutRect
+            wasInContentLayoutRect = inContentLayout
+            if !inContentLayout || crossedLayoutBoundary || lastOverlayCheckTime == 0 ||
+               event.timestamp - lastOverlayCheckTime >= Self.overlayCheckInterval {
+                cachedOverOverlay = isOverOverlay(event)
+                lastOverlayCheckTime = event.timestamp
+            }
+            overlay = cachedOverOverlay
+        }
         updateCursor(overPicture: !overlay)
         guard sendsInput, !overlay, !event.isFromVantageHost else { return }
-        input.moveAbsolute(viewPoint: point(of: event), action: .move, modifiers: modifiers(of: event))
+        input.moveAbsolute(viewPoint: localPoint, action: .move, modifiers: modifiers(of: event))
     }
 
     override func mouseDown(with event: NSEvent) {

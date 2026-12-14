@@ -45,19 +45,60 @@ enum ClipboardSync {
     /// Reads the clipboard for sending to the computer. Call only from a user-initiated action.
     static func currentPayload() -> ClipboardPayload { payloadForSending().payload }
 
-    /// The clipboard for sending, made to fit one message, and why it isn't what the person
-    /// expects, if it isn't. Only the kinds the pasteboard says it holds are read (asking which
-    /// kinds it holds never shows the paste prompt; each read may).
-    static func payloadForSending() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
+    /// Snapshot of the pasteboard read synchronously on `@MainActor` (so iOS's paste prompt timing
+    /// stays accurate), ready to finish heavy PNG encoding and wire-size fitting off `@MainActor`.
+    nonisolated struct PreparedSend: @unchecked Sendable {
+        let basePayload: ClipboardPayload
+        let imageToEncode: UIImage?
+        let imageTooLarge: Bool
+        let hasStrings: Bool
+        let hasImages: Bool
+        let waited: Duration
+        let immediateProblem: ClipboardProblem?
+
+        /// True when finishing requires PNG encoding or fitting a large image payload.
+        var needsBackgroundWork: Bool {
+            imageToEncode != nil || (basePayload.imagePNG?.count ?? 0) > 256_000
+        }
+
+        func finish() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
+            if let immediateProblem {
+                return (ClipboardPayload(), immediateProblem)
+            }
+            var payload = basePayload
+            if let imageToEncode {
+                payload.imagePNG = imageToEncode.pngData()
+            }
+            if payload.isEmpty {
+                // It said it had something and gave nothing. Declined only when the read waited on
+                // iOS's prompt long enough for a person to answer it; a read that came straight back
+                // empty never asked (Paste from Other Apps set to Deny, or the read failed), and
+                // telling a new user they refused something they were never asked was wrong.
+                let problem: ClipboardProblem = imageTooLarge ? .tooLarge
+                    : !(hasStrings || hasImages) ? .unsupported
+                    : waited > ClipboardOffer.promptedReadTime ? .notAllowed : .unreadable
+                return (payload, problem)
+            }
+            let (fitted, trimmed) = payload.fittingTheWire()
+            if fitted.isEmpty { return (fitted, .tooLarge) }
+            return (fitted, imageTooLarge || trimmed.contains(.image) ? .imageLeftOut : nil)
+        }
+    }
+
+    /// Reads the pasteboard synchronously on `@MainActor` without converting photos to PNG yet, so
+    /// callers can run `PreparedSend.finish()` off `@MainActor` when large image work is needed.
+    static func preparePayloadForSending() -> PreparedSend {
         let board = UIPasteboard.general
         let hasImages = board.hasImages, hasStrings = board.hasStrings, hasURLs = board.hasURLs
         lastChangeCount = board.changeCount
         guard hasImages || hasStrings || hasURLs else {
             let problem: ClipboardProblem = board.numberOfItems > 0 ? .unsupported : .empty
             log.info("send: nothing to send (\(problem == .empty ? "empty" : "a kind Casement doesn't send", privacy: .public))")
-            return (ClipboardPayload(), problem)
+            return PreparedSend(basePayload: ClipboardPayload(), imageToEncode: nil, imageTooLarge: false,
+                                hasStrings: false, hasImages: false, waited: .zero, immediateProblem: problem)
         }
         var payload = ClipboardPayload()
+        var imageToEncode: UIImage?
         var imageTooLarge = false
         let started = ContinuousClock.now
         if hasImages {
@@ -66,7 +107,7 @@ enum ClipboardSync {
             } else if let image = board.image {
                 // A photo is converted to PNG; one far beyond what a message carries isn't tried.
                 let pixels = image.size.width * image.scale * image.size.height * image.scale
-                if pixels <= Self.maxImagePixels { payload.imagePNG = image.pngData() } else { imageTooLarge = true }
+                if pixels <= Self.maxImagePixels { imageToEncode = image } else { imageTooLarge = true }
             }
         }
         if hasStrings {
@@ -75,22 +116,31 @@ enum ClipboardSync {
         } else if hasURLs, let url = board.url, !url.isFileURL {
             payload.text = url.absoluteString
         }
-        if payload.isEmpty {
-            // It said it had something and gave nothing. Declined only when the read waited on
-            // iOS's prompt long enough for a person to answer it; a read that came straight back
-            // empty never asked (Paste from Other Apps set to Deny, or the read failed), and
-            // telling a new user they refused something they were never asked was wrong.
-            let waited = ContinuousClock.now - started
-            let problem: ClipboardProblem = imageTooLarge ? .tooLarge
-                : !(hasStrings || hasImages) ? .unsupported
-                : waited > ClipboardOffer.promptedReadTime ? .notAllowed : .unreadable
-            log.info("send: read nothing after \(Int(waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000)) ms (\(String(describing: problem), privacy: .public))")
-            return (payload, problem)
+        let waited = ContinuousClock.now - started
+        return PreparedSend(basePayload: payload, imageToEncode: imageToEncode, imageTooLarge: imageTooLarge,
+                            hasStrings: hasStrings, hasImages: hasImages, waited: waited, immediateProblem: nil)
+    }
+
+    /// Logs the finished result of `preparePayloadForSending()`.
+    static func logSendResult(_ result: (payload: ClipboardPayload, problem: ClipboardProblem?), waited: Duration) {
+        if result.payload.isEmpty, let problem = result.problem {
+            let ms = Int(waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000)
+            log.info("send: read nothing after \(ms) ms (\(String(describing: problem), privacy: .public))")
+        } else if !result.payload.isEmpty {
+            log.info("send: \(result.payload.summary, privacy: .public)\(result.problem == .imageLeftOut ? " (left out what didn't fit)" : "", privacy: .public)")
         }
-        let (fitted, trimmed) = payload.fittingTheWire()
-        log.info("send: \(fitted.summary, privacy: .public)\(trimmed.isEmpty ? "" : " (left out what didn't fit)", privacy: .public)")
-        if fitted.isEmpty { return (fitted, .tooLarge) }
-        return (fitted, imageTooLarge || trimmed.contains(.image) ? .imageLeftOut : nil)
+    }
+
+    /// The clipboard for sending, made to fit one message, and why it isn't what the person
+    /// expects, if it isn't. Only the kinds the pasteboard says it holds are read (asking which
+    /// kinds it holds never shows the paste prompt; each read may).
+    static func payloadForSending() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
+        let prepared = preparePayloadForSending()
+        let result = prepared.finish()
+        if prepared.immediateProblem == nil {
+            logSendResult(result, waited: prepared.waited)
+        }
+        return result
     }
 
     private static func fingerprint(of payload: ClipboardPayload) -> String {
@@ -150,7 +200,7 @@ struct ClipboardOffer {
     /// Set once the one-time note about Paste from Other Apps has shown.
     static let noteShownKey = "vantage.clipboard.pasteNoteShown"
     /// A read of another app's copy that took this long waited on iOS's paste prompt.
-    static let promptedReadTime: Duration = .milliseconds(350)
+    nonisolated static let promptedReadTime: Duration = .milliseconds(350)
     /// Coming back later than this after the session went live doesn't offer any more.
     static let lateness: Duration = .seconds(15)
 
@@ -225,25 +275,74 @@ enum ClipboardSync {
     /// Reads the clipboard for sending to the Mac. Call only from a user-initiated action.
     static func currentPayload() -> ClipboardPayload { general.currentPayload() }
 
+    /// Snapshot of the Mac pasteboard read synchronously on `@MainActor`, ready to convert TIFF to
+    /// PNG and fit the wire off `@MainActor`.
+    nonisolated struct PreparedSend: Sendable {
+        let basePayload: ClipboardPayload
+        let tiffToEncode: Data?
+        let pasteboardIsEmpty: Bool
+        let changeCount: Int
+        let isChanged: Bool
+
+        var needsBackgroundWork: Bool {
+            tiffToEncode != nil || (basePayload.imagePNG?.count ?? 0) > 256_000
+        }
+
+        func finish() -> (raw: ClipboardPayload, payload: ClipboardPayload, problem: ClipboardProblem?) {
+            var payload = basePayload
+            if let tiffToEncode,
+               let png = NSBitmapImageRep(data: tiffToEncode)?.representation(using: .png, properties: [:]),
+               png.count <= PasteboardSync.maxImageBytes {
+                payload.imagePNG = png
+            }
+            guard !payload.isEmpty else {
+                return (payload, payload, pasteboardIsEmpty ? .empty : .unsupported)
+            }
+            let (fitted, trimmed) = payload.fittingTheWire()
+            if fitted.isEmpty { return (payload, fitted, .tooLarge) }
+            return (payload, fitted, trimmed.contains(.image) ? .imageLeftOut : nil)
+        }
+    }
+
+    /// Reads the pasteboard synchronously without running TIFF→PNG conversion on `@MainActor`.
+    static func preparePayloadForSending() -> PreparedSend { general.prepareCurrentPayload() }
+
+    /// Records the finished payload on `general` so same-Mac echoes aren't re-applied or re-sent.
+    /// Returns false when the pasteboard has changed since `changeCount`.
+    @discardableResult
+    static func recordSent(_ raw: ClipboardPayload, changeCount: Int) -> Bool {
+        general.recordSent(raw, changeCount: changeCount)
+    }
+
     /// The clipboard for Send Clipboard, made to fit one message, and why it isn't what the
     /// person expects, if it isn't.
     static func payloadForSending() -> (payload: ClipboardPayload, problem: ClipboardProblem?) {
-        let payload = general.currentPayload()
-        guard !payload.isEmpty else {
-            return (payload, (general.pasteboard.pasteboardItems?.isEmpty ?? true) ? .empty : .unsupported)
-        }
-        let (fitted, trimmed) = payload.fittingTheWire()
-        if fitted.isEmpty { return (fitted, .tooLarge) }
-        return (fitted, trimmed.contains(.image) ? .imageLeftOut : nil)
+        let prepared = preparePayloadForSending()
+        let finished = prepared.finish()
+        recordSent(finished.raw, changeCount: prepared.changeCount)
+        return (finished.payload, finished.problem)
     }
 
     /// For ⌘V paste-through: the clipboard, only if it changed since it was last sent or written
     /// here, else nil. Call only from the paste itself.
     static func changedPayload() -> ClipboardPayload? { general.changedPayload() }
 
+    /// For ⌘V paste-through: prepares any changed clipboard without blocking `@MainActor` on TIFF→PNG.
+    static func prepareChangedPayload() -> PreparedSend? { general.prepareChangedPayload() }
+
     /// Called only for a paste chord in an active Mac window session. A Finder copy should
     /// transfer the files rather than sending the filenames as plain text.
     static func windowPaste() -> (files: [URL], payload: ClipboardPayload?) {
+        let prepared = prepareWindowPaste()
+        if !prepared.files.isEmpty { return (prepared.files, nil) }
+        guard let send = prepared.send else { return ([], nil) }
+        let finished = send.finish()
+        recordSent(finished.raw, changeCount: send.changeCount)
+        return ([], finished.payload)
+    }
+
+    /// Reads a window-session paste synchronously without blocking `@MainActor` on TIFF→PNG.
+    static func prepareWindowPaste() -> (files: [URL], send: PreparedSend?) {
         let board = general.pasteboard
         guard !general.isPrivate else { return ([], nil) }
         if board.types?.contains(.fileURL) == true {
@@ -252,7 +351,7 @@ enum ClipboardSync {
         }
         // The person may have copied this from a different window on a different Mac.
         // Comparing against a process-wide last payload would paste that Mac's old clipboard.
-        return ([], payloadForSending().payload)
+        return ([], preparePayloadForSending())
     }
 }
 
@@ -265,7 +364,7 @@ enum ClipboardSync {
 @MainActor
 final class PasteboardSync {
     /// Images larger than this aren't sent (bytes of PNG), matching the host.
-    static let maxImageBytes = 24 * 1024 * 1024
+    nonisolated static let maxImageBytes = 24 * 1024 * 1024
 
     let pasteboard: NSPasteboard
     private let log = Log(.clipboard)
@@ -301,6 +400,43 @@ final class PasteboardSync {
         log.info("from the computer: \(payload.summary, privacy: .public)")
     }
 
+    /// Reads the pasteboard without converting TIFF to PNG yet.
+    func prepareCurrentPayload() -> ClipboardSync.PreparedSend {
+        let (base, tiff) = readRaw()
+        let count = pasteboard.changeCount
+        return ClipboardSync.PreparedSend(basePayload: base, tiffToEncode: tiff,
+                                          pasteboardIsEmpty: pasteboard.pasteboardItems?.isEmpty ?? true,
+                                          changeCount: count, isChanged: true)
+    }
+
+    /// Reads the pasteboard if its change count moved, without converting TIFF to PNG yet.
+    func prepareChangedPayload() -> ClipboardSync.PreparedSend? {
+        guard pasteboard.changeCount != lastChangeCount else { return nil }
+        let (base, tiff) = readRaw()
+        let count = pasteboard.changeCount
+        if tiff == nil, (base.isEmpty || base == lastSynced) {
+            lastChangeCount = count
+            return nil
+        }
+        return ClipboardSync.PreparedSend(basePayload: base, tiffToEncode: tiff,
+                                          pasteboardIsEmpty: pasteboard.pasteboardItems?.isEmpty ?? true,
+                                          changeCount: count, isChanged: true)
+    }
+
+    /// Records the finished payload after an async encode, if nothing newer was copied meanwhile.
+    /// Returns false when the pasteboard changed since `changeCount`, or when `skipEcho` is true
+    /// and `raw` matches `lastSynced` (same-Mac echo).
+    @discardableResult
+    func recordSent(_ raw: ClipboardPayload, changeCount: Int, skipEcho: Bool = false) -> Bool {
+        guard pasteboard.changeCount == changeCount else { return false }
+        lastChangeCount = changeCount
+        if skipEcho, raw == lastSynced { return false }
+        if !raw.isEmpty {
+            lastSynced = raw
+        }
+        return true
+    }
+
     /// Reads the pasteboard and remembers it as sent.
     func currentPayload() -> ClipboardPayload {
         let payload = read()
@@ -327,16 +463,24 @@ final class PasteboardSync {
         return types.contains(.init("org.nspasteboard.ConcealedType")) || types.contains(.init("org.nspasteboard.TransientType"))
     }
 
-    private func read() -> ClipboardPayload {
-        guard !isPrivate else { return ClipboardPayload() }
+    private func readRaw() -> (ClipboardPayload, Data?) {
+        guard !isPrivate else { return (ClipboardPayload(), nil) }
         var payload = ClipboardPayload()
         payload.text = pasteboard.string(forType: .string)
         payload.rtf = pasteboard.data(forType: .rtf)
         if let png = pasteboard.data(forType: .png), png.count <= Self.maxImageBytes {
             payload.imagePNG = png
-        } else if let tiff = pasteboard.data(forType: .tiff),
-                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
-                  png.count <= Self.maxImageBytes {
+            return (payload, nil)
+        }
+        return (payload, pasteboard.data(forType: .tiff))
+    }
+
+    private func read() -> ClipboardPayload {
+        let (base, tiff) = readRaw()
+        var payload = base
+        if let tiff,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+           png.count <= Self.maxImageBytes {
             payload.imagePNG = png
         }
         return payload

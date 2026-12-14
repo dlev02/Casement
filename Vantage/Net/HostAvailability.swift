@@ -163,6 +163,26 @@ enum HostAvailability: Hashable, Sendable {
     }
 }
 
+/// Tracks active screen, window, and input-only sessions across all scenes (iOS, macOS, visionOS)
+/// so `HostAvailabilityStore` pauses background probing while any session is running and resumes
+/// automatically once no active session remains.
+@MainActor @Observable
+final class ActiveSessionTracker {
+    static let shared = ActiveSessionTracker()
+
+    private(set) var activeIDs: Set<ObjectIdentifier> = []
+
+    var hasActiveSession: Bool { !activeIDs.isEmpty }
+
+    func begin(_ id: ObjectIdentifier) {
+        activeIDs.insert(id)
+    }
+
+    func end(_ id: ObjectIdentifier) {
+        activeIDs.remove(id)
+    }
+}
+
 @MainActor @Observable final class HostAvailabilityStore {
     private(set) var statuses: [UUID: HostAvailability] = [:]
     /// The platform each device's host last said it runs; absent until a probe reaches the

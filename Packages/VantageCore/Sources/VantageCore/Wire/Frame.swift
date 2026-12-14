@@ -46,13 +46,20 @@ public enum Frame {
         }
     }
 
+    static func writeHeader(kind: MessageKind, flags: UInt16 = 0, length: UInt32, into writer: inout BinaryWriter) {
+        writer.write(magic)
+        writer.write(kind.rawValue)
+        writer.write(flags)
+        writer.write(length)
+    }
+
     public static func encode(kind: MessageKind, payload: Data, flags: UInt16 = 0) -> Data {
         // One allocation of the final size: a video frame or file chunk is copied once, not
         // grown out of the 8-byte header.
-        var out = Data(capacity: headerLength + payload.count)
-        out.append(Header(kind: kind, flags: flags, length: UInt32(payload.count)).encoded())
-        out.append(payload)
-        return out
+        var writer = BinaryWriter(capacity: headerLength + payload.count)
+        writeHeader(kind: kind, flags: flags, length: UInt32(payload.count), into: &writer)
+        writer.writeRaw(payload)
+        return writer.data
     }
 }
 

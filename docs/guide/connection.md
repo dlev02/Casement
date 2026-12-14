@@ -485,8 +485,10 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   install while the microphone prompt was up; a stalled decode queue, a 12 s frozen app, the
   prompt itself, a silent `flush()` and the layer leaving the screen for a second each failed to
   bring it back, so the cause is not known). `VideoStreamController` therefore looks at the picture
-  on screen (`displayedPixelBuffer`) 250 ms after a frame, at most every 2 s and only while frames
-  arrive, and `PictureCheck` asks for a keyframe when a quarter or more of a 32 × 32 grid of points
+  on screen (`displayedPixelBuffer`) 250 ms after a frame, running `PictureCheck` off `vantage.decode`
+  on `pictureCheckQueue` while frames arrive — at most every 2 s until the picture checks out healthy,
+  then every 15 s in steady state, and re-armed to 2 s on each `videoConfig`, stream reset, or
+  decoder flush. `PictureCheck` asks for a keyframe when a quarter or more of a 32 × 32 grid of points
   is that exact grey (luma and both chroma at 128), again at each look until a keyframe comes. A
   screen that really is that grey gets one keyframe and is then left alone until the picture
   changes. The two failure notifications that already flushed and asked now say so in the log.

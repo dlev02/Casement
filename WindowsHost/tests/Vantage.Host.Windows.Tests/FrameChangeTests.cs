@@ -54,6 +54,40 @@ public class FrameChangeTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(64)]
+    [InlineData(4096)]
+    [InlineData(8160)]
+    [InlineData(10_000)] // crosses the 255-iteration SIMD byte-accumulator chunk boundary
+    public void CountChangedSimdMatchesScalarAcrossLengthsAndChunkBoundaries(int columns)
+    {
+        var allZeros = new byte[columns];
+        Assert.Equal(0, FrameChange.CountChanged(allZeros, columns, columns, rows: columns == 0 ? 0 : 1));
+
+        if (columns == 0) return;
+        var allOnes = new byte[columns];
+        Array.Fill(allOnes, (byte)1);
+        Assert.Equal(columns, FrameChange.CountChanged(allOnes, columns, columns, 1));
+
+        var mixed = new byte[columns + 7]; // trailing row padding must be ignored
+        Array.Fill(mixed, (byte)9);
+        var expected = 0;
+        for (var i = 0; i < columns; i++)
+        {
+            mixed[i] = (i % 7 == 0 || i == columns - 1) ? (byte)1 : (byte)0;
+            if (mixed[i] != 0) expected++;
+        }
+        Assert.Equal(expected, FrameChange.CountChanged(mixed, columns + 7, columns, 1));
+    }
+
+    [Theory]
     [InlineData(DirtyRegionSource.Native, true, DirtyRegionSource.Native)]
     [InlineData(DirtyRegionSource.Native, false, DirtyRegionSource.Compare)]
     [InlineData(DirtyRegionSource.Compare, true, DirtyRegionSource.Compare)]
@@ -146,11 +180,11 @@ public class FrameComparerGpuTests
         using var comparer = new FrameComparer(gpu, width, height, "test", NullLogger.Instance);
         var pixels = Pixels(width, height, 0xFF202020);
         using var texture = Upload(gpu, pixels, width, height);
-        comparer.Compare(texture).Ratio.ToString();
+        _ = comparer.Compare(texture).ExactRatioForTest();
         const int frames = 60;
         var watch = Stopwatch.StartNew();
         for (var i = 0; i < frames; i++)
-            Assert.Equal(0.0, comparer.Compare(texture).Ratio);
+            Assert.Equal(0.0, comparer.Compare(texture).ExactRatioForTest());
         var perFrame = watch.Elapsed.TotalMilliseconds / frames;
         TestContext.Current.SendDiagnosticMessage($"4K compare + readback on {gpu.AdapterName}: {perFrame:0.000} ms per frame");
         Assert.True(perFrame < 50, $"{perFrame} ms per frame");
@@ -172,7 +206,7 @@ public class FrameComparerGpuTests
     private static double Compare(GpuDevice gpu, FrameComparer comparer, uint[] pixels, int width, int height)
     {
         using var texture = Upload(gpu, pixels, width, height);
-        return comparer.Compare(texture).Ratio;
+        return comparer.Compare(texture).ExactRatioForTest();
     }
 
     private static ID3D11Texture2D Upload(GpuDevice gpu, uint[] pixels, int width, int height)

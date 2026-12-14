@@ -17,7 +17,7 @@ extension RemoteSessionLayout {
                                      capturesShortcuts: !model.isWindowSession && model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
                                      pasteModifier: host.isWindows ? .control : .command,
                                      stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
-                                     onPaste: { model.pasteThroughClipboard(allowFiles: $0) },
+                                     onPaste: { model.pasteThroughClipboard(allowFiles: $1, modifiers: $0) },
                                      onTopEdgeReveal: { model.showsFullScreenExit = $0 },
                                      onEnteredFullScreenCapture: { model.fullScreenEntered() },
                                      keyProbe: MacSessionOptions.keyProbe ? macKeyProbe : nil)
@@ -26,7 +26,7 @@ extension RemoteSessionLayout {
                                      capturesShortcuts: !model.isWindowSession && model.capturesShortcuts, swapsCommandAndControl: swapsKeys,
                                      pasteModifier: host.isWindows ? .control : .command,
                                      stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
-                                     onPaste: { model.pasteThroughClipboard(allowFiles: $0) },
+                                     onPaste: { model.pasteThroughClipboard(allowFiles: $1, modifiers: $0) },
                                      onTopEdgeReveal: { model.showsFullScreenExit = $0 },
                                      onEnteredFullScreenCapture: { model.fullScreenEntered() })
         #endif

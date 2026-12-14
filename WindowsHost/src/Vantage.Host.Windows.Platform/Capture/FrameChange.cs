@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Vantage.Host.Windows.Capture;
 
 /// <summary>Where a capture's dirty ratio comes from (<c>--dirty-regions</c>).</summary>
@@ -89,8 +91,29 @@ public static class FrameChange
     private static int CountZeros(ReadOnlySpan<byte> row)
     {
         var zeros = 0;
-        foreach (var b in row)
-            if (b == 0) zeros++;
+        var i = 0;
+        if (Vector.IsHardwareAccelerated && row.Length >= Vector<byte>.Count)
+        {
+            var zero = Vector<byte>.Zero;
+            var width = Vector<byte>.Count;
+            while (i <= row.Length - width)
+            {
+                // Accumulate at most 255 iterations per byte lane before widening so lanes never overflow.
+                var steps = Math.Min(255, (row.Length - i) / width);
+                var accum = Vector<byte>.Zero;
+                for (var step = 0; step < steps; step++, i += width)
+                {
+                    var v = new Vector<byte>(row.Slice(i, width));
+                    accum -= Vector.Equals(v, zero);
+                }
+                Vector.Widen(accum, out Vector<ushort> lo16, out Vector<ushort> hi16);
+                var sum16 = lo16 + hi16;
+                Vector.Widen(sum16, out Vector<uint> lo32, out Vector<uint> hi32);
+                zeros += (int)Vector.Sum(lo32 + hi32);
+            }
+        }
+        for (; i < row.Length; i++)
+            if (row[i] == 0) zeros++;
         return zeros;
     }
 }

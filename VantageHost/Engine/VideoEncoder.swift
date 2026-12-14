@@ -69,6 +69,12 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     private let receiver = Mutex<Receiver?>(nil)
     /// How long the session may take to go before a line in the log says it was left behind.
     static let stopLimit: TimeInterval = 5
+    #if !arch(arm64)
+    /// Tracks whether `SuggestedLookAheadFrameCount = 0` passes `VTCompressionSessionPrepareToEncodeFrames`
+    /// alongside `DataRateLimits` on Intel Macs (Apple Silicon rejects it at prepare time with
+    /// `kVTSessionMalfunctionErr = -17691`, so arm64 skips it outright).
+    private static let lookAheadZeroSupported = Mutex<Bool?>(nil)
+    #endif
 
     init(configuration: Configuration) {
         self.config = configuration
@@ -199,13 +205,55 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     private func createSession() throws {
+        #if arch(arm64)
+        let session = try makeConfiguredSession(includeZeroLookAhead: false)
+        let prepareStatus = VTCompressionSessionPrepareToEncodeFrames(session)
+        guard prepareStatus == noErr else {
+            log.error("encoder prepare failed: \(prepareStatus)")
+            VTCompressionSessionInvalidate(session)
+            throw EncoderError.sessionCreateFailed(prepareStatus)
+        }
+        self.session = session
+        #else
+        let tryZeroLookAhead = Self.lookAheadZeroSupported.withLock { $0 != false }
+        let session = try makeConfiguredSession(includeZeroLookAhead: tryZeroLookAhead)
+        let prepareStatus = VTCompressionSessionPrepareToEncodeFrames(session)
+        if prepareStatus != noErr, tryZeroLookAhead {
+            log.info("encoder prepare failed (\(prepareStatus)) with SuggestedLookAheadFrameCount=0; retrying without it")
+            Self.lookAheadZeroSupported.withLock { $0 = false }
+            VTCompressionSessionInvalidate(session)
+            let fallback = try makeConfiguredSession(includeZeroLookAhead: false)
+            let fallbackPrepare = VTCompressionSessionPrepareToEncodeFrames(fallback)
+            guard fallbackPrepare == noErr else {
+                log.error("encoder prepare failed after fallback: \(fallbackPrepare)")
+                VTCompressionSessionInvalidate(fallback)
+                throw EncoderError.sessionCreateFailed(fallbackPrepare)
+            }
+            self.session = fallback
+            return
+        }
+        guard prepareStatus == noErr else {
+            log.error("encoder prepare failed: \(prepareStatus)")
+            VTCompressionSessionInvalidate(session)
+            throw EncoderError.sessionCreateFailed(prepareStatus)
+        }
+        if tryZeroLookAhead {
+            Self.lookAheadZeroSupported.withLock { if $0 == nil { $0 = true } }
+        }
+        self.session = session
+        #endif
+    }
+
+    private func makeConfiguredSession(includeZeroLookAhead: Bool) throws -> VTCompressionSession {
         let codecType: CMVideoCodecType = config.codec == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
         // No `EnableLowLatencyRateControl`: on an M3 Max (macOS 27) it made each frame take 14 ms
         // at 2420 × 1668 and 21 ms at 4K against 11 and 9 ms without it, capping a stream at 45 fps
         // at 4K; `RealTime`, no reordering and `DataRateLimits` keep frames small and prompt.
-        let encoderSpec: [CFString: Any] = [:]
+        let encoderSpec: [CFString: Any] = [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue!,
+        ]
         var session: VTCompressionSession?
-        let status = VTCompressionSessionCreate(
+        var status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             width: Int32(config.width), height: Int32(config.height),
             codecType: codecType,
@@ -215,10 +263,23 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
             outputCallback: nil, refcon: nil,
             compressionSessionOut: &session
         )
+        if status != noErr || session == nil {
+            log.info("hardware-accelerated encoder spec failed (\(status)); retrying with default encoder specification")
+            session = nil
+            status = VTCompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                width: Int32(config.width), height: Int32(config.height),
+                codecType: codecType,
+                encoderSpecification: nil,
+                imageBufferAttributes: nil,
+                compressedDataAllocator: nil,
+                outputCallback: nil, refcon: nil,
+                compressionSessionOut: &session
+            )
+        }
         guard status == noErr, let session else {
             throw EncoderError.sessionCreateFailed(status)
         }
-        self.session = session
 
         func set(_ key: CFString, _ value: Any) {
             VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
@@ -226,6 +287,12 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue!)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse!)
         set(kVTCompressionPropertyKey_MaximizePowerEfficiency, kCFBooleanFalse!)
+        set(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 1))
+        if includeZeroLookAhead {
+            // Soft-set lookahead to 0; some hardware encoders or OS versions reject it at set or prepare time.
+            _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_SuggestedLookAheadFrameCount, value: NSNumber(value: 0))
+        }
+        set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue!)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: config.fps))
         // Rely on event-driven IDRs, never periodic ones (avoids the 2.4K keyframe spike). The
         // encoder refuses `Int.max` and falls back to a keyframe a second (1.3 MB each at
@@ -246,7 +313,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         } else {
             set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel)
         }
-        VTCompressionSessionPrepareToEncodeFrames(session)
+        return session
     }
 
     static func isKeyframe(_ sampleBuffer: CMSampleBuffer) -> Bool {
@@ -265,11 +332,15 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         // the first segment's pointer could read past that segment.
         let length = CMBlockBufferGetDataLength(dataBuffer)
         guard length > 0 else { return report(.dropped("empty encoded data", encodeID: encodeID)) }
-        var payload = Data(count: length)
-        let status = payload.withUnsafeMutableBytes { bytes in
-            CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
+        guard let rawBuffer = malloc(length) else {
+            return report(.dropped("out of memory", encodeID: encodeID))
         }
-        guard status == noErr else { return report(.dropped("encoded data unreadable", encodeID: encodeID)) }
+        let status = CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: length, destination: rawBuffer)
+        guard status == noErr else {
+            free(rawBuffer)
+            return report(.dropped("encoded data unreadable", encodeID: encodeID))
+        }
+        let payload = Data(bytesNoCopy: rawBuffer, count: length, deallocator: .free)
 
         var videoConfig: VideoConfig?
         if keyframe, let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) {
@@ -280,7 +351,15 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         }
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let captureNanos = pts.isValid ? UInt64(max(0, pts.value)) : MonotonicClock.nanos()
+        let captureNanos: UInt64
+        if pts.isValid, pts.isNumeric, pts.value >= 0 {
+            let scaled = pts.timescale == 1_000_000_000
+                ? pts.value
+                : CMTimeConvertScale(pts, timescale: 1_000_000_000, method: .default).value
+            captureNanos = scaled >= 0 ? UInt64(scaled) : MonotonicClock.nanos()
+        } else {
+            captureNanos = MonotonicClock.nanos()
+        }
         let frame = VideoFrame(sequence: sequence, captureNanos: captureNanos, isKeyframe: keyframe, width: UInt32(config.width), height: UInt32(config.height), data: payload)
         sequence &+= 1
         report(.encoded(Output(frame: frame, config: videoConfig), encodeID: encodeID))

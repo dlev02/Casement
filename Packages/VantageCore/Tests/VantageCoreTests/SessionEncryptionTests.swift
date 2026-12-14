@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import Synchronization
 import Testing
 @testable import VantageCore
 
@@ -186,6 +187,114 @@ import Testing
         #expect(throws: RecordError.authenticationFailed) {
             try wrongToken.open(header: record.prefix(Frame.headerLength), sealed: record.dropFirst(Frame.headerLength))
         }
+    }
+
+    private static func rawSenderAndChannel() async throws -> (sender: NWConnection, receiver: MessageChannel, listener: NWListener) {
+        let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
+        let accepted = AsyncStream<MessageChannel> { continuation in
+            listener.newConnectionHandler = {
+                continuation.yield(MessageChannel(connection: $0, label: "test.receiver"))
+                continuation.finish()
+            }
+        }
+        let ready = AsyncStream<NWEndpoint.Port> { continuation in
+            listener.stateUpdateHandler = {
+                if case .ready = $0, let port = listener.port {
+                    continuation.yield(port)
+                    continuation.finish()
+                }
+            }
+        }
+        listener.start(queue: .global())
+        var readyIterator = ready.makeAsyncIterator()
+        let port = try #require(await readyIterator.next())
+        let sender = NWConnection(host: .ipv4(.loopback), port: port, using: VantageNetwork.tcpParameters())
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+            let resumed = Mutex(false)
+            sender.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { cont.resume() }
+                case .failed(let error):
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { cont.resume(throwing: error) }
+                default:
+                    break
+                }
+            }
+            sender.start(queue: .global())
+        }
+        var acceptedIterator = accepted.makeAsyncIterator()
+        let receiver = try #require(await acceptedIterator.next())
+        try await receiver.start()
+        return (sender, receiver, listener)
+    }
+
+    private static func sendRaw(_ data: Data, on connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            })
+        }
+    }
+
+    @Test func sameTCPReadChallengeFollowedByUnsealedFrameFailsAfterEncrypt() async throws {
+        let (sender, receiver, listener) = try await Self.rawSenderAndChannel()
+        defer { sender.cancel(); listener.cancel() }
+
+        let challenge = Challenge(hostName: "Mac", hostVersion: "1.0", hostPublicKey: Data(repeating: 1, count: 32),
+                                  nonce: Data(repeating: 2, count: 32), isPaired: true)
+        var combined = try Message.challenge(challenge).encodedFrame()
+        combined.append(try Message.ping(Ping(sentAtNanos: 42)).encodedFrame())
+        try await Self.sendRaw(combined, on: sender)
+
+        guard case .challenge(let received)? = try await receiver.receive() else {
+            Issue.record("expected challenge")
+            return
+        }
+        #expect(received.hostName == "Mac")
+
+        let keys = SessionKeys(role: .client,
+                               clientToHost: SymmetricKey(size: .bits256),
+                               hostToClient: SymmetricKey(size: .bits256),
+                               fileSecret: SymmetricKey(size: .bits256))
+        await receiver.encrypt(with: keys)
+
+        await #expect(throws: RecordError.plaintextAfterEncryption) { try await receiver.receive() }
+        await receiver.close()
+    }
+
+    @Test func tailscalePlaintextSameTCPReadAttachMediaAndFileOfferContinues() async throws {
+        let (sender, receiver, listener) = try await Self.rawSenderAndChannel()
+        defer { sender.cancel(); listener.cancel() }
+
+        let token = Data(repeating: 9, count: 32)
+        let offer = FileOffer(name: "Report.pdf", byteCount: 1024)
+        var combined = try Message.attachMedia(AttachMedia(sessionToken: token)).encodedFrame()
+        combined.append(try Message.fileOffer(offer).encodedFrame())
+        try await Self.sendRaw(combined, on: sender)
+
+        guard case .attachMedia(let attach)? = try await receiver.receive() else {
+            Issue.record("expected attachMedia")
+            return
+        }
+        #expect(attach.sessionToken == token)
+
+        // Tailscale plaintext path never calls encrypt(with:); receive() must wake the pump and
+        // deliver both buffered and subsequent plaintext frames.
+        guard case .fileOffer(let receivedOffer)? = try await receiver.receive() else {
+            Issue.record("expected fileOffer")
+            return
+        }
+        #expect(receivedOffer == offer)
+
+        try await Self.sendRaw(try Message.ping(Ping(sentAtNanos: 99)).encodedFrame(), on: sender)
+        guard case .ping(let ping)? = try await receiver.receive() else {
+            Issue.record("expected trailing ping")
+            return
+        }
+        #expect(ping.sentAtNanos == 99)
+
+        await receiver.close()
     }
 }
 

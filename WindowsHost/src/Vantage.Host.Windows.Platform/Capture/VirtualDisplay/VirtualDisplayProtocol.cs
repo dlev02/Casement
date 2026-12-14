@@ -55,6 +55,9 @@ public static class VirtualDisplayProtocol
     /// <summary>Size of <c>VIRTUAL_DISPLAY_ADD_OUT</c>: a <c>LUID</c> and a <c>UINT</c>.</summary>
     public const int AddOutSize = 12;
 
+    /// <summary>Size of a Windows <c>LUID</c> for <see cref="SetRenderAdapter"/> (low part, then high part).</summary>
+    public const int RenderAdapterSize = 8;
+
     /// <summary><c>VIRTUAL_DISPLAY_ADD_PARAMS</c> for <paramref name="spec"/>.</summary>
     public static byte[] EncodeAdd(VirtualDisplaySpec spec, string name, string serial)
     {
@@ -70,6 +73,15 @@ public static class VirtualDisplayProtocol
 
     /// <summary><c>VIRTUAL_DISPLAY_REMOVE_PARAMS</c>.</summary>
     public static byte[] EncodeRemove(Guid monitorId) => monitorId.ToByteArray();
+
+    /// <summary>Encodes an adapter LUID (low part, then high part) for <see cref="SetRenderAdapter"/>.</summary>
+    public static byte[] EncodeRenderAdapter(long adapterLuid)
+    {
+        var buffer = new byte[RenderAdapterSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0), (uint)(adapterLuid & 0xFFFFFFFF));
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(4), (int)(adapterLuid >> 32));
+        return buffer;
+    }
 
     /// <summary><c>VIRTUAL_DISPLAY_ADD_OUT</c>, or null when the driver returned too little.</summary>
     public static VirtualDisplayTarget? DecodeAddOut(ReadOnlySpan<byte> output)

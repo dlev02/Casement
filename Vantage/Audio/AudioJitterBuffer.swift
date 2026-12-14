@@ -168,14 +168,26 @@ nonisolated final class AudioJitterBuffer: @unchecked Sendable {
             overflows.add(1, ordering: .relaxed)
             return
         }
-        for index in 0..<frames {
-            let slot = ((writeAt + index) & mask) * 2
-            if channels == 2 {
-                storage[slot] = samples[index * 2]
-                storage[slot + 1] = samples[index * 2 + 1]
-            } else {
-                storage[slot] = samples[index]
-                storage[slot + 1] = samples[index]
+        let startSlot = writeAt & mask
+        let firstFrames = min(frames, capacity - startSlot)
+        let secondFrames = frames - firstFrames
+        if channels == 2, let base = samples.baseAddress {
+            storage.advanced(by: startSlot * 2).update(from: base, count: firstFrames * 2)
+            if secondFrames > 0 {
+                storage.update(from: base.advanced(by: firstFrames * 2), count: secondFrames * 2)
+            }
+        } else {
+            for index in 0..<firstFrames {
+                let sample = samples[index]
+                let slot = (startSlot + index) * 2
+                storage[slot] = sample
+                storage[slot + 1] = sample
+            }
+            for index in 0..<secondFrames {
+                let sample = samples[firstFrames + index]
+                let slot = index * 2
+                storage[slot] = sample
+                storage[slot + 1] = sample
             }
         }
         written.store(writeAt + frames, ordering: .releasing)
@@ -321,10 +333,13 @@ nonisolated final class AudioJitterBuffer: @unchecked Sendable {
     }
 
     private func copy(from start: Int, frames: Int, into destination: UnsafeMutablePointer<Float>) {
-        for index in 0..<frames {
-            let slot = ((start + index) & mask) * 2
-            destination[index * 2] = storage[slot]
-            destination[index * 2 + 1] = storage[slot + 1]
+        guard frames > 0 else { return }
+        let startSlot = start & mask
+        let firstFrames = min(frames, capacity - startSlot)
+        destination.update(from: storage.advanced(by: startSlot * 2), count: firstFrames * 2)
+        let secondFrames = frames - firstFrames
+        if secondFrames > 0 {
+            destination.advanced(by: firstFrames * 2).update(from: storage, count: secondFrames * 2)
         }
     }
 

@@ -4,16 +4,45 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import Synchronization
+import VantageCore
 
 /// A WindowServer window and its particular Accessibility object. A process can own many
 /// windows. Keep the object we matched, and check it against the live WindowServer bounds
 /// again before raising, resizing or delivering input. Never look up a substitute by title.
 nonisolated final class WindowInputTarget: @unchecked Sendable {
+    /// Pre-validated window geometry carried from `preparePointer` into `post` so one pointer
+    /// event performs at most one WindowServer query instead of three.
+    struct PreparedPointer: Sendable {
+        let frame: CGRect
+        let mainDisplayHeight: CGFloat
+        /// False only when a passive move/drag hit the short-TTL cache and passed a live
+        /// WindowServer frame + occlusion check; always true on clicks, releases, and cache refreshes.
+        let requiresLiveHitTest: Bool
+    }
+
+    private struct PassiveCache: Sendable {
+        var frame: CGRect
+        var mainDisplayHeight: CGFloat
+        var verifiedAtNanos: UInt64
+    }
+
+    private enum WindowServerCheck {
+        case clear(CGRect)
+        case occluded
+        case unavailable
+    }
+
+    /// Short TTL for passive `.move` / `.drag` / `.scroll` AX focus cache (still combined with a
+    /// live WindowServer frame + occlusion check on every event). Clicks, keys, paste, and guest
+    /// button presses never use this cache and always perform full live AX verification.
+    private static let passiveCacheTTL: UInt64 = 80_000_000
+
     private let pid: pid_t
     private let id: CGWindowID
     private let app: AXUIElement
     private let window: AXUIElement
     private let active = Mutex(true)
+    private let passiveCache = Mutex<PassiveCache?>(nil)
     let canResize: Bool
 
     private init(pid: pid_t, id: CGWindowID, app: AXUIElement, window: AXUIElement) {
@@ -46,7 +75,10 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         return WindowInputTarget(pid: pid, id: id, app: app, window: window)
     }
 
-    func invalidate() { active.withLock { $0 = false } }
+    func invalidate() {
+        active.withLock { $0 = false }
+        passiveCache.withLock { $0 = nil }
+    }
 
     static var unlocked: Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
@@ -117,14 +149,27 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         return CFEqual(front, window)
     }
 
-    /// Never activate another app on a passive move or a delayed release.
-    private func focus(raise: Bool) -> Bool {
-        guard let initial = frame, Self.value(window, kAXMinimizedAttribute) as? Bool == false else { return false }
+    /// Never activate another app on a passive move or a delayed release. Returns the verified
+    /// live WindowServer frame on success so callers do not repeat the CoreGraphics query.
+    private func focus(raise: Bool) -> CGRect? {
+        guard let initial = frame, Self.value(window, kAXMinimizedAttribute) as? Bool == false else {
+            passiveCache.withLock { $0 = nil }
+            return nil
+        }
         let inFront = focused
-        if inFront, Self.sameFrame(window, initial) { return true }
-        guard raise, active.withLock({ $0 }) else { return false }
+        if inFront, Self.sameFrame(window, initial) {
+            recordPassiveCache(frame: initial)
+            return initial
+        }
+        guard raise, active.withLock({ $0 }) else {
+            passiveCache.withLock { $0 = nil }
+            return nil
+        }
         if !inFront {
-            guard Self.sameFrame(window, initial) || Self.mayBeTile(initial.size) else { return false }
+            guard Self.sameFrame(window, initial) || Self.mayBeTile(initial.size) else {
+                passiveCache.withLock { $0 = nil }
+                return nil
+            }
             AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -132,67 +177,208 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         // Run on the injector's private serial queue. App activation (especially a Stage
         // Manager transition) completes after the AX call. Recheck before the first press.
         for _ in 0..<24 {
-            guard let frame else { return false }
-            if focused, Self.sameFrame(window, frame) { return true }
+            guard let frame else {
+                passiveCache.withLock { $0 = nil }
+                return nil
+            }
+            if focused, Self.sameFrame(window, frame) {
+                recordPassiveCache(frame: frame)
+                return frame
+            }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        return false
+        passiveCache.withLock { $0 = nil }
+        return nil
+    }
+
+    private func recordPassiveCache(frame: CGRect) {
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let entry = PassiveCache(frame: frame, mainDisplayHeight: mainHeight, verifiedAtNanos: MonotonicClock.nanos())
+        passiveCache.withLock { $0 = entry }
+    }
+
+    private func freshPassiveCache() -> PassiveCache? {
+        let now = MonotonicClock.nanos()
+        return passiveCache.withLock { cached in
+            guard let cached, now &- cached.verifiedAtNanos <= Self.passiveCacheTTL else { return nil }
+            return cached
+        }
+    }
+
+    /// Single WindowServer query that validates this window's live eligibility + bounds AND checks
+    /// that no visible window above it in Z-order (menu, sheet, alert, overlay, or another app)
+    /// occludes the target point.
+    private func checkWindowServer(pointForFrame: (CGRect) -> CGPoint) -> WindowServerCheck {
+        guard let records = CGWindowListCopyWindowInfo(
+            [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements], id
+        ) as? [[String: Any]] else { return .unavailable }
+        var targetFrame: CGRect?
+        var aboveBounds: [CGRect] = []
+        for record in records {
+            guard let windowNumber = record[kCGWindowNumber as String] as? CGWindowID else { continue }
+            if windowNumber == id {
+                targetFrame = Self.eligibleFrame(record, pid: pid)
+                break
+            }
+            guard let alpha = record[kCGWindowAlpha as String] as? CGFloat, alpha > 0.01,
+                  let bounds = record[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  rect.width > 0, rect.height > 0 else { continue }
+            aboveBounds.append(rect)
+        }
+        guard let live = targetFrame else { return .unavailable }
+        let point = pointForFrame(live)
+        guard live.contains(point) else { return .occluded }
+        if aboveBounds.contains(where: { $0.contains(point) }) { return .occluded }
+        return .clear(live)
+    }
+
+    private static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1
+            && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+    }
+
+    /// Validates a pointer event and returns its live window geometry once so `post` does not
+    /// repeat CoreGraphics queries. Clicks (`.down` / `.up`) always perform full live AX focus,
+    /// frame, and element hit-testing verification. Passive `.move` / `.drag` uses the short-TTL
+    /// AX focus cache paired with a live WindowServer frame + occlusion check.
+    func preparePointer(action: PointerAction, localPoint: CGPoint) -> PreparedPointer? {
+        guard active.withLock({ $0 }) else { return nil }
+        let isPassive = action == .move
+        if isPassive, let cached = freshPassiveCache() {
+            guard Self.unlocked else {
+                passiveCache.withLock { $0 = nil }
+                return nil
+            }
+            switch checkWindowServer(pointForFrame: { live in
+                CGPoint(x: (localPoint.x + live.minX).clamped(live.minX, live.maxX - 1),
+                        y: (localPoint.y + live.minY).clamped(live.minY, live.maxY - 1))
+            }) {
+            case .clear(let live) where Self.framesMatch(live, cached.frame):
+                return PreparedPointer(frame: live, mainDisplayHeight: cached.mainDisplayHeight, requiresLiveHitTest: false)
+            case .occluded:
+                return nil
+            case .unavailable:
+                passiveCache.withLock { $0 = nil }
+                return nil
+            case .clear:
+                // Window moved or resized: invalidate cache and re-verify live via AX.
+                passiveCache.withLock { $0 = nil }
+            }
+        }
+        guard let live = focus(raise: action == .down) else { return nil }
+        let mainHeight = passiveCache.withLock { $0?.mainDisplayHeight } ?? CGDisplayBounds(CGMainDisplayID()).height
+        return PreparedPointer(frame: live, mainDisplayHeight: mainHeight, requiresLiveHitTest: true)
     }
 
     func frameForPointer(press: Bool) -> CGRect? {
-        if press, !focus(raise: true) { return nil }
+        if press { return focus(raise: true) }
         return frame
     }
 
     /// A deliberate paste may bring this window forward, just as its ⌘V would.
     /// Polls and last-moment checks never raise it.
     @concurrent func preparePaste() async -> Bool {
-        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: true)
+        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: true) != nil
     }
 
     func canAccessClipboard() -> Bool {
-        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: false)
+        !DisplayPower.isAsleep() && !IsSecureEventInputEnabled() && focus(raise: false) != nil
     }
 
-    func post(_ event: CGEvent, lastPointer: CGPoint, releasing: Bool, clipboard: ClipboardBridge?) {
+    func post(_ event: CGEvent, lastPointer: CGPoint, releasing: Bool, clipboard: ClipboardBridge?, prepared: PreparedPointer? = nil) {
         let type = event.type
         let press = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
         let key = type == .keyDown || type == .keyUp || type == .flagsChanged
-        let frame: CGRect
         if releasing {
             // Teardown revokes the target before the injector's serial queue drains. Only
             // let its final releaseAll reach the same, still-focused window after revocation.
             guard type == .keyUp || type == .flagsChanged || type == .leftMouseUp || type == .rightMouseUp || type == .otherMouseUp,
                   Self.unlocked, let live = Self.liveFrame(id: id, pid: pid), focused, Self.sameFrame(window, live) else { return }
-            frame = live
-        } else {
-            guard focus(raise: press || type == .keyDown || type == .scrollWheel), let live = self.frame else { return }
-            frame = live
+            if key {
+                event.postToPid(pid)
+                return
+            }
+            guard live.contains(event.location), hit(at: event.location) != nil,
+                  let addressed = pointerEvent(event, frame: live, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height) else { return }
+            addressed.postToPid(pid)
+            return
         }
+
         if key {
+            guard focus(raise: type == .keyDown) != nil else { return }
             if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
                event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == .maskCommand,
                [kVK_ANSI_C, kVK_ANSI_X].contains(Int(event.getIntegerValueField(.keyboardEventKeycode))) {
                 clipboard?.expectWindowCopy()
             }
-        } else {
-            if type == .scrollWheel {
-                event.location = frame.contains(lastPointer) ? lastPointer : CGPoint(x: frame.midX, y: frame.midY)
+            guard active.withLock({ $0 }) else { return }
+            event.postToPid(pid)
+            return
+        }
+
+        if type == .scrollWheel {
+            guard active.withLock({ $0 }) else { return }
+            if let cached = freshPassiveCache() {
+                guard Self.unlocked else {
+                    passiveCache.withLock { $0 = nil }
+                    return
+                }
+                switch checkWindowServer(pointForFrame: { live in
+                    live.contains(lastPointer) ? lastPointer : CGPoint(x: live.midX, y: live.midY)
+                }) {
+                case .clear(let live) where Self.framesMatch(live, cached.frame):
+                    event.location = live.contains(lastPointer) ? lastPointer : CGPoint(x: live.midX, y: live.midY)
+                    guard let addressed = pointerEvent(event, frame: live, mainDisplayHeight: cached.mainDisplayHeight),
+                          active.withLock({ $0 }) else { return }
+                    addressed.postToPid(pid)
+                    return
+                case .occluded:
+                    return
+                case .unavailable:
+                    passiveCache.withLock { $0 = nil }
+                    return
+                case .clear:
+                    passiveCache.withLock { $0 = nil }
+                }
             }
-            guard frame.contains(event.location), hit(at: event.location) != nil,
-                  let addressed = pointerEvent(event, frame: frame), releasing || active.withLock({ $0 }) else { return }
+            guard let live = focus(raise: true) else { return }
+            event.location = live.contains(lastPointer) ? lastPointer : CGPoint(x: live.midX, y: live.midY)
+            let mainHeight = passiveCache.withLock { $0?.mainDisplayHeight } ?? CGDisplayBounds(CGMainDisplayID()).height
+            guard live.contains(event.location), hit(at: event.location) != nil,
+                  let addressed = pointerEvent(event, frame: live, mainDisplayHeight: mainHeight),
+                  active.withLock({ $0 }) else { return }
             addressed.postToPid(pid)
             return
         }
-        guard releasing || active.withLock({ $0 }) else { return }
-        event.postToPid(pid)
+
+        let live: CGRect
+        let mainHeight: CGFloat
+        let requiresLiveHitTest: Bool
+        if let prepared {
+            live = prepared.frame
+            mainHeight = prepared.mainDisplayHeight
+            requiresLiveHitTest = prepared.requiresLiveHitTest || press
+        } else {
+            guard let verified = focus(raise: press) else { return }
+            live = verified
+            mainHeight = passiveCache.withLock { $0?.mainDisplayHeight } ?? CGDisplayBounds(CGMainDisplayID()).height
+            requiresLiveHitTest = true
+        }
+        guard live.contains(event.location) else { return }
+        if requiresLiveHitTest {
+            guard hit(at: event.location) != nil else { return }
+        }
+        guard let addressed = pointerEvent(event, frame: live, mainDisplayHeight: mainHeight),
+              active.withLock({ $0 }) else { return }
+        addressed.postToPid(pid)
     }
 
     /// Posting a plain CG mouse event to a process skips WindowServer's routing pass.
     /// AppKit needs both the window number and a local position. NSEvent's CG bridge
     /// flips Y around the primary display before the recipient flips it in its window.
     /// Setting CGEvent.location afterwards would discard that local position.
-    private func pointerEvent(_ original: CGEvent, frame: CGRect) -> CGEvent? {
+    private func pointerEvent(_ original: CGEvent, frame: CGRect, mainDisplayHeight: CGFloat) -> CGEvent? {
         let type: NSEvent.EventType
         switch original.type {
         case .leftMouseDown: type = .leftMouseDown
@@ -208,7 +394,7 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         default: return nil
         }
         let point = CGPoint(x: original.location.x - frame.minX,
-                            y: CGDisplayBounds(CGMainDisplayID()).height - (original.location.y - frame.minY))
+                            y: mainDisplayHeight - (original.location.y - frame.minY))
         let clicks = original.getIntegerValueField(.mouseEventClickState)
         guard let addressed = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(id),
@@ -235,7 +421,7 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
     /// hit-tested keeps a subsequent window swap from redirecting an approved click.
     @concurrent func pressButton(at unit: CGPoint, size: CGSize, approved: @Sendable () -> Bool) async -> Bool {
         guard approved(), (0...1).contains(unit.x), (0...1).contains(unit.y),
-              !IsSecureEventInputEnabled(), focus(raise: false), let frame, frame.size == size else { return false }
+              !IsSecureEventInputEnabled(), let frame = focus(raise: false), frame.size == size else { return false }
         let point = CGPoint(x: frame.minX + unit.x * size.width, y: frame.minY + unit.y * size.height)
         guard frame.contains(point), let button = hit(at: point),
               let role = Self.value(button, kAXRoleAttribute) as? String,

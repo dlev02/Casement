@@ -120,17 +120,20 @@ struct RecordSealer: Sendable {
     init(key: SymmetricKey) { self.key = key }
 
     static func header(sealedLength: Int) -> Data {
-        var writer = BinaryWriter(capacity: Frame.headerLength)
-        writer.write(SessionCrypto.recordMagic)
-        writer.write(UInt8(0))
-        writer.write(UInt16(0))
-        writer.write(UInt32(sealedLength))
-        return writer.data
+        var bytes = Data(count: Frame.headerLength)
+        bytes.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: SessionCrypto.recordMagic, toByteOffset: 0, as: UInt8.self)
+            raw.storeBytes(of: UInt32(sealedLength).littleEndian, toByteOffset: 4, as: UInt32.self)
+        }
+        return bytes
     }
 
     static func nonce(_ counter: UInt64) -> ChaChaPoly.Nonce {
-        var bytes = Data(repeating: 0, count: 4)
-        withUnsafeBytes(of: counter.littleEndian) { bytes.append(contentsOf: $0) }
+        // 12 bytes fits inside Foundation.Data's inline storage (no heap allocation).
+        var bytes = Data(count: 12)
+        bytes.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: counter.littleEndian, toByteOffset: 4, as: UInt64.self)
+        }
         return try! ChaChaPoly.Nonce(data: bytes) // 12 bytes, always valid
     }
 
@@ -138,12 +141,25 @@ struct RecordSealer: Sendable {
     mutating func seal(_ frame: Data) throws -> Data {
         guard counter < .max else { throw RecordError.exhausted }
         let header = Self.header(sealedLength: frame.count + SessionCrypto.tagLength)
-        let box = try ChaChaPoly.seal(frame, using: key, nonce: Self.nonce(counter), authenticating: header)
+        var combined = try ChaChaPoly.seal(frame, using: key, nonce: Self.nonce(counter), authenticating: header).combined
         counter += 1
-        var record = Data(capacity: header.count + frame.count + SessionCrypto.tagLength)
+        // `combined` is `nonce (12) ‖ ciphertext (N) ‖ tag (16)`. Overwrite the trailing 8 bytes
+        // of the 12-byte nonce prefix in place with the 8-byte record header and drop the first
+        // 4 bytes, avoiding a second allocation and full ciphertext copy.
+        let nonceLength = 12
+        if combined.count == nonceLength + frame.count + SessionCrypto.tagLength {
+            let start = combined.startIndex
+            header.withUnsafeBytes { src in
+                combined.withUnsafeMutableBytes { dst in
+                    dst.baseAddress!.advanced(by: nonceLength - Frame.headerLength)
+                        .copyMemory(from: src.baseAddress!, byteCount: Frame.headerLength)
+                }
+            }
+            return combined[(start + (nonceLength - Frame.headerLength))...]
+        }
+        var record = Data(capacity: Frame.headerLength + frame.count + SessionCrypto.tagLength)
         record.append(header)
-        record.append(box.ciphertext)
-        record.append(box.tag)
+        record.append(combined.dropFirst(nonceLength))
         return record
     }
 }
@@ -157,11 +173,15 @@ struct RecordOpener: Sendable {
 
     /// The sealed length a record header announces, after checking it is one.
     static func sealedLength(ofHeader header: Data) throws -> Int {
-        var reader = BinaryReader(header)
-        guard try reader.readUInt8() == SessionCrypto.recordMagic, try reader.readUInt8() == 0, try reader.readUInt16() == 0 else {
-            throw RecordError.malformed
+        guard header.count >= Frame.headerLength else { throw RecordError.malformed }
+        let length: UInt32 = try header.withUnsafeBytes { raw in
+            guard raw[0] == SessionCrypto.recordMagic,
+                  raw[1] == 0,
+                  raw.loadUnaligned(fromByteOffset: 2, as: UInt16.self) == 0 else {
+                throw RecordError.malformed
+            }
+            return UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
         }
-        let length = try reader.readUInt32()
         guard length >= UInt32(SessionCrypto.tagLength + Frame.headerLength), length <= SessionCrypto.maxSealedLength else {
             throw RecordError.malformed
         }

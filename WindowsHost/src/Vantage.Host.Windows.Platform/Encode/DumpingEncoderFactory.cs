@@ -41,6 +41,16 @@ public sealed class DumpingEncoderFactory(IVideoEncoderFactory inner, string pat
     {
         private IEncodedFrameSink? _sink;
 
+        public int MaxInFlight => inner.MaxInFlight;
+
+        public bool CanAcceptInput => inner.CanAcceptInput;
+
+        public event Action? InputReady
+        {
+            add => inner.InputReady += value;
+            remove => inner.InputReady -= value;
+        }
+
         public void Start(IEncodedFrameSink sink)
         {
             _sink = sink;

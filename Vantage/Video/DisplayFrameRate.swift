@@ -11,18 +11,44 @@ import AppKit
 /// then anyway and the extra frames would only cost battery. The host lowers it further to its
 /// own display's refresh rate.
 enum DisplayFrameRate {
-    static func current() -> Int {
+    /// Posted when a connected external display changes the set of available refresh rates.
+    nonisolated static let externalDisplayDidChangeNotification = Notification.Name("vantage.externalDisplayDidChange")
+
+    /// True while Low Power Mode or high thermal pressure caps the screen to 60 Hz.
+    static var isThrottled: Bool {
         let info = ProcessInfo.processInfo
-        if info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical { return 60 }
-        return max(60, screenMaximum())
+        return info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical
+    }
+
+    static func current(screenMaximum maximum: Int? = nil) -> Int {
+        let info = ProcessInfo.processInfo
+        return targetFPS(screenMaximum: maximum ?? screenMaximum(),
+                         isLowPowerMode: info.isLowPowerModeEnabled,
+                         thermalState: info.thermalState)
+    }
+
+    nonisolated static func targetFPS(screenMaximum: Int, isLowPowerMode: Bool,
+                                      thermalState: ProcessInfo.ThermalState) -> Int {
+        if isLowPowerMode || thermalState == .serious || thermalState == .critical { return 60 }
+        return max(60, screenMaximum)
     }
 
     /// Posted when `current()` may have changed.
-    static let changeNotifications: [Notification.Name] = [
-        ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange,
-    ]
+    static var changeNotifications: [Notification.Name] {
+        var names: [Notification.Name] = [
+            ProcessInfo.thermalStateDidChangeNotification,
+            .NSProcessInfoPowerStateDidChange,
+            externalDisplayDidChangeNotification,
+        ]
+        #if os(macOS)
+        names.append(NSApplication.didChangeScreenParametersNotification)
+        #endif
+        return names
+    }
 
-    private static func screenMaximum() -> Int {
+    /// The highest hardware refresh rate across this device's connected screens, ignoring
+    /// temporary Low Power Mode or thermal caps so refresh hints can recover once they clear.
+    static func screenMaximum() -> Int {
         #if os(visionOS)
         return 90
         #elseif canImport(UIKit)

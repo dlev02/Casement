@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Synchronization
 import VantageCore
 import os
 
@@ -21,8 +22,14 @@ import os
 /// keys so it can release everything on disconnect (no stuck ⌘). CGEvents need the Post Event /
 /// Accessibility permission; the app must be unsandboxed.
 nonisolated final class InputInjector: @unchecked Sendable {
+    private struct MoveCoalescerState: Sendable {
+        var pending: PointerEvent?
+        var generation: UInt64 = 0
+    }
+
     private let log = Log(.input)
     private let queue = DispatchQueue(label: "vantage.input", qos: .userInteractive)
+    private let coalescer = Mutex(MoveCoalescerState())
     private let source = CGEventSource(stateID: .combinedSessionState)
     private let tap: CGEventTapLocation = .cgSessionEventTap
     private let windowTarget: WindowInputTarget?
@@ -111,7 +118,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
                 if choice == .hid { self?.log.error("input path: virtual HID was asked for but macOS refused the devices") }
                 return
             }
-            self?.queue.async { self?.adopt(input) }
+            guard let self else { return }
+            self.queue.async { [weak self] in self?.adopt(input) }
         }
     }
 
@@ -137,13 +145,20 @@ nonisolated final class InputInjector: @unchecked Sendable {
     }
 
     func updateDisplayFrame(_ frame: CGRect) {
-        queue.async { self.displayFrame = frame }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.displayFrame = frame
+        }
     }
 
     /// The streamed display, by id: its touchscreen is made again only when the display itself
     /// changes (its `displayUUID` is fixed), not for a new size or mode of the same one.
     func updateDisplay(id: UInt32, frame: CGRect) {
-        queue.async {
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let preceding { self.injectPointer(preceding) }
             self.displayFrame = frame
             guard self.allowsTouch, id != self.touchDisplayID else { return }
             self.touchscreen?.liftAll(size: frame.size)
@@ -153,7 +168,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
             let generation = self.touchGeneration
             Task { [weak self] in
                 let made = await VirtualTouchscreen.make(displayID: id)
-                self?.queue.async {
+                guard let self else { return }
+                self.queue.async { [weak self] in
                     guard let self, generation == self.touchGeneration else { return } // another display since
                     self.touchscreen = made
                 }
@@ -168,20 +184,88 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// From now on clicks, drags and scrolls happen where the pointer already is, and `moveBy`
     /// moves it across every display: the device is a trackpad with no picture.
     func followPointer() {
-        queue.async { self.followsPointer = true }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.followsPointer = true
+        }
     }
 
     // MARK: Pointer
 
+    /// Atomically takes any buffered coalesced move and advances the generation barrier so earlier
+    /// scheduled flushes become no-ops and the buffered move executes strictly ahead of the barrier event.
+    private func flushCoalescedMoveBarrier() -> PointerEvent? {
+        coalescer.withLock { state in
+            let pending = state.pending
+            state.pending = nil
+            state.generation &+= 1
+            return pending
+        }
+    }
+
+    private func flushPendingMove(expectedGeneration: UInt64) {
+        let event = coalescer.withLock { state -> PointerEvent? in
+            guard state.generation == expectedGeneration else { return nil }
+            let pending = state.pending
+            state.pending = nil
+            return pending
+        }
+        if let event { injectPointer(event) }
+    }
+
     func handle(_ event: PointerEvent) {
-        queue.async { self.injectPointer(event) }
+        guard event.x.isFinite, event.y.isFinite else { return }
+        if event.action == .move || event.action == .moveBy {
+            let outcome: (flushed: PointerEvent?, scheduleGeneration: UInt64?) = coalescer.withLock { state in
+                guard let current = state.pending else {
+                    state.generation &+= 1
+                    state.pending = event
+                    return (nil, state.generation)
+                }
+                if current.action == event.action, current.modifiers == event.modifiers, current.button == event.button {
+                    if event.action == .moveBy {
+                        state.pending = PointerEvent(action: .moveBy, button: event.button,
+                                                     x: current.x + event.x, y: current.y + event.y,
+                                                     clickCount: event.clickCount, modifiers: event.modifiers)
+                    } else {
+                        state.pending = event
+                    }
+                    return (nil, nil)
+                }
+                state.generation &+= 1
+                state.pending = event
+                return (current, state.generation)
+            }
+            if let flushed = outcome.flushed, let gen = outcome.scheduleGeneration {
+                queue.async {
+                    self.injectPointer(flushed)
+                    self.flushPendingMove(expectedGeneration: gen)
+                }
+            } else if let gen = outcome.scheduleGeneration {
+                queue.async { self.flushPendingMove(expectedGeneration: gen) }
+            }
+            return
+        }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectPointer(event)
+        }
     }
 
     private func injectPointer(_ event: PointerEvent) {
         guard event.x.isFinite, event.y.isFinite else { return }
+        var preparedWindow: WindowInputTarget.PreparedPointer?
         if let windowTarget {
-            guard event.action != .moveBy, let frame = windowTarget.frameForPointer(press: event.action == .down) else { return }
-            displayFrame = frame
+            guard event.action != .moveBy,
+                  let prepared = windowTarget.preparePointer(action: event.action,
+                                                             localPoint: CGPoint(x: Double(event.x), y: Double(event.y))) else {
+                if event.action == .up { heldButtons.remove(event.button) }
+                return
+            }
+            displayFrame = prepared.frame
+            preparedWindow = prepared
         }
         let point: CGPoint
         if event.action == .moveBy {
@@ -193,7 +277,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
             point = clampToDisplay(CGPoint(x: Double(event.x) + displayFrame.minX, y: Double(event.y) + displayFrame.minY))
         }
         lastPointer = point
-        lastPointerPost = DispatchTime.now().uptimeNanoseconds
+        lastPointerPost = MonotonicClock.nanos()
         let flags = combinedFlags(with: event.modifiers)
 
         let type: CGEventType
@@ -235,10 +319,14 @@ nonisolated final class InputInjector: @unchecked Sendable {
             cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: Int64(effectiveButton.rawValue))
         }
 
-        post(cgEvent)
+        post(cgEvent, prepared: preparedWindow)
         pointerEventCount += 1
-        if windowTarget == nil, event.action == .down || event.action == .up || pointerEventCount == 1 {
-            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) trusted=\(AXIsProcessTrusted()) path cgevent")
+        if windowTarget == nil {
+            if pointerEventCount == 1 {
+                log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) trusted=\(AXIsProcessTrusted()) path cgevent")
+            } else if logsPaths, event.action == .down || event.action == .up {
+                log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path cgevent")
+            }
         }
     }
 
@@ -248,7 +336,6 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// the pointer was.
     private func pressWithHID(_ hid: VirtualHIDInput, event: PointerEvent, at point: CGPoint, flags: CGEventFlags) {
         let moveType: CGEventType = heldButtons.subtracting([event.button]).first.map(dragType(for:)) ?? .mouseMoved
-        var settledAfter = 0
         if !followsPointer {
             let now = CGEvent(source: nil)?.location ?? point
             if abs(now.x - point.x) >= 0.5 || abs(now.y - point.y) >= 0.5 {
@@ -256,9 +343,56 @@ nonisolated final class InputInjector: @unchecked Sendable {
                     move.flags = flags
                     post(move)
                 }
-                settledAfter = waitForPointer(at: point)
+                if let current = CGEvent(source: nil)?.location,
+                   abs(current.x - point.x) < 1, abs(current.y - point.y) < 1 {
+                    applyHIDButton(hid, event: event, at: point, settledAfterMillis: 0)
+                    return
+                }
+                // Suspend the serial input queue while waiting for WindowServer to settle the cursor
+                // (at most 50 ms) without blocking a thread in a busy-poll `usleep` loop, keeping
+                // subsequent `.up` / drag events strictly ordered behind this press.
+                waitForPointerAndApplyHID(hid, event: event, at: point)
+                return
             }
         }
+        applyHIDButton(hid, event: event, at: point, settledAfterMillis: 0)
+    }
+
+    private func waitForPointerAndApplyHID(_ hid: VirtualHIDInput, event: PointerEvent, at point: CGPoint) {
+        queue.suspend()
+        let startedNanos = MonotonicClock.nanos()
+        let deadlineNanos = startedNanos &+ 50_000_000
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
+        timer.schedule(deadline: .now() + .milliseconds(2), repeating: .milliseconds(2), leeway: .milliseconds(1))
+        let completed = Mutex(false)
+        timer.setEventHandler { [self] in
+            let nowNanos = MonotonicClock.nanos()
+            let arrived: Bool
+            if let current = CGEvent(source: nil)?.location,
+               abs(current.x - point.x) < 1, abs(current.y - point.y) < 1 {
+                arrived = true
+            } else {
+                arrived = false
+            }
+            guard arrived || nowNanos >= deadlineNanos else { return }
+            let first = completed.withLock { done -> Bool in
+                if done { return false }
+                done = true
+                return true
+            }
+            guard first else { return }
+            timer.cancel()
+            let elapsedMs = max(1, Int((nowNanos &- startedNanos) / 1_000_000))
+            if !arrived {
+                self.log.error("pointer didn't reach \(Int(point.x)),\(Int(point.y)) within 50 ms; pressing anyway")
+            }
+            self.applyHIDButton(hid, event: event, at: point, settledAfterMillis: elapsedMs)
+            self.queue.resume()
+        }
+        timer.resume()
+    }
+
+    private func applyHIDButton(_ hid: VirtualHIDInput, event: PointerEvent, at point: CGPoint, settledAfterMillis: Int) {
         let bit = Self.hidButtonBit(event.button)
         if event.action == .down {
             let wanted = HIDKeyboardReport.modifierBits(for: event.modifiers) & ~hidKeys.modifiers & ~hidClickModifiers
@@ -275,18 +409,9 @@ nonisolated final class InputInjector: @unchecked Sendable {
             }
         }
         pointerEventCount += 1
-        log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path hid\(settledAfter > 0 ? " (pointer there after \(settledAfter) ms)" : "", privacy: .public)")
-    }
-
-    /// Waits (at most 50 ms) for macOS to put the pointer at `point`; returns how many
-    /// milliseconds that took, at least 1.
-    private func waitForPointer(at point: CGPoint) -> Int {
-        for elapsed in 1 ... 50 {
-            usleep(1000)
-            if let now = CGEvent(source: nil)?.location, abs(now.x - point.x) < 1, abs(now.y - point.y) < 1 { return elapsed }
+        if logsPaths || pointerEventCount == 1 {
+            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path hid\(settledAfterMillis > 0 ? " (pointer there after \(settledAfterMillis) ms)" : "", privacy: .public)")
         }
-        log.error("pointer didn't reach \(Int(point.x)),\(Int(point.y)) within 50 ms; pressing anyway")
-        return 50
     }
 
     private static func hidButtonBit(_ button: PointerButton) -> UInt8 {
@@ -302,7 +427,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Scroll
 
     func handle(_ event: ScrollEvent) {
-        queue.async { self.injectScroll(event) }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectScroll(event)
+        }
     }
 
     /// Continuous deltas are posted negated and line deltas as they come; clients send them
@@ -400,7 +529,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Keyboard
 
     func handle(_ event: KeyEvent) {
-        queue.async { self.injectKey(event) }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectKey(event)
+        }
     }
 
     /// Keys go out the way a Mac keyboard sends them (`KeyboardSequencer`): modifiers as their own
@@ -460,7 +593,9 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
     /// Types a Unicode string (software keyboard / dictation / emoji path), chunked to 16 units.
     func typeText(_ text: String) {
+        let preceding = flushCoalescedMoveBarrier()
         queue.async {
+            if let preceding { self.injectPointer(preceding) }
             let units = Array(text.utf16)
             var index = 0
             while index < units.count {
@@ -480,7 +615,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Touch
 
     func handle(_ event: TouchEvent) {
-        queue.async { self.injectTouch(event) }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectTouch(event)
+        }
     }
 
     /// Fingers on the touchscreen, with the event's modifiers held on the virtual keyboard while
@@ -515,6 +654,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
     /// Releases every held key and button and clears modifier state. Call on disconnect/focus loss.
     func releaseAll() {
+        _ = flushCoalescedMoveBarrier()
         queue.async {
             self.releasing = true
             defer { self.releasing = false }
@@ -558,7 +698,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// Where a relative move starts: this injector's own position within a gesture, the
     /// system's after a pause.
     private func currentPointer() -> CGPoint {
-        let pausedFor = DispatchTime.now().uptimeNanoseconds &- lastPointerPost
+        let pausedFor = MonotonicClock.nanos() &- lastPointerPost
         guard lastPointerPost == 0 || pausedFor > 100_000_000 else { return lastPointer }
         screens = Self.activeScreens()
         return CGEvent(source: nil)?.location ?? lastPointer
@@ -584,7 +724,11 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Apple Pencil
 
     func handle(_ event: StylusEvent) {
-        queue.async { self.injectStylus(event) }
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectStylus(event)
+        }
     }
 
     /// The Pencil as a pen tablet: a proximity event when it comes into range, then mouse events
@@ -666,10 +810,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Helpers
 
     /// Posts `event` stamped as Vantage's own (see `VantageProtocol.injectedEventMarker`).
-    private func post(_ event: CGEvent) {
+    private func post(_ event: CGEvent, prepared: WindowInputTarget.PreparedPointer? = nil) {
         event.setIntegerValueField(.eventSourceUserData, value: VantageProtocol.injectedEventMarker)
         if let windowTarget {
-            windowTarget.post(event, lastPointer: lastPointer, releasing: releasing, clipboard: windowClipboard)
+            windowTarget.post(event, lastPointer: lastPointer, releasing: releasing, clipboard: windowClipboard, prepared: prepared)
             return
         }
         event.post(tap: tap)

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace Vantage.Protocol.Wire;
 
@@ -40,13 +41,31 @@ public ref struct LittleEndianReader(ReadOnlySpan<byte> data)
 
     public ReadOnlySpan<byte> ReadRemaining() => Take(Remaining);
 
-    /// <summary>Reads a byte and checks it names a defined member of <typeparamref name="TEnum"/>.</summary>
+    /// <summary>Reads a byte and checks it names a defined member of <typeparamref name="TEnum"/> without boxing.</summary>
     public TEnum ReadEnum<TEnum>() where TEnum : struct, Enum
     {
         var raw = ReadByte();
-        var value = (TEnum)Enum.ToObject(typeof(TEnum), raw);
-        if (!Enum.IsDefined(value)) throw new WireFormatException($"Unknown {typeof(TEnum).Name} value {raw}.");
-        return value;
+        if (!ByteEnumLookup<TEnum>.Defined[raw])
+            throw new WireFormatException($"Unknown {typeof(TEnum).Name} value {raw}.");
+        return Unsafe.SizeOf<TEnum>() == sizeof(byte)
+            ? Unsafe.BitCast<byte, TEnum>(raw)
+            : (TEnum)Enum.ToObject(typeof(TEnum), raw);
+    }
+
+    private static class ByteEnumLookup<TEnum> where TEnum : struct, Enum
+    {
+        public static readonly bool[] Defined = Build();
+
+        private static bool[] Build()
+        {
+            var table = new bool[256];
+            foreach (var member in Enum.GetValues<TEnum>())
+            {
+                var numeric = Convert.ToUInt64(member);
+                if (numeric < 256) table[numeric] = true;
+            }
+            return table;
+        }
     }
 }
 

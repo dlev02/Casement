@@ -47,9 +47,22 @@ public sealed class AdaptiveController
         return Math.Max(1, Math.Min(requested, Math.Min(refresh, MaxFps)));
     }
 
+    /// <summary>Minimum spacing between multiplicative bitrate cuts so a burst of loss events never collapses bitrate.</summary>
+    public static readonly TimeSpan LossCooldown = TimeSpan.FromSeconds(1);
+    /// <summary>Smoothed dirty ratio below which Motion switches down to Text (hysteresis lower bound).</summary>
+    public const double EnterTextThreshold = 0.015;
+    /// <summary>Smoothed dirty ratio above which Text switches up to Motion (hysteresis upper bound).</summary>
+    public const double EnterMotionThreshold = 0.03;
+    /// <summary>RTT elevation over baseline (ms) that pauses upward bitrate probing.</summary>
+    public const double RttHoldDeltaMs = 20.0;
+    /// <summary>RTT elevation over baseline (ms) that signals bufferbloat/congestion when also ≥ 1.8× baseline (or ≥ 80 ms absolute delta).</summary>
+    public const double RttCongestionDeltaMs = 50.0;
+
     private readonly TimeProvider _time;
     private double _smoothedDirty;
+    private double _baselineRttMs = double.NaN;
     private DateTimeOffset _lastAdjustment = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastLossCut = DateTimeOffset.MinValue;
     private DateTimeOffset _probeHoldUntil = DateTimeOffset.MinValue;
     // Input keeps the frame rate up for a moment: a moving pointer dirties too little of the
     // screen to leave text mode, so it would otherwise update at 30 fps.
@@ -101,31 +114,55 @@ public sealed class AdaptiveController
     public static int StartBitrate(int pixels, int fps) =>
         (int)Math.Min(MaxBitrateKbps, Math.Max(4_000, pixels * (double)fps * 0.08 / 1000));
 
-    /// <summary>Smooths the capture's dirty ratio (0.9/0.1) and picks the mode; returns the mode's frame rate.</summary>
+    /// <summary>Smooths the capture's dirty ratio (0.9/0.1) and picks the mode with hysteresis; returns the mode's frame rate.</summary>
     public int Observe(double dirtyRatio)
     {
         _smoothedDirty = _smoothedDirty * 0.9 + dirtyRatio * 0.1;
-        Mode = _smoothedDirty < 0.02 ? EncodingMode.Text : EncodingMode.Motion;
+        if (Mode == EncodingMode.Motion && _smoothedDirty < EnterTextThreshold) Mode = EncodingMode.Text;
+        else if (Mode == EncodingMode.Text && _smoothedDirty > EnterMotionThreshold) Mode = EncodingMode.Motion;
         return Fps;
     }
 
-    /// <summary>Client feedback: loss (dropped frames or queue depth over 1) cuts 30 % (never under the preset's floor) and holds probing for 2 s; otherwise +10 % every 2 s. Returns the new bitrate if it changed.</summary>
-    public int? Apply(QualityFeedback feedback) =>
-        Adjust(loss: feedback.FramesDropped > 0 || feedback.QueueDepth > 1);
+    /// <summary>
+    /// Client feedback: loss (dropped frames, queue depth over 1, or severe RTT queue buildup) cuts
+    /// 30 % (subject to <see cref="LossCooldown"/>, never under the preset's floor) and holds
+    /// probing for 2 s; moderate RTT elevation pauses upward probing; otherwise +10 % every 2 s.
+    /// Returns the new bitrate if it changed.
+    /// </summary>
+    public int? Apply(QualityFeedback feedback)
+    {
+        var rttCongestion = false;
+        var rttHoldProbe = false;
+        var rtt = feedback.RttMillis;
+        if (rtt > 0 && double.IsFinite(rtt))
+        {
+            if (double.IsNaN(_baselineRttMs) || rtt < _baselineRttMs)
+                _baselineRttMs = rtt;
+            else
+                _baselineRttMs = _baselineRttMs * 0.995 + rtt * 0.005;
+
+            var queuingDelay = rtt - _baselineRttMs;
+            rttCongestion = queuingDelay >= 80.0 || (queuingDelay >= RttCongestionDeltaMs && rtt >= _baselineRttMs * 1.8);
+            rttHoldProbe = queuingDelay >= RttHoldDeltaMs;
+        }
+        return Adjust(loss: feedback.FramesDropped > 0 || feedback.QueueDepth > 1 || rttCongestion, holdProbe: rttHoldProbe);
+    }
 
     /// <summary>The host's own send backlog made it drop a frame: treated as loss (spec §9.1).</summary>
     public int? NoteBacklog() => Adjust(loss: true);
 
-    private int? Adjust(bool loss)
+    private int? Adjust(bool loss, bool holdProbe = false)
     {
         var now = _time.GetUtcNow();
         var previous = BitrateKbps;
         if (loss)
         {
-            BitrateKbps = Math.Max(Profile.MinBitrateKbps, (int)(BitrateKbps * 0.7));
             _probeHoldUntil = now.AddSeconds(2);
+            if (_lastLossCut != DateTimeOffset.MinValue && now - _lastLossCut < LossCooldown) return null;
+            BitrateKbps = Math.Max(Profile.MinBitrateKbps, (int)(BitrateKbps * 0.7));
+            _lastLossCut = now;
         }
-        else if (now > _probeHoldUntil && now - _lastAdjustment > TimeSpan.FromSeconds(2))
+        else if (!holdProbe && now > _probeHoldUntil && now - _lastAdjustment > TimeSpan.FromSeconds(2))
         {
             BitrateKbps = Math.Min(MaxBitrateKbps, (int)(BitrateKbps * 1.1));
         }

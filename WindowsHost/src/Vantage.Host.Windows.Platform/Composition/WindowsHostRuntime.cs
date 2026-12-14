@@ -97,7 +97,8 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             var modes = Own(new DisplayFitter(() => Settings.Current.AllowDisplayFitting, logging, Paths.DisplayRestoreFile));
             var displayLog = logging.CreateLogger("Vantage.Display");
             DisplayFitter = Own(new VirtualDisplayFitter(modes, () => Settings.Current.AllowDisplayFitting, () => VirtualDisplayDriver.Open(displayLog),
-                                                         new VirtualDisplayTopology(displayLog), TimeProvider.System, logging));
+                                                         new VirtualDisplayTopology(displayLog), TimeProvider.System, logging,
+                                                         () => Gpu.GpuDevice.PreferredEncodeAdapterLuid(displayLog)));
         }
         Curtain = options.Synthetic ? null : Own(new Desktop.ScreenCurtain(Window, logging));
 

@@ -16,7 +16,6 @@ struct SessionPanel: View {
     let isControlsCollapsed: Bool
     let onToggleKeyboard: () -> Void
     let onToggleControlsCollapsed: () -> Void
-    let connectionFacts: ConnectionCard.Facts
 
     @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -107,7 +106,7 @@ struct SessionPanel: View {
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("session.panel.close")
                 }
-                statusLine
+                SessionPanelStatusLine(model: model, motion: motion)
                 if model.isPictureHeldBack {
                     Label("Picture quality is lower until the connection improves", systemImage: "wifi.exclamationmark")
                         .font(.footnote)
@@ -122,7 +121,7 @@ struct SessionPanel: View {
             // takes no room (this stack has no spacing); open, 14 pt is the old 6 pt gap plus 8.
             VStack(alignment: .leading, spacing: 0) {
                 if model.isShowingConnection && !model.isInputOnly {
-                    ConnectionFactRows(facts: connectionFacts)
+                    SessionPanelConnectionRows(model: model)
                         .padding(.top, 14)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                         .accessibilityIdentifier("session.connection")
@@ -132,64 +131,6 @@ struct SessionPanel: View {
         }
         .animation(motion, value: model.isPictureHeldBack)
         .animation(motion, value: model.isShowingConnection)
-    }
-
-    /// The route, the round trip and that it's encrypted, in one line; a tap shows every figure.
-    private var statusLine: some View {
-        Button {
-            // One transaction for the details and the panel's height around them, so the panel
-            // grows and shrinks with its contents (only the header animated before, and the
-            // panel's height jumped).
-            withAnimation(motion) { model.isShowingConnection.toggle() }
-        } label: {
-            // At accessibility sizes the route and Encrypted take a line each: side by side they
-            // broke inside words ("Lo-cal Ne…").
-            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                : AnyLayout(HStackLayout(spacing: 6))
-            layout {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: route.symbol)
-                        .accessibilityHidden(true)
-                    Text(statusText)
-                        .monospacedDigit()
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                        .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .imageScale(.small)
-                        .accessibilityHidden(true)
-                    Text("Encrypted")
-                    if !model.isInputOnly {
-                        Image(systemName: "chevron.down")
-                            .imageScale(.small)
-                            .rotationEffect(.degrees(model.isShowingConnection ? 180 : 0))
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(model.isInputOnly)
-        .accessibilityLabel("\(statusText), Encrypted")
-        .accessibilityHint(model.isShowingConnection ? "Hides the connection's details." : "Shows the connection's details.")
-        .accessibilityIdentifier("session.menu.connection")
-    }
-
-    private var isLocal: Bool { model.session.isOffTailnet == true }
-
-    /// How this session reaches the computer, with the same name and symbol as its card.
-    private var route: ConnectionHistory.Route {
-        model.session.route?.kind == .privateAddress ? .privateAddress : isLocal ? .localNetwork : .tailscale
-    }
-
-    private var statusText: String {
-        let name = ConnectionHistory.Route.testHostName(model.device.host) ?? route.name
-        guard let millis = model.connectionDetails?.roundTripMillis else { return name }
-        return "\(name) · \(Int(millis.rounded()))\u{00A0}ms"
     }
 
     // MARK: Toggles
@@ -578,6 +519,81 @@ struct SessionPanel: View {
             if delay > .zero { try? await Task.sleep(for: delay) }
             action()
         }
+    }
+}
+
+/// Leaf status line for the session panel so 1 Hz `model.connectionDetails` updates only
+/// re-evaluate this line rather than `SessionPanel` or `RemoteSessionLayout`.
+private struct SessionPanelStatusLine: View {
+    let model: ScreenSessionModel
+    let motion: Animation
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Button {
+            // One transaction for the details and the panel's height around them, so the panel
+            // grows and shrinks with its contents (only the header animated before, and the
+            // panel's height jumped).
+            withAnimation(motion) { model.isShowingConnection.toggle() }
+        } label: {
+            // At accessibility sizes the route and Encrypted take a line each: side by side they
+            // broke inside words ("Lo-cal Ne…").
+            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: route.symbol)
+                        .accessibilityHidden(true)
+                    Text(statusText)
+                        .monospacedDigit()
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                        .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                    Text("Encrypted")
+                    if !model.isInputOnly {
+                        Image(systemName: "chevron.down")
+                            .imageScale(.small)
+                            .rotationEffect(.degrees(model.isShowingConnection ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isInputOnly)
+        .accessibilityLabel("\(statusText), Encrypted")
+        .accessibilityHint(model.isShowingConnection ? "Hides the connection's details." : "Shows the connection's details.")
+        .accessibilityIdentifier("session.menu.connection")
+    }
+
+    private var isLocal: Bool { model.session.isOffTailnet == true }
+
+    /// How this session reaches the computer, with the same name and symbol as its card.
+    private var route: ConnectionHistory.Route {
+        model.session.route?.kind == .privateAddress ? .privateAddress : isLocal ? .localNetwork : .tailscale
+    }
+
+    private var statusText: String {
+        let name = ConnectionHistory.Route.testHostName(model.device.host) ?? route.name
+        guard let millis = model.connectionDetails?.roundTripMillis else { return name }
+        return "\(name) · \(Int(millis.rounded()))\u{00A0}ms"
+    }
+}
+
+/// Leaf connection metrics rows inside the session panel so 1 Hz `model.connectionDetails` updates
+/// stay confined to these rows.
+private struct SessionPanelConnectionRows: View {
+    let model: ScreenSessionModel
+
+    var body: some View {
+        ConnectionFactRows(facts: ConnectionCard.Facts.make(from: model))
     }
 }
 

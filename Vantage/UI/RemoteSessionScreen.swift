@@ -416,7 +416,7 @@ struct RemoteSessionLayout: View {
 
             #if !os(iOS) // on iPhone and iPad the session panel holds the connection's figures
             if model.isShowingConnection && model.isConnected && !model.isInputOnly {
-                ConnectionCard(facts: connectionFacts, onClose: { model.isShowingConnection = false })
+                LiveConnectionCard(model: model, onClose: { model.isShowingConnection = false })
                     .padding(connectionInsets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: connectionAlignment)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: connectionAnchor)))
@@ -1139,15 +1139,6 @@ struct RemoteSessionLayout: View {
     }
     #endif
 
-    // MARK: Connection card
-
-    private var connectionFacts: ConnectionCard.Facts {
-        ConnectionCard.Facts(details: model.connectionDetails, stream: session.activeConfig, quality: model.quality,
-                             isLocal: session.isOffTailnet,
-                             address: ClientOptions.shownAddress(session.remoteAddress ?? (session.route == nil ? nil : device.host)),
-                             host: host)
-    }
-
     #if os(iOS)
     // MARK: Session panel
 
@@ -1187,8 +1178,7 @@ struct RemoteSessionLayout: View {
                      },
                      onToggleControlsCollapsed: {
                          withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) { toolbarCollapsed.toggle() }
-                     },
-                     connectionFacts: connectionFacts)
+                     })
     }
 
     /// The panel beside the strip (above it, or below a strip at the top; a full-height column on
@@ -1244,7 +1234,7 @@ struct RemoteSessionLayout: View {
            model.clipboardUnavailableReason(.pasteFromDevice) == nil {
             ClipboardOfferPill(kind: kind, host: host,
                                onSend: {
-                                   if model.sendClipboard() { Haptics.play(.success) }
+                                   model.sendClipboard(onSent: { Haptics.play(.success) })
                                },
                                onPaste: {
                                    model.sendClipboard(paste: true)
@@ -1499,6 +1489,33 @@ struct RemoteSessionLayout: View {
         case .none, .rightClick, .middleClick:
             break // handled where the pointer is
         }
+    }
+}
+
+/// Isolated leaf view for the Connection card so 1 Hz `model.connectionDetails` updates only
+/// re-evaluate the card rather than `RemoteSessionLayout` and its video layer.
+#if !os(iOS)
+private struct LiveConnectionCard: View {
+    let model: ScreenSessionModel
+    let onClose: () -> Void
+
+    var body: some View {
+        ConnectionCard(facts: ConnectionCard.Facts.make(from: model), onClose: onClose)
+    }
+}
+#endif
+
+extension ConnectionCard.Facts {
+    @MainActor static func make(from model: ScreenSessionModel) -> ConnectionCard.Facts {
+        let session = model.session
+        return ConnectionCard.Facts(
+            details: model.connectionDetails,
+            stream: session.activeConfig,
+            quality: model.quality,
+            isLocal: session.isOffTailnet,
+            address: ClientOptions.shownAddress(session.remoteAddress ?? (session.route == nil ? nil : model.device.host)),
+            host: model.host
+        )
     }
 }
 

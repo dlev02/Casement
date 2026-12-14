@@ -160,22 +160,26 @@ public struct MicAudio: Sendable, Equatable {
         self.samples = samples
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 21 + samples.count)
-        var uuid = dictationID.uuid
-        withUnsafeBytes(of: &uuid) { writer.writeRaw(Data($0)) }
+    var encodedLength: Int { 21 + samples.count }
+
+    func encode(into writer: inout BinaryWriter) {
+        writer.write(dictationID)
         writer.write(sequence)
         writer.write(format.rawValue)
         writer.writeRaw(samples)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
     static func decode(_ payload: Data) throws -> MicAudio {
         var reader = BinaryReader(payload)
-        let idBytes = try reader.readRaw(16)
-        let uuid = idBytes.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) }
+        let id = try reader.readUUID()
         let sequence = try reader.readUInt32()
         let format = try reader.readEnum(MicAudioFormat.self)
-        return MicAudio(dictationID: UUID(uuid: uuid), sequence: sequence, format: format, samples: reader.readRemaining())
+        return MicAudio(dictationID: id, sequence: sequence, format: format, samples: reader.readRemaining())
     }
 }

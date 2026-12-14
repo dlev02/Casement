@@ -14,16 +14,29 @@ internal sealed class BlockingWorker : IDisposable
         _thread.Start();
     }
 
-    public void Post(Action action)
+    public bool TryPost(Action action)
     {
-        if (!_work.IsAddingCompleted) _work.Add(action);
+        if (_work.IsAddingCompleted) return false;
+        try
+        {
+            _work.Add(action);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
-    public void Dispose()
+    public void Post(Action action) => TryPost(action);
+
+    public bool TryStop(TimeSpan timeout)
     {
         _work.CompleteAdding();
-        _thread.Join(TimeSpan.FromSeconds(2));
+        return _thread.Join(timeout);
     }
+
+    public void Dispose() => TryStop(TimeSpan.FromSeconds(2));
 
     private void Run()
     {

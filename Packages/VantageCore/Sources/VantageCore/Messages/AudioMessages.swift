@@ -78,12 +78,18 @@ public struct AudioPacket: Sendable, Equatable {
         self.data = data
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: Self.headerLength + data.count)
+    var encodedLength: Int { Self.headerLength + data.count }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(sequence)
         writer.write(captureNanos)
         writer.write(frameCount)
         writer.writeRaw(data)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 

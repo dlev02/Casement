@@ -115,20 +115,24 @@ public struct FileChunk: Sendable, Equatable {
         self.data = data
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: Self.headerLength + data.count)
-        var uuid = id.uuid
-        withUnsafeBytes(of: &uuid) { writer.writeRaw(Data($0)) }
+    var encodedLength: Int { Self.headerLength + data.count }
+
+    func encode(into writer: inout BinaryWriter) {
+        writer.write(id)
         writer.write(offset)
         writer.writeRaw(data)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
     static func decode(_ payload: Data) throws -> FileChunk {
         var reader = BinaryReader(payload)
-        let idBytes = try reader.readRaw(16)
-        let uuid = idBytes.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) }
+        let id = try reader.readUUID()
         let offset = try reader.readUInt64()
-        return FileChunk(id: UUID(uuid: uuid), offset: offset, data: reader.readRemaining())
+        return FileChunk(id: id, offset: offset, data: reader.readRemaining())
     }
 }

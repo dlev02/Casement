@@ -6,6 +6,7 @@ using Vantage.Host.Windows.Gpu;
 using Vantage.Host.Windows.Interop;
 using Vantage.Protocol.Host;
 using Vantage.Protocol.Messages;
+using Vantage.Protocol.Video;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.MediaFoundation;
@@ -37,7 +38,8 @@ namespace Vantage.Host.Windows.Encode;
 internal sealed class MfVideoEncoder : IVideoEncoder
 {
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(1);
-    private const int RingSize = 4;
+    private static readonly TimeSpan NeedInputTimeout = TimeSpan.FromSeconds(2);
+    private const int RingSize = 6;
 
     private readonly GpuDevice _gpu;
     private readonly Nv12Converter _converter;
@@ -57,14 +59,18 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private int _inFlightCalls;
     private readonly Queue<Pending> _pending = new();
     private readonly SemaphoreSlim _needInput = new(0);
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly Timer _stallTimer;
+    private readonly Dictionary<nint, IMFSample> _gpuSamples = [];
     private readonly int _width;
     private readonly int _height;
     private Thread? _eventThread;
     private BlockingWorker? _worker;
     private IEncodedFrameSink? _sink;
     private ID3D11Texture2D? _staging;
-    private byte[]? _sequenceHeader;
+    private IMFSample? _syncOutputSample;
+    private IMFMediaBuffer? _syncOutputBuffer;
+    private IReadOnlyList<byte[]>? _sequenceHeaderSets;
     private bool _outputProvidesSamples;
     private int _outputBufferSize;
     private int _fps;
@@ -145,6 +151,15 @@ internal sealed class MfVideoEncoder : IVideoEncoder
 
     /// <summary>Whether this is a hardware (GPU) MFT.</summary>
     public bool IsHardware => _isHardware;
+
+    /// <inheritdoc />
+    public int MaxInFlight => _isHardware && _isAsync ? 2 : 1;
+
+    /// <inheritdoc />
+    public bool CanAcceptInput => !_isAsync || _needInput.CurrentCount > 0;
+
+    /// <inheritdoc />
+    public event Action? InputReady;
 
     /// <summary>"H.264" or "HEVC", for messages.</summary>
     public static string CodecName(VideoCodec codec) => codec == VideoCodec.Hevc ? "HEVC" : "H.264";
@@ -247,6 +262,18 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     /// <summary>Whether this PC has a hardware MFT for <paramref name="codec"/> on any adapter (what the factory advertises).</summary>
     public static bool HasHardwareEncoder(VideoCodec codec) => CountEncoders(codec, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER) > 0;
 
+    /// <summary>Whether <paramref name="adapterLuid"/> exposes a hardware MFT for <paramref name="codec"/>.</summary>
+    public static bool HasHardwareEncoderOnAdapter(VideoCodec codec, long adapterLuid)
+    {
+        EnsureStarted();
+        var activates = Enumerate(TransformCategoryGuids.VideoEncoder, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                                  new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 },
+                                  new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = Subtype(codec) },
+                                  adapterLuid);
+        foreach (var activate in activates) activate.Dispose();
+        return activates.Count > 0;
+    }
+
     /// <summary>Whether a software MFT for <paramref name="codec"/> is registered (H.264: always, Microsoft's).</summary>
     public static bool HasSoftwareEncoder(VideoCodec codec) =>
         codec != VideoCodec.Hevc || CountEncoders(codec, SoftwareFlags) > 0;
@@ -322,8 +349,25 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         if (_sink is null) throw new InvalidOperationException("Start the encoder first.");
         if (frame is not CapturedTexture captured) throw new ArgumentException("Not a frame from this host's capture.", nameof(frame));
 
-        if (_isAsync) await _needInput.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (_isAsync && !_needInput.Wait(0))
+        {
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            waitCts.CancelAfter(NeedInputTimeout);
+            try
+            {
+                await _needInput.WaitAsync(waitCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_disposed || _disposeCts.IsCancellationRequested)
+            {
+                throw new ObjectDisposedException(nameof(MfVideoEncoder));
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"{_name} did not request input within {NeedInputTimeout.TotalSeconds:0.#} s.");
+            }
+        }
         if (!TryEnterApi()) throw new ObjectDisposedException(nameof(MfVideoEncoder));
+        var exitApiInFinally = true;
         try
         {
             long sampleTime;
@@ -339,32 +383,45 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             }
 
             var nv12 = _converter.Convert(captured.Texture);
-            var sample = _isHardware ? GpuSample(nv12) : SystemMemorySample(nv12);
-            sample.SampleTime = sampleTime;
-            sample.SampleDuration = TimeSpan.TicksPerSecond / _fps;
-
-            lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+            var sampleDuration = TimeSpan.TicksPerSecond / _fps;
 
             if (_isAsync)
             {
-                try
+                lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+                if (_isHardware)
                 {
+                    var sample = GetOrCreateGpuSample(nv12);
+                    sample.SampleTime = sampleTime;
+                    sample.SampleDuration = sampleDuration;
                     if (keyframe) ForceKeyframe();
                     var hr = ProcessInput(sample);
                     if (hr < 0) FailInput(hr, encodeId);
                 }
-                finally
+                else
                 {
-                    sample.Dispose();
+                    using var sample = SystemMemorySample(nv12);
+                    sample.SampleTime = sampleTime;
+                    sample.SampleDuration = sampleDuration;
+                    if (keyframe) ForceKeyframe();
+                    var hr = ProcessInput(sample);
+                    if (hr < 0) FailInput(hr, encodeId);
                 }
             }
             else
             {
-                _worker!.Post(() =>
+                // Offload blocking staging readback + software MFT encode onto BlockingWorker so
+                // the session queue never blocks on GPU-to-CPU Map() or CPU encoding. Transfer
+                // the active API count into the worker so DisposeAsync waits for it to finish.
+                lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+                if (_worker!.TryPost(() =>
                 {
+                    IMFSample? sample = null;
                     try
                     {
                         if (_disposed) return;
+                        sample = _isHardware ? GetOrCreateGpuSample(nv12) : SystemMemorySample(nv12);
+                        sample.SampleTime = sampleTime;
+                        sample.SampleDuration = sampleDuration;
                         if (keyframe) ForceKeyframe();
                         var hr = ProcessInput(sample);
                         if (hr < 0) FailInput(hr, encodeId);
@@ -376,14 +433,29 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                     }
                     finally
                     {
-                        sample.Dispose();
+                        if (!_isHardware) sample?.Dispose();
+                        ExitApi();
                     }
-                });
+                }))
+                {
+                    exitApiInFinally = false;
+                }
+                else
+                {
+                    lock (_lock)
+                    {
+                        foreach (var pending in _pending)
+                        {
+                            if (pending.EncodeId == encodeId) pending.Abandoned = true;
+                        }
+                        _forceNextKeyframe = true;
+                    }
+                }
             }
         }
         finally
         {
-            ExitApi();
+            if (exitApiInFinally) ExitApi();
         }
     }
 
@@ -438,6 +510,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             _disposed = true;
         }
         await _stallTimer.DisposeAsync().ConfigureAwait(false);
+        _disposeCts.Cancel();
         _needInput.Release(64); // wake any EncodeAsync still waiting; it exits before entering the API gate
         var drained = await Task.Run(() => _idle.Wait(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
         if (!drained)
@@ -445,7 +518,15 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             _log.LogWarning("encoder {Name} still had an encode call in flight after 5 s; skipping native release to avoid use-after-free", _name);
             return;
         }
-        _worker?.Dispose();
+        if (_worker is { } worker)
+        {
+            var workerStopped = await Task.Run(() => worker.TryStop(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+            if (!workerStopped)
+            {
+                _log.LogWarning("encoder {Name} software worker didn't stop within 5 s; skipping native release to avoid use-after-free", _name);
+                return;
+            }
+        }
         try { _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0); } catch (SharpGenException) { }
         var eventThreadStopped = true;
         if (_isAsync)
@@ -464,11 +545,16 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         }
         _codecApi?.Dispose();
         _transform.Dispose();
+        foreach (var cached in _gpuSamples.Values) cached.Dispose();
+        _gpuSamples.Clear();
+        _syncOutputSample?.Dispose();
+        _syncOutputBuffer?.Dispose();
         _deviceManager?.Dispose();
         _staging?.Dispose();
         _converter.Dispose();
         _gpu.Dispose();
         _idle.Dispose();
+        _disposeCts.Dispose();
         _log.LogDebug("encoder {Name} stopped after {Frames} frames", _name, Interlocked.Read(ref _framesOut));
     }
 
@@ -482,6 +568,8 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             return;
         }
         Set(CodecApiKeys.AVLowLatencyMode, CodecVariant.FromBool(true));
+        if (_codecApi.IsSupported(CodecApiKeys.AVEncCommonQualityVsSpeed))
+            Set(CodecApiKeys.AVEncCommonQualityVsSpeed, CodecVariant.FromUInt32(CodecApiKeys.QualityVsSpeedFastest), quiet: true);
         Set(CodecApiKeys.AVEncMPVDefaultBPictureCount, CodecVariant.FromUInt32(0));
         Set(CodecApiKeys.AVEncCommonRateControlMode, CodecVariant.FromUInt32(
             _tuning.RateControl == RateControl.LowDelayVbr ? CodecApiKeys.RateControlLowDelayVbr : CodecApiKeys.RateControlCbr));
@@ -552,14 +640,18 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         type.Set(MediaTypeAttributeKeys.VideoNominalRange, 2u); // MFNominalRange_16_235
     }
 
-    /// <summary>Keeps <c>MF_MT_MPEG_SEQUENCE_HEADER</c> (Annex-B SPS/PPS; HEVC also VPS) for keyframes that arrive without them.</summary>
+    /// <summary>Keeps <c>MF_MT_MPEG_SEQUENCE_HEADER</c> parsed into parameter sets for keyframes that arrive without them.</summary>
     private void CaptureSequenceHeader()
     {
         try
         {
             using var current = _transform.GetOutputCurrentType(0);
             if (current.GetBlobSize(MediaTypeAttributeKeys.MpegSequenceHeader, out var size).Success && size > 0)
-                _sequenceHeader = current.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader);
+            {
+                var blob = current.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader);
+                var parsed = AnnexB.ExtractParameterSets(blob, _codec);
+                _sequenceHeaderSets = parsed.Count > 0 ? parsed : null;
+            }
         }
         catch (SharpGenException)
         {
@@ -580,8 +672,9 @@ internal sealed class MfVideoEncoder : IVideoEncoder
 
     // ---- input ----
 
-    private IMFSample GpuSample(ID3D11Texture2D nv12)
+    private IMFSample GetOrCreateGpuSample(ID3D11Texture2D nv12)
     {
+        if (_gpuSamples.TryGetValue(nv12.NativePointer, out var cached)) return cached;
         var buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, nv12, 0, false);
         try
         {
@@ -591,6 +684,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             }
             var sample = MediaFactory.MFCreateSample();
             sample.AddBuffer(buffer);
+            _gpuSamples[nv12.NativePointer] = sample;
             return sample;
         }
         finally
@@ -619,12 +713,19 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                         var source = (byte*)mapped.DataPointer;
                         var target = (byte*)destination;
                         var pitch = (int)mapped.RowPitch;
-                        for (var row = 0; row < _height; row++)
-                            Buffer.MemoryCopy(source + (long)row * pitch, target + (long)row * _width, _width, _width);
-                        var chroma = source + (long)pitch * _height;
-                        var chromaTarget = target + (long)_width * _height;
-                        for (var row = 0; row < _height / 2; row++)
-                            Buffer.MemoryCopy(chroma + (long)row * pitch, chromaTarget + (long)row * _width, _width, _width);
+                        if (pitch == _width)
+                        {
+                            Buffer.MemoryCopy(source, target, length, length);
+                        }
+                        else
+                        {
+                            for (var row = 0; row < _height; row++)
+                                Buffer.MemoryCopy(source + (long)row * pitch, target + (long)row * _width, _width, _width);
+                            var chroma = source + (long)pitch * _height;
+                            var chromaTarget = target + (long)_width * _height;
+                            for (var row = 0; row < _height / 2; row++)
+                                Buffer.MemoryCopy(chroma + (long)row * pitch, chromaTarget + (long)row * _width, _width, _width);
+                        }
                     }
                     finally
                     {
@@ -716,6 +817,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                     {
                         case MediaEventTypes.TransformNeedInput:
                             _needInput.Release();
+                            InputReady?.Invoke();
                             break;
                         case MediaEventTypes.TransformHaveOutput:
                             DrainOne();
@@ -763,39 +865,36 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     {
         while (!_disposed)
         {
-            IMFSample? own = null;
             var buffer = new OutputDataBuffer();
             if (!_outputProvidesSamples)
             {
-                own = MediaFactory.MFCreateSample();
-                using var memory = MediaFactory.MFCreateMemoryBuffer(_outputBufferSize);
-                own.AddBuffer(memory);
-                buffer.Sample = own.NativePointer;
+                if (_syncOutputSample is null || _syncOutputBuffer is null)
+                {
+                    _syncOutputBuffer = MediaFactory.MFCreateMemoryBuffer(_outputBufferSize);
+                    _syncOutputSample = MediaFactory.MFCreateSample();
+                    _syncOutputSample.AddBuffer(_syncOutputBuffer);
+                }
+                _syncOutputSample.DeleteAllItems();
+                _syncOutputBuffer.CurrentLength = 0;
+                buffer.Sample = _syncOutputSample.NativePointer;
             }
-            try
+            var hr = ProcessOutput(ref buffer);
+            if (buffer.Events != 0) Marshal.Release(buffer.Events);
+            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return;
+            if (hr == MF_E_TRANSFORM_STREAM_CHANGE)
             {
-                var hr = ProcessOutput(ref buffer);
-                if (buffer.Events != 0) Marshal.Release(buffer.Events);
-                if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return;
-                if (hr == MF_E_TRANSFORM_STREAM_CHANGE)
-                {
-                    Renegotiate();
-                    continue;
-                }
-                if (hr < 0) throw new COMException($"{_name}: ProcessOutput failed", hr);
-                if (own is not null)
-                {
-                    Deliver(own);
-                }
-                else if (buffer.Sample != 0)
-                {
-                    using var provided = new IMFSample(buffer.Sample);
-                    Deliver(provided);
-                }
+                Renegotiate();
+                continue;
             }
-            finally
+            if (hr < 0) throw new COMException($"{_name}: ProcessOutput failed", hr);
+            if (!_outputProvidesSamples)
             {
-                own?.Dispose();
+                Deliver(_syncOutputSample!);
+            }
+            else if (buffer.Sample != 0)
+            {
+                using var provided = new IMFSample(buffer.Sample);
+                Deliver(provided);
             }
         }
     }
@@ -804,6 +903,17 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     {
         using var type = _transform.GetOutputAvailableType(0, 0);
         _transform.SetOutputType(0, type, 0);
+        var info = _transform.GetOutputStreamInfo(0);
+        _outputProvidesSamples = (info.Flags & 0x100) != 0 || (info.Flags & 0x200) != 0;
+        var needed = Math.Max(info.Size, _width * _height * 3 / 2);
+        if (needed > _outputBufferSize)
+        {
+            _outputBufferSize = needed;
+            _syncOutputSample?.Dispose();
+            _syncOutputSample = null;
+            _syncOutputBuffer?.Dispose();
+            _syncOutputBuffer = null;
+        }
         CaptureSequenceHeader();
         _log.LogDebug("{Name}: output type renegotiated", _name);
     }
@@ -811,24 +921,35 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private unsafe void Deliver(IMFSample sample)
     {
         var sampleTime = sample.SampleTime;
-        var isKeyframe = sample.GetUInt32(MFSampleExtension_CleanPoint, out var clean).Success && clean != 0;
-        byte[] data;
+        var hasCleanPoint = sample.GetUInt32(MFSampleExtension_CleanPoint, out var clean).Success;
+        var cleanPoint = hasCleanPoint && clean != 0;
+
+        // Single-pass SIMD Annex-B → pooled AVCC wire buffer directly from the locked MF output
+        // buffer (reserving 33 leading bytes for Frame + VideoFrame headers). Eliminates all
+        // intermediate LOH bitstream copies and skips redundant P-frame HasKeyframe scans.
+        PooledAccessUnit pooled;
+        List<int>? firstFrameTypes = null;
+        int rawLength;
         using (var contiguous = sample.ConvertToContiguousBuffer())
         {
-            contiguous.Lock(out var pointer, out _, out var length);
+            contiguous.Lock(out var pointer, out _, out rawLength);
             try
             {
-                data = new ReadOnlySpan<byte>((void*)pointer, length).ToArray();
+                if (rawLength <= 0) return;
+                var rawSpan = new ReadOnlySpan<byte>((void*)pointer, rawLength);
+                if (Volatile.Read(ref _framesOut) == 0) firstFrameTypes = NalUnits.Types(rawSpan, _codec);
+                pooled = AnnexB.ToPooledAvcc(rawSpan, _codec, prefixOffset: VideoFrame.WireHeaderLength, keyframeHint: cleanPoint);
             }
             finally
             {
                 contiguous.Unlock();
             }
         }
-        if (data.Length == 0) return;
-        if (!isKeyframe) isKeyframe = NalUnits.HasKeyframe(data, _codec);
-        if (isKeyframe && _sequenceHeader is { Length: > 0 } header && !NalUnits.Contains(data, NalUnits.SpsType(_codec), _codec))
-            data = [.. header, .. data];
+        if (pooled.AvccLength == 0)
+        {
+            pooled.Dispose();
+            return;
+        }
 
         List<long>? skipped = null;
         Pending? match = null;
@@ -866,16 +987,46 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         {
             // An answer to a frame already reported skipped, or one we never sent: drop it, and make
             // the next frame an IDR so the client never decodes against a missing reference.
+            pooled.Dispose();
             lock (_lock) _forceNextKeyframe = true;
             return;
         }
 
-        if (Interlocked.Increment(ref _framesOut) == 1)
-            _log.LogInformation("{Name}: first frame {Bytes} bytes, NAL types [{Types}]", _name, data.Length, string.Join(",", NalUnits.Types(data, _codec)));
-        _sink?.OnFrame(match.EncodeId, new EncodedFrame
+        var isKeyframe = pooled.IsKeyframe;
+        IReadOnlyList<byte[]>? parameterSets = null;
+        if (isKeyframe)
         {
-            Data = data,
-            Format = NalFormat.AnnexB,
+            parameterSets = pooled.ParameterSets(_codec);
+            if (parameterSets is null && _sequenceHeaderSets is { Count: > 0 } fallback)
+            {
+                // Merge any inline sets with the sequence-header fallback so all required sets are present.
+                var merged = new List<byte[]>(_codec == VideoCodec.Hevc ? 3 : 2);
+                if (pooled.Vps is not null) merged.Add(pooled.Vps);
+                if (pooled.Sps is not null) merged.Add(pooled.Sps);
+                if (pooled.Pps is not null) merged.Add(pooled.Pps);
+                foreach (var set in fallback)
+                {
+                    var type = NalType.Of(set, _codec);
+                    if (!merged.Exists(m => NalType.Of(m, _codec) == type)) merged.Add(set);
+                }
+                parameterSets = merged;
+            }
+        }
+
+        if (Interlocked.Increment(ref _framesOut) == 1 && firstFrameTypes is not null)
+            _log.LogInformation("{Name}: first frame {Bytes} bytes, NAL types [{Types}]", _name, rawLength, string.Join(",", firstFrameTypes));
+        var sink = _sink;
+        if (sink is null)
+        {
+            pooled.Dispose();
+            return;
+        }
+        sink.OnFrame(match.EncodeId, new EncodedFrame
+        {
+            Data = pooled.Avcc,
+            Format = NalFormat.Avcc,
+            WireBuffer = pooled.Buffer,
+            ParameterSets = parameterSets,
             IsKeyframe = isKeyframe,
             CaptureNanos = match.CaptureNanos,
             Width = _width,

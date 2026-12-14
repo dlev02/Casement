@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Vantage.Protocol.Wire;
@@ -36,6 +37,100 @@ public static class MessageCodec
             return frame;
         }
         return Frame.Encode(message.Kind, EncodePayload(message));
+    }
+
+    /// <summary>
+    /// Encodes a complete frame (header + payload) directly into an <see cref="ArrayPool{T}"/>
+    /// buffer with no intermediate byte[] allocations. Caller must dispose the returned buffer.
+    /// </summary>
+    public static PooledBuffer EncodeFramePooled(IMessage message)
+    {
+        if (message is IBinaryMessage binary)
+        {
+            var total = Frame.HeaderLength + binary.EncodedLength;
+            var rented = ArrayPool<byte>.Shared.Rent(total);
+            try
+            {
+                Frame.WriteHeader(rented, (byte)message.Kind, (uint)binary.EncodedLength);
+                binary.Encode(rented.AsSpan(Frame.HeaderLength, binary.EncodedLength));
+                return new PooledBuffer(rented, total);
+            }
+            catch
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+                throw;
+            }
+        }
+        if (message is RequestKeyframe)
+        {
+            var rented = ArrayPool<byte>.Shared.Rent(Frame.HeaderLength);
+            Frame.WriteHeader(rented, (byte)MessageKind.RequestKeyframe, 0);
+            return new PooledBuffer(rented, Frame.HeaderLength);
+        }
+
+        var writer = new PooledFrameBufferWriter();
+        try
+        {
+            using (var json = new Utf8JsonWriter(writer))
+            {
+                JsonSerializer.Serialize(json, message, TypeInfo(message.GetType()));
+            }
+            return writer.DetachWithHeader((byte)message.Kind);
+        }
+        catch
+        {
+            writer.Return();
+            throw;
+        }
+    }
+
+    /// <summary>An <see cref="IBufferWriter{T}"/> backed by <see cref="ArrayPool{T}.Shared"/> reserving the 8-byte frame header.</summary>
+    private sealed class PooledFrameBufferWriter : IBufferWriter<byte>
+    {
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(512);
+        private int _written = Frame.HeaderLength;
+
+        public void Advance(int count) => _written += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsSpan(_written);
+        }
+
+        public PooledBuffer DetachWithHeader(byte kind)
+        {
+            var payloadLength = _written - Frame.HeaderLength;
+            Frame.WriteHeader(_buffer, kind, (uint)payloadLength);
+            var result = new PooledBuffer(_buffer, _written);
+            _buffer = [];
+            return result;
+        }
+
+        public void Return()
+        {
+            if (_buffer.Length > 0)
+            {
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = [];
+            }
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            var need = Math.Max(sizeHint, 256);
+            if (_buffer.Length - _written >= need) return;
+            var grown = ArrayPool<byte>.Shared.Rent(Math.Max(_written + need, _buffer.Length * 2));
+            _buffer.AsSpan(0, _written).CopyTo(grown);
+            ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = grown;
+        }
     }
 
     /// <summary>

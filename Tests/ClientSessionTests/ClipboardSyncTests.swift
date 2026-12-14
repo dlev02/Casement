@@ -37,7 +37,7 @@ struct ClipboardSyncTests {
         let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         board.clearContents()
-        board.setData(try #require(rep.tiffRepresentation), forType: .tiff)
+        #expect(board.setData(rep.tiffRepresentation, forType: .tiff))
         let png = try #require(PasteboardSync(pasteboard: board).currentPayload().imagePNG)
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
     }
@@ -94,6 +94,38 @@ struct ClipboardSyncTests {
         let count = board.changeCount
         PasteboardSync(pasteboard: board).apply(ClipboardPayload())
         #expect(board.changeCount == count)
+    }
+
+    @Test func recordSentRejectsStaleChangeCount() {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        let sync = PasteboardSync(pasteboard: board)
+        copy("first", to: board)
+        let prepared = sync.prepareCurrentPayload()
+        // Something newer is copied before the async encode finishes.
+        copy("newer", to: board)
+        let stale = ClipboardPayload(text: "first")
+        #expect(sync.recordSent(stale, changeCount: prepared.changeCount) == false)
+        #expect(sync.lastSynced == nil)
+    }
+
+    @Test func cancelledPreparedChangedPayloadStaysPendingUntilRecordSent() throws {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        let sync = PasteboardSync(pasteboard: board)
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        board.clearContents()
+        #expect(board.setData(rep.tiffRepresentation, forType: .tiff))
+
+        let first = try #require(sync.prepareChangedPayload())
+        #expect(first.needsBackgroundWork)
+
+        // Rapid second ⌘V after cancelling the first async conversion must still see the pending copy.
+        let second = try #require(sync.prepareChangedPayload())
+        let finished = second.finish()
+        #expect(sync.recordSent(finished.raw, changeCount: second.changeCount))
+        #expect(sync.prepareChangedPayload() == nil)
     }
 }
 #endif

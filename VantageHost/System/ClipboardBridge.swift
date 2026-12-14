@@ -1,13 +1,17 @@
 import AppKit
 import Foundation
+import ImageIO
+import Synchronization
+import UniformTypeIdentifiers
 import VantageCore
 import os
 
 /// Polls the host pasteboard for changes and applies remote clipboard payloads without looping.
 /// Carries plain text, RTF, and images (as PNG).
 ///
-/// Every pasteboard access runs on the main thread: AppKit mutates the pasteboard's owner
-/// bookkeeping there, and reading it from another thread is a known crash.
+/// Raw `NSPasteboard` reads/writes stay on the main thread (AppKit mutates the pasteboard's owner
+/// bookkeeping there), while heavy image transcoding (PNG ↔ TIFF) and cross-process window focus
+/// checks run off `@MainActor` so large clipboard images never stall the main thread.
 nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// Images larger than this are not synced automatically (bytes of PNG).
     static let maxImageBytes = 24 * 1024 * 1024
@@ -22,9 +26,17 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     static let privateMarkers = [NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
                                  NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]
 
+    private struct RawRead: Sendable {
+        var payload: ClipboardPayload
+        var pendingTIFF: Data?
+        var typesDescription: String
+    }
+
     private let pasteboard: NSPasteboard
     private let windowHasFocus: (@Sendable () -> Bool)?
     private let prepareWindowPaste: (@Sendable () async -> Bool)?
+    private let workQueue = DispatchQueue(label: "vantage.clipboard.work", qos: .utility)
+    private let stopped = Mutex(false)
     private var expectedCopyUntil: ContinuousClock.Instant?
     /// Sizes and kinds at each crossing, never the content.
     private let log = Log(.clipboard)
@@ -46,31 +58,51 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     }
 
     func start() {
+        stopped.withLock { $0 = false }
         guard windowHasFocus == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
-        timer.setEventHandler { [weak self] in self?.poll() }
-        timer.resume()
-        self.timer = timer
+        let schedule: @Sendable () -> Void = { [weak self] in
+            guard let self, !self.stopped.withLock({ $0 }) else { return }
+            self.timer?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
+            timer.setEventHandler { [weak self] in self?.poll() }
+            timer.resume()
+            self.timer = timer
+        }
+        if Thread.isMainThread { schedule() } else { DispatchQueue.main.async(execute: schedule) }
     }
 
     func stop() {
-        onMain {
-            self.timer?.cancel()
-            self.timer = nil
-            self.expectedCopyUntil = nil
+        stopped.withLock { $0 = true }
+        let cancel: @Sendable () -> Void = { [weak self] in
+            self?.stopPollingTimer()
         }
+        if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+    }
+
+    private func stopPollingTimer() {
+        timer?.cancel()
+        timer = nil
+        expectedCopyUntil = nil
     }
 
     /// Reads the current pasteboard as a payload (used on session start and on change).
     func currentPayload() -> ClipboardPayload {
-        onMain { self.read() }
+        let raw = onMain { self.readRaw() }
+        var payload = raw.payload
+        if payload.imagePNG == nil, let tiff = raw.pendingTIFF,
+           let png = Self.pngData(fromTIFF: tiff), png.count <= Self.maxImageBytes {
+            payload.imagePNG = png
+        }
+        return payload
     }
 
     /// A window can send just the change after an explicit Copy or Cut. Baseline
     /// immediately before the key so a change waiting for the poll can't qualify.
     func expectWindowCopy() {
+        guard !stopped.withLock({ $0 }) else { return }
         onMain {
+            guard !self.stopped.withLock({ $0 }) else { return }
             self.lastChangeCount = self.pasteboard.changeCount
             self.expectedCopyUntil = .now + .seconds(1)
             self.timer?.cancel()
@@ -79,7 +111,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
                 if let deadline = self.expectedCopyUntil, deadline > .now { self.poll() }
-                else { self.stop() }
+                else { self.stopPollingTimer() }
             }
             self.timer = timer
             timer.resume()
@@ -92,34 +124,71 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             let count = self.pasteboard.changeCount
             guard count != self.lastChangeCount else { return }
             self.lastChangeCount = count
+            let windowFocusCheck: (@Sendable () -> Bool)?
             if let windowHasFocus = self.windowHasFocus {
                 let deadline = self.expectedCopyUntil
                 self.expectedCopyUntil = nil
-                guard let deadline, deadline > .now, windowHasFocus(), self.pasteboard.changeCount == count else { return }
+                guard let deadline, deadline > .now else { return }
                 // File URLs and their text representations belong on the file channel.
                 guard self.pasteboard.availableType(from: [.fileURL]) == nil else { return }
-            }
-            let payload = self.read()
-            guard self.pasteboard.changeCount == count else { return }
-            if payload.isEmpty {
-                self.log.info("copied here: nothing to send (\(self.describeTypes(), privacy: .public))")
+                windowFocusCheck = windowHasFocus
             } else {
-                self.log.info("copied here: \(payload.summary, privacy: .public)")
-                self.onLocalChange?(payload)
+                windowFocusCheck = nil
             }
+            let raw = self.readRaw()
+            guard self.pasteboard.changeCount == count else { return }
+            if windowFocusCheck == nil, raw.pendingTIFF == nil {
+                self.emitPolled(raw.payload, typesDescription: raw.typesDescription)
+                return
+            }
+            // Run cross-process window focus checks and TIFF -> PNG transcoding off `@MainActor`.
+            self.workQueue.async { [weak self] in
+                guard let self, !self.stopped.withLock({ $0 }) else { return }
+                if let windowFocusCheck, !windowFocusCheck() { return }
+                var payload = raw.payload
+                if payload.imagePNG == nil, let tiff = raw.pendingTIFF,
+                   let png = Self.pngData(fromTIFF: tiff), png.count <= Self.maxImageBytes {
+                    payload.imagePNG = png
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.stopped.withLock({ $0 }),
+                          self.pasteboard.changeCount == count else { return }
+                    self.emitPolled(payload, typesDescription: raw.typesDescription)
+                }
+            }
+        }
+    }
+
+    private func emitPolled(_ payload: ClipboardPayload, typesDescription: String) {
+        if payload.isEmpty {
+            log.info("copied here: nothing to send (\(typesDescription, privacy: .public))")
+        } else {
+            log.info("copied here: \(payload.summary, privacy: .public)")
+            onLocalChange?(payload)
         }
     }
 
     /// Applies a payload received from the client and returns once the pasteboard holds it. The
     /// session awaits this before it reads the next message: a Mac client pasting with ⌘V sends
     /// its clipboard and then the ⌘V key on the same stream, and a key posted before a large
-    /// clipboard was written pasted the old one. The change count the write leaves behind is
-    /// recorded in the same main-thread block, so the next poll never takes it for a local copy
-    /// and the one after still sees the user's next real copy.
+    /// clipboard was written pasted the old one. Heavy PNG → TIFF conversion and window focus
+    /// checks run off `@MainActor`; the pasteboard write and change-count capture stay on main.
     @discardableResult
     func apply(_ payload: ClipboardPayload) async -> Bool {
-        guard !payload.isEmpty, await prepareWindowPaste?() != false else { return false }
-        return await MainActor.run { self.write(payload) }
+        guard !payload.isEmpty, !stopped.withLock({ $0 }), await prepareWindowPaste?() != false else { return false }
+        let tiff: Data?
+        if let png = payload.imagePNG {
+            tiff = await Self.encodeTIFF(fromPNG: png)
+        } else {
+            tiff = nil
+        }
+        // A large image can take time to convert. Check focus again off-main immediately before
+        // changing the computer's pasteboard, even if preparation succeeded.
+        guard !stopped.withLock({ $0 }) else { return false }
+        if let windowHasFocus = self.windowHasFocus, await Self.checkWindowFocus(windowHasFocus) == false {
+            return false
+        }
+        return await MainActor.run { self.writePreconverted(payload, tiff: tiff, checkWindowFocus: true) }
     }
 
     /// Pastes `text` into the focused app: puts it on the pasteboard, runs `pressPaste` (a ⌘V),
@@ -127,15 +196,18 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// Chromium and Electron apps; a paste arrives whole. Neither write is sent to the client,
     /// pastes in a row keep the original clipboard, and a copy made in between wins.
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async {
-        guard await prepareWindowPaste?() != false else { return }
+        guard !stopped.withLock({ $0 }), await prepareWindowPaste?() != false else { return }
+        if let windowHasFocus = self.windowHasFocus, await Self.checkWindowFocus(windowHasFocus) == false {
+            return
+        }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async {
                 defer { done.resume() }
+                guard !self.stopped.withLock({ $0 }), self.windowHasFocus?() != false else { return }
                 let previous = self.heldClipboard ?? self.snapshot()
                 let item = NSPasteboardItem()
                 item.setString(text, forType: .string)
                 for marker in Self.pasteMarkers { item.setString("", forType: marker) }
-                guard self.windowHasFocus?() != false else { return }
                 self.restoreWork?.cancel()
                 self.heldClipboard = previous
                 // This Mac only: a dictation shouldn't reach other devices through Universal Clipboard.
@@ -183,18 +255,20 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// copy and could land over a newer one.
     @discardableResult
     func write(_ payload: ClipboardPayload) -> Bool {
+        let tiff = payload.imagePNG.flatMap(Self.tiffData(fromPNG:))
+        return writePreconverted(payload, tiff: tiff, checkWindowFocus: true)
+    }
+
+    private func writePreconverted(_ payload: ClipboardPayload, tiff: Data?, checkWindowFocus: Bool) -> Bool {
         let item = NSPasteboardItem()
         if let text = payload.text { item.setString(text, forType: .string) }
         if let rtf = payload.rtf { item.setData(rtf, forType: .rtf) }
         if let png = payload.imagePNG {
             item.setData(png, forType: .png)
-            if let image = NSImage(data: png), let tiff = image.tiffRepresentation {
-                item.setData(tiff, forType: .tiff)
-            }
+            if let tiff { item.setData(tiff, forType: .tiff) }
         }
-        // A large image can take time to convert. Check again immediately before
-        // changing the computer's pasteboard, even if preparation succeeded.
-        guard windowHasFocus?() != false else { return false }
+        guard !stopped.withLock({ $0 }) else { return false }
+        if checkWindowFocus, windowHasFocus?() == false { return false }
         pasteboard.prepareForNewContents(with: .currentHostOnly)
         let written = pasteboard.writeObjects([item])
         lastChangeCount = pasteboard.changeCount
@@ -209,20 +283,54 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         return types.isEmpty ? "empty" : types
     }
 
-    private func read() -> ClipboardPayload {
+    /// Fast main-thread read of raw pasteboard data without synchronous image transcoding.
+    private func readRaw() -> RawRead {
         var payload = ClipboardPayload()
-        guard pasteboard.availableType(from: Self.privateMarkers) == nil else { return payload }
+        guard pasteboard.availableType(from: Self.privateMarkers) == nil else {
+            return RawRead(payload: payload, pendingTIFF: nil, typesDescription: "marked private")
+        }
         payload.text = pasteboard.string(forType: .string)
         payload.rtf = pasteboard.data(forType: .rtf)
+        var pendingTIFF: Data?
         if let png = pasteboard.data(forType: .png), png.count <= Self.maxImageBytes {
             payload.imagePNG = png
-        } else if let tiff = pasteboard.data(forType: .tiff),
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]),
-                  png.count <= Self.maxImageBytes {
-            payload.imagePNG = png
+        } else if let tiff = pasteboard.data(forType: .tiff) {
+            pendingTIFF = tiff
         }
-        return payload
+        let typesDescription = payload.isEmpty && pendingTIFF == nil ? describeTypes() : ""
+        return RawRead(payload: payload, pendingTIFF: pendingTIFF, typesDescription: typesDescription)
+    }
+
+    @concurrent
+    private static func checkWindowFocus(_ check: @escaping @Sendable () -> Bool) async -> Bool {
+        check()
+    }
+
+    @concurrent
+    private static func encodeTIFF(fromPNG png: Data) async -> Data? {
+        tiffData(fromPNG: png)
+    }
+
+    /// Thread-safe ImageIO PNG → TIFF conversion (avoids AppKit `NSImage` work on `@MainActor`
+    /// while preserving Retina DPI and colour metadata from the source image).
+    private static func tiffData(fromPNG png: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let output = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(output, UTType.tiff.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImageFromSource(dest, source, 0, nil)
+        return CGImageDestinationFinalize(dest) ? output as Data : nil
+    }
+
+    /// Thread-safe ImageIO TIFF → PNG conversion (avoids AppKit `NSBitmapImageRep` work on `@MainActor`
+    /// while preserving Retina DPI and colour metadata from the source image).
+    private static func pngData(fromTIFF tiff: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let output = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImageFromSource(dest, source, 0, nil)
+        return CGImageDestinationFinalize(dest) ? output as Data : nil
     }
 
     /// Runs on the main thread, synchronously. The session actor calls in from the cooperative

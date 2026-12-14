@@ -23,7 +23,7 @@ internal sealed class TestHost : IAsyncDisposable
     public TestHost(string? pairingCode = "246810", bool displayAsleep = false, string? clipboardText = null, TimeSpan? captureFailsFor = null,
                     IPeerDirectory? peers = null, TimeSpan? pasteRestoreDelay = null, bool captureUnsupported = false,
                     IVideoEncoderFactory? encoders = null, IAudioSource? audio = null, IDisplayFitter? displayFitter = null,
-                    IHostStatusSource? status = null)
+                    IHostStatusSource? status = null, IClipboard? clipboard = null)
     {
         Files = new RecordingFileStore(Directory.CreateDirectory(Path.Combine(Root, "received")).FullName);
         Display = new FakeDisplay(displayAsleep, displayAsleep, NullLogger.Instance);
@@ -39,7 +39,7 @@ internal sealed class TestHost : IAsyncDisposable
             Audio = audio,
             DisplayFitter = displayFitter,
             CreateInputSink = () => Input,
-            Clipboard = Clipboard,
+            Clipboard = clipboard ?? Clipboard,
             Status = status ?? Display,
             Power = Display,
             Files = Files,

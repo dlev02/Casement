@@ -25,6 +25,13 @@ nonisolated enum StillFrameEncoder {
     /// The only quality at which ImageIO's JPEG keeps 4:4:4 chroma.
     static let jpegQuality = 1.0
 
+    /// Maximum still-frame wire budget at the current stream bitrate: ~1/6 s of bandwidth, capped
+    /// at `hardCap`, so a large still image cannot stall subsequent video frames on the TCP stream.
+    static func byteBudget(forBitrateKbps bitrateKbps: Int) -> Int {
+        guard bitrateKbps > 0 else { return 0 }
+        return min(hardCap, bitrateKbps * 1000 / 48)
+    }
+
     /// The image as PNG or 4:4:4 JPEG, whichever is smaller (PNG when it's under `pngTarget`
     /// or they tie), or nil when neither fits in `maxBytes`.
     static func encode(_ image: CGImage, maxBytes: Int = hardCap) -> Encoded? {

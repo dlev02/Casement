@@ -819,8 +819,8 @@ final class RemoteInteractionView: UIView {
         input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: heldModifiers)
     }
 
-    /// Every sample UIKit has for `touch` since the last event (up to 240 a second), so a stroke
-    /// keeps its shape at 120 Hz delivery.
+    /// Sends every coalesced Pencil sample on pen-down motion so drawing strokes keep Apple
+    /// Pencil's full 240 Hz fidelity.
     private func sendStylus(_ touch: UITouch, phase: StylusPhase, event: UIEvent?) {
         stylusLeave?.cancel()
         let samples = phase == .move ? (event?.coalescedTouches(for: touch) ?? [touch]) : [touch]

@@ -52,11 +52,11 @@ final class KeyboardCapture {
             translator.swapsCommandAndControl = newValue
         }
     }
-    /// Called just before ⌘V goes over (Ctrl+V to a PC), so a clipboard copied here since the
+    /// Called just before a paste chord goes to the computer, so a clipboard copied here since the
     /// last sync can go first and the paste there has it.
-    /// The argument distinguishes a plain paste from a shortcut with extra modifiers.
-    /// Only a plain paste requests a file transfer.
-    var onPaste: ((_ plainPaste: Bool) -> Bool)?
+    /// `modifiers` preserves the original shortcut modifiers (for example, ⌘⇧V) so an async
+    /// conversion replays the exact chord. Only a plain paste (`plainPaste`) requests a file transfer.
+    var onPaste: ((_ modifiers: KeyModifiers, _ plainPaste: Bool) -> Bool)?
     /// The host's paste chord's modifier, as sent (after any swap): ⌘ on a Mac, Ctrl on a PC.
     var pasteModifier: KeyModifiers = .command
     /// The keyboard went elsewhere: the view lets go of its mouse buttons too.
@@ -178,7 +178,7 @@ final class KeyboardCapture {
                     if !translator.isHolding(keyCode: event.keyCode) { return true }
                 } else {
                     let chord = translator.modifiers(fromFlags: flags).intersection([.command, .control, .option, .shift])
-                    if onPaste?(chord == pasteModifier) == true { return true }
+                    if onPaste?(chord, chord == pasteModifier) == true { return true }
                 }
             }
             send(translator.translate(.keyDown, keyCode: event.keyCode, flags: flags, isRepeat: event.isARepeat))

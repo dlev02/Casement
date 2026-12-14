@@ -75,6 +75,9 @@ nonisolated struct VideoPacer {
     /// The newest captured frame, kept so a keyframe can be made of a still screen.
     private var latest: CVPixelBuffer?
     private var latestPTSNanos: UInt64 = 0
+    /// Strictly increasing timestamp handed to the encoder so re-encodes and slightly ahead
+    /// display timestamps can never move PTS backwards.
+    private var lastEncodedPTSNanos: UInt64 = 0
     /// A changed frame arrived while an encode was in flight or the send queue was capped.
     private var pendingEncode = false
     /// A rate-control-skipped frame still needs to be re-encoded once the link has room.
@@ -170,9 +173,15 @@ nonisolated struct VideoPacer {
             (inFlight.count < maxInFlight && !needsKeyframe && (!waitForFirstFrame || framesSent > 0)))
     }
 
-    /// Pointer, scroll or key input: the frame rate stays up for a moment.
-    mutating func noteInput() {
-        adaptive.noteInput()
+    /// Pointer, scroll or key input: wakes the motion frame rate immediately when idle/throttled.
+    /// Returns the capture frame rate to switch to, when it changed.
+    @discardableResult
+    mutating func noteInput(now: Date = Date()) -> Int? {
+        let fps = adaptive.noteInput(now: now)
+        guard fps != currentFPS else { return nil }
+        currentFPS = fps
+        encoder.setExpectedFrameRate(fps)
+        return fps
     }
 
     /// A captured frame. Returns the capture frame rate to switch to, when it changed.
@@ -304,12 +313,14 @@ nonisolated struct VideoPacer {
     }
 
     /// Holds the stream while the device is away: no encodes start, no sharper pass is owed, and
-    /// feedback (a device receiving nothing on purpose) doesn't move the bitrate.
+    /// feedback (a device receiving nothing on purpose) doesn't move the bitrate. Also clears
+    /// `sentParameterSets` so a paused-away `videoConfig` never skips re-emission on resume.
     mutating func pause() {
         isPaused = true
         pendingEncode = false
         pendingReencode = false
         sharpenAt = nil
+        sentParameterSets = nil
     }
 
     /// The device is back: the screen as it is now goes out as a keyframe at once.
@@ -398,6 +409,15 @@ nonisolated struct VideoPacer {
         if !sharpens { sharpenRetries = 0 }
         lastEncodeID &+= 1
         inFlight.append((lastEncodeID, now + Self.encodeLimit, force, sharpens))
-        encoder.encode(latest, ptsNanos: reencoding ? MonotonicClock.nanos() : latestPTSNanos, forceKeyframe: force, encodeID: lastEncodeID)
+        let ptsNanos: UInt64
+        if reencoding {
+            ptsNanos = max(MonotonicClock.nanos(), lastEncodedPTSNanos &+ 1)
+        } else if lastEncodedPTSNanos > 0, latestPTSNanos <= lastEncodedPTSNanos {
+            ptsNanos = lastEncodedPTSNanos &+ 1
+        } else {
+            ptsNanos = latestPTSNanos
+        }
+        lastEncodedPTSNanos = ptsNanos
+        encoder.encode(latest, ptsNanos: ptsNanos, forceKeyframe: force, encodeID: lastEncodeID)
     }
 }

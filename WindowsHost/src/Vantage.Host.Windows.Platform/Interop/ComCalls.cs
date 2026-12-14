@@ -162,4 +162,7 @@ internal static class CodecApiKeys
 
     // eAVEncH265VProfile (also MF_MT_MPEG2_PROFILE for HEVC output types)
     public const uint ProfileHevcMain = 1; // eAVEncH265VProfile_Main_420_8
+
+    // CODECAPI_AVEncCommonQualityVsSpeed: 0 = fastest/lowest latency, 100 = highest quality
+    public const uint QualityVsSpeedFastest = 0;
 }

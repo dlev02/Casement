@@ -1,6 +1,9 @@
 import AppKit
 import Foundation
+import ImageIO
+import Synchronization
 import Testing
+import UniformTypeIdentifiers
 import VantageCore
 @testable import VantageHostClipboard
 
@@ -154,5 +157,59 @@ struct ClipboardBridgeTests {
         #expect(board.string(forType: .string) == "copied on the Mac")
         bridge.poll()
         #expect(changes.all.isEmpty)
+    }
+
+    @Test func retinaDPISurvivesImageConversions() async throws {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        // 16x16 pixels in an 8x8 point box = 144 DPI (2x Retina).
+        rep.size = NSSize(width: 8, height: 8)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let bridge = ClipboardBridge(pasteboard: board)
+
+        #expect(await bridge.apply(ClipboardPayload(imagePNG: png)))
+        let tiff = try #require(board.data(forType: .tiff))
+        let tiffSource = try #require(CGImageSourceCreateWithData(tiff as CFData, nil))
+        let tiffProps = try #require(CGImageSourceCopyPropertiesAtIndex(tiffSource, 0, nil) as? [CFString: Any])
+        let tiffDPI = try #require(tiffProps[kCGImagePropertyDPIWidth] as? Double)
+        #expect(abs(tiffDPI - 144) < 1)
+
+        // Now place only that 144 DPI TIFF on the pasteboard and verify TIFF -> PNG preserves it.
+        board.clearContents()
+        board.setData(tiff, forType: .tiff)
+        let roundTrippedPNG = try #require(bridge.currentPayload().imagePNG)
+        let pngSource = try #require(CGImageSourceCreateWithData(roundTrippedPNG as CFData, nil))
+        let pngProps = try #require(CGImageSourceCopyPropertiesAtIndex(pngSource, 0, nil) as? [CFString: Any])
+        let pngDPI = try #require(pngProps[kCGImagePropertyDPIWidth] as? Double)
+        #expect(abs(pngDPI - 144) < 1)
+    }
+
+    @Test func stoppedOrUnfocusedBridgeAbortsApplyAndPaste() async {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        copy("original", to: board)
+
+        let focused = Mutex(true)
+        let bridge = ClipboardBridge(pasteboard: board, windowHasFocus: { focused.withLock { $0 } })
+        let pressed = Mutex(0)
+
+        focused.withLock { $0 = false }
+        #expect(await bridge.apply(ClipboardPayload(text: "unfocused")) == false)
+        #expect(board.string(forType: .string) == "original")
+
+        await bridge.paste("unfocused paste") { pressed.withLock { $0 += 1 } }
+        #expect(board.string(forType: .string) == "original")
+        #expect(pressed.withLock { $0 } == 0)
+
+        focused.withLock { $0 = true }
+        bridge.stop()
+        #expect(await bridge.apply(ClipboardPayload(text: "stopped")) == false)
+        #expect(board.string(forType: .string) == "original")
+
+        await bridge.paste("stopped paste") { pressed.withLock { $0 += 1 } }
+        #expect(board.string(forType: .string) == "original")
+        #expect(pressed.withLock { $0 } == 0)
     }
 }

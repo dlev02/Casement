@@ -80,7 +80,7 @@ public struct FileTransferConfiguration: Sendable {
     /// that partial and is saved beside it.
     public var partialDirectory: (@Sendable (UUID) -> URL?)?
 
-    public init(receiveDirectory: URL, chunkSize: Int = FileChunk.standardSize, window: Int = 4,
+    public init(receiveDirectory: URL, chunkSize: Int = FileChunk.standardSize, window: Int = 12,
                 maxIncomingBytes: UInt64 = 64 << 30, freeSpaceMargin: UInt64 = 256 << 20,
                 progressInterval: Duration = .milliseconds(100), afterSave: (@Sendable (URL, FileOffer) -> Void)? = nil) {
         self.receiveDirectory = receiveDirectory
@@ -114,6 +114,7 @@ public actor FileTransferEngine {
     private let channel: MessageChannel
     private let role: FileTransferRole
     private let config: FileTransferConfiguration
+    private let ioQueue = DispatchQueue(label: "vantage.files.reader", qos: .userInitiated)
     private let log = Log(.files)
     private var isClosed = false
 
@@ -176,21 +177,22 @@ public actor FileTransferEngine {
         if cancelledBeforeStart.remove(id) != nil { return finish(outgoing: id, .cancelled(byPeer: false)) }
         guard !isClosed else { return finish(outgoing: id, .failed("The connection was lost.")) }
 
-        let handle: FileHandle
+        var handle: FileHandle?
         let offer: FileOffer
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .contentTypeKey, .isDirectoryKey])
             if values.isDirectory == true { return finish(outgoing: id, .failed("Folders can't be sent. Compress it first.")) }
-            handle = try FileHandle(forReadingFrom: url)
-            let size = try handle.seekToEnd()
-            try handle.seek(toOffset: 0)
+            let opened = try FileHandle(forReadingFrom: url)
+            handle = opened
+            let size = try opened.seekToEnd()
+            try opened.seek(toOffset: 0)
             offer = FileOffer(id: id, name: name ?? url.lastPathComponent, byteCount: size,
                               modified: values.contentModificationDate, uti: values.contentType?.identifier)
         } catch {
             log.error("can't read file to send: \(error.localizedDescription, privacy: .public)")
             return finish(outgoing: id, .failed("Casement couldn't read that file."))
         }
-        defer { try? handle.close() }
+        defer { try? handle?.close() }
 
         let state = Outgoing(id: id)
         outgoing = state
@@ -206,7 +208,9 @@ public actor FileTransferEngine {
         case .accept(let accept):
             if let reason = accept.rejected { return finish(outgoing: id, .failed(reason)) }
             if accept.resumeOffset > offer.byteCount { return finish(outgoing: id, .failed("The other device asked for a part of the file that doesn't exist.")) }
-            return await stream(handle: handle, url: url, offer: offer, from: accept.resumeOffset, state: state)
+            let ownedHandle = handle!
+            handle = nil
+            return await stream(handle: ownedHandle, url: url, offer: offer, from: accept.resumeOffset, state: state)
         case .result(let result):
             return finish(outgoing: id, result.ok ? .failed("The other device answered out of turn.") : .failed(result.error ?? "The other device couldn't save the file."))
         case .cancelled(let byPeer):
@@ -223,6 +227,7 @@ public actor FileTransferEngine {
             guard !outgoing.cancelled else { return }
             outgoing.cancelled = true
             outgoing.stop.set()
+            outgoing.pipeline?.cancel()
             outgoing.window?.abort(CancellationError())
             channel.sendDetached(.fileCancel(FileCancel(id: id)))
             outgoing.deliver(.cancelled(byPeer: false))
@@ -235,13 +240,17 @@ public actor FileTransferEngine {
         }
     }
 
-    private func stream(handle: FileHandle, url: URL, offer: FileOffer, from start: UInt64, state: Outgoing) async -> FileTransferOutcome {
+    private func stream(handle initialHandle: FileHandle, url: URL, offer: FileOffer, from start: UInt64, state: Outgoing) async -> FileTransferOutcome {
+        var handle: FileHandle? = initialHandle
+        defer { try? handle?.close() }
         let id = offer.id
         var hasher = SHA256()
         var offset = start
         let window = SendWindow(size: config.window)
         state.window = window
         var lastProgress = ContinuousClock.now
+        var pipeline: ChunkPipeline?
+        defer { pipeline?.cancel() }
         do {
             if start > 0 {
                 // The receiver kept a partial file: the hash still covers the whole file, so read
@@ -254,31 +263,68 @@ public actor FileTransferEngine {
                 }
                 if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
                 hasher = prefix
-                try handle.seek(toOffset: start)
                 log.info("resuming a send at \(start, privacy: .public) of \(offer.byteCount, privacy: .public) bytes (hashed the start in \((ContinuousClock.now - began).milliseconds, privacy: .public) ms)")
             }
-            while offset < offer.byteCount {
+            // Offload disk reads and SHA-256 hashing onto `ioQueue` so I/O and hashing overlap
+            // with network sends while `autoreleasepool` keeps peak memory flat.
+            let ownedHandle = handle!
+            handle = nil
+            let reader = ChunkPipeline(queue: ioQueue, handle: ownedHandle, start: start, byteCount: offer.byteCount,
+                                       chunkSize: config.chunkSize, hasher: hasher, stop: state.stop)
+            pipeline = reader
+            state.pipeline = reader
+
+            var syncIterations = 0
+            streamLoop: while true {
                 if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
-                let wanted = Int(min(UInt64(config.chunkSize), offer.byteCount - offset))
-                let piece = try handle.read(upToCount: wanted) ?? Data()
-                guard piece.count == wanted else { throw TransferFailure.fileChanged }
-                hasher.update(data: piece)
-                if config.chunkDelay > .zero { try await Task.sleep(for: config.chunkDelay) }
-                try await window.acquire()
-                if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
-                channel.send(role.chunkMessage(FileChunk(id: id, offset: offset, data: piece))) { error in
-                    window.release(error)
+                var suspended = false
+                let event: ChunkPipeline.Event
+                if let ready = try reader.tryNext() {
+                    event = ready
+                } else {
+                    suspended = true
+                    event = try await reader.next()
                 }
-                offset += UInt64(piece.count)
-                if ContinuousClock.now - lastProgress >= config.progressInterval {
-                    lastProgress = .now
+                switch event {
+                case .chunk(let chunkOffset, let piece):
+                    if config.chunkDelay > .zero {
+                        suspended = true
+                        try await Task.sleep(for: config.chunkDelay)
+                    }
+                    if !(try window.tryAcquire()) {
+                        suspended = true
+                        try await window.acquire()
+                    }
+                    if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
+                    channel.send(role.chunkMessage(FileChunk(id: id, offset: chunkOffset, data: piece))) { error in
+                        window.release(error)
+                    }
+                    offset = chunkOffset + UInt64(piece.count)
+                    if ContinuousClock.now - lastProgress >= config.progressInterval {
+                        lastProgress = .now
+                        eventSink.yield(.progress(id: id, bytes: offset))
+                    }
+                    if suspended {
+                        syncIterations = 0
+                    } else {
+                        syncIterations += 1
+                        if syncIterations >= 16 {
+                            syncIterations = 0
+                            await Task.yield()
+                        }
+                    }
+                case .completed(let digest):
+                    try await window.drain()
+                    if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
                     eventSink.yield(.progress(id: id, bytes: offset))
+                    try await channel.send(.fileComplete(FileComplete(id: id, sha256: digest)))
+                    break streamLoop
+                case .stopped:
+                    if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
+                    if state.cancelled { return finish(outgoing: id, .cancelled(byPeer: false)) }
+                    return finish(outgoing: id, .failed("The connection was lost."))
                 }
             }
-            try await window.drain()
-            if let early = state.takeTerminalReply() { return finish(outgoing: id, early) }
-            eventSink.yield(.progress(id: id, bytes: offset))
-            try await channel.send(.fileComplete(FileComplete(id: id, sha256: Data(hasher.finalize()))))
         } catch TransferFailure.fileChanged {
             channel.sendDetached(.fileCancel(FileCancel(id: id)))
             return finish(outgoing: id, .failed("The file changed while it was being sent."))
@@ -341,6 +387,7 @@ public actor FileTransferEngine {
             if let outgoing, outgoing.id == cancel.id {
                 outgoing.cancelledByPeer = true
                 outgoing.stop.set()
+                outgoing.pipeline?.cancel()
                 outgoing.window?.abort(CancellationError())
                 outgoing.deliver(.cancelled(byPeer: true))
             } else if let state = incoming.removeValue(forKey: cancel.id) {
@@ -467,7 +514,9 @@ public actor FileTransferEngine {
             return
         }
         do {
-            try state.handle.write(contentsOf: chunk.data)
+            try autoreleasepool {
+                try state.handle.write(contentsOf: chunk.data)
+            }
         } catch {
             log.error("write failed: \(error.localizedDescription, privacy: .public)")
             failIncoming(state, "The file couldn't be saved. The disk may be full.")
@@ -593,6 +642,7 @@ public actor FileTransferEngine {
         await channel.close()
         if let outgoing {
             outgoing.stop.set()
+            outgoing.pipeline?.cancel()
             outgoing.window?.abort(ChannelError.closed)
             outgoing.deliver(.closed)
         }
@@ -670,6 +720,7 @@ private final class Outgoing: @unchecked Sendable {
     var cancelled = false
     var cancelledByPeer = false
     var window: SendWindow?
+    var pipeline: ChunkPipeline?
     private var replies: [PeerReply] = []
     private var waiter: CheckedContinuation<PeerReply, Never>?
 
@@ -781,7 +832,23 @@ final class SendWindow: Sendable {
         state = Mutex(State(available: max(1, size)))
     }
 
+    /// Non-blocking fast path: takes one send slot immediately when available, avoiding async
+    /// continuation overhead on uncontended sends. Throws if the window has already failed.
+    func tryAcquire() throws -> Bool {
+        let result: Result<Bool, any Error> = state.withLock { state in
+            if let error = state.error { return .failure(error) }
+            if state.available > 0 {
+                state.available -= 1
+                state.inFlight += 1
+                return .success(true)
+            }
+            return .success(false)
+        }
+        return try result.get()
+    }
+
     func acquire() async throws {
+        if try tryAcquire() { return }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let result: Result<Void, any Error>? = state.withLock { state in
                 if let error = state.error { return .failure(error) }
@@ -830,6 +897,11 @@ final class SendWindow: Sendable {
 
     /// Waits until every send has been taken by the stack.
     func drain() async throws {
+        let immediate: Result<Bool, any Error> = state.withLock { state in
+            if let error = state.error { return .failure(error) }
+            return .success(state.inFlight == 0)
+        }
+        if try immediate.get() { return }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let result: Result<Void, any Error>? = state.withLock { state in
                 if let error = state.error { return .failure(error) }
@@ -850,5 +922,198 @@ final class SendWindow: Sendable {
             return pending
         }
         for continuation in pending { continuation.resume(throwing: error) }
+    }
+}
+
+/// Transfers sole ownership of an open `FileHandle` to the background reader queue.
+private final class HandleBox: @unchecked Sendable {
+    let handle: FileHandle
+    init(_ handle: FileHandle) { self.handle = handle }
+}
+
+/// Bounded producer-consumer pipeline that reads chunks from disk and updates SHA-256 on a
+/// dedicated background `DispatchQueue` while `FileTransferEngine.stream` sends chunks over the
+/// network. Keeps at most `prefetch` chunks buffered in memory and drains autoreleased objects per
+/// chunk.
+private final class ChunkPipeline: @unchecked Sendable {
+    enum Event: Sendable {
+        case chunk(offset: UInt64, data: Data)
+        case completed(Data)
+        case stopped
+    }
+
+    private let condition = NSCondition()
+    private let prefetch: Int
+    private let stop: StopFlag
+
+    // Guarded by `condition`.
+    private var queue: [Event] = []
+    private var head = 0
+    private var error: (any Error)?
+    private var finished = false
+    private var cancelled = false
+    private var waiter: CheckedContinuation<Event, any Error>?
+
+    init(queue ioQueue: DispatchQueue, handle: FileHandle, start: UInt64, byteCount: UInt64,
+         chunkSize: Int, hasher initialHasher: SHA256, stop: StopFlag, prefetch: Int = 4) {
+        self.prefetch = max(1, prefetch)
+        self.stop = stop
+        let box = HandleBox(handle)
+        ioQueue.async { [self] in
+            self.produce(handle: box.handle, start: start, byteCount: byteCount, chunkSize: chunkSize, initialHasher: initialHasher)
+        }
+    }
+
+    /// Non-blocking fast path when the background reader already has a chunk ready.
+    func tryNext() throws -> Event? {
+        condition.lock()
+        if let event = popLocked() {
+            condition.signal()
+            condition.unlock()
+            return event
+        }
+        if let error {
+            condition.unlock()
+            throw error
+        }
+        if cancelled || finished {
+            condition.unlock()
+            return .stopped
+        }
+        condition.unlock()
+        return nil
+    }
+
+    func next() async throws -> Event {
+        if let immediate = try tryNext() { return immediate }
+        return try await withCheckedThrowingContinuation { cont in
+            condition.lock()
+            if let event = popLocked() {
+                condition.signal()
+                condition.unlock()
+                cont.resume(returning: event)
+                return
+            }
+            if let error {
+                condition.unlock()
+                cont.resume(throwing: error)
+                return
+            }
+            if cancelled || finished {
+                condition.unlock()
+                cont.resume(returning: .stopped)
+                return
+            }
+            waiter = cont
+            condition.unlock()
+        }
+    }
+
+    func cancel() {
+        stop.set()
+        condition.lock()
+        cancelled = true
+        queue.removeAll(keepingCapacity: false)
+        head = 0
+        let pending = waiter
+        waiter = nil
+        condition.broadcast()
+        condition.unlock()
+        pending?.resume(returning: .stopped)
+    }
+
+    private func popLocked() -> Event? {
+        guard head < queue.count else { return nil }
+        let event = queue[head]
+        head += 1
+        if head == queue.count {
+            queue.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= 8 {
+            queue.removeFirst(head)
+            head = 0
+        }
+        return event
+    }
+
+    private func produce(handle: FileHandle, start: UInt64, byteCount: UInt64, chunkSize: Int, initialHasher: SHA256) {
+        defer { try? handle.close() }
+        var hasher = initialHasher
+        var offset = start
+        do {
+            if start > 0 {
+                try handle.seek(toOffset: start)
+            }
+            while offset < byteCount {
+                condition.lock()
+                while (queue.count - head) >= prefetch && !cancelled && !stop.isSet {
+                    condition.wait()
+                }
+                let shouldStop = cancelled || stop.isSet
+                condition.unlock()
+                if shouldStop {
+                    finishStopped()
+                    return
+                }
+                let wanted = Int(min(UInt64(chunkSize), byteCount - offset))
+                let piece: Data = try autoreleasepool {
+                    try handle.read(upToCount: wanted) ?? Data()
+                }
+                guard piece.count == wanted else { throw TransferFailure.fileChanged }
+                hasher.update(data: piece)
+                let chunkOffset = offset
+                offset += UInt64(piece.count)
+                if !deliver(.chunk(offset: chunkOffset, data: piece), terminal: false) {
+                    return
+                }
+            }
+            let digest = Data(hasher.finalize())
+            _ = deliver(.completed(digest), terminal: true)
+        } catch {
+            fail(error)
+        }
+    }
+
+    private func deliver(_ event: Event, terminal: Bool) -> Bool {
+        condition.lock()
+        if cancelled || stop.isSet {
+            finished = true
+            let pending = waiter
+            waiter = nil
+            condition.unlock()
+            pending?.resume(returning: .stopped)
+            return false
+        }
+        if terminal { finished = true }
+        if let pending = waiter {
+            waiter = nil
+            condition.unlock()
+            pending.resume(returning: event)
+            return true
+        }
+        queue.append(event)
+        condition.unlock()
+        return true
+    }
+
+    private func finishStopped() {
+        condition.lock()
+        finished = true
+        let pending = waiter
+        waiter = nil
+        condition.unlock()
+        pending?.resume(returning: .stopped)
+    }
+
+    private func fail(_ error: any Error) {
+        condition.lock()
+        if self.error == nil { self.error = error }
+        finished = true
+        queue.removeAll(keepingCapacity: false)
+        head = 0
+        let pending = waiter
+        waiter = nil
+        condition.unlock()
+        pending?.resume(throwing: error)
     }
 }
