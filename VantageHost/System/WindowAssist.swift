@@ -33,9 +33,17 @@ import os
     private var activation: (any NSObjectProtocol)?
     private var screenChanges: (any NSObjectProtocol)?
     /// Screen changes come in bursts while a display is remade, and macOS moves windows after
-    /// each, so filling again waits for them to settle.
+    /// each, so filling again waits briefly for them to settle. A virtual display switch notifies
+    /// us directly (`virtualDisplayReady`) as soon as it settles instead of waiting here.
     private var refitSettle: Task<Void, Never>?
-    static let refitDelay: Duration = .milliseconds(400)
+    /// One-shot follow-up check after a refit in case WindowServer or an async app (Electron)
+    /// clamped or snapped a window back right after the display changed.
+    private var refitVerify: Task<Void, Never>?
+    static let refitDelay: Duration = .milliseconds(200)
+    static let refitVerifyDelay: Duration = .milliseconds(250)
+    /// Fallback delay when a screen-parameter burst arrives while a virtual display transition is
+    /// still in flight (`virtualDisplayReady` cancels and replaces this once the display settles).
+    static let transitionFallbackDelay: Duration = .milliseconds(1500)
     private var observer: AXObserver?
     private var observedApp: AXUIElement?
     private var observedPID: pid_t = 0
@@ -109,46 +117,150 @@ import os
             self.screenChanges = nil
             refitSettle?.cancel()
             refitSettle = nil
+            refitVerify?.cancel()
+            refitVerify = nil
         }
     }
 
     private func screensChanged() {
         refitSettle?.cancel()
+        refitVerify?.cancel()
+        refitVerify = nil
+        let delay = VirtualDisplayManager.isTransitioning ? Self.transitionFallbackDelay : Self.refitDelay
         refitSettle = Task { [weak self] in
-            do { try await Task.sleep(for: Self.refitDelay) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             self?.refitFilledWindows()
         }
     }
 
-    /// Fills again the windows whose screen changed (`WindowFillLedger.refits`), then the one in
-    /// front if it was never filled.
+    /// Called by `VirtualDisplayManager` once a virtual display is online, in its 2× mode, main,
+    /// and any replaced display is offline. Refits immediately (retrying briefly if AppKit's
+    /// `NSScreen.screens` hasn't caught up to CoreGraphics yet) instead of waiting behind
+    /// `didChangeScreenParametersNotification`'s settle debounce.
+    func virtualDisplayReady() {
+        guard wantsFill else { return }
+        refitSettle?.cancel()
+        refitSettle = nil
+        refitVerify?.cancel()
+        refitVerify = nil
+        if screenLayout() != nil {
+            refitFilledWindows()
+            return
+        }
+        refitSettle = Task { [weak self] in
+            for _ in 0..<10 {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard let self, self.wantsFill else { return }
+                if self.screenLayout() != nil {
+                    self.refitFilledWindows()
+                    return
+                }
+            }
+            self?.refitFilledWindows()
+        }
+    }
+
+    /// Fills again the windows whose screen changed (`WindowFillLedger.refits`), putting the
+    /// frontmost window first so background apps never hold it up, pruning closed windows from the
+    /// ledger, and scheduling one short follow-up check if a window didn't reach its target yet.
     private func refitFilledWindows() {
-        guard wantsFill, let layout = screenLayout() else { return }
+        refitVerify?.cancel()
+        refitVerify = nil
+        guard wantsFill, !VirtualDisplayManager.isTransitioning, let layout = screenLayout() else { return }
+        let started = ContinuousClock.now
+        let focused = focusedWindow()
+        let focusedKey = focused.map(WindowKey.init)
+        if let focusedKey, ledger.shouldFill(focusedKey) {
+            fillFocusedWindow()
+        }
+        var deadKeys: [WindowKey] = []
         let refits = ledger.refits(currentFrame: { key in
             AXUIElementSetMessagingTimeout(key.element, 0.25)
-            return self.frame(of: key.element)
-        }, screens: layout.frames, preferring: layout.preferred)
+            let rect = self.frame(of: key.element)
+            if rect == nil { deadKeys.append(key) }
+            return rect
+        }, screens: layout.frames, preferring: layout.preferred, prioritizing: focusedKey)
+        for dead in deadKeys { ledger.forget(dead) }
         var moved = 0
+        var pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)] = []
         for refit in refits where WindowFillRule.isEligible(traits(of: refit.key.element)) {
-            if !WindowFillRule.isSame(refit.frame, refit.target) { setFrame(refit.target, of: refit.key.element) }
-            ledger.refilled(refit.key, filled: frame(of: refit.key.element) ?? refit.target, target: refit.target)
+            let actual: CGRect
+            if WindowFillRule.isSame(refit.frame, refit.target) {
+                actual = refit.frame
+            } else {
+                actual = setFrame(refit.target, of: refit.key.element) ?? refit.target
+            }
+            let reached = WindowFillRule.isSame(actual, refit.target)
+            if reached {
+                ledger.refilled(refit.key, filled: actual, target: refit.target)
+                // Also verify the frontmost window once in case WindowServer or Electron snaps it
+                // back asynchronously right after a display reconfiguration.
+                if refit.key == focusedKey { pendingVerify.append((refit.key, refit.target, true)) }
+            } else {
+                // Leave `entry.target` uncommitted until the follow-up pass so another screen
+                // notification or the follow-up pass will retry instead of giving up permanently.
+                pendingVerify.append((refit.key, refit.target, false))
+            }
             moved += 1
         }
-        if moved > 0 { log.info("screens changed: filled \(moved) window(s) again") }
-        fillFocusedWindow()
+        if moved > 0 || !deadKeys.isEmpty {
+            let elapsed = ContinuousClock.now - started
+            let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            log.info("screens changed: filled \(moved) window(s) in \(millis) ms (pruned \(deadKeys.count), verifying \(pendingVerify.count))")
+        }
+        if !pendingVerify.isEmpty {
+            let clickStamp = lastClick?.at
+            refitVerify = Task { [weak self] in
+                do { try await Task.sleep(for: Self.refitVerifyDelay) } catch { return }
+                self?.verifyRefittedWindows(pendingVerify, clickStamp: clickStamp)
+            }
+        }
+    }
+
+    /// One-shot verification after `refitFilledWindows`: retries any window that stopped short or
+    /// got snapped back before the user touched it, then commits the target so windows with a
+    /// genuine maximum size or cell snapping never loop.
+    private func verifyRefittedWindows(_ pending: [(key: WindowKey, target: CGRect, committed: Bool)],
+                                       clickStamp: ContinuousClock.Instant?) {
+        refitVerify = nil
+        guard wantsFill, !VirtualDisplayManager.isTransitioning else { return }
+        let userClicked = lastClick?.at != clickStamp
+        var retried = 0
+        for item in pending {
+            AXUIElementSetMessagingTimeout(item.key.element, 0.25)
+            guard let now = frame(of: item.key.element) else {
+                ledger.forget(item.key)
+                continue
+            }
+            if userClicked || WindowFillRule.isSame(now, item.target) {
+                if !item.committed { ledger.refilled(item.key, filled: now, target: item.target) }
+                continue
+            }
+            guard WindowFillRule.isEligible(traits(of: item.key.element)) else {
+                if !item.committed { ledger.refilled(item.key, filled: now, target: item.target) }
+                continue
+            }
+            let final = setFrame(item.target, of: item.key.element) ?? item.target
+            ledger.refilled(item.key, filled: final, target: item.target)
+            retried += 1
+        }
+        if retried > 0 { log.info("refit follow-up resized \(retried) window(s)") }
     }
 
     /// Every screen's visible frame in Accessibility's coordinates, and which is Casement's
-    /// virtual display, if one is up.
+    /// virtual display, if one is up. Returns nil while an owned virtual display hasn't appeared
+    /// in `NSScreen.screens` yet so windows are never mistakenly refitted onto the built-in display.
     private func screenLayout() -> (frames: [CGRect], preferred: Int?)? {
         let screens = NSScreen.screens
         guard let mainHeight = screens.first?.frame.height else { return nil }
         let frames = screens.map { WindowFillRule.accessibilityFrame(ofVisibleFrame: $0.visibleFrame, mainDisplayHeight: mainHeight) }
-        let virtualID = VirtualDisplayManager.ownedDisplayID
-        let preferred = virtualID.flatMap { id in
-            screens.firstIndex { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }
+        if let virtualID = VirtualDisplayManager.ownedDisplayID {
+            guard let preferred = screens.firstIndex(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == virtualID
+            }) else { return nil }
+            return (frames, preferred)
         }
-        return (frames, preferred)
+        return (frames, nil)
     }
 
     // MARK: Observing the front app
@@ -288,8 +400,13 @@ import os
 
     // MARK: Fill Windows
 
+    private func focusedWindow() -> AXUIElement? {
+        guard let app = observedApp else { return nil }
+        return copyElement(app, kAXFocusedWindowAttribute) ?? copyElement(app, kAXMainWindowAttribute)
+    }
+
     private func fillFocusedWindow() {
-        guard wantsFill, let app = observedApp, let window = copyElement(app, kAXFocusedWindowAttribute) else { return }
+        guard wantsFill, !VirtualDisplayManager.isTransitioning, let window = focusedWindow() else { return }
         let key = WindowKey(window)
         guard ledger.shouldFill(key) else { return }
         guard WindowFillRule.isEligible(traits(of: window)), let frame = frame(of: window), let layout = screenLayout() else { return }
@@ -299,14 +416,14 @@ import os
         guard let index = WindowFillRule.screen(for: frame, among: screenFrames, preferring: layout.preferred),
               layout.frames.indices.contains(index) else { return }
         let target = layout.frames[index]
-        if !WindowFillRule.isSame(frame, target) { setFrame(target, of: window) }
-        ledger.recordFill(key, original: frame, filled: self.frame(of: window) ?? target, target: target)
+        let filled = WindowFillRule.isSame(frame, target) ? frame : (setFrame(target, of: window) ?? target)
+        ledger.recordFill(key, original: frame, filled: filled, target: target)
         log.info("filled a window of pid \(self.observedPID) to \(Int(target.width))×\(Int(target.height))")
     }
 
     private func restoreFilledWindows() {
         let restorations = ledger.takeRestorations { key in self.frame(of: key.element) }
-        for (key, frame) in restorations { setFrame(frame, of: key.element) }
+        for (key, frame) in restorations { _ = setFrame(frame, of: key.element) }
         if !restorations.isEmpty { log.info("put back \(restorations.count) filled windows") }
     }
 
@@ -325,12 +442,23 @@ import os
     }
 
     /// Position, size, then position again: a window can't grow past the screen's edge from where
-    /// it was, so the first move lets the size fit and the second settles it.
-    private func setFrame(_ frame: CGRect, of window: AXUIElement) {
+    /// it was, so the first move lets the size fit and the second settles it. When a window crosses
+    /// displays or flips aspect ratio (portrait ↔ landscape), the first size can be clamped before
+    /// the second position lands, so if the read-back frame still misses the target we send size
+    /// and position once more.
+    @discardableResult
+    private func setFrame(_ frame: CGRect, of window: AXUIElement) -> CGRect? {
         var origin = frame.origin, size = frame.size
         if let position = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
         if let extent = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent) }
         if let position = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
+        let actual = self.frame(of: window)
+        if let actual, !WindowFillRule.isSame(actual, frame) {
+            if let extent = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent) }
+            if let position = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
+            return self.frame(of: window)
+        }
+        return actual
     }
 
     // MARK: Accessibility reads

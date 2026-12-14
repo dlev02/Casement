@@ -358,13 +358,19 @@ final class HostController {
             Task { @MainActor in self?.restartSessions() }
         })
         displayObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.restartSessions() }
+            Task { @MainActor in self?.restartSessionsIfDisplayChanged() }
         })
     }
 
     private func restartSessions() {
         for session in sessions {
             Task { await session.restartCapture() }
+        }
+    }
+
+    private func restartSessionsIfDisplayChanged() {
+        for session in sessions {
+            Task { await session.restartCaptureIfDisplayChanged() }
         }
     }
 

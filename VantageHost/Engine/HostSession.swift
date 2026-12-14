@@ -1519,8 +1519,23 @@ actor HostSession {
         await dispatch(.captureStopped(reason: reason))
     }
 
-    /// The controller saw the displays wake or change: rebuild capture so it follows.
+    /// The controller saw the displays wake: rebuild capture so it follows.
     func restartCapture() async {
+        await dispatch(.displaysChanged)
+    }
+
+    /// Screen parameters changed: rebuild capture only if we aren't streaming yet or the display
+    /// we're streaming actually changed dimensions, origin, or disappeared (ignoring trailing
+    /// WindowServer notifications after a virtual display swap when the live display is unchanged).
+    func restartCaptureIfDisplayChanged() async {
+        if lifecycle.isCapturing, windowSession == nil, let current = streamFacts?.display,
+           let displays = try? await env.screen.displays(),
+           let live = displays.first(where: { $0.id == current.id }),
+           live.pixelWidth == current.pixelWidth, live.pixelHeight == current.pixelHeight,
+           live.pointWidth == current.pointWidth, live.pointHeight == current.pointHeight,
+           live.originX == current.originX, live.originY == current.originY {
+            return
+        }
         await dispatch(.displaysChanged)
     }
 

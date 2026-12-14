@@ -390,13 +390,19 @@ choose a display. The browser relay speaks a separate protocol and never enters 
     smaller modes of the same shape (0.8, 0.75, 0.625, 0.5), 254 ppi (`sizeInMillimeters` =
     pixels ÷ 10) and a product number hashed from the shape and rate, prints the display id, and
     lives until `SIGTERM` or its standard input closes, so the display goes with the host even
-    on a crash. 120 Hz when the device streams above 60 fps. Casement Host then: switches to
-    the 2× twin if macOS chose 1× (it does for portrait shapes), waits for the mode (≤ 4 s), makes
+    on a crash. 120 Hz when the device streams above 60 fps. Casement Host then: waits for the
+    2× mode (≤ 4 s, retrying `CGConfigureDisplayWithDisplayMode` as the 2× twin appears if macOS
+    brought a portrait display up in 1×), makes
     the display main (origins moved so it's at 0, 0, `.forSession`) and never a mirror's
     secondary (ScreenCaptureKit drops those; a reconfiguration callback undoes a mirror macOS adds
-    later), waits for ScreenCaptureKit to list it (≤ 6 s), then `layoutSettle` (500 ms). The same
-    shape again returns at once (unmirroring and waiting for ScreenCaptureKit to re-list if macOS
-    mirrored it meanwhile); a smaller size of the same shape (Larger Text) switches mode in place
+    later), waits for ScreenCaptureKit to list it (≤ 6 s, polling at 50 ms for the first 500 ms)
+    concurrently with any replaced display leaving the online list (≤ 1.5 s), then pauses briefly
+    (`preRefitSettle`, 150 ms), triggers `WindowAssist.virtualDisplayReady()` so Fill Windows
+    resizes windows before capture starts, and waits `postRefitSettle` (200 ms). The same
+    shape again (within `reuseTolerance`, 8 pt per axis, so 1–2 pt iOS safe-area jitter never
+    triggers a multi-second rebuild) returns at once (unmirroring and waiting for ScreenCaptureKit
+    to re-list if macOS mirrored it meanwhile); trailing `didChangeScreenParametersNotification`
+    events whose live display matches `streamFacts` don't restart capture (`HostSession.restartCaptureIfDisplayChanged`); a smaller size of the same shape (Larger Text) switches mode in place
     (falling through to a fresh helper if `CGConfigureDisplayWithDisplayMode` fails); any other
     shape (a rotation, More Space) starts a new helper and stops the old one only once the new
     display is main, so the windows on it land on the new display, not the built-in. When a live

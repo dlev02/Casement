@@ -223,14 +223,23 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   so a window the person resizes afterwards stays as they left it. While Casement's virtual display
   is up, windows fill it rather than the screen they're on (it's the one the device sees).
   **Screens changing** (`didChangeScreenParametersNotification`, watched only while Fill Windows is
-  on, settled for 400 ms because a display being remade sends a burst and macOS moves windows after
-  each): filled windows are filled again (`WindowFillLedger.refits`) when the screen they were
-  filled to changed shape or went (a rotated iPhone, a new Display Size, the virtual display made
-  again), wherever macOS moved them, and when they're still where they were put but now belong on
-  another screen (the virtual display arrived); a window the person moved while its screen stayed
-  is left alone. Each keeps the frame it had before the first fill to go back to. When the last session wanting it
-  turns it off or ends, windows still where they were put go back. With Stage Manager on, the visible
-  frame is the intended result. An app's open panel at launch is a standard window too, so it fills.
+  on, settled for 200 ms, and triggered immediately by `VirtualDisplayManager` via
+  `WindowAssist.virtualDisplayReady()` once a virtual display swap finishes instead of waiting
+  behind display-reconfiguration bursts): while a virtual display transition is in flight,
+  `screensChanged()` defers so windows aren't refitted onto a half-configured display, and
+  `screenLayout()` never falls back to the built-in display while Casement's owned virtual display
+  isn't in `NSScreen.screens` yet. Filled windows are filled again (`WindowFillLedger.refits`,
+  prioritising the focused window first and pruning closed windows from the ledger) when the screen
+  they were filled to changed shape or went (a rotated iPhone, a new Display Size, the virtual
+  display made again), wherever macOS moved them, and when they're still where they were put but
+  now belong on another screen (the virtual display arrived); a window the person moved while its
+  screen stayed is left alone. `setFrame` checks the read-back frame and sends `AXSize`/`AXPosition`
+  a second time if cross-display or portrait↔landscape clamping stopped it short, and a single
+  250 ms follow-up check catches windows clamped or snapped back asynchronously by WindowServer or
+  Electron apps before committing the new target. Each keeps the frame it had before the first fill
+  to go back to. When the last session wanting it turns it off or ends, windows still where they
+  were put go back. With Stage Manager on, the visible frame is the intended result. An app's open
+  panel at launch is a standard window too, so it fills.
   Text focus counts text fields, text areas, search fields, combo boxes, secure fields and a web
   page's editable area that can take typing (enabled, `AXValue` settable, terminals excepted),
   settles for 80 ms (moving between fields passes through an element with no role), and is sent only

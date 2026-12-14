@@ -99,13 +99,22 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
     /// The screens changed (a rotated device, a new Display Size, the virtual display made again
     /// or gone): the filled windows to fill again, each with its frame now and its new target,
     /// given the screens' visible frames now (and the one to prefer, as `WindowFillRule.screen`).
+    /// When `prioritizing` names a window in the ledger (the focused window the person is looking
+    /// at), it comes first so background windows never delay it.
     /// A window whose screen changed shape or went is filled again wherever macOS put it. One whose
     /// screen is still there is filled again only if it's still where it was put and now belongs
     /// on another screen (the virtual display arrived); otherwise it's the person's. A window gone
     /// (`currentFrame` nil) is skipped.
-    func refits(currentFrame: (Key) -> CGRect?, screens: [CGRect], preferring preferred: Int? = nil)
+    func refits(currentFrame: (Key) -> CGRect?, screens: [CGRect], preferring preferred: Int? = nil,
+                prioritizing first: Key? = nil)
         -> [(key: Key, frame: CGRect, target: CGRect)] {
-        order.compactMap { key in
+        let ordered: [Key]
+        if let first, entries[first] != nil {
+            ordered = [first] + order.filter { $0 != first }
+        } else {
+            ordered = order
+        }
+        return ordered.compactMap { key in
             guard let entry = entries[key], let now = currentFrame(key),
                   let index = WindowFillRule.screen(for: now, among: screens, preferring: preferred) else { return nil }
             let wanted = screens[index]
