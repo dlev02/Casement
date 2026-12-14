@@ -246,6 +246,10 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         guard active.withLock({ $0 }) else { return nil }
         let isPassive = action == .move
         if isPassive, let cached = freshPassiveCache() {
+            guard Self.unlocked else {
+                passiveCache.withLock { $0 = nil }
+                return nil
+            }
             switch checkWindowServer(pointForFrame: { live in
                 CGPoint(x: (localPoint.x + live.minX).clamped(live.minX, live.maxX - 1),
                         y: (localPoint.y + live.minY).clamped(live.minY, live.maxY - 1))
@@ -316,6 +320,10 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         if type == .scrollWheel {
             guard active.withLock({ $0 }) else { return }
             if let cached = freshPassiveCache() {
+                guard Self.unlocked else {
+                    passiveCache.withLock { $0 = nil }
+                    return
+                }
                 switch checkWindowServer(pointForFrame: { live in
                     live.contains(lastPointer) ? lastPointer : CGPoint(x: live.midX, y: live.midY)
                 }) {

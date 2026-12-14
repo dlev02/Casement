@@ -113,6 +113,7 @@ final class ClientSession {
     private struct FastPathState: Sendable {
         var isHeldInBackground = false
         var awaitingResumedFrame = false
+        var holdGeneration: UInt64 = 0
         var needsStreamAnswerNotification = false
         var lastRTTMillis: Double = 0
     }
@@ -368,6 +369,9 @@ final class ClientSession {
             fastPathState.withLock { $0.awaitingResumedFrame = awaitingResumedFrame }
         }
     }
+    /// Monotonic generation bumped on every hold/resume/disconnect transition so a delayed fast-path
+    /// completion from an earlier resume cannot clear a newer `watchForResumedPicture()`.
+    @ObservationIgnored private var holdGeneration: UInt64 = 0
     private var resumedPictureCheck: Task<Void, Never>?
     /// How long the picture may stay as it was left after a resume before the connection is
     /// taken for dead and made again (tests shorten it).
@@ -379,13 +383,21 @@ final class ClientSession {
     /// when there's no connected session to keep (the caller suspends as before).
     func holdForBackground() -> Bool {
         guard state == .connected, !isHeldInBackground else { return false }
+        holdGeneration &+= 1
+        let generation = holdGeneration
         isHeldInBackground = true
         if isWindowSession {
             inputTargetRevision &+= 1
             windowCopyDeadline = nil
         }
         resumedPictureCheck?.cancel()
+        resumedPictureCheck = nil
         awaitingResumedFrame = false
+        fastPathState.withLock { s in
+            s.isHeldInBackground = true
+            s.awaitingResumedFrame = false
+            s.holdGeneration = generation
+        }
         if !isInputOnly, !isWindowSession || selectedWindow != nil {
             if hostOffersStreamPause {
                 send(.streamPause(StreamPause(paused: true)))
@@ -405,10 +417,30 @@ final class ClientSession {
     @discardableResult
     func resumeFromHold() -> Bool {
         guard isHeldInBackground else { return false }
+        holdGeneration &+= 1
+        let generation = holdGeneration
         isHeldInBackground = false
-        guard state == .connected else { return false }
+        guard state == .connected else {
+            fastPathState.withLock { s in
+                s.isHeldInBackground = false
+                s.awaitingResumedFrame = false
+                s.holdGeneration = generation
+            }
+            return false
+        }
         log.info("back: resuming the held connection")
-        guard !isInputOnly, !isWindowSession || selectedWindow != nil else { return true }
+        guard !isInputOnly, !isWindowSession || selectedWindow != nil else {
+            fastPathState.withLock { s in
+                s.isHeldInBackground = false
+                s.awaitingResumedFrame = false
+                s.holdGeneration = generation
+            }
+            return true
+        }
+        // Arm the resumed-picture watch and publish `awaitingResumedFrame` + `holdGeneration`
+        // before sending `streamPause(false)` / `requestKeyframe` so an immediate keyframe on
+        // the receive fast path cannot arrive before the watch is armed.
+        watchForResumedPicture(generation: generation)
         if hostOffersStreamPause {
             send(.streamPause(StreamPause(paused: false)))
         } else {
@@ -419,17 +451,22 @@ final class ClientSession {
         // Low Power Mode may have come or gone.
         requestLatestFitIfNeeded()
         frameRateMayHaveChanged()
-        watchForResumedPicture()
         return true
     }
 
-    private func watchForResumedPicture() {
+    private func watchForResumedPicture(generation: UInt64) {
         awaitingResumedFrame = true
+        fastPathState.withLock { s in
+            s.isHeldInBackground = false
+            s.awaitingResumedFrame = true
+            s.holdGeneration = generation
+        }
         resumedPictureCheck?.cancel()
         let id = connectionID
         resumedPictureCheck = Task { [weak self, limit = resumedPictureLimit] in
             do { try await Task.sleep(for: limit) } catch { return }
-            guard let self, self.connectionID == id, self.awaitingResumedFrame, self.state == .connected else { return }
+            guard let self, self.connectionID == id, self.holdGeneration == generation,
+                  self.awaitingResumedFrame, self.state == .connected else { return }
             self.awaitingResumedFrame = false
             // A sleeping display or a missing picture is already explained on screen.
             guard !self.isDisplayAsleep, !self.isScreenUnavailable, let device = self.device else { return }
@@ -446,8 +483,15 @@ final class ClientSession {
         connectionID = UUID()
         connectionTask?.cancel()
         connectionTask = nil
+        holdGeneration &+= 1
+        let generation = holdGeneration
         isHeldInBackground = false
         awaitingResumedFrame = false
+        fastPathState.withLock { s in
+            s.isHeldInBackground = false
+            s.awaitingResumedFrame = false
+            s.holdGeneration = generation
+        }
         resumedPictureCheck?.cancel()
         resumedPictureCheck = nil
         fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a Mac that allows it
@@ -1184,7 +1228,8 @@ final class ClientSession {
 
     private func route(_ message: Message) {
         switch message {
-        case .videoFrame where isHeldInBackground, .stillFrame where isHeldInBackground, .audioPacket where isHeldInBackground:
+        case .videoFrame where isHeldInBackground, .stillFrame where isHeldInBackground,
+             .audioConfig where isHeldInBackground, .audioPacket where isHeldInBackground:
             break // an older host still sending while the app is away
         case .videoConfig, .videoFrame, .stillFrame:
             // One path, so the decode queue sees them in the order they came.
@@ -1264,6 +1309,7 @@ final class ClientSession {
         state.withLock { s in
             s.isHeldInBackground = isHeldInBackground
             s.awaitingResumedFrame = awaitingResumedFrame
+            s.holdGeneration = holdGeneration
             s.needsStreamAnswerNotification = reconnectAttempts > 0
         }
         channel.setFastPathHandler { [weak self] message in
@@ -1275,19 +1321,19 @@ final class ClientSession {
                 return true
             case .videoConfig, .videoFrame, .stillFrame:
                 guard let onVideo else { return false }
-                let (drop, clearResumed, clearReconnect): (Bool, Bool, Bool) = state.withLock { s in
+                let (drop, clearResumedGeneration, clearReconnect): (Bool, UInt64?, Bool) = state.withLock { s in
                     if s.isHeldInBackground {
                         switch message {
                         case .videoFrame, .stillFrame:
-                            return (true, false, false)
+                            return (true, nil, false)
                         default:
                             break
                         }
                     }
-                    var clearResumed = false
+                    var clearResumedGeneration: UInt64?
                     if case .videoFrame = message, s.awaitingResumedFrame {
                         s.awaitingResumedFrame = false
-                        clearResumed = true
+                        clearResumedGeneration = s.holdGeneration
                     }
                     var clearReconnect = false
                     if s.needsStreamAnswerNotification {
@@ -1299,19 +1345,19 @@ final class ClientSession {
                             break
                         }
                     }
-                    return (false, clearResumed, clearReconnect)
+                    return (false, clearResumedGeneration, clearReconnect)
                 }
                 if drop { return true }
-                if clearResumed || clearReconnect {
+                if clearResumedGeneration != nil || clearReconnect {
                     Task { @MainActor [weak self] in
-                        self?.noteFastPathActivity(connectionID: id, clearedResumedFrame: clearResumed, answeredStream: clearReconnect)
+                        self?.noteFastPathActivity(connectionID: id, clearedResumedGeneration: clearResumedGeneration, answeredStream: clearReconnect)
                     }
                 }
                 onVideo(message)
                 return true
             case .audioConfig, .audioPacket:
                 guard let onAudio else { return false }
-                if case .audioPacket = message, state.withLock({ $0.isHeldInBackground }) {
+                if state.withLock({ $0.isHeldInBackground }) {
                     return true
                 }
                 onAudio(message)
@@ -1322,9 +1368,9 @@ final class ClientSession {
         }
     }
 
-    private func noteFastPathActivity(connectionID id: UUID, clearedResumedFrame: Bool, answeredStream: Bool) {
+    private func noteFastPathActivity(connectionID id: UUID, clearedResumedGeneration: UInt64?, answeredStream: Bool) {
         guard connectionID == id else { return }
-        if clearedResumedFrame {
+        if let generation = clearedResumedGeneration, generation == holdGeneration {
             awaitingResumedFrame = false
             resumedPictureCheck?.cancel()
             resumedPictureCheck = nil

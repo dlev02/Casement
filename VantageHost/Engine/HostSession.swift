@@ -1812,6 +1812,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
     }
 
     private struct QueuedAction: @unchecked Sendable {
+        let epoch: UInt64
         let action: Action
         let encoder: (any VideoEncoding)?
         let capture: (any FrameSource)?
@@ -1973,7 +1974,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
                     interruptStillLocked(&s, now: now, signals: &signals)
                 }
                 if let fps = s.pacer?.ingest(frame, now: now) {
-                    s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                    s.actionQueue.append(QueuedAction(epoch: s.epoch, action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
                 }
                 collectPendingActions(&s)
                 checkTransitionsLocked(&s, signals: &signals)
@@ -2008,7 +2009,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
                 interruptStillLocked(&s, now: now, signals: &signals)
             }
             if let fps = s.pacer?.ingest(frame, now: now) {
-                s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                s.actionQueue.append(QueuedAction(epoch: s.epoch, action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
             }
             collectPendingActions(&s)
             checkTransitionsLocked(&s, signals: &signals)
@@ -2067,7 +2068,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             guard s.isStreaming else { return (false, Signals(), s.callbacks) }
             var signals = Signals()
             if let fps = s.pacer?.noteInput() {
-                s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                s.actionQueue.append(QueuedAction(epoch: s.epoch, action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
                 collectPendingActions(&s)
             }
             interruptStillLocked(&s, now: now, signals: &signals)
@@ -2170,7 +2171,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             if var pacer = s.pacer {
                 let before = pacer.bitrateKbps
                 if let fps = pacer.setQuality(preset, now: now) {
-                    s.actionQueue.append(QueuedAction(action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
+                    s.actionQueue.append(QueuedAction(epoch: s.epoch, action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
                 }
                 s.pacer = pacer
                 collectPendingActions(&s)
@@ -2354,10 +2355,11 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
         guard let collector = s.collector else { return }
         let actions = collector.takeActions()
         guard !actions.isEmpty else { return }
+        let epoch = s.epoch
         let encoder = s.encoder
         let capture = s.capture
         for action in actions {
-            s.actionQueue.append(QueuedAction(action: action, encoder: encoder, capture: capture))
+            s.actionQueue.append(QueuedAction(epoch: epoch, action: action, encoder: encoder, capture: capture))
         }
     }
 
@@ -2428,6 +2430,14 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
     }
 
     private func execute(_ item: QueuedAction) {
+        let stillValid: Bool = state.withLock { s in
+            guard s.epoch == item.epoch, s.isStreaming else { return false }
+            if case .sendMessage = item.action {
+                return !s.isPaused && s.readyToEmit
+            }
+            return true
+        }
+        guard stillValid else { return }
         switch item.action {
         case .encode(let pixelBuffer, let ptsNanos, let forceKeyframe, let encodeID):
             guard let encoder = item.encoder else { return }

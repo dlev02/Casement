@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Synchronization
 import VantageCore
 import os
 
@@ -52,6 +53,7 @@ import os
     private nonisolated struct RefitOutcome: Sendable {
         let deadKeys: [WindowKey]
         let refilled: [(key: WindowKey, filled: CGRect, target: CGRect)]
+        let resizedOriginals: [(key: WindowKey, original: CGRect)]
         let pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)]
         let moved: Int
         let elapsedMillis: Int64
@@ -60,6 +62,7 @@ import os
     private nonisolated struct VerifyOutcome: Sendable {
         let deadKeys: [WindowKey]
         let refilled: [(key: WindowKey, filled: CGRect, target: CGRect)]
+        let resizedOriginals: [(key: WindowKey, original: CGRect)]
         let retried: Int
     }
 
@@ -104,11 +107,16 @@ import os
     /// button that hands focus back to a chat's composer mustn't bring up the keyboard.
     private var lastClick: (point: CGPoint, at: ContinuousClock.Instant, answered: Bool)?
 
-    private nonisolated func runAX<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            axQueue.async {
-                continuation.resume(returning: work())
+    private nonisolated func runAX<T: Sendable>(_ work: @escaping @Sendable (_ isCancelled: @Sendable () -> Bool) -> T) async -> T {
+        let cancelled = Atomic(Task.isCancelled)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                axQueue.async {
+                    continuation.resume(returning: work { cancelled.load(ordering: .acquiring) })
+                }
             }
+        } onCancel: {
+            cancelled.store(true, ordering: .releasing)
         }
     }
 
@@ -234,11 +242,15 @@ import os
         let clickStamp = lastClick?.at
         refitTask = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.runAX { () -> RefitOutcome in
+            let outcome = await self.runAX { isCancelled -> RefitOutcome in
                 let started = ContinuousClock.now
+                guard !isCancelled() else {
+                    return RefitOutcome(deadKeys: [], refilled: [], resizedOriginals: [], pendingVerify: [], moved: 0, elapsedMillis: 0)
+                }
                 let focusedKey = appBox.flatMap { Self.focusedWindow(of: $0.element) }.map(WindowKey.init)
                 var deadKeys: [WindowKey] = []
                 let refits = ledgerSnapshot.ledger.refits(currentFrame: { key in
+                    if isCancelled() { return nil }
                     AXUIElementSetMessagingTimeout(key.element, 0.25)
                     let rect = Self.frame(of: key.element)
                     if rect == nil { deadKeys.append(key) }
@@ -246,13 +258,18 @@ import os
                 }, screens: layout.frames, preferring: layout.preferred, prioritizing: focusedKey)
                 var moved = 0
                 var refilled: [(key: WindowKey, filled: CGRect, target: CGRect)] = []
+                var resizedOriginals: [(key: WindowKey, original: CGRect)] = []
                 var pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)] = []
                 for refit in refits where WindowFillRule.isEligible(Self.traits(of: refit.key.element)) {
+                    if isCancelled() { break }
                     let actual: CGRect
                     if WindowFillRule.isSame(refit.frame, refit.target) {
                         actual = refit.frame
                     } else {
                         actual = Self.setFrame(refit.target, of: refit.key.element) ?? refit.target
+                        if let original = ledgerSnapshot.ledger.entries[refit.key]?.original {
+                            resizedOriginals.append((refit.key, original))
+                        }
                     }
                     let reached = WindowFillRule.isSame(actual, refit.target)
                     if reached {
@@ -265,19 +282,26 @@ import os
                 }
                 let elapsed = ContinuousClock.now - started
                 let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
-                return RefitOutcome(deadKeys: deadKeys, refilled: refilled, pendingVerify: pendingVerify,
-                                    moved: moved, elapsedMillis: millis)
+                return RefitOutcome(deadKeys: deadKeys, refilled: refilled, resizedOriginals: resizedOriginals,
+                                    pendingVerify: pendingVerify, moved: moved, elapsedMillis: millis)
             }
-            guard !Task.isCancelled, self.wantsFill else { return }
-            for dead in outcome.deadKeys { self.ledger.forget(dead) }
-            for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
-            if outcome.moved > 0 || !outcome.deadKeys.isEmpty {
-                self.log.info("screens changed: filled \(outcome.moved) window(s) in \(outcome.elapsedMillis) ms (pruned \(outcome.deadKeys.count), verifying \(outcome.pendingVerify.count))")
-            }
-            if !outcome.pendingVerify.isEmpty {
-                self.refitVerify = Task { [weak self] in
-                    do { try await Task.sleep(for: Self.refitVerifyDelay) } catch { return }
-                    self?.verifyRefittedWindows(outcome.pendingVerify, clickStamp: clickStamp)
+            if self.wantsFill {
+                for dead in outcome.deadKeys { self.ledger.forget(dead) }
+                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
+                guard !Task.isCancelled else { return }
+                if outcome.moved > 0 || !outcome.deadKeys.isEmpty {
+                    self.log.info("screens changed: filled \(outcome.moved) window(s) in \(outcome.elapsedMillis) ms (pruned \(outcome.deadKeys.count), verifying \(outcome.pendingVerify.count))")
+                }
+                if !outcome.pendingVerify.isEmpty {
+                    self.refitVerify = Task { [weak self] in
+                        do { try await Task.sleep(for: Self.refitVerifyDelay) } catch { return }
+                        self?.verifyRefittedWindows(outcome.pendingVerify, clickStamp: clickStamp)
+                    }
+                }
+            } else if !outcome.resizedOriginals.isEmpty {
+                let toRestore = outcome.resizedOriginals
+                self.axQueue.async {
+                    for (key, original) in toRestore { _ = Self.setFrame(original, of: key.element) }
                 }
             }
         }
@@ -291,13 +315,16 @@ import os
         refitVerify = nil
         guard wantsFill, !VirtualDisplayManager.isTransitioning else { return }
         let userClicked = lastClick?.at != clickStamp
+        let ledgerSnapshot = LedgerSnapshot(ledger: ledger)
         refitVerify = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.runAX { () -> VerifyOutcome in
+            let outcome = await self.runAX { isCancelled -> VerifyOutcome in
                 var deadKeys: [WindowKey] = []
                 var refilled: [(key: WindowKey, filled: CGRect, target: CGRect)] = []
+                var resizedOriginals: [(key: WindowKey, original: CGRect)] = []
                 var retried = 0
                 for item in pending {
+                    if isCancelled() { break }
                     AXUIElementSetMessagingTimeout(item.key.element, 0.25)
                     guard let now = Self.frame(of: item.key.element) else {
                         deadKeys.append(item.key)
@@ -311,17 +338,28 @@ import os
                         if !item.committed { refilled.append((item.key, now, item.target)) }
                         continue
                     }
+                    if isCancelled() { break }
                     let final = Self.setFrame(item.target, of: item.key.element) ?? item.target
                     refilled.append((item.key, final, item.target))
+                    if let original = ledgerSnapshot.ledger.entries[item.key]?.original {
+                        resizedOriginals.append((item.key, original))
+                    }
                     retried += 1
                 }
-                return VerifyOutcome(deadKeys: deadKeys, refilled: refilled, retried: retried)
+                return VerifyOutcome(deadKeys: deadKeys, refilled: refilled, resizedOriginals: resizedOriginals, retried: retried)
             }
-            guard !Task.isCancelled else { return }
-            self.refitVerify = nil
-            for dead in outcome.deadKeys { self.ledger.forget(dead) }
-            for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
-            if outcome.retried > 0 { self.log.info("refit follow-up resized \(outcome.retried) window(s)") }
+            if self.wantsFill {
+                for dead in outcome.deadKeys { self.ledger.forget(dead) }
+                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
+                guard !Task.isCancelled else { return }
+                self.refitVerify = nil
+                if outcome.retried > 0 { self.log.info("refit follow-up resized \(outcome.retried) window(s)") }
+            } else if !outcome.resizedOriginals.isEmpty {
+                let toRestore = outcome.resizedOriginals
+                self.axQueue.async {
+                    for (key, original) in toRestore { _ = Self.setFrame(original, of: key.element) }
+                }
+            }
         }
     }
 
@@ -433,7 +471,8 @@ import os
             let isTerminal = self.observedIsTerminal
             let generation = self.observeGeneration
             let clickPoint: CGPoint? = self.lastClick.flatMap { ContinuousClock.now - $0.at <= TextFocusRule.clickWindow ? $0.point : nil }
-            let result = await self.runAX { () -> FocusCheckResult in
+            let result = await self.runAX { isCancelled -> FocusCheckResult in
+                guard !isCancelled() else { return FocusCheckResult(isText: false, matchedClickOutside: nil) }
                 let element = Self.copyElement(appBox.element, kAXFocusedUIElementAttribute)
                 let field = element.flatMap { Self.textInput($0, isTerminal: isTerminal) }
                 var isText = field != nil
@@ -506,25 +545,35 @@ import os
         fillTask?.cancel()
         let appBox = AXElementBox(element: app)
         let pid = observedPID
-        let generation = observeGeneration
         let knownKeys = Set(ledger.entries.keys)
         fillTask = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.runAX { () -> FillOutcome? in
-                guard let window = Self.focusedWindow(of: appBox.element) else { return nil }
+            let outcome = await self.runAX { isCancelled -> FillOutcome? in
+                guard !isCancelled(), let window = Self.focusedWindow(of: appBox.element) else { return nil }
                 let key = WindowKey(window)
                 guard !knownKeys.contains(key) else { return nil }
                 guard WindowFillRule.isEligible(Self.traits(of: window)), let frame = Self.frame(of: window) else { return nil }
                 guard let index = WindowFillRule.screen(for: frame, among: layout.screenFrames, preferring: layout.preferred),
                       layout.frames.indices.contains(index) else { return nil }
                 let target = layout.frames[index]
-                let filled = WindowFillRule.isSame(frame, target) ? frame : (Self.setFrame(target, of: window) ?? target)
+                let alreadySame = WindowFillRule.isSame(frame, target)
+                guard !isCancelled() else { return nil }
+                let filled = alreadySame ? frame : (Self.setFrame(target, of: window) ?? target)
                 return FillOutcome(key: key, original: frame, filled: filled, target: target)
             }
-            guard !Task.isCancelled, self.wantsFill, !VirtualDisplayManager.isTransitioning,
-                  generation == self.observeGeneration, let outcome, self.ledger.shouldFill(outcome.key) else { return }
-            self.ledger.recordFill(outcome.key, original: outcome.original, filled: outcome.filled, target: outcome.target)
-            self.log.info("filled a window of pid \(pid) to \(Int(outcome.target.width))×\(Int(outcome.target.height))")
+            guard let outcome else { return }
+            if self.wantsFill {
+                if self.ledger.shouldFill(outcome.key) {
+                    self.ledger.recordFill(outcome.key, original: outcome.original, filled: outcome.filled, target: outcome.target)
+                    self.log.info("filled a window of pid \(pid) to \(Int(outcome.target.width))×\(Int(outcome.target.height))")
+                }
+            } else if !WindowFillRule.isSame(outcome.original, outcome.filled) {
+                let key = outcome.key
+                let original = outcome.original
+                self.axQueue.async {
+                    _ = Self.setFrame(original, of: key.element)
+                }
+            }
         }
     }
 

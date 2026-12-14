@@ -69,10 +69,12 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     private let receiver = Mutex<Receiver?>(nil)
     /// How long the session may take to go before a line in the log says it was left behind.
     static let stopLimit: TimeInterval = 5
+    #if !arch(arm64)
     /// Tracks whether `SuggestedLookAheadFrameCount = 0` passes `VTCompressionSessionPrepareToEncodeFrames`
-    /// alongside `DataRateLimits` on this Mac (on Apple Silicon macOS 27.2, `VTSessionSetProperty`
-    /// returns `noErr` but `PrepareToEncodeFrames` fails with `kVTSessionMalfunctionErr = -17691`).
+    /// alongside `DataRateLimits` on Intel Macs (Apple Silicon rejects it at prepare time with
+    /// `kVTSessionMalfunctionErr = -17691`, so arm64 skips it outright).
     private static let lookAheadZeroSupported = Mutex<Bool?>(nil)
+    #endif
 
     init(configuration: Configuration) {
         self.config = configuration
@@ -203,6 +205,16 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     }
 
     private func createSession() throws {
+        #if arch(arm64)
+        let session = try makeConfiguredSession(includeZeroLookAhead: false)
+        let prepareStatus = VTCompressionSessionPrepareToEncodeFrames(session)
+        guard prepareStatus == noErr else {
+            log.error("encoder prepare failed: \(prepareStatus)")
+            VTCompressionSessionInvalidate(session)
+            throw EncoderError.sessionCreateFailed(prepareStatus)
+        }
+        self.session = session
+        #else
         let tryZeroLookAhead = Self.lookAheadZeroSupported.withLock { $0 != false }
         let session = try makeConfiguredSession(includeZeroLookAhead: tryZeroLookAhead)
         let prepareStatus = VTCompressionSessionPrepareToEncodeFrames(session)
@@ -212,16 +224,24 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
             VTCompressionSessionInvalidate(session)
             let fallback = try makeConfiguredSession(includeZeroLookAhead: false)
             let fallbackPrepare = VTCompressionSessionPrepareToEncodeFrames(fallback)
-            if fallbackPrepare != noErr {
+            guard fallbackPrepare == noErr else {
                 log.error("encoder prepare failed after fallback: \(fallbackPrepare)")
+                VTCompressionSessionInvalidate(fallback)
+                throw EncoderError.sessionCreateFailed(fallbackPrepare)
             }
             self.session = fallback
             return
         }
-        if prepareStatus == noErr, tryZeroLookAhead {
+        guard prepareStatus == noErr else {
+            log.error("encoder prepare failed: \(prepareStatus)")
+            VTCompressionSessionInvalidate(session)
+            throw EncoderError.sessionCreateFailed(prepareStatus)
+        }
+        if tryZeroLookAhead {
             Self.lookAheadZeroSupported.withLock { if $0 == nil { $0 = true } }
         }
         self.session = session
+        #endif
     }
 
     private func makeConfiguredSession(includeZeroLookAhead: Bool) throws -> VTCompressionSession {

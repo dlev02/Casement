@@ -28,6 +28,7 @@ import os
     private var recent: [pid_t] = []
     private var lastSent: [RunningApp]?
     private var publish: Task<Void, Never>?
+    private var publishGeneration: UInt64 = 0
     /// Icon ids for the apps the list has named, so an icon request finds its app.
     private var iconOwners: [String: URL] = [:]
     /// Drawn icons, at most `iconCacheLimit`, oldest dropped first.
@@ -89,6 +90,7 @@ import os
     private func stopWatching() {
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers = []
+        publishGeneration &+= 1
         publish?.cancel()
         publish = nil
         lastSent = nil
@@ -106,17 +108,19 @@ import os
             }
         }
         // A launch brings an activation right behind it: one list for both.
+        publishGeneration &+= 1
+        let generation = publishGeneration
         publish?.cancel()
         publish = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            await self.sendIfChanged()
+            await self.sendIfChanged(generation: generation)
         }
     }
 
-    private func sendIfChanged() async {
+    private func sendIfChanged(generation: UInt64) async {
         let list = await currentList()
-        guard !subscribers.isEmpty, list != lastSent else { return }
+        guard !Task.isCancelled, generation == publishGeneration, !subscribers.isEmpty, list != lastSent else { return }
         lastSent = list
         for send in subscribers.values { send(list) }
     }

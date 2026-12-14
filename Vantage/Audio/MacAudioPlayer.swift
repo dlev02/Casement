@@ -122,25 +122,27 @@ final class MacAudioPlayer {
             guard wantedMirror.load(ordering: .acquiring) else { return }
             pipeline.enqueue(packet)
         case .audioConfig(let config):
+            let generation = pipeline.currentGeneration
             guard wantedMirror.load(ordering: .acquiring) else { return }
             if config.unavailable != nil {
-                Task { @MainActor [weak self] in self?.handle(.audioConfig(config)) }
+                Task { @MainActor [weak self] in
+                    guard let self, self.pipeline.currentGeneration == generation else { return }
+                    self.handle(.audioConfig(config))
+                }
                 return
             }
-            let configured = pipeline.configureAsync(config)
-            Task { @MainActor [weak self] in
-                self?.finishFastPathAudioConfig(config, configured: configured)
+            pipeline.configureAsync(config, generation: generation) { [weak self] configured in
+                Task { @MainActor [weak self] in
+                    self?.finishFastPathAudioConfig(config, configured: configured, generation: generation)
+                }
             }
         default:
             break
         }
     }
 
-    private func finishFastPathAudioConfig(_ config: AudioConfig, configured: Bool) {
-        guard wanted else {
-            pipeline.stop()
-            return
-        }
+    private func finishFastPathAudioConfig(_ config: AudioConfig, configured: Bool, generation: UInt64) {
+        guard wanted, pipeline.currentGeneration == generation else { return }
         guard configured else {
             stopOutput()
             status = .unavailable("This version of Casement can't play the computer's audio (\(config.codec)). Update Casement.")
@@ -474,8 +476,10 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
     private let transitRing = Mutex(TransitRing())
     private let configured = Atomic(false)
     private let outputRunning = Atomic(false)
+    private let generation = Atomic<UInt64>(0)
 
     var isConfigured: Bool { configured.load(ordering: .acquiring) }
+    var currentGeneration: UInt64 { generation.load(ordering: .acquiring) }
 
     func setOutputRunning(_ running: Bool) {
         outputRunning.store(running, ordering: .releasing)
@@ -493,22 +497,31 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
         return true
     }
 
-    /// Non-blocking configuration for the transport fast path: builds the decoder and schedules
-    /// installation on the serial decode queue ahead of any subsequent `enqueue` packets.
-    func configureAsync(_ config: AudioConfig) -> Bool {
-        guard let decoder = OpusDecoder(config: config) else { return false }
-        configured.store(true, ordering: .releasing)
-        queue.async {
+    /// Non-blocking configuration for the transport fast path: constructs `OpusDecoder` directly
+    /// on the serial decode queue ahead of any subsequent `enqueue` packets and reports whether
+    /// the format is supported (skipping if `stop()` bumped `generation` meanwhile).
+    func configureAsync(_ config: AudioConfig, generation expectedGeneration: UInt64,
+                        completion: @escaping @Sendable (Bool) -> Void) {
+        queue.async { [self] in
+            guard generation.load(ordering: .acquiring) == expectedGeneration else { return }
+            guard let decoder = OpusDecoder(config: config) else {
+                configured.store(false, ordering: .releasing)
+                completion(false)
+                return
+            }
             self.decoder = decoder
             self.channels = config.channels
             self.lastSequence = nil
+            configured.store(true, ordering: .releasing)
+            completion(true)
         }
-        return true
     }
 
     func stop() {
+        let stopGeneration = generation.wrappingAdd(1, ordering: .acquiringAndReleasing).newValue
         configured.store(false, ordering: .releasing)
-        queue.async {
+        queue.async { [self] in
+            guard generation.load(ordering: .acquiring) == stopGeneration else { return }
             self.decoder = nil
             self.lastSequence = nil
         }

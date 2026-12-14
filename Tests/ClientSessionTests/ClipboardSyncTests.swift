@@ -95,5 +95,18 @@ struct ClipboardSyncTests {
         PasteboardSync(pasteboard: board).apply(ClipboardPayload())
         #expect(board.changeCount == count)
     }
+
+    @Test func recordSentRejectsStaleChangeCount() {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        let sync = PasteboardSync(pasteboard: board)
+        copy("first", to: board)
+        let prepared = sync.prepareCurrentPayload()
+        // Something newer is copied before the async encode finishes.
+        copy("newer", to: board)
+        let stale = ClipboardPayload(text: "first")
+        #expect(sync.recordSent(stale, changeCount: prepared.changeCount) == false)
+        #expect(sync.lastSynced == nil)
+    }
 }
 #endif

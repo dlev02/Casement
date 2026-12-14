@@ -904,7 +904,7 @@ final class ScreenSessionModel {
             guard let self, !Task.isCancelled else { return }
             self.clipboardSendTask = nil
             guard target == self.session.inputTargetRevision, self.clipboardUnavailableReason(command) == nil else { return }
-            ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount)
+            guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else { return }
             self.finishClipboardSend(payload: finished.payload, problem: finished.problem, waited: waited,
                                      command: command, paste: paste, target: target, onSent: onSent)
             #else
@@ -979,6 +979,8 @@ final class ScreenSessionModel {
     /// When a large TIFF needs PNG conversion, encoding runs off `@MainActor` and the paste chord
     /// is sent right after the clipboard payload arrives on the send queue.
     @discardableResult func pasteThroughClipboard(allowFiles: Bool = false) -> Bool {
+        clipboardSendTask?.cancel()
+        clipboardSendTask = nil
         if isWindowSession {
             guard session.mayControlWindow, !isViewOnly else { return true }
             let paste = ClipboardSync.prepareWindowPaste()
@@ -989,20 +991,19 @@ final class ScreenSessionModel {
             guard let prepared = paste.send else { return true }
             if !prepared.needsBackgroundWork {
                 let finished = prepared.finish()
-                ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount)
-                guard !finished.payload.isEmpty else { return true }
+                guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount),
+                      !finished.payload.isEmpty else { return true }
                 session.send(.clipboard(finished.payload))
                 return false
             }
             let target = session.inputTargetRevision
-            clipboardSendTask?.cancel()
             clipboardSendTask = Task { [weak self] in
                 let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
                 guard let self, !Task.isCancelled else { return }
                 self.clipboardSendTask = nil
                 guard target == self.session.inputTargetRevision, self.session.mayControlWindow, !self.isViewOnly else { return }
-                ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount)
-                guard !finished.payload.isEmpty else { return }
+                guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount),
+                      !finished.payload.isEmpty else { return }
                 self.session.send(.clipboard(finished.payload))
                 self.pasteOnComputer()
             }
@@ -1016,14 +1017,14 @@ final class ScreenSessionModel {
                 return false
             }
             let target = session.inputTargetRevision
-            clipboardSendTask?.cancel()
             clipboardSendTask = Task { [weak self] in
                 let finished = await Task.detached(priority: .userInitiated) { prepared.finish() }.value
                 guard let self, !Task.isCancelled else { return }
                 self.clipboardSendTask = nil
                 guard target == self.session.inputTargetRevision, !self.isViewOnly, !self.session.isHeldInBackground else { return }
-                if ClipboardSync.general.recordSent(finished.raw, changeCount: prepared.changeCount, skipEcho: true),
-                   !finished.payload.isEmpty {
+                let isEcho = finished.raw == ClipboardSync.general.lastSynced
+                guard ClipboardSync.recordSent(finished.raw, changeCount: prepared.changeCount) else { return }
+                if !isEcho, !finished.payload.isEmpty {
                     self.session.send(.clipboard(finished.payload))
                 }
                 self.pasteOnComputer()

@@ -75,12 +75,15 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     func stop() {
         stopped.withLock { $0 = true }
         let cancel: @Sendable () -> Void = { [weak self] in
-            guard let self else { return }
-            self.timer?.cancel()
-            self.timer = nil
-            self.expectedCopyUntil = nil
+            self?.stopPollingTimer()
         }
         if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+    }
+
+    private func stopPollingTimer() {
+        timer?.cancel()
+        timer = nil
+        expectedCopyUntil = nil
     }
 
     /// Reads the current pasteboard as a payload (used on session start and on change).
@@ -97,8 +100,9 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// A window can send just the change after an explicit Copy or Cut. Baseline
     /// immediately before the key so a change waiting for the poll can't qualify.
     func expectWindowCopy() {
-        stopped.withLock { $0 = false }
+        guard !stopped.withLock({ $0 }) else { return }
         onMain {
+            guard !self.stopped.withLock({ $0 }) else { return }
             self.lastChangeCount = self.pasteboard.changeCount
             self.expectedCopyUntil = .now + .seconds(1)
             self.timer?.cancel()
@@ -107,7 +111,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
                 if let deadline = self.expectedCopyUntil, deadline > .now { self.poll() }
-                else { self.stop() }
+                else { self.stopPollingTimer() }
             }
             self.timer = timer
             timer.resume()
@@ -171,7 +175,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// checks run off `@MainActor`; the pasteboard write and change-count capture stay on main.
     @discardableResult
     func apply(_ payload: ClipboardPayload) async -> Bool {
-        guard !payload.isEmpty, await prepareWindowPaste?() != false else { return false }
+        guard !payload.isEmpty, !stopped.withLock({ $0 }), await prepareWindowPaste?() != false else { return false }
         let tiff: Data?
         if let png = payload.imagePNG {
             tiff = await Self.encodeTIFF(fromPNG: png)
@@ -180,10 +184,11 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         }
         // A large image can take time to convert. Check focus again off-main immediately before
         // changing the computer's pasteboard, even if preparation succeeded.
+        guard !stopped.withLock({ $0 }) else { return false }
         if let windowHasFocus = self.windowHasFocus, await Self.checkWindowFocus(windowHasFocus) == false {
             return false
         }
-        return await MainActor.run { self.writePreconverted(payload, tiff: tiff, checkWindowFocus: false) }
+        return await MainActor.run { self.writePreconverted(payload, tiff: tiff, checkWindowFocus: true) }
     }
 
     /// Pastes `text` into the focused app: puts it on the pasteboard, runs `pressPaste` (a ⌘V),
@@ -191,13 +196,14 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// Chromium and Electron apps; a paste arrives whole. Neither write is sent to the client,
     /// pastes in a row keep the original clipboard, and a copy made in between wins.
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async {
-        guard await prepareWindowPaste?() != false else { return }
+        guard !stopped.withLock({ $0 }), await prepareWindowPaste?() != false else { return }
         if let windowHasFocus = self.windowHasFocus, await Self.checkWindowFocus(windowHasFocus) == false {
             return
         }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async {
                 defer { done.resume() }
+                guard !self.stopped.withLock({ $0 }), self.windowHasFocus?() != false else { return }
                 let previous = self.heldClipboard ?? self.snapshot()
                 let item = NSPasteboardItem()
                 item.setString(text, forType: .string)
@@ -261,6 +267,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
             item.setData(png, forType: .png)
             if let tiff { item.setData(tiff, forType: .tiff) }
         }
+        guard !stopped.withLock({ $0 }) else { return false }
         if checkWindowFocus, windowHasFocus?() == false { return false }
         pasteboard.prepareForNewContents(with: .currentHostOnly)
         let written = pasteboard.writeObjects([item])
@@ -304,23 +311,25 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         tiffData(fromPNG: png)
     }
 
-    /// Thread-safe ImageIO PNG → TIFF conversion (avoids AppKit `NSImage` work on `@MainActor`).
+    /// Thread-safe ImageIO PNG → TIFF conversion (avoids AppKit `NSImage` work on `@MainActor`
+    /// while preserving Retina DPI and colour metadata from the source image).
     private static func tiffData(fromPNG png: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+              CGImageSourceGetCount(source) > 0 else { return nil }
         let output = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(output, UTType.tiff.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationAddImageFromSource(dest, source, 0, nil)
         return CGImageDestinationFinalize(dest) ? output as Data : nil
     }
 
-    /// Thread-safe ImageIO TIFF → PNG conversion (avoids AppKit `NSBitmapImageRep` work on `@MainActor`).
+    /// Thread-safe ImageIO TIFF → PNG conversion (avoids AppKit `NSBitmapImageRep` work on `@MainActor`
+    /// while preserving Retina DPI and colour metadata from the source image).
     private static func pngData(fromTIFF tiff: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+              CGImageSourceGetCount(source) > 0 else { return nil }
         let output = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationAddImageFromSource(dest, source, 0, nil)
         return CGImageDestinationFinalize(dest) ? output as Data : nil
     }
 

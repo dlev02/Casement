@@ -177,10 +177,9 @@ struct MacRootView: View {
     /// The list as sorted and searched, without this Mac.
     private var sortedDevices: [SavedDevice] { ThisMac.others(in: store.sortedDevices) }
 
-    /// Checks run while the device list is open, checks are on (Settings › Connection), and no
-    /// screen or window session is active.
+    /// Checks run while the device list window is open and checks are on (Settings › Connection).
     private var availabilityKey: String {
-        guard availabilityChecks, !ActiveSessionTracker.shared.hasActiveSession else { return "paused" }
+        guard availabilityChecks else { return "paused" }
         return listedDevices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 

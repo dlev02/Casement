@@ -139,11 +139,11 @@ final class InputController {
 
     var send: ((Message) -> Void)?
 
-    /// Minimum interval between consecutive move-only pointer/stylus wire messages.
+    /// Minimum interval between consecutive move-only pointer or stylus-hover wire messages.
     /// `.zero` sends every move immediately (the default for unit tests); live sessions set this
-    /// (~8 ms / 125 Hz) so 500–1000 Hz `GCMouse`, Apple Pencil, and macOS pointer streams don't
-    /// flood the channel. Clicks, scrolls, touches, and keys always flush pending moves first so
-    /// wire ordering stays strict.
+    /// (~8 ms / 125 Hz) so 500–1000 Hz `GCMouse`, Apple Pencil hover, and macOS pointer streams
+    /// don't flood the channel while pen-down Apple Pencil strokes keep full coalesced fidelity.
+    /// Clicks, scrolls, touches, and keys always flush pending moves first so wire ordering stays strict.
     var moveCoalescingInterval: Duration = .zero
 
     private enum PendingMove {
@@ -396,7 +396,7 @@ final class InputController {
         let event = StylusEvent(phase: phase, x: Float(point.x), y: Float(point.y), pressure: Float(pressure), altitude: Float(altitude),
                                 azimuth: Float(azimuth), clickCount: UInt8(clamping: max(1, clickCount)), modifiers: modifiers)
         let interval = coalescingIntervalNanos
-        if interval > 0, phase == .move || phase == .hover {
+        if interval > 0, phase == .hover {
             let now = DispatchTime.now().uptimeNanoseconds
             if pendingStylus == nil, now &- lastStylusSentNanos >= interval {
                 lastStylusSentNanos = now

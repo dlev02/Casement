@@ -118,7 +118,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
                 if choice == .hid { self?.log.error("input path: virtual HID was asked for but macOS refused the devices") }
                 return
             }
-            self?.queue.async { self?.adopt(input) }
+            guard let self else { return }
+            self.queue.async { [weak self] in self?.adopt(input) }
         }
     }
 
@@ -155,7 +156,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// changes (its `displayUUID` is fixed), not for a new size or mode of the same one.
     func updateDisplay(id: UInt32, frame: CGRect) {
         let preceding = flushCoalescedMoveBarrier()
-        queue.async {
+        queue.async { [weak self] in
+            guard let self else { return }
             if let preceding { self.injectPointer(preceding) }
             self.displayFrame = frame
             guard self.allowsTouch, id != self.touchDisplayID else { return }
@@ -166,7 +168,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
             let generation = self.touchGeneration
             Task { [weak self] in
                 let made = await VirtualTouchscreen.make(displayID: id)
-                self?.queue.async {
+                guard let self else { return }
+                self.queue.async { [weak self] in
                     guard let self, generation == self.touchGeneration else { return } // another display since
                     self.touchscreen = made
                 }
@@ -257,7 +260,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
         if let windowTarget {
             guard event.action != .moveBy,
                   let prepared = windowTarget.preparePointer(action: event.action,
-                                                             localPoint: CGPoint(x: Double(event.x), y: Double(event.y))) else { return }
+                                                             localPoint: CGPoint(x: Double(event.x), y: Double(event.y))) else {
+                if event.action == .up { heldButtons.remove(event.button) }
+                return
+            }
             displayFrame = prepared.frame
             preparedWindow = prepared
         }

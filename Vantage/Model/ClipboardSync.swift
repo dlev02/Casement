@@ -308,7 +308,9 @@ enum ClipboardSync {
     static func preparePayloadForSending() -> PreparedSend { general.prepareCurrentPayload() }
 
     /// Records the finished payload on `general` so same-Mac echoes aren't re-applied or re-sent.
-    static func recordSent(_ raw: ClipboardPayload, changeCount: Int) {
+    /// Returns false when the pasteboard has changed since `changeCount`.
+    @discardableResult
+    static func recordSent(_ raw: ClipboardPayload, changeCount: Int) -> Bool {
         general.recordSent(raw, changeCount: changeCount)
     }
 
@@ -421,11 +423,13 @@ final class PasteboardSync {
     }
 
     /// Records the finished payload after an async encode, if nothing newer was copied meanwhile.
-    /// Returns false when `raw` matches `lastSynced` (same-Mac echo).
+    /// Returns false when the pasteboard changed since `changeCount`, or when `skipEcho` is true
+    /// and `raw` matches `lastSynced` (same-Mac echo).
     @discardableResult
     func recordSent(_ raw: ClipboardPayload, changeCount: Int, skipEcho: Bool = false) -> Bool {
+        guard pasteboard.changeCount == changeCount else { return false }
         if skipEcho, raw == lastSynced { return false }
-        if !raw.isEmpty, pasteboard.changeCount == changeCount {
+        if !raw.isEmpty {
             lastSynced = raw
             lastChangeCount = changeCount
         }

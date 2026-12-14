@@ -63,8 +63,9 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     private var awaitingConfig = false
 
     /// Whether the picture on screen looks like a decoder working without its reference.
-    /// Pixel readback runs on `pictureCheckQueue` (off `vantage.decode`) and stops once the
-    /// picture checks out healthy until the next `videoConfig`, stream reset, or decode failure.
+    /// Pixel readback runs on `pictureCheckQueue` (off `vantage.decode`) every 2 s until the
+    /// picture checks out healthy, then drops to a 15 s steady-state cadence, resetting to 2 s
+    /// on the next `videoConfig`, stream reset, or decoder flush.
     private let pictureCheckQueue = DispatchQueue(label: "vantage.picturecheck", qos: .utility)
     private var pictureCheck = PictureCheck()
     private var pictureHealthy = false
@@ -73,6 +74,9 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     private var lookPending = false
     /// How often the picture on screen is looked at while frames arrive before it's confirmed healthy.
     private static let lookEveryNanos: UInt64 = 2_000_000_000
+    /// Steady-state cadence once the picture is confirmed healthy, so a mid-session silent
+    /// reference loss is still caught without frequent pixel readbacks.
+    private static let steadyLookEveryNanos: UInt64 = 15_000_000_000
     /// How long after a frame the look comes, so it sees that frame decoded and not the one before.
     private static let lookDelay: DispatchTimeInterval = .milliseconds(250)
     #if DEBUG
@@ -252,7 +256,6 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         let start = DispatchTime.now().uptimeNanoseconds
         if renderer.status == .failed {
             log.error("decoder failed: \(self.renderer.error.map { "\($0)" } ?? "no error given", privacy: .public); flushing and asking for a keyframe")
-            stats.withLock { $0.framesDropped &+= 1 }
             rearmPictureCheck()
             renderer.flush()
             onNeedsKeyframe?()
@@ -293,7 +296,7 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         stillDecodeInFlight = true
         stillDecodeQueue.async { [weak self] in
             let image = Self.decodeStill(still)
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 guard let self else { return }
                 self.stillDecodeInFlight = false
                 if let pending = self.pendingStill {
@@ -337,7 +340,8 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         }
     }
 
-    /// Re-arms the blank-grey decoder check (after a new `videoConfig`, stream reset, or flush).
+    /// Re-arms the blank-grey decoder check at the fast 2 s cadence (after a new `videoConfig`,
+    /// stream reset, or flush).
     private func rearmPictureCheck() {
         pictureCheck = PictureCheck()
         pictureHealthy = false
@@ -347,10 +351,11 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
     }
 
     /// Checks that the picture on screen isn't the blank grey of a decoder with no reference
-    /// picture, running pixel readback off `vantage.decode`. Stops once the picture is healthy
-    /// until the next `videoConfig`, stream reset, or decoder flush.
+    /// picture, running pixel readback off `vantage.decode` every 2 s until healthy and every
+    /// 15 s in steady state.
     private func lookAtPictureIfDue(now: UInt64) {
-        guard !pictureHealthy, !lookPending, lastLookNanos == 0 || now &- lastLookNanos >= Self.lookEveryNanos else { return }
+        let interval = pictureHealthy ? Self.steadyLookEveryNanos : Self.lookEveryNanos
+        guard !lookPending, lastLookNanos == 0 || now &- lastLookNanos >= interval else { return }
         lookPending = true
         let generation = pictureCheckGeneration
         queue.asyncAfter(deadline: .now() + Self.lookDelay) { [weak self] in
@@ -363,17 +368,16 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
             nonisolated(unsafe) let buffer = pixelBuffer
             self.pictureCheckQueue.async { [weak self] in
                 let share = PictureCheck.blankShare(of: buffer)
-                self?.queue.async {
+                self?.queue.async { [weak self] in
                     guard let self, self.pictureCheckGeneration == generation else { return }
                     self.lookPending = false
                     self.lastLookNanos = DispatchTime.now().uptimeNanoseconds
                     guard let share else { return }
                     if self.pictureCheck.shouldAskForKeyframe(blankShare: share) {
+                        self.pictureHealthy = false
                         self.log.error("the picture is \(Int(share * 100))% blank grey, as a decoder with no reference picture draws it; asking for a keyframe")
                         self.onNeedsKeyframe?()
                     } else {
-                        // Either the picture is not blank grey, or a keyframe already confirmed a
-                        // legitimately grey screen; stop periodic pixel readbacks until reset.
                         self.pictureHealthy = true
                     }
                 }
@@ -398,20 +402,18 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
 
     private func observeFailures() {
         NotificationCenter.default.addObserver(forName: Notification.Name("AVSampleBufferVideoRendererDidFailToDecodeNotification"), object: renderer, queue: nil) { [weak self] _ in
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 guard let self else { return }
                 self.log.error("the decoder couldn't decode a frame; flushing and asking for a keyframe")
-                self.stats.withLock { $0.framesDropped &+= 1 }
                 self.rearmPictureCheck()
                 self.renderer.flush()
                 self.onNeedsKeyframe?()
             }
         }
         NotificationCenter.default.addObserver(forName: Notification.Name("AVSampleBufferVideoRendererRequiresFlushToResumeDecodingDidChangeNotification"), object: renderer, queue: nil) { [weak self] _ in
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 guard let self else { return }
                 self.log.info("the decoder needs a flush to carry on; flushing and asking for a keyframe")
-                self.stats.withLock { $0.framesDropped &+= 1 }
                 self.rearmPictureCheck()
                 self.renderer.flush()
                 self.onNeedsKeyframe?()
