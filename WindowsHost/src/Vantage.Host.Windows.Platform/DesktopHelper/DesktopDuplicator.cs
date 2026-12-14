@@ -111,9 +111,24 @@ internal sealed class DesktopDuplicator : IDisposable
                 rects = _sentWhole ? ChangedRects(info.TotalMetadataBufferSize) : [new RawRect(0, 0, Width, Height)];
                 // A real present without usable damage metadata must still refresh the
                 // image. A single missed update can leave a static prompt stale indefinitely.
+                var fullFrame = !_sentWhole || rects.Count == 0;
                 if (rects.Count == 0) rects.Add(new RawRect(0, 0, Width, Height));
                 using var texture = resource.QueryInterface<ID3D11Texture2D>();
-                _context.CopyResource(_staging, texture);
+                if (fullFrame || ShouldCopyWhole(rects))
+                {
+                    _context.CopyResource(_staging, texture);
+                }
+                else
+                {
+                    // Copy only the dirty subregions into matching coordinates on the staging texture
+                    // instead of reading back the full 33 MB 4K frame over PCIe.
+                    for (var i = 0; i < rects.Count; i++)
+                    {
+                        var r = rects[i];
+                        var box = new Vortice.Mathematics.Box(r.Left, r.Top, 0, r.Right, r.Bottom, 1);
+                        _context.CopySubresourceRegion(_staging, 0, (uint)r.Left, (uint)r.Top, 0, texture, 0, box);
+                    }
+                }
             }
         }
         finally
@@ -179,6 +194,21 @@ internal sealed class DesktopDuplicator : IDisposable
             var clipped = new RawRect(Math.Max(0, r.Left), Math.Max(0, r.Top), Math.Min(Width, r.Right), Math.Min(Height, r.Bottom));
             if (clipped.Right > clipped.Left && clipped.Bottom > clipped.Top) list.Add(clipped);
         }
+    }
+
+    private bool ShouldCopyWhole(List<RawRect> rects)
+    {
+        if (rects.Count > 32) return true;
+        long totalArea = (long)Width * Height;
+        long dirtyArea = 0;
+        for (var i = 0; i < rects.Count; i++)
+        {
+            var r = rects[i];
+            if (r.Left == 0 && r.Top == 0 && r.Right == Width && r.Bottom == Height) return true;
+            dirtyArea += (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+            if (dirtyArea * 10 >= totalArea * 7) return true;
+        }
+        return false;
     }
 
     public void Dispose()

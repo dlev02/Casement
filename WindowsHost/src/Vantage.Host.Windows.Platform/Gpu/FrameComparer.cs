@@ -15,17 +15,17 @@ namespace Vantage.Host.Windows.Gpu;
 /// in a GPU texture the pass itself updates, so there's no extra full-frame copy.
 /// </summary>
 /// <remarks>
-/// The capture thread only queues the work (dispatch, copy to a staging slot, flush) and returns;
-/// the map is read when the core first asks for the frame's dirty ratio, on the session's queue,
-/// polling with <c>D3D11_MAP_FLAG_DO_NOT_WAIT</c> first. The compare runs at capture time rather
-/// than beside the NV12 conversion because the core decides from the ratio whether to encode at
-/// all; conversion happens only for the frames it keeps.
+/// The capture thread queues the compute pass and staging copy without flushing or stalling.
+/// Readback is 1-frame-delayed and strictly non-blocking (<c>D3D11_MAP_FLAG_DO_NOT_WAIT</c> over
+/// a ring of staging textures): when the core asks for frame N's dirty ratio, it reads frame N−1's
+/// completed staging slot without spinning or blocking the D3D11 context or session queue. If the
+/// GPU still hasn't finished that slot, it falls back gracefully without spinning on the CPU.
 /// </remarks>
 internal sealed class FrameComparer : IDisposable
 {
     private const int StagingSlots = 8;
     private const int MaxCachedInputViews = 8;
-    private static readonly TimeSpan s_pollBudget = TimeSpan.FromMilliseconds(4);
+    private static readonly TimeSpan s_pauseThreshold = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan s_statsInterval = TimeSpan.FromSeconds(10);
     private static readonly Lazy<byte[]> s_bytecode = new(CompileShader);
 
@@ -42,6 +42,9 @@ internal sealed class FrameComparer : IDisposable
     private readonly ReadbackRing _ring = new(StagingSlots);
     private readonly Dictionary<nint, ID3D11ShaderResourceView> _inputViews = [];
     private readonly CompareStats _stats = new();
+    private ReadbackTicket? _previousTicket;
+    private long _lastCompareTimestamp;
+    private double? _lastKnownRatio;
     private bool _hasPrevious;
     private bool _disposed;
 
@@ -91,16 +94,24 @@ internal sealed class FrameComparer : IDisposable
     /// <summary>
     /// Queues the compare of <paramref name="current"/> (BGRA, the capture size, bindable as a
     /// shader resource) with the previous frame and makes it the new previous frame. Returns at
-    /// once; the answer is read later through the returned estimate. The first frame reports 1.
+    /// once without flushing; the estimate resolves 1-frame-delayed via non-blocking
+    /// <c>MapFlags.DoNotWait</c>. The first frame reports 1.
     /// </summary>
     public FrameEstimate Compare(ID3D11Texture2D current)
     {
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            var now = Stopwatch.GetTimestamp();
             var first = !_hasPrevious;
+            var afterPause = !first && _lastCompareTimestamp != 0 && Stopwatch.GetElapsedTime(_lastCompareTimestamp, now) >= s_pauseThreshold;
             _hasPrevious = true;
-            var ticket = _ring.Begin();
+            _lastCompareTimestamp = now;
+
+            ReadbackTicket? ticket = first ? null : _ring.Begin();
+            var delayed = _previousTicket;
+            _previousTicket = ticket;
+
             using (_gpu.LockContext())
             {
                 var context = _gpu.Context;
@@ -114,40 +125,53 @@ internal sealed class FrameComparer : IDisposable
                 context.CSSetUnorderedAccessView(0, null);
                 context.CSSetUnorderedAccessView(1, null);
                 context.CSSetShader(null);
-                context.CopyResource(_staging[ticket.Slot]!, _blocks!);
-                context.Flush();
+                if (ticket is { } slotTicket) context.CopyResource(_staging[slotTicket.Slot]!, _blocks!);
             }
-            return new FrameEstimate(this, ticket, first);
+            return new FrameEstimate(this, ticket, delayed, first, afterPause);
         }
     }
 
     /// <summary>
-    /// Reads <paramref name="ticket"/>'s block map: polls without waiting for a few milliseconds,
-    /// then waits. 1 when the map is gone (overwritten a ring later, or the comparer disposed).
+    /// Non-blocking 1-frame-delayed readback: maps <paramref name="delayed"/>'s staging slot once
+    /// with <c>MapFlags.DoNotWait</c>. Never spins or blocks waiting for the GPU; when the GPU isn't
+    /// ready yet (or the slot is gone), falls back gracefully so changed frames are never skipped.
     /// </summary>
-    internal double Resolve(ReadbackTicket ticket, bool first)
+    internal double Resolve(ReadbackTicket? delayed, bool first, bool afterPause)
     {
-        if (first) return 1;
+        if (first || delayed is not { } ticket) return 1;
         var began = Stopwatch.GetTimestamp();
-        var spinner = new SpinWait();
-        while (true)
+        double? ratio;
+        lock (_lock)
         {
-            var wait = Stopwatch.GetElapsedTime(began) >= s_pollBudget;
-            lock (_lock)
+            if (_disposed || !_ring.IsCurrent(ticket)) return FallbackRatio();
+            using (_gpu.LockContext()) ratio = TryRead(_staging[ticket.Slot]!, wait: false);
+            if (ratio is { } known)
             {
-                if (_disposed || !_ring.IsCurrent(ticket)) return 1;
-                double? ratio;
-                using (_gpu.LockContext()) ratio = TryRead(_staging[ticket.Slot]!, wait);
-                if (ratio is { } known)
-                {
-                    _stats.Add(known, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
-                    if (_stats.Elapsed >= s_statsInterval) LogStats();
-                    return known;
-                }
+                _lastKnownRatio = known;
+                _stats.Add(known, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+                if (_stats.Elapsed >= s_statsInterval) LogStats();
+                // After a long quiet pause a newly arriving frame may carry a fresh change (e.g. a
+                // keystroke); never let the pre-pause unchanged slot suppress it.
+                return afterPause && known <= 0 ? FrameChange.MinChangedRatio : known;
             }
-            spinner.SpinOnce(sleep1Threshold: -1);
+            return FallbackRatio();
         }
     }
+
+    /// <summary>Synchronous readback of a specific ticket for GPU unit tests only.</summary>
+    internal double ResolveNowForTest(ReadbackTicket? ticket, bool first)
+    {
+        if (first || ticket is not { } slot) return 1;
+        lock (_lock)
+        {
+            if (_disposed || !_ring.IsCurrent(slot)) return 1;
+            using (_gpu.LockContext()) return TryRead(_staging[slot.Slot]!, wait: true) ?? 1;
+        }
+    }
+
+    private double FallbackRatio() => _lastKnownRatio is { } known
+        ? (known > 0 ? known : FrameChange.MinChangedRatio)
+        : 1;
 
     public void Dispose()
     {
@@ -235,10 +259,13 @@ internal sealed class FrameComparer : IDisposable
 }
 
 /// <summary>A frame's pending compare result, read once on first use.</summary>
-internal sealed class FrameEstimate(FrameComparer comparer, ReadbackTicket ticket, bool first)
+internal sealed class FrameEstimate(FrameComparer comparer, ReadbackTicket? current, ReadbackTicket? delayed, bool first, bool afterPause)
 {
     private double? _ratio;
 
-    /// <summary>The frame's dirty ratio (0 = identical to the previous frame). Reads the GPU's answer the first time.</summary>
-    public double Ratio => _ratio ??= comparer.Resolve(ticket, first);
+    /// <summary>The 1-frame-delayed dirty ratio (0 = identical to the previous frame). Non-blocking.</summary>
+    public double Ratio => _ratio ??= comparer.Resolve(delayed, first, afterPause);
+
+    /// <summary>Synchronous exact ratio for this frame's own compare pass (GPU unit tests only).</summary>
+    internal double ExactRatioForTest() => comparer.ResolveNowForTest(current, first);
 }

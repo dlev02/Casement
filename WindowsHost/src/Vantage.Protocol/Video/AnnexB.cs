@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using Vantage.Protocol.Messages;
+using Vantage.Protocol.Wire;
 
 namespace Vantage.Protocol.Video;
 
@@ -72,41 +74,181 @@ public sealed record AccessUnit(byte[] Avcc, byte[]? Sps, byte[]? Pps, bool IsKe
 }
 
 /// <summary>
+/// One access unit converted in a single pass into an <see cref="ArrayPool{T}"/>-backed buffer
+/// (optionally leaving <see cref="PrefixOffset"/> bytes at the start for frame + video headers).
+/// </summary>
+public readonly record struct PooledAccessUnit(
+    PooledBuffer Buffer,
+    int PrefixOffset,
+    int AvccLength,
+    byte[]? Sps,
+    byte[]? Pps,
+    bool IsKeyframe,
+    byte[]? Vps = null) : IDisposable
+{
+    /// <summary>The AVCC payload slice inside <see cref="Buffer"/>.</summary>
+    public ReadOnlyMemory<byte> Avcc => Buffer.Memory.Slice(PrefixOffset, AvccLength);
+
+    /// <summary>The parameter sets in wire order, or null if any required set is missing.</summary>
+    public byte[][]? ParameterSets(VideoCodec codec) => codec == VideoCodec.Hevc
+        ? Vps is not null && Sps is not null && Pps is not null ? [Vps, Sps, Pps] : null
+        : Sps is not null && Pps is not null ? [Sps, Pps] : null;
+
+    /// <summary>Returns the underlying pooled buffer.</summary>
+    public void Dispose() => Buffer.Dispose();
+}
+
+/// <summary>
 /// Annex-B ↔ AVCC conversion for H.264 and HEVC (spec §6 videoFrame, §5.2 VideoConfig). The
 /// overloads without a codec are H.264.
 /// </summary>
 public static class AnnexB
 {
+    private static ReadOnlySpan<byte> StartCode3 => [0, 0, 1];
+
     /// <summary>
-    /// Splits Annex-B data (3- or 4-byte start codes) into NAL units, without start codes and
-    /// without the zero bytes that trail a unit before the next 4-byte start code.
+    /// Splits Annex-B data (3- or 4-byte start codes) into NAL units using SIMD
+    /// <c>Span&lt;byte&gt;.IndexOf([0, 0, 1])</c>, without start codes and without the zero bytes
+    /// that trail a unit before the next 4-byte start code.
     /// </summary>
     public static List<ReadOnlyMemory<byte>> SplitNalUnits(ReadOnlyMemory<byte> data)
     {
         var units = new List<ReadOnlyMemory<byte>>();
         var span = data.Span;
+        var pos = 0;
         var start = -1;
-        var i = 0;
-        while (i + 2 < span.Length)
+        while (pos < span.Length)
         {
-            if (span[i] == 0 && span[i + 1] == 0 && span[i + 2] == 1)
+            var found = span[pos..].IndexOf(StartCode3);
+            if (found < 0) break;
+            var match = pos + found;
+            if (start >= 0)
             {
-                if (start >= 0) units.Add(Trim(data[start..i]));
-                i += 3;
-                start = i;
-                continue;
+                var end = match;
+                while (end > start && span[end - 1] == 0) end--;
+                if (end > start) units.Add(data[start..end]);
             }
-            i++;
+            pos = match + 3;
+            start = pos;
         }
-        if (start >= 0 && start < span.Length) units.Add(Trim(data[start..]));
-        units.RemoveAll(u => u.IsEmpty);
-        return units;
-
-        static ReadOnlyMemory<byte> Trim(ReadOnlyMemory<byte> unit)
+        if (start >= 0 && start < span.Length)
         {
-            var end = unit.Length;
-            while (end > 0 && unit.Span[end - 1] == 0) end--;
-            return unit[..end];
+            var end = span.Length;
+            while (end > start && span[end - 1] == 0) end--;
+            if (end > start) units.Add(data[start..end]);
+        }
+        return units;
+    }
+
+    /// <summary>
+    /// Single-pass SIMD Annex-B → AVCC conversion directly into an <see cref="ArrayPool{T}"/>
+    /// buffer, leaving <paramref name="prefixOffset"/> leading bytes reserved for wire headers.
+    /// Caller owns the returned <see cref="PooledAccessUnit.Buffer"/> and must dispose it.
+    /// </summary>
+    public static PooledAccessUnit ToPooledAvcc(ReadOnlySpan<byte> annexB, VideoCodec codec, int prefixOffset = 0, bool keepSei = false, bool keyframeHint = false)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(prefixOffset);
+        var hevc = codec == VideoCodec.Hevc;
+        byte[]? vps = null, sps = null, pps = null;
+        var keyframe = keyframeHint;
+        var rented = ArrayPool<byte>.Shared.Rent(Math.Max(prefixOffset + annexB.Length + 64, 256));
+        var writePos = prefixOffset;
+        try
+        {
+            var pos = 0;
+            var start = -1;
+            while (pos < annexB.Length)
+            {
+                var found = annexB[pos..].IndexOf(StartCode3);
+                if (found < 0) break;
+                var match = pos + found;
+                if (start >= 0) ProcessNal(annexB, start, match);
+                pos = match + 3;
+                start = pos;
+            }
+            if (start >= 0 && start < annexB.Length) ProcessNal(annexB, start, annexB.Length);
+            return new PooledAccessUnit(new PooledBuffer(rented, writePos), prefixOffset, writePos - prefixOffset, sps, pps, keyframe, vps);
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+            throw;
+        }
+
+        void ProcessNal(ReadOnlySpan<byte> source, int nalStart, int nalEnd)
+        {
+            while (nalEnd > nalStart && source[nalEnd - 1] == 0) nalEnd--;
+            var length = nalEnd - nalStart;
+            if (length <= 0) return;
+            var nal = source.Slice(nalStart, length);
+            if (hevc)
+            {
+                var type = HevcNalType.Of(nal);
+                switch (type)
+                {
+                    case HevcNalType.Vps: vps ??= nal.ToArray(); return;
+                    case HevcNalType.Sps: sps ??= nal.ToArray(); return;
+                    case HevcNalType.Pps: pps ??= nal.ToArray(); return;
+                    case HevcNalType.AccessUnitDelimiter: return;
+                    case HevcNalType.PrefixSei or HevcNalType.SuffixSei when !keepSei: return;
+                    default:
+                        if (!keyframe && HevcNalType.IsRandomAccess(type)) keyframe = true;
+                        break;
+                }
+            }
+            else
+            {
+                switch (NalType.Of(nal))
+                {
+                    case NalType.Sps: sps ??= nal.ToArray(); return;
+                    case NalType.Pps: pps ??= nal.ToArray(); return;
+                    case NalType.AccessUnitDelimiter: return;
+                    case NalType.Sei when !keepSei: return;
+                    case NalType.Idr: keyframe = true; break;
+                }
+            }
+            var needed = writePos + 4 + length;
+            if (needed > rented.Length)
+            {
+                var grown = ArrayPool<byte>.Shared.Rent(Math.Max(needed, rented.Length * 2));
+                rented.AsSpan(0, writePos).CopyTo(grown);
+                ArrayPool<byte>.Shared.Return(rented);
+                rented = grown;
+            }
+            BinaryPrimitives.WriteUInt32BigEndian(rented.AsSpan(writePos), (uint)length);
+            nal.CopyTo(rented.AsSpan(writePos + 4));
+            writePos = needed;
+        }
+    }
+
+    /// <summary>Extracts raw parameter sets (VPS/SPS/PPS) from an Annex-B sequence header blob.</summary>
+    public static List<byte[]> ExtractParameterSets(ReadOnlySpan<byte> annexB, VideoCodec codec)
+    {
+        var sets = new List<byte[]>(codec == VideoCodec.Hevc ? 3 : 2);
+        var pos = 0;
+        var start = -1;
+        while (pos < annexB.Length)
+        {
+            var found = annexB[pos..].IndexOf(StartCode3);
+            if (found < 0) break;
+            var match = pos + found;
+            if (start >= 0) Collect(annexB, start, match);
+            pos = match + 3;
+            start = pos;
+        }
+        if (start >= 0 && start < annexB.Length) Collect(annexB, start, annexB.Length);
+        return sets;
+
+        void Collect(ReadOnlySpan<byte> source, int nalStart, int nalEnd)
+        {
+            while (nalEnd > nalStart && source[nalEnd - 1] == 0) nalEnd--;
+            if (nalEnd <= nalStart) return;
+            var nal = source[nalStart..nalEnd];
+            var type = NalType.Of(nal, codec);
+            var isParam = codec == VideoCodec.Hevc
+                ? type is HevcNalType.Vps or HevcNalType.Sps or HevcNalType.Pps
+                : type is NalType.Sps or NalType.Pps;
+            if (isParam) sets.Add(nal.ToArray());
         }
     }
 

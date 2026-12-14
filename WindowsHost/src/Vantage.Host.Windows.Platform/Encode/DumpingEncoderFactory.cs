@@ -41,6 +41,8 @@ public sealed class DumpingEncoderFactory(IVideoEncoderFactory inner, string pat
     {
         private IEncodedFrameSink? _sink;
 
+        public int MaxInFlight => inner.MaxInFlight;
+
         public void Start(IEncodedFrameSink sink)
         {
             _sink = sink;

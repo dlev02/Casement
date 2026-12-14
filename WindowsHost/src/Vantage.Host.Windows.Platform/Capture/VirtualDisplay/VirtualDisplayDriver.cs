@@ -17,6 +17,9 @@ public interface IVirtualDisplayDriver : IDisposable
     /// <summary>Removes the monitor with that GUID; false when the driver didn't have it.</summary>
     bool Remove(Guid monitorId);
 
+    /// <summary>Tells the driver which GPU renders virtual monitors (DXGI adapter LUID); false if unsupported or refused.</summary>
+    bool SetRenderAdapter(long adapterLuid) => false;
+
     /// <summary>Resets the driver's watchdog; false when the driver has gone (uninstalled, restarted).</summary>
     bool Ping();
 }
@@ -85,6 +88,10 @@ public sealed class VirtualDisplayDriver : IVirtualDisplayDriver
 
     /// <inheritdoc />
     public bool Remove(Guid monitorId) => Control(VirtualDisplayProtocol.Remove, VirtualDisplayProtocol.EncodeRemove(monitorId), 0) is not null;
+
+    /// <inheritdoc />
+    public bool SetRenderAdapter(long adapterLuid) =>
+        Control(VirtualDisplayProtocol.SetRenderAdapter, VirtualDisplayProtocol.EncodeRenderAdapter(adapterLuid), 0) is not null;
 
     /// <inheritdoc />
     public bool Ping() => Control(VirtualDisplayProtocol.Ping, [], 0) is not null;

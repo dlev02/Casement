@@ -3,6 +3,7 @@ using Vantage.Protocol.Adaptive;
 using Vantage.Protocol.Messages;
 using Vantage.Protocol.Transport;
 using Vantage.Protocol.Video;
+using Vantage.Protocol.Wire;
 
 namespace Vantage.Protocol.Host;
 
@@ -40,6 +41,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private readonly IVideoEncoder _encoder;
     private readonly ICaptureStream _capture;
     private readonly int _targetFps;
+    private readonly int _maxInFlight;
     private readonly AdaptiveController _adaptive;
     private readonly IVideoLane _lane;
     private readonly SerialQueue _queue;
@@ -48,15 +50,16 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private readonly ILogger _log;
     private readonly ITimer _stall;
     private readonly ITimer _sharpen;
+    private readonly List<InFlightEncode> _inFlight = new(2);
     private ICapturedFrame? _latest;
+    private bool _latestObserved;
     private bool _pendingEncode;
     private long _lastEncodeId;
-    private long? _inFlight;
-    private DateTimeOffset _inFlightDeadline;
-    private long _stallArmedFor;
-    private bool _inFlightForced; // the encode in flight was asked to be an IDR
-    private long _sharpenArmedFor; // which arming of the idle timer counts (bumped by every other encode)
-    private bool _sharpenDue; // the idle timer fired while an encode was in flight: sharpen once it answers
+    private bool _stallArmed;
+    private bool _sharpenArmed;
+    private bool _sharpenPending;
+    private DateTimeOffset _sharpenDueAt;
+    private bool _sharpenDue; // the idle timer fired while an encode was in flight: sharpen once idle
     private bool _needsKeyframe = true;
     private bool _configSent;
     private byte[][]? _lastParameterSets;
@@ -70,6 +73,8 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private int _currentFps;
     private int _currentMaxQP; // what the encoder was last told
     private bool _disposed;
+
+    private readonly record struct InFlightEncode(long Id, DateTimeOffset Deadline, bool Forced);
 
     /// <param name="encoder">Made for <paramref name="capture"/> and not yet started; the pipeline starts and disposes it.</param>
     /// <param name="capture">The capture the frames come from (its frame rate follows the adaptive controller).</param>
@@ -89,6 +94,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _capture = capture;
         Codec = codec;
         _targetFps = targetFps;
+        _maxInFlight = Math.Max(1, encoder.MaxInFlight);
         _adaptive = adaptive;
         _lane = lane;
         _queue = queue;
@@ -99,16 +105,8 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _currentFps = targetFps;
         _currentMaxQP = adaptive.MaxQP;
         _startBitrate = adaptive.BitrateKbps;
-        _stall = time.CreateTimer(_ =>
-        {
-            var encodeId = Volatile.Read(ref _stallArmedFor);
-            _queue.Post(() => StallAsync(encodeId));
-        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _sharpen = time.CreateTimer(_ =>
-        {
-            var armed = Volatile.Read(ref _sharpenArmedFor);
-            _queue.Post(() => SharpenAsync(armed));
-        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _stall = time.CreateTimer(_ => _queue.Post(StallAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _sharpen = time.CreateTimer(_ => _queue.Post(SharpenAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>The codec on the wire.</summary>
@@ -153,42 +151,33 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>Starts the encoder; its output comes back through this pipeline.</summary>
     public void Start() => _encoder.Start(new Sink(this));
 
-    /// <summary>A frame from the capture (ownership passes here). Encodes it, or keeps it as the latest for when the encoder is free.</summary>
+    /// <summary>A frame from the capture (ownership passes here). Checks capacity before evaluating DirtyRatio, then encodes or keeps it as the latest.</summary>
     public async Task IngestAsync(ICapturedFrame frame)
     {
-        if (_disposed)
+        if (_disposed || _failed)
         {
             frame.Dispose();
             return;
         }
-        var fps = Math.Min(_adaptive.Observe(frame.DirtyRatio), _targetFps);
-        if (_adaptive.Mode != _loggedMode)
-        {
-            _loggedMode = _adaptive.Mode;
-            _log.LogInformation("video mode {Mode} (max QP {QP}); {Skipped} unchanged frames skipped so far",
-                                _loggedMode == EncodingMode.Text ? "text" : "motion", _adaptive.MaxQP, _idleSkipped);
-        }
-        if (fps != _currentFps)
-        {
-            _currentFps = fps;
-            _capture.SetFrameRate(fps);
-            _encoder.SetFrameRate(fps);
-        }
-        // The ceiling reaches the encoder just before the next encode (EncodeLatestAsync), so a
-        // sharpening encode in flight keeps its own.
         var previous = _latest;
         _latest = frame;
+        _latestObserved = false;
         previous?.Dispose();
 
-        // Idle suppression: skip a static frame, but always honour a pending keyframe.
-        if (frame.DirtyRatio <= HostSessionCore.IdleDirtyRatio && !_needsKeyframe && _framesSent > 0)
-        {
-            _idleSkipped++;
-            return;
-        }
-        if (_inFlight is not null)
+        // Check pipeline and connection capacity before spending GPU/CPU work computing DirtyRatio.
+        if (_inFlight.Count >= _maxInFlight)
         {
             _pendingEncode = true;
+            return;
+        }
+        if (_lane.TryMarkBacklogged())
+        {
+            if (!_needsKeyframe)
+            {
+                _needsKeyframe = true;
+                if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
+            }
+            _pendingEncode = true; // LaneDrainedAsync brings it back
             return;
         }
         await EncodeLatestAsync().ConfigureAwait(false);
@@ -198,13 +187,13 @@ internal sealed class VideoPipeline : IAsyncDisposable
     public async Task RequestKeyframeAsync()
     {
         _needsKeyframe = true;
-        if (_inFlight is null) await EncodeLatestAsync().ConfigureAwait(false);
+        if (_inFlight.Count < _maxInFlight) await EncodeLatestAsync().ConfigureAwait(false);
     }
 
     /// <summary>The video lane emptied after refusing a frame: a due IDR can go now.</summary>
     public async Task LaneDrainedAsync()
     {
-        if (_needsKeyframe && _inFlight is null) await EncodeLatestAsync().ConfigureAwait(false);
+        if ((_needsKeyframe || _pendingEncode) && _inFlight.Count < _maxInFlight) await EncodeLatestAsync().ConfigureAwait(false);
     }
 
     /// <summary>Input arrived: the adaptive controller holds motion rate for a moment.</summary>
@@ -260,12 +249,45 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// </summary>
     private async Task EncodeLatestAsync(bool sharpening = false)
     {
-        if (_disposed || _failed || _latest is not { } frame || _inFlight is not null) return;
-        if (_needsKeyframe && _lane.IsVideoBacklogged)
+        if (_disposed || _failed || _latest is not { } frame || _inFlight.Count >= _maxInFlight) return;
+        if (sharpening && _inFlight.Count > 0) return;
+        if (_lane.TryMarkBacklogged())
         {
+            if (!_needsKeyframe && !sharpening)
+            {
+                _needsKeyframe = true;
+                if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
+            }
             _pendingEncode = true; // LaneDrainedAsync brings it back
             return;
         }
+
+        if (!_latestObserved)
+        {
+            _latestObserved = true;
+            var dirtyRatio = frame.DirtyRatio;
+            var fps = Math.Min(_adaptive.Observe(dirtyRatio), _targetFps);
+            if (_adaptive.Mode != _loggedMode)
+            {
+                _loggedMode = _adaptive.Mode;
+                _log.LogInformation("video mode {Mode} (max QP {QP}); {Skipped} unchanged frames skipped so far",
+                                    _loggedMode == EncodingMode.Text ? "text" : "motion", _adaptive.MaxQP, _idleSkipped);
+            }
+            if (fps != _currentFps)
+            {
+                _currentFps = fps;
+                _capture.SetFrameRate(fps);
+                _encoder.SetFrameRate(fps);
+            }
+            // Idle suppression: skip a static frame, but always honour a pending keyframe.
+            if (!sharpening && dirtyRatio <= HostSessionCore.IdleDirtyRatio && !_needsKeyframe && _framesSent > 0)
+            {
+                _idleSkipped++;
+                _pendingEncode = false;
+                return;
+            }
+        }
+
         _pendingEncode = false;
         var force = _needsKeyframe;
         _needsKeyframe = false;
@@ -282,22 +304,44 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _sharpenDue = false;
         if (!sharpening) ArmSharpen(idleQP is not null);
         var encodeId = ++_lastEncodeId;
-        _inFlight = encodeId;
-        _inFlightForced = force;
-        _inFlightDeadline = _time.GetUtcNow() + EncodeStallLimit;
-        Volatile.Write(ref _stallArmedFor, encodeId);
-        _stall.Change(EncodeStallLimit, Timeout.InfiniteTimeSpan);
+        var deadline = _time.GetUtcNow() + EncodeStallLimit;
+        _inFlight.Add(new InFlightEncode(encodeId, deadline, force));
+        EnsureStallTimerArmed();
         try
         {
             await _encoder.EncodeAsync(frame, force, encodeId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            if (_inFlight == encodeId) Returned();
+            RemoveInFlight(encodeId, out _);
             if (force) _needsKeyframe = true;
             _log.LogError("encode failed: {Error}", error.Message);
             NoteFailure("encode failed: " + error.Message);
         }
+    }
+
+    private void EnsureStallTimerArmed()
+    {
+        if (_stallArmed || _inFlight.Count == 0) return;
+        var delay = _inFlight[0].Deadline - _time.GetUtcNow();
+        if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+        _stallArmed = true;
+        _stall.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private bool RemoveInFlight(long encodeId, out InFlightEncode removed)
+    {
+        for (var i = 0; i < _inFlight.Count; i++)
+        {
+            if (_inFlight[i].Id == encodeId)
+            {
+                removed = _inFlight[i];
+                _inFlight.RemoveAt(i);
+                return true;
+            }
+        }
+        removed = default;
+        return false;
     }
 
     /// <summary>
@@ -320,24 +364,46 @@ internal sealed class VideoPipeline : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Starts the still-picture wait over (or, for a preset without the pass, just cancels it).</summary>
+    /// <summary>Updates the still-picture deadline without per-frame timer churn.</summary>
     private void ArmSharpen(bool arm)
     {
-        Volatile.Write(ref _sharpenArmedFor, _sharpenArmedFor + 1);
-        _sharpen.Change(arm ? IdleSharpenDelay : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        if (!arm)
+        {
+            _sharpenPending = false;
+            _sharpenDue = false;
+            return;
+        }
+        _sharpenPending = true;
+        _sharpenDueAt = _time.GetUtcNow() + IdleSharpenDelay;
+        if (!_sharpenArmed)
+        {
+            _sharpenArmed = true;
+            _sharpen.Change(IdleSharpenDelay, Timeout.InfiniteTimeSpan);
+        }
     }
 
     /// <summary>
-    /// The picture has been still for <see cref="IdleSharpenDelay"/> since arming
-    /// <paramref name="armed"/>. With nothing in flight the last frame is encoded once more under the
-    /// idle ceiling; with an encode in flight it waits for that answer; a changed frame waiting (which
-    /// arms the timer again when it encodes) or a newer arming makes this one moot. Never retried: a
-    /// sharpening encode that is skipped or dropped leaves the picture as it was.
+    /// The idle sharpen timer fired. If the screen has stayed still past <see cref="IdleSharpenDelay"/>
+    /// since the last non-sharpening encode, runs one sharpening re-encode; otherwise re-arms for the
+    /// remaining wait without per-frame timer resets.
     /// </summary>
-    private async Task SharpenAsync(long armed)
+    private async Task SharpenAsync()
     {
-        if (_disposed || armed != _sharpenArmedFor || _adaptive.IdleMaxQP is null || _latest is null || _pendingEncode) return;
-        if (_inFlight is not null)
+        _sharpenArmed = false;
+        if (_disposed || !_sharpenPending || _adaptive.IdleMaxQP is null || _latest is null || _pendingEncode)
+        {
+            _sharpenPending = false;
+            return;
+        }
+        var remaining = _sharpenDueAt - _time.GetUtcNow();
+        if (remaining > TimeSpan.Zero)
+        {
+            _sharpenArmed = true;
+            _sharpen.Change(remaining, Timeout.InfiniteTimeSpan);
+            return;
+        }
+        _sharpenPending = false;
+        if (_inFlight.Count > 0)
         {
             _sharpenDue = true;
             return;
@@ -345,72 +411,150 @@ internal sealed class VideoPipeline : IAsyncDisposable
         await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
     }
 
-    /// <summary>The encode in flight is done with (output, skipped, failed to queue, or given up on).</summary>
-    private void Returned()
-    {
-        _inFlight = null;
-        _stall.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-    }
-
-    /// <summary>The encoder answered encode <paramref name="encodeId"/>; only the encode in flight is listened to.</summary>
+    /// <summary>The encoder answered encode <paramref name="encodeId"/>; only encodes still in flight are accepted.</summary>
     private async Task EmitAsync(long encodeId, EncodedFrame? output)
     {
-        if (_disposed) return;
-        if (_inFlight != encodeId)
+        if (_disposed)
+        {
+            output?.Dispose();
+            return;
+        }
+        if (!RemoveInFlight(encodeId, out var finished))
         {
             // An encode given up on (or one whose EncodeAsync threw) answered after all: the picture has
             // moved on to a keyframe, so this frame is dropped and the current encode's state left alone.
+            output?.Dispose();
             _log.LogInformation("encode {Id} answered after it was given up on; {What} dropped", encodeId, output is null ? "the skip" : "its frame");
             return;
         }
-        var wasForced = _inFlightForced;
-        Returned();
         _failuresInARow = 0; // it answered: a frame, or one rate control left out
         if (output is not null) Send(output);
-        else if (wasForced) _needsKeyframe = true; // the IDR it was asked for never came: the next encode is one
-        if (_pendingEncode || (_needsKeyframe && _latest is not null)) await EncodeLatestAsync().ConfigureAwait(false);
-        else if (_sharpenDue) await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
+        else if (finished.Forced) _needsKeyframe = true; // the IDR it was asked for never came: the next encode is one
+        if (_pendingEncode || (_needsKeyframe && _latest is not null && _inFlight.Count < _maxInFlight)) await EncodeLatestAsync().ConfigureAwait(false);
+        else if (_sharpenDue && _inFlight.Count == 0) await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The stall timer fired for encode <paramref name="encodeId"/>. When that encode is still in flight
-    /// and its <see cref="EncodeStallLimit"/> has really passed, it is given up on and the latest frame
-    /// re-encoded as a keyframe. A timeout queued behind the answer that finished its encode finds a
-    /// newer encode (or none) in flight and does nothing; one that ran early is armed again for the rest.
+    /// The stall timer fired. Checks the oldest in-flight encode against its deadline; if it has
+    /// expired, abandons it, forces a keyframe, and re-arms for any remaining in-flight encodes.
     /// </summary>
-    private async Task StallAsync(long encodeId)
+    private async Task StallAsync()
     {
-        if (_disposed || _inFlight != encodeId) return;
-        var remaining = _inFlightDeadline - _time.GetUtcNow();
+        _stallArmed = false;
+        if (_disposed || _inFlight.Count == 0) return;
+        var now = _time.GetUtcNow();
+        var oldest = _inFlight[0];
+        var remaining = oldest.Deadline - now;
         if (remaining > TimeSpan.Zero)
         {
+            _stallArmed = true;
             _stall.Change(remaining, Timeout.InfiniteTimeSpan);
             return;
         }
+        _inFlight.RemoveAt(0);
         _stalls++;
         _log.LogWarning("encode {Id} returned nothing for {Ms} ms ({Count} stalls so far); giving up on it and forcing a keyframe",
-                        encodeId, (int)EncodeStallLimit.TotalMilliseconds, _stalls);
-        Returned();
+                        oldest.Id, (int)EncodeStallLimit.TotalMilliseconds, _stalls);
         _needsKeyframe = true;
+        if (_inFlight.Count > 0) EnsureStallTimerArmed();
         if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
         await EncodeLatestAsync().ConfigureAwait(false);
     }
 
     private void Send(EncodedFrame output)
     {
-        AccessUnit unit;
+        // Fast path: encoder already converted Annex-B → AVCC in a single pass into a pooled wire buffer.
+        if (output.Format == NalFormat.Avcc && output.WireBuffer is { } preFramed)
+        {
+            if (output.Data.Length == 0)
+            {
+                preFramed.Dispose();
+                return;
+            }
+            if (output.IsKeyframe && WireParameterSets(null, null, null, output.ParameterSets) is { } preSets
+                && (!_configSent || _lastParameterSets is null || !SameSets(preSets, _lastParameterSets)))
+            {
+                _lane.PostVideo(new VideoConfig
+                {
+                    Codec = Codec,
+                    Width = output.Width,
+                    Height = output.Height,
+                    ParameterSets = preSets,
+                    NalLengthSize = 4,
+                    Fps = _currentFps,
+                }, droppable: false);
+                _lastParameterSets = preSets;
+                _configSent = true;
+            }
+            if (!_configSent)
+            {
+                _needsKeyframe = true;
+                preFramed.Dispose();
+                return;
+            }
+            var preFrame = new VideoFrame
+            {
+                Sequence = _sequence++,
+                CaptureNanos = output.CaptureNanos,
+                IsKeyframe = output.IsKeyframe,
+                Width = (uint)output.Width,
+                Height = (uint)output.Height,
+                Data = output.Data,
+            };
+            if (_lane.PostVideoFrame(preFrame, preFramed, droppable: !output.IsKeyframe))
+            {
+                if (_framesSent == 0) FirstFrameSent?.Invoke();
+                _framesSent++;
+                return;
+            }
+            _needsKeyframe = true;
+            if (_adaptive.NoteBacklog() is { } preBitrate) SetBitrate(preBitrate);
+            return;
+        }
+
+        // Standard path: Annex-B (single-pass SIMD into pooled wire buffer) or unpooled AVCC.
+        PooledBuffer? pooledWire = null;
+        ReadOnlyMemory<byte> avcc;
+        bool isKeyframe;
+        byte[]? vps = null, sps = null, pps = null;
         try
         {
-            unit = output.Format == NalFormat.AnnexB ? AnnexB.ToAccessUnit(output.Data, Codec) : AnnexB.FromUnits(AnnexB.SplitAvcc(output.Data), Codec);
+            if (output.Format == NalFormat.AnnexB)
+            {
+                var pooledAu = AnnexB.ToPooledAvcc(output.Data.Span, Codec, prefixOffset: VideoFrame.WireHeaderLength);
+                pooledWire = pooledAu.Buffer;
+                avcc = pooledAu.Avcc;
+                isKeyframe = pooledAu.IsKeyframe;
+                vps = pooledAu.Vps;
+                sps = pooledAu.Sps;
+                pps = pooledAu.Pps;
+            }
+            else
+            {
+                var unit = AnnexB.FromUnits(AnnexB.SplitAvcc(output.Data), Codec);
+                avcc = unit.Avcc;
+                isKeyframe = unit.IsKeyframe;
+                vps = unit.Vps;
+                sps = unit.Sps;
+                pps = unit.Pps;
+            }
         }
         catch (FormatException error)
         {
+            pooledWire?.Dispose();
+            output.Dispose();
             _log.LogError("encoder output didn't parse: {Error}", error.Message);
             _needsKeyframe = true;
             return;
         }
-        if (unit.Avcc.Length == 0) return;
-        if (unit.IsKeyframe && WireParameterSets(unit, output.ParameterSets) is { } sets
+        output.Dispose();
+
+        if (avcc.Length == 0)
+        {
+            pooledWire?.Dispose();
+            return;
+        }
+        if (isKeyframe && WireParameterSets(vps, sps, pps, output.ParameterSets) is { } sets
             && (!_configSent || _lastParameterSets is null || !SameSets(sets, _lastParameterSets)))
         {
             _lane.PostVideo(new VideoConfig
@@ -429,18 +573,19 @@ internal sealed class VideoPipeline : IAsyncDisposable
         {
             // The client can't decode anything before a videoConfig: wait for an IDR.
             _needsKeyframe = true;
+            pooledWire?.Dispose();
             return;
         }
         var frame = new VideoFrame
         {
             Sequence = _sequence++,
             CaptureNanos = output.CaptureNanos,
-            IsKeyframe = unit.IsKeyframe,
+            IsKeyframe = isKeyframe,
             Width = (uint)output.Width,
             Height = (uint)output.Height,
-            Data = unit.Avcc,
+            Data = avcc,
         };
-        if (_lane.PostVideo(frame, droppable: !unit.IsKeyframe))
+        if (_lane.PostVideoFrame(frame, pooledWire, droppable: !isKeyframe))
         {
             if (_framesSent == 0) FirstFrameSent?.Invoke();
             _framesSent++;
@@ -456,18 +601,18 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <c>[VPS, SPS, PPS]</c>), each from the AU or else from what the encoder handed over beside
     /// it; null while any is missing.
     /// </summary>
-    private byte[][]? WireParameterSets(AccessUnit unit, IReadOnlyList<byte[]>? side)
+    private byte[][]? WireParameterSets(byte[]? unitVps, byte[]? unitSps, byte[]? unitPps, IReadOnlyList<byte[]>? side)
     {
         byte[]? Side(int type) => side?.FirstOrDefault(p => NalType.Of(p, Codec) == type);
         if (Codec == VideoCodec.Hevc)
         {
-            var vps = unit.Vps ?? Side(HevcNalType.Vps);
-            var hevcSps = unit.Sps ?? Side(HevcNalType.Sps);
-            var hevcPps = unit.Pps ?? Side(HevcNalType.Pps);
+            var vps = unitVps ?? Side(HevcNalType.Vps);
+            var hevcSps = unitSps ?? Side(HevcNalType.Sps);
+            var hevcPps = unitPps ?? Side(HevcNalType.Pps);
             return vps is not null && hevcSps is not null && hevcPps is not null ? [vps, hevcSps, hevcPps] : null;
         }
-        var sps = unit.Sps ?? Side(NalType.Sps);
-        var pps = unit.Pps ?? Side(NalType.Pps);
+        var sps = unitSps ?? Side(NalType.Sps);
+        var pps = unitPps ?? Side(NalType.Pps);
         return sps is not null && pps is not null ? [sps, pps] : null;
     }
 
@@ -477,7 +622,10 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>Forwards encoder output onto the session queue; a replaced pipeline's late output is ignored there.</summary>
     private sealed class Sink(VideoPipeline pipeline) : IEncodedFrameSink
     {
-        public void OnFrame(long encodeId, EncodedFrame frame) => pipeline._queue.Post(() => pipeline.EmitAsync(encodeId, frame));
+        public void OnFrame(long encodeId, EncodedFrame frame)
+        {
+            if (!pipeline._queue.Post(() => pipeline.EmitAsync(encodeId, frame))) frame.Dispose();
+        }
 
         public void OnFrameSkipped(long encodeId) => pipeline._queue.Post(() => pipeline.EmitAsync(encodeId, null));
 

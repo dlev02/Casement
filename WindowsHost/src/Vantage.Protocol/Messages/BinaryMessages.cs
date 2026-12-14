@@ -23,6 +23,8 @@ public interface IBinaryMessage : IMessage
 public sealed record VideoFrame : IBinaryMessage
 {
     public const int HeaderLength = 25;
+    /// <summary>Total leading header bytes on the wire (<c>Frame.HeaderLength + VideoFrame.HeaderLength</c>).</summary>
+    public const int WireHeaderLength = Frame.HeaderLength + HeaderLength;
     MessageKind IMessage.Kind => MessageKind.VideoFrame;
 
     /// <summary>Per encoder, from 0, +1 per frame.</summary>
@@ -37,7 +39,8 @@ public sealed record VideoFrame : IBinaryMessage
 
     public int EncodedLength => HeaderLength + Data.Length;
 
-    public void Encode(Span<byte> destination)
+    /// <summary>Writes the 25-byte <c>VideoFrame</c> payload header (without the AVCC data).</summary>
+    public void WritePayloadHeader(Span<byte> destination)
     {
         var writer = new LittleEndianWriter(destination);
         writer.Write(Sequence);
@@ -45,7 +48,19 @@ public sealed record VideoFrame : IBinaryMessage
         writer.Write(IsKeyframe);
         writer.Write(Width);
         writer.Write(Height);
-        writer.WriteBytes(Data.Span);
+    }
+
+    /// <summary>Writes the 8-byte wire frame header plus 25-byte <c>VideoFrame</c> header into the first 33 bytes of a pre-framed buffer.</summary>
+    public void WriteWireHeaders(Span<byte> destination)
+    {
+        Frame.WriteHeader(destination, (byte)MessageKind.VideoFrame, (uint)EncodedLength);
+        WritePayloadHeader(destination.Slice(Frame.HeaderLength, HeaderLength));
+    }
+
+    public void Encode(Span<byte> destination)
+    {
+        WritePayloadHeader(destination);
+        Data.Span.CopyTo(destination[HeaderLength..]);
     }
 
     /// <summary>Decodes; <see cref="Data"/> slices <paramref name="payload"/> (no copy).</summary>

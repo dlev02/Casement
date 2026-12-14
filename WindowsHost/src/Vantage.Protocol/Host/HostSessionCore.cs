@@ -71,7 +71,8 @@ public sealed class HostSessionCore
     // The capture lifecycle (what is wanted, restarts, sleep, the watchdog) is the supervisor's; the
     // session runs its steps and owns the capture, encoder and connection they act on.
     private readonly CaptureSupervisor _supervisor;
-    private CancellationTokenSource? _ticker;
+    private readonly ITimer _ticker;
+    private bool _tickerRunning;
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
     private int _captureGeneration; // frames and stops can both arrive after a replacement starts
     private int _desktopRevision;
@@ -82,6 +83,11 @@ public sealed class HostSessionCore
     private bool _monitoring;
     private IInputSink? _input;
     private DateTimeOffset? _textSettleUntil;
+    private readonly Queue<IMessage> _deferredInput = new();
+    private readonly ITimer _settleTimer;
+    private bool _settleArmed;
+    private readonly Lock _pointerLock = new();
+    private readonly PointerMoveCoalescer _moveCoalescer = new();
     private IDisposable? _clipboardWatch;
     /// <summary>The clipboard as the session started has gone to the device (once; capture restarts don't resend it).</summary>
     private bool _sentInitialClipboard;
@@ -108,6 +114,8 @@ public sealed class HostSessionCore
         _queue = new SerialQueue(_log);
         _supervisor = new CaptureSupervisor(_env.Time, _log);
         _display = new DisplayChoice(Id, () => Fingerprint, listener.DisplayHolds, _env.Screen, _env.Time, _log);
+        _ticker = _env.Time.CreateTimer(_ => _queue.Post(TickSupervisorAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _settleTimer = _env.Time.CreateTimer(_ => _queue.Post(FlushDeferredInput), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _connection.VideoDrained += () => _queue.Post(OnVideoDrained);
     }
 
@@ -302,6 +310,21 @@ public sealed class HostSessionCore
                 case UndecodableMessage bad:
                     if (undecodable++ < 5) _log.LogError("dropping a {Kind} that didn't decode: {Error}", bad.MessageKind, bad.Error.Message);
                     continue;
+                case PointerEvent move when PointerMoveCoalescer.IsCoalescable(move.Action):
+                    PointerEvent? flushed;
+                    bool merged;
+                    lock (_pointerLock) merged = _moveCoalescer.Enqueue(move, out flushed);
+                    if (flushed is not null)
+                    {
+                        try { await _queue.RunAsync(() => InjectPointerMoveAsync(flushed)).ConfigureAwait(false); }
+                        catch (Exception error) when (error is not OperationCanceledException)
+                        {
+                            if (_connection.IsClosed) return;
+                            _log.LogError("handling PointerEvent failed: {Error}", error.Message);
+                        }
+                    }
+                    if (!merged) _queue.Post(FlushPendingPointerMove);
+                    continue;
             }
             try
             {
@@ -337,6 +360,7 @@ public sealed class HostSessionCore
 
     private async Task HandleAsync(IMessage message)
     {
+        FlushPendingPointerMove();
         switch (message)
         {
             case SelectDisplay select:
@@ -352,29 +376,32 @@ public sealed class HostSessionCore
                 break;
             case KeyEvent key:
                 _video?.NoteInput();
+                if (_deferredInput.Count > 0)
+                {
+                    _deferredInput.Enqueue(key);
+                    break;
+                }
                 if (key.IsDown && _textSettleUntil is { } settleUntil)
                 {
-                    _textSettleUntil = null;
                     var remaining = settleUntil - _env.Time.GetUtcNow();
                     if (remaining > TimeSpan.Zero)
                     {
-                        try { await Task.Delay(remaining, _env.Time, _ended.Token).ConfigureAwait(false); }
-                        catch (OperationCanceledException) { return; }
-                        if (State != SessionState.Streaming) return;
+                        // Wait off _queue via _settleTimer so capture, video, and pointer input never freeze.
+                        _deferredInput.Enqueue(key);
+                        ArmSettleTimer(remaining);
+                        break;
                     }
+                    _textSettleUntil = null;
                 }
-                if (AdmitsInput(!key.IsDown, isEscape: key.KeyCode == ScanCodes.Escape && key.Modifiers == 0)) _input?.Key(key);
+                InjectKey(key);
                 break;
             case TextInput text:
-                if (AdmitsInput(false) && _input is { } input)
+                if (_deferredInput.Count > 0)
                 {
-                    // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
-                    // Chromium and Electron apps drop keys from a fast burst of typed text. A
-                    // clipboard another app is holding falls back to typing, so nothing is lost.
-                    var pasted = ClipboardPaster.ShouldPaste(text.Text) && _listener.Paster.Paste(text.Text, input);
-                    if (!pasted) input.Text(text.Text);
-                    _textSettleUntil = _env.Time.GetUtcNow() + (pasted ? PasteSettleDelay : TypeTextSettleDelay);
+                    _deferredInput.Enqueue(text);
+                    break;
                 }
+                InjectText(text);
                 break;
             case ClipboardPayload clipboard:
                 if (!clipboard.IsEmpty) _env.Clipboard.Apply(clipboard);
@@ -407,6 +434,103 @@ public sealed class HostSessionCore
                 break;
             default:
                 break; // dictation, modifierState, …: never advertised, ignored
+        }
+    }
+
+    private Task InjectPointerMoveAsync(PointerEvent pointer)
+    {
+        if (State == SessionState.Streaming)
+        {
+            _video?.NoteInput();
+            if (AdmitsInput(false)) _input?.Pointer(pointer);
+        }
+        return Task.CompletedTask;
+    }
+
+    private void FlushPendingPointerMove()
+    {
+        PointerEvent? pending;
+        lock (_pointerLock) pending = _moveCoalescer.Take();
+        if (pending is null || State != SessionState.Streaming) return;
+        _video?.NoteInput();
+        if (AdmitsInput(false)) _input?.Pointer(pending);
+    }
+
+    private void InjectKey(KeyEvent key)
+    {
+        if (AdmitsInput(!key.IsDown, isEscape: key.KeyCode == ScanCodes.Escape && key.Modifiers == 0)) _input?.Key(key);
+    }
+
+    private void InjectText(TextInput text)
+    {
+        if (AdmitsInput(false) && _input is { } input)
+        {
+            // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
+            // Chromium and Electron apps drop keys from a fast burst of typed text. A
+            // clipboard another app is holding falls back to typing, so nothing is lost.
+            var pasted = ClipboardPaster.ShouldPaste(text.Text) && _listener.Paster.Paste(text.Text, input);
+            if (!pasted) input.Text(text.Text);
+            _textSettleUntil = _env.Time.GetUtcNow() + (pasted ? PasteSettleDelay : TypeTextSettleDelay);
+        }
+    }
+
+    private void ArmSettleTimer(TimeSpan delay)
+    {
+        _settleArmed = true;
+        _settleTimer.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void ClearDeferredInput()
+    {
+        _deferredInput.Clear();
+        _textSettleUntil = null;
+        if (_settleArmed)
+        {
+            _settleArmed = false;
+            _settleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void FlushDeferredInput()
+    {
+        _settleArmed = false;
+        if (State != SessionState.Streaming)
+        {
+            _deferredInput.Clear();
+            _textSettleUntil = null;
+            return;
+        }
+        if (_textSettleUntil is { } settleUntil)
+        {
+            var remaining = settleUntil - _env.Time.GetUtcNow();
+            if (remaining > TimeSpan.Zero)
+            {
+                ArmSettleTimer(remaining);
+                return;
+            }
+            _textSettleUntil = null;
+        }
+        while (_deferredInput.Count > 0)
+        {
+            var next = _deferredInput.Dequeue();
+            if (next is KeyEvent key)
+            {
+                InjectKey(key);
+            }
+            else if (next is TextInput text)
+            {
+                InjectText(text);
+                if (_deferredInput.Count > 0 && _textSettleUntil is { } nextUntil)
+                {
+                    var rem = nextUntil - _env.Time.GetUtcNow();
+                    if (rem > TimeSpan.Zero)
+                    {
+                        ArmSettleTimer(rem);
+                        return;
+                    }
+                    _textSettleUntil = null;
+                }
+            }
         }
     }
 
@@ -700,6 +824,8 @@ public sealed class HostSessionCore
                 _env.Power.LockScreen();
                 break;
             case HostCommand.ReleaseAllInput:
+                ClearDeferredInput();
+                lock (_pointerLock) _ = _moveCoalescer.Take();
                 _input?.ReleaseAll();
                 break;
             case HostCommand.RefreshDisplays:
@@ -789,41 +915,22 @@ public sealed class HostSessionCore
     /// <summary>Ticks the supervisor every <see cref="CaptureSupervisor.TickInterval"/> while it wants the clock (capture lost, or up without a frame yet).</summary>
     private void StartTicker()
     {
-        if (_ticker is not null) return;
-        var stop = CancellationTokenSource.CreateLinkedTokenSource(_ended.Token);
-        _ticker = stop;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (!stop.IsCancellationRequested)
-                {
-                    await Task.Delay(CaptureSupervisor.TickInterval, _env.Time, stop.Token).ConfigureAwait(false);
-                    var more = true;
-                    await _queue.RunAsync(async () =>
-                    {
-                        if (!ReferenceEquals(_ticker, stop) || State != SessionState.Streaming)
-                        {
-                            more = false;
-                            return;
-                        }
-                        await ApplyAsync(_supervisor.Tick()).ConfigureAwait(false); // ApplyAsync stops this ticker once the supervisor is done with the clock
-                        more = ReferenceEquals(_ticker, stop);
-                    }).ConfigureAwait(false);
-                    if (!more) return;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // Session over or capture back.
-            }
-        });
+        if (_tickerRunning) return;
+        _tickerRunning = true;
+        _ticker.Change(CaptureSupervisor.TickInterval, CaptureSupervisor.TickInterval);
     }
 
     private void StopTicker()
     {
-        _ticker?.Cancel();
-        _ticker = null;
+        if (!_tickerRunning) return;
+        _tickerRunning = false;
+        _ticker.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    private async Task TickSupervisorAsync()
+    {
+        if (!_tickerRunning || State != SessionState.Streaming) return;
+        await ApplyAsync(_supervisor.Tick()).ConfigureAwait(false);
     }
 
     /// <summary>Capture stopped by itself (or its encoder failed, or it never framed): the session, input, and power carry on; only capture waits.</summary>
@@ -986,6 +1093,10 @@ public sealed class HostSessionCore
             State = SessionState.Closed;
             _listener.AttachTokens.Revoke(this);
             StopTicker();
+            ClearDeferredInput();
+            lock (_pointerLock) _ = _moveCoalescer.Take();
+            _ticker.Dispose();
+            _settleTimer.Dispose();
             if (wasStreaming)
             {
                 _env.Curtain?.SessionEnded(Id);

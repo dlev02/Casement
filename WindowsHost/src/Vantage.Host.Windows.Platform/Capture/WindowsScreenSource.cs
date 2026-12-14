@@ -82,6 +82,7 @@ public sealed class WindowsScreenSource : IScreenSource
                                                  CancellationToken cancellationToken)
     {
         var monitors = DisplayEnumerator.Enumerate(_log);
+        Input.InputBatch.InvalidateVirtualScreen();
         var monitor = monitors.FirstOrDefault(m => m.Info.Id == request.Display.Id)
             ?? throw new CaptureUnavailableException(monitors.Count == 0
                 ? "no displays are active (the monitor may be asleep or switched off)"

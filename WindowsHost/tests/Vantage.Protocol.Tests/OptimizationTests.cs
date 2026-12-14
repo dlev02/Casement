@@ -1,0 +1,433 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Vantage.Protocol.Adaptive;
+using Vantage.Protocol.Audio;
+using Vantage.Protocol.Host;
+using Vantage.Protocol.Input;
+using Vantage.Protocol.Messages;
+using Vantage.Protocol.Transport;
+using Vantage.Protocol.Video;
+using Vantage.Protocol.Wire;
+using Vantage.SyntheticHost;
+
+namespace Vantage.Protocol.Tests;
+
+public class OptimizationTests
+{
+    private static readonly byte[] s_sps = [0x67, 0x64, 0x00, 0x28];
+    private static readonly byte[] s_pps = [0x68, 0xEE, 0x3C];
+    private static readonly byte[] s_aud = [0x09, 0xF0];
+    private static readonly byte[] s_sei = [0x06, 0x05, 0x01, 0xAA];
+    private static readonly byte[] s_idr = [0x65, 0x88, 0x84, 0x00, 0x21];
+    private static readonly byte[] s_slice = [0x41, 0x9A, 0x02, 0x77];
+
+    [Fact]
+    public void SimdPooledAnnexBWireFrameMatchesStandardEncodeByteForByte()
+    {
+        // Mix 3-byte and 4-byte start codes, trailing zeros, AUD, SEI, SPS, PPS, and IDR.
+        byte[] annexB =
+        [
+            0, 0, 1, .. s_aud, 0,
+            0, 0, 0, 1, .. s_sps,
+            0, 0, 1, .. s_pps, 0, 0,
+            0, 0, 0, 1, .. s_sei,
+            0, 0, 1, .. s_idr,
+        ];
+
+        using var pooled = AnnexB.ToPooledAvcc(annexB, VideoCodec.H264, prefixOffset: VideoFrame.WireHeaderLength);
+        Assert.True(pooled.IsKeyframe);
+        Assert.Equal(s_sps, pooled.Sps);
+        Assert.Equal(s_pps, pooled.Pps);
+
+        var frame = new VideoFrame
+        {
+            Sequence = 42,
+            CaptureNanos = 123_456_789,
+            IsKeyframe = pooled.IsKeyframe,
+            Width = 3840,
+            Height = 2160,
+            Data = pooled.Avcc,
+        };
+        frame.WriteWireHeaders(pooled.Buffer.Span);
+
+        var expected = MessageCodec.EncodeFrame(frame);
+        Assert.Equal(expected, pooled.Buffer.Span.ToArray());
+
+        var header = Frame.ReadHeader(pooled.Buffer.Span);
+        Assert.Equal(MessageKind.VideoFrame, header.Kind);
+        Assert.True(header.IsKnownKind);
+        var decoded = Assert.IsType<VideoFrame>(MessageCodec.Decode(header.Kind, pooled.Buffer.Memory[Frame.HeaderLength..]));
+        Assert.Equal(42UL, decoded.Sequence);
+        Assert.True(decoded.IsKeyframe);
+        Assert.Equal([0, 0, 0, (byte)s_idr.Length, .. s_idr], decoded.Data.ToArray());
+
+        // Double-dispose is safe.
+        pooled.Dispose();
+        pooled.Dispose();
+    }
+
+    [Fact]
+    public void SimdPooledAnnexBGrowsBufferWhenManyThreeByteStartCodesExpandLength()
+    {
+        // 400 tiny 1-byte P-slices with 3-byte start codes expand from 4 bytes each to 5 bytes each (+400 > +64 initial headroom).
+        var raw = new List<byte>(1600);
+        for (var i = 0; i < 400; i++) raw.AddRange([0, 0, 1, 0x41]);
+        using var pooled = AnnexB.ToPooledAvcc(raw.ToArray(), VideoCodec.H264, prefixOffset: VideoFrame.WireHeaderLength);
+        Assert.False(pooled.IsKeyframe);
+        Assert.Equal(400 * 5, pooled.AvccLength);
+        var units = AnnexB.SplitAvcc(pooled.Avcc);
+        Assert.Equal(400, units.Count);
+        Assert.All(units, u => Assert.Equal(new byte[] { 0x41 }, u.ToArray()));
+    }
+
+    [Fact]
+    public void EncodeFramePooledMatchesEncodeFrameAcrossBinaryJsonAndEmptyMessages()
+    {
+        IMessage[] messages =
+        [
+            RequestKeyframe.Instance,
+            new PointerEvent { Action = PointerAction.Move, Button = PointerButton.Left, X = 123.5f, Y = 456.25f, Modifiers = KeyModifiers.Shift },
+            new AudioPacket { Sequence = 9, CaptureNanos = 999, FrameCount = 480, Data = new byte[] { 1, 2, 3, 4 } },
+            new VideoConfig { Codec = VideoCodec.Hevc, Width = 3840, Height = 2160, ParameterSets = [s_sps, s_pps], NalLengthSize = 4, Fps = 120 },
+            new Ping { SentAtNanos = 9_007_199_254_740_993 },
+        ];
+        foreach (var message in messages)
+        {
+            using var pooled = MessageCodec.EncodeFramePooled(message);
+            Assert.Equal(MessageCodec.EncodeFrame(message), pooled.Span.ToArray());
+        }
+    }
+
+    [Fact]
+    public void AdaptiveLossCooldownStopsRapidConsecutiveCollapses()
+    {
+        var time = new ManualTime();
+        var adaptive = new AdaptiveController(20_000, time);
+        QualityFeedback Loss(double rtt = 10) => new()
+        {
+            RttMillis = rtt, DecodeMillis = 2, FramesReceived = 15, FramesDropped = 1, QueueDepth = 0, BytesReceived = 1, WindowSeconds = 0.25,
+        };
+
+        Assert.Equal(14_000, adaptive.Apply(Loss()));
+        // Rapid consecutive loss/backlog events within LossCooldown must not stack cuts.
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        Assert.Null(adaptive.Apply(Loss()));
+        Assert.Null(adaptive.NoteBacklog());
+        Assert.Equal(14_000, adaptive.BitrateKbps);
+
+        // Once LossCooldown elapses, a new loss cuts again.
+        time.Advance(AdaptiveController.LossCooldown);
+        Assert.Equal(9_800, adaptive.Apply(Loss()));
+    }
+
+    [Fact]
+    public void AdaptiveUsesRttForProbingHoldAndBufferbloatCongestion()
+    {
+        var time = new ManualTime();
+        var adaptive = new AdaptiveController(20_000, time);
+        QualityFeedback Steady(double rtt) => new()
+        {
+            RttMillis = rtt, DecodeMillis = 2, FramesReceived = 15, FramesDropped = 0, QueueDepth = 0, BytesReceived = 1, WindowSeconds = 0.25,
+        };
+
+        // Establish a 10 ms baseline RTT; steady RTT probes upward normally.
+        time.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal(22_000, adaptive.Apply(Steady(10)));
+
+        // Moderate RTT elevation (+25 ms above baseline) pauses upward probing without cutting.
+        time.Advance(TimeSpan.FromSeconds(3));
+        Assert.Null(adaptive.Apply(Steady(35)));
+        Assert.Equal(22_000, adaptive.BitrateKbps);
+
+        // Severe RTT spike (+85 ms queuing delay) triggers a congestion cut.
+        time.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal(15_399, adaptive.Apply(Steady(95)));
+
+        // A naturally high but steady 100 ms link (zero queuing delay) is NOT penalized.
+        var distant = new AdaptiveController(20_000, time);
+        time.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal(22_000, distant.Apply(Steady(100)));
+        time.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal(24_200, distant.Apply(Steady(100)));
+    }
+
+    [Fact]
+    public void AdaptiveDirtyRatioHysteresisAvoidsModeChatter()
+    {
+        var adaptive = new AdaptiveController(20_000);
+        // Prime smoothed dirty ratio in Motion, then ease down into the deadband [0.015, 0.03] -> stays Motion.
+        for (var i = 0; i < 60; i++) adaptive.Observe(0.1);
+        Assert.Equal(EncodingMode.Motion, adaptive.Mode);
+        for (var i = 0; i < 60; i++) adaptive.Observe(0.02);
+        Assert.Equal(EncodingMode.Motion, adaptive.Mode);
+
+        // Drop below EnterTextThreshold (0.015) -> switches to Text.
+        for (var i = 0; i < 60; i++) adaptive.Observe(0.0);
+        Assert.Equal(EncodingMode.Text, adaptive.Mode);
+
+        // Rise into the deadband (0.025) -> stays Text (no chatter).
+        for (var i = 0; i < 60; i++) adaptive.Observe(0.025);
+        Assert.Equal(EncodingMode.Text, adaptive.Mode);
+
+        // Rise above EnterMotionThreshold (0.03) -> switches back to Motion.
+        for (var i = 0; i < 60; i++) adaptive.Observe(0.05);
+        Assert.Equal(EncodingMode.Motion, adaptive.Mode);
+    }
+
+    [Fact]
+    public void PointerMoveCoalescerMergesAbsoluteAndRelativeMovesAndSeparatesDistinctActions()
+    {
+        var coalescer = new PointerMoveCoalescer();
+        Assert.False(coalescer.Enqueue(new PointerEvent { Action = PointerAction.Move, X = 10, Y = 20 }, out var f1));
+        Assert.Null(f1);
+        Assert.True(coalescer.Enqueue(new PointerEvent { Action = PointerAction.Move, X = 30, Y = 40 }, out var f2));
+        Assert.Null(f2);
+        Assert.True(coalescer.Enqueue(new PointerEvent { Action = PointerAction.Move, X = 50, Y = 60 }, out var f3));
+        Assert.Null(f3);
+
+        // Switching to MoveBy flushes the pending Move and starts a MoveBy accumulator.
+        Assert.False(coalescer.Enqueue(new PointerEvent { Action = PointerAction.MoveBy, X = 2.5f, Y = -1.5f }, out var flushedMove));
+        Assert.Equal((50f, 60f), (flushedMove!.X, flushedMove.Y));
+        Assert.True(coalescer.Enqueue(new PointerEvent { Action = PointerAction.MoveBy, X = 3.5f, Y = 4.0f }, out var f4));
+        Assert.Null(f4);
+
+        var taken = coalescer.Take();
+        Assert.NotNull(taken);
+        Assert.Equal(PointerAction.MoveBy, taken.Action);
+        Assert.Equal(6.0f, taken.X);
+        Assert.Equal(2.5f, taken.Y);
+        Assert.False(coalescer.HasPending);
+    }
+
+    [Fact]
+    public async Task FramedConnectionDefaultsToFourVideoFramesAndPreservesKeyframesWhenEvictingStaleDeltas()
+    {
+        Assert.Equal(4, new FramedConnectionOptions().MaxQueuedVideoFrames);
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var accept = listener.AcceptSocketAsync();
+        var client = await FramedConnection.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+        // Keep host unstarted while queueing so we deterministically inspect queue policy before socket write.
+        var host = new FramedConnection(await accept, new FramedConnectionOptions { MaxQueuedVideoFrames = 4 });
+        var config = new VideoConfig { Codec = VideoCodec.H264, Width = 16, Height = 16, ParameterSets = [s_sps, s_pps], NalLengthSize = 4, Fps = 60 };
+        VideoFrame P(ulong seq) => new() { Sequence = seq, CaptureNanos = 0, IsKeyframe = false, Width = 16, Height = 16, Data = new byte[] { 1, 2, 3, 4 } };
+        VideoFrame K(ulong seq) => new() { Sequence = seq, CaptureNanos = 0, IsKeyframe = true, Width = 16, Height = 16, Data = new byte[] { 5, 6, 7, 8 } };
+
+        Assert.True(host.PostVideo(config, droppable: false));
+        Assert.True(host.PostVideo(P(1), droppable: true));
+        Assert.True(host.PostVideo(P(2), droppable: true));
+        Assert.True(host.PostVideo(P(3), droppable: true));
+        // Lane is now at 4 frames: a 5th droppable P-frame is refused.
+        Assert.False(host.PostVideo(P(4), droppable: true));
+        // A non-droppable keyframe evicts the 3 stale droppable deltas while preserving VideoConfig!
+        Assert.True(host.PostVideo(K(10), droppable: false));
+        Assert.Equal(2, host.QueuedVideoFrames);
+
+        host.Start();
+        Assert.IsType<VideoConfig>(await Loopback.Next<VideoConfig>(client));
+        var arrived = await Loopback.Next<VideoFrame>(client);
+        Assert.Equal(10UL, arrived.Sequence);
+        Assert.True(arrived.IsKeyframe);
+
+        host.Close();
+        client.Close();
+    }
+
+    [Fact]
+    public async Task FramedConnectionCoalescesBurstsAndReadsThrough64KiBBuffer()
+    {
+        var (a, b) = await Loopback.PairAsync();
+        for (var i = 0; i < 60; i++)
+            a.Post(new PointerEvent { Action = PointerAction.Move, X = i, Y = i * 2 });
+        var bigPayload = new byte[96 * 1024];
+        Random.Shared.NextBytes(bigPayload);
+        a.Post(new VideoFrame { Sequence = 77, CaptureNanos = 1, IsKeyframe = true, Width = 64, Height = 64, Data = bigPayload });
+        a.Post(new Pong { EchoNanos = 999 });
+
+        for (var i = 0; i < 60; i++)
+        {
+            var move = Assert.IsType<PointerEvent>(await b.ReceiveAsync());
+            Assert.Equal(i, move.X);
+            Assert.Equal(i * 2, move.Y);
+        }
+        var big = Assert.IsType<VideoFrame>(await b.ReceiveAsync());
+        Assert.Equal(77UL, big.Sequence);
+        Assert.Equal(bigPayload, big.Data.ToArray());
+        Assert.Equal(999UL, Assert.IsType<Pong>(await b.ReceiveAsync()).EchoNanos);
+        a.Close();
+        b.Close();
+    }
+
+    [Fact]
+    public async Task VideoPipelineRunsTwoInFlightForHardwareAndSkipsDirtyRatioWhenBusy()
+    {
+        var clock = new FakeTimeProvider();
+        var queue = new SerialQueue(NullLogger.Instance);
+        var encoder = new TwoInFlightEncoder();
+        var lane = new SimpleLane();
+        var pipeline = new VideoPipeline(encoder, new DummyCapture(), VideoCodec.H264, 120,
+                                         new AdaptiveController(20_000, clock, QualityPreset.Motion), lane, queue, clock,
+                                         firstSequence: 0, _ => Task.CompletedTask, NullLogger.Instance);
+        pipeline.Start();
+        try
+        {
+            var f1 = new CountingFrame(1);
+            var f2 = new CountingFrame(2);
+            var f3 = new CountingFrame(3);
+            var f4 = new CountingFrame(4);
+
+            await queue.RunAsync(() => pipeline.IngestAsync(f1));
+            await queue.RunAsync(() => pipeline.IngestAsync(f2));
+            // Both f1 and f2 are concurrently in flight (MaxInFlight == 2).
+            Assert.Equal(2, encoder.StartedIds.Count);
+            Assert.Equal(1, f1.DirtyReads);
+            Assert.Equal(1, f2.DirtyReads);
+
+            // f3 and f4 arrive while 2 encodes are in flight: f3 is overwritten by f4 without ever reading DirtyRatio!
+            await queue.RunAsync(() => pipeline.IngestAsync(f3));
+            await queue.RunAsync(() => pipeline.IngestAsync(f4));
+            Assert.Equal(2, encoder.StartedIds.Count);
+            Assert.Equal(0, f3.DirtyReads);
+            Assert.Equal(0, f4.DirtyReads);
+
+            // Complete f1 -> f4 starts and reads DirtyRatio once.
+            encoder.Complete(0);
+            for (var i = 0; i < 3; i++) await queue.RunAsync(() => Task.CompletedTask);
+            Assert.Equal(3, encoder.StartedIds.Count);
+            Assert.Equal(0, f3.DirtyReads);
+            Assert.Equal(1, f4.DirtyReads);
+
+            encoder.Complete(1);
+            encoder.Complete(2);
+            for (var i = 0; i < 3; i++) await queue.RunAsync(() => Task.CompletedTask);
+            Assert.Equal(3, lane.VideoFrames);
+        }
+        finally
+        {
+            await queue.RunAsync(() => pipeline.DisposeAsync().AsTask());
+            queue.Complete();
+        }
+    }
+
+    [Fact]
+    public async Task PasteSettleDelayDoesNotFreezeSessionQueueForPointerInput()
+    {
+        await using var host = new TestHost(pasteRestoreDelay: TimeSpan.FromMilliseconds(300));
+        var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
+        await connection.SendAsync(new SelectDisplay
+        {
+            Selection = new DisplaySelection.Display(FakeDisplay.Info.Id),
+            TargetFPS = 60,
+            Quality = QualityPreset.Auto,
+        });
+        await Loopback.Next<VideoFrame>(connection);
+
+        // Trigger 150 ms PasteSettleDelay (>16 UTF-16 units), immediately send Return down+up, then a pointer move.
+        await connection.SendAsync(new TextInput { Text = "this text triggers clipboard paste!" });
+        await connection.SendAsync(new KeyEvent { KeyCode = 0x24, IsDown = true });
+        await connection.SendAsync(new KeyEvent { KeyCode = 0x24, IsDown = false });
+        await connection.SendAsync(new PointerEvent { Action = PointerAction.Move, X = 123, Y = 456 });
+
+        // Wait until the deferred Return release lands after PasteSettleDelay.
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            lock (host.Input.Events)
+            {
+                if (host.Input.Events.OfType<KeyEvent>().Any(k => k.KeyCode == 0x24 && !k.IsDown)) break;
+            }
+            await Task.Delay(10);
+        }
+
+        List<IMessage> events;
+        lock (host.Input.Events) events = [.. host.Input.Events];
+        var moveIndex = events.FindIndex(e => e is PointerEvent { Action: PointerAction.Move, X: 123, Y: 456 });
+        var returnDownIndex = events.FindIndex(e => e is KeyEvent { KeyCode: 0x24, IsDown: true });
+        var returnUpIndex = events.FindIndex(e => e is KeyEvent { KeyCode: 0x24, IsDown: false });
+        Assert.True(moveIndex >= 0, "pointer move should be delivered");
+        Assert.True(returnDownIndex > moveIndex, "pointer move must not be blocked behind PasteSettleDelay");
+        Assert.True(returnUpIndex > returnDownIndex, "Return up must follow Return down in order");
+        connection.Close();
+    }
+
+    [Fact]
+    public void OpusBlockEncoderDefaultsToComplexityFiveAndClampsNonFiniteSamples()
+    {
+        var encoder = new OpusBlockEncoder();
+        Assert.Equal(5, encoder.Complexity);
+        var samples = new float[AudioFormat.SamplesPerBlock];
+        samples[0] = float.NaN;
+        samples[1] = float.PositiveInfinity;
+        samples[2] = float.NegativeInfinity;
+        samples[3] = 2.0f;
+        samples[4] = -2.0f;
+        var packet = encoder.Encode(samples);
+        Assert.InRange(packet.Length, 1, OpusBlockEncoder.MaxPacketBytes);
+    }
+
+    private sealed class TwoInFlightEncoder : IVideoEncoder
+    {
+        private IEncodedFrameSink? _sink;
+        public readonly List<(long Id, bool Forced)> StartedIds = [];
+        public int MaxInFlight => 2;
+        public void Start(IEncodedFrameSink sink) => _sink = sink;
+
+        public ValueTask EncodeAsync(ICapturedFrame frame, bool forceKeyframe, long encodeId, CancellationToken cancellationToken)
+        {
+            StartedIds.Add((encodeId, forceKeyframe));
+            return ValueTask.CompletedTask;
+        }
+
+        public void Complete(int index)
+        {
+            var (id, forced) = StartedIds[index];
+            byte[] data = forced ? [0, 0, 0, 1, .. s_sps, 0, 0, 0, 1, .. s_pps, 0, 0, 0, 1, .. s_idr] : [0, 0, 0, 1, .. s_slice];
+            _sink!.OnFrame(id, new EncodedFrame { Data = data, Format = NalFormat.AnnexB, IsKeyframe = forced, Width = 64, Height = 64 });
+        }
+
+        public void SetBitrate(int kbps) { }
+        public void SetFrameRate(int fps) { }
+        public void SetMaxQP(int maxQP) { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class SimpleLane : IVideoLane
+    {
+        public int VideoFrames;
+        public bool IsVideoBacklogged => false;
+        public bool PostVideo(IMessage message, bool droppable)
+        {
+            if (message is VideoFrame) VideoFrames++;
+            return true;
+        }
+    }
+
+    private sealed class DummyCapture : ICaptureStream
+    {
+        public DisplayInfo Display => FakeDisplay.Info;
+        public int FrameWidth => 64;
+        public int FrameHeight => 64;
+        public void SetFrameRate(int fps) { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class CountingFrame(ulong nanos) : ICapturedFrame
+    {
+        public int DirtyReads;
+        public ulong TimestampNanos => nanos;
+        public double DirtyRatio
+        {
+            get
+            {
+                DirtyReads++;
+                return 0.5;
+            }
+        }
+        public int Width => 64;
+        public int Height => 64;
+        public void Dispose() { }
+    }
+}

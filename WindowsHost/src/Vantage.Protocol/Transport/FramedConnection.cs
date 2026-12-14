@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -20,7 +21,7 @@ public sealed record FramedConnectionOptions
     public int MaxBufferedMessages { get; init; } = 64;
 
     /// <summary>Video frames queued (not yet written) above which new P-frames are dropped (spec §7.3).</summary>
-    public int MaxQueuedVideoFrames { get; init; } = 2;
+    public int MaxQueuedVideoFrames { get; init; } = 4;
 
     /// <summary>Queued video bytes above which new P-frames are dropped.</summary>
     public int MaxQueuedVideoBytes { get; init; } = 2 * 1024 * 1024;
@@ -62,6 +63,14 @@ public sealed record UndecodableMessage(MessageKind MessageKind, Exception Error
 /// </summary>
 public sealed class FramedConnection : IAsyncDisposable, IVideoLane
 {
+    /// <summary>Socket send/receive buffer target (1 MiB) to absorb 4K IDR bursts without kernel backpressure stalls.</summary>
+    public const int SocketBufferBytes = 1024 * 1024;
+    /// <summary>Userspace read buffer (64 KiB) so small input/control bursts drain in a single syscall.</summary>
+    private const int ReadBufferBytes = 64 * 1024;
+    /// <summary>Maximum coalesced small-frame write batch (64 KiB).</summary>
+    private const int WriteCoalesceBytes = 64 * 1024;
+    private const int MaxCoalescedFrames = 32;
+
     private readonly Socket _socket;
     private readonly FramedConnectionOptions _options;
     private readonly ILogger _log;
@@ -71,10 +80,11 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     private readonly Queue<Outbound> _control = new();
     private readonly Queue<Outbound> _video = new();
     private readonly Queue<Outbound> _bulk = new();
-    private readonly SemaphoreSlim _wake = new(0);
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _videoBytes;
     private int _audioPackets;
+    private bool _wakeSignaled;
     private bool _started;
     private bool _isClosed;
 
@@ -126,18 +136,38 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         get { lock (_lock) return VideoFullLocked(); }
     }
 
+    /// <inheritdoc />
+    public bool TryMarkBacklogged()
+    {
+        lock (_lock)
+        {
+            if (_isClosed || !VideoFullLocked()) return false;
+            _videoDropped = true;
+            return true;
+        }
+    }
+
     /// <summary>Raised (writer thread) when the video lane empties after it refused a frame.</summary>
     public event Action? VideoDrained;
 
     private bool _videoDropped;
 
     /// <summary>
-    /// The TCP tuning of <c>VantageNetwork.tcpParameters()</c>: no Nagle, keepalive after 5 s idle,
-    /// every 2 s, 3 probes (about 11 s to notice a dead peer).
+    /// The TCP tuning of <c>VantageNetwork.tcpParameters()</c>: no Nagle, 1 MiB send/receive
+    /// buffers, keepalive after 5 s idle, every 2 s, 3 probes (about 11 s to notice a dead peer).
     /// </summary>
     public static void ConfigureSocket(Socket socket)
     {
         socket.NoDelay = true;
+        try
+        {
+            socket.SendBufferSize = SocketBufferBytes;
+            socket.ReceiveBufferSize = SocketBufferBytes;
+        }
+        catch (SocketException)
+        {
+            // Platforms that cap socket buffers keep their default.
+        }
         socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
         try
         {
@@ -202,26 +232,31 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         }
     }
 
+    /// <summary>Takes the next already-buffered inbound message without waiting, if any.</summary>
+    public bool TryReceive(out IMessage? message) => _inbound.Reader.TryRead(out message);
+
     /// <summary>Queues a control message and completes when it has been written to the socket. Throws if the connection closes first.</summary>
     public Task SendAsync(IMessage message)
     {
-        var outbound = new Outbound(MessageCodec.EncodeFrame(message), IsVideo: false,
+        var outbound = new Outbound(MessageCodec.EncodeFramePooled(message), null, IsVideo: false, Droppable: false,
                                     new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), null);
         Enqueue(_control, outbound);
         return outbound.Done!.Task;
     }
 
     /// <summary>Queues a control message without waiting (replies from a receive loop, pongs, status).</summary>
-    public void Post(IMessage message) => Enqueue(_control, new Outbound(MessageCodec.EncodeFrame(message), false, null, null));
+    public void Post(IMessage message) =>
+        Enqueue(_control, new Outbound(MessageCodec.EncodeFramePooled(message), null, false, false, null, null));
 
     /// <summary>
     /// Queues a video-lane message (<c>videoConfig</c>, <c>videoFrame</c>). A
     /// <paramref name="droppable"/> one (a P-frame) is refused whole, returning false, while the
     /// lane is over its limits; the caller must then force an IDR (wait for <see cref="VideoDrained"/>).
+    /// When a non-droppable frame (keyframe or config) arrives at frame capacity, stale queued
+    /// droppable deltas are dropped while preserving prior keyframes and configs.
     /// </summary>
     public bool PostVideo(IMessage message, bool droppable)
     {
-        byte[] frame;
         lock (_lock)
         {
             if (_isClosed) return false;
@@ -231,9 +266,30 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
                 return false;
             }
         }
-        frame = MessageCodec.EncodeFrame(message);
-        Enqueue(_video, new Outbound(frame, IsVideo: true, null, null));
-        return true;
+        var pooled = MessageCodec.EncodeFramePooled(message);
+        return EnqueueVideo(new Outbound(pooled, null, IsVideo: true, Droppable: droppable, null, null));
+    }
+
+    /// <inheritdoc />
+    public bool PostVideoFrame(VideoFrame frame, PooledBuffer? preFramed, bool droppable)
+    {
+        if (preFramed is null) return PostVideo(frame, droppable);
+        lock (_lock)
+        {
+            if (_isClosed)
+            {
+                preFramed.Dispose();
+                return false;
+            }
+            if (droppable && VideoFullLocked())
+            {
+                _videoDropped = true;
+                preFramed.Dispose();
+                return false;
+            }
+        }
+        frame.WriteWireHeaders(preFramed.Span);
+        return EnqueueVideo(new Outbound(preFramed, null, IsVideo: true, Droppable: droppable, null, null));
     }
 
     /// <summary>
@@ -249,7 +305,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             if (_isClosed || _audioPackets >= _options.MaxQueuedAudioPackets) return false;
             _audioPackets++;
         }
-        Enqueue(_control, new Outbound(MessageCodec.EncodeFrame(message), IsVideo: false, null, null, IsAudio: true));
+        Enqueue(_control, new Outbound(MessageCodec.EncodeFramePooled(message), null, IsVideo: false, Droppable: false, null, null, IsAudio: true));
         return true;
     }
 
@@ -259,21 +315,21 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     /// </summary>
     public void PostBulk(IMessage message, Action<Exception?>? completion = null)
     {
-        byte[] frame;
+        PooledBuffer frame;
         try
         {
-            frame = MessageCodec.EncodeFrame(message);
+            frame = MessageCodec.EncodeFramePooled(message);
         }
         catch (Exception error)
         {
             completion?.Invoke(error);
             return;
         }
-        Enqueue(_bulk, new Outbound(frame, false, null, completion));
+        Enqueue(_bulk, new Outbound(frame, null, false, false, null, completion));
     }
 
     /// <summary>Queues an already-framed message on the control lane (tests: unknown kinds, bad payloads).</summary>
-    internal void PostRaw(byte[] frame) => Enqueue(_control, new Outbound(frame, false, null, null));
+    internal void PostRaw(byte[] frame) => Enqueue(_control, new Outbound(null, frame, false, false, null, null));
 
     /// <summary>Closes the connection; queued sends fail, <see cref="ReceiveAsync"/> returns null.</summary>
     public void Close() => Finish(null);
@@ -288,6 +344,52 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     private bool VideoFullLocked() =>
         _video.Count >= _options.MaxQueuedVideoFrames || _videoBytes >= _options.MaxQueuedVideoBytes;
 
+    private bool EnqueueVideo(Outbound outbound)
+    {
+        List<Outbound>? dropped = null;
+        lock (_lock)
+        {
+            if (_isClosed)
+            {
+                outbound.Release();
+                return false;
+            }
+            if (outbound.Droppable && VideoFullLocked())
+            {
+                _videoDropped = true;
+                outbound.Release();
+                return false;
+            }
+            // If a non-droppable keyframe/config arrives while the video lane is at its frame cap,
+            // evict stale queued droppable deltas while strictly preserving earlier keyframes/configs.
+            if (!outbound.Droppable && _video.Count >= _options.MaxQueuedVideoFrames)
+            {
+                var count = _video.Count;
+                for (var i = 0; i < count; i++)
+                {
+                    var existing = _video.Dequeue();
+                    if (existing.Droppable)
+                    {
+                        _videoBytes -= existing.Length;
+                        (dropped ??= []).Add(existing);
+                    }
+                    else
+                    {
+                        _video.Enqueue(existing);
+                    }
+                }
+            }
+            _video.Enqueue(outbound);
+            _videoBytes += outbound.Length;
+            SignalWriterLocked();
+        }
+        if (dropped is not null)
+        {
+            foreach (var item in dropped) item.Release();
+        }
+        return true;
+    }
+
     private void Enqueue(Queue<Outbound> lane, Outbound outbound)
     {
         lock (_lock)
@@ -295,12 +397,29 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             if (!_isClosed)
             {
                 lane.Enqueue(outbound);
-                if (outbound.IsVideo) _videoBytes += outbound.Frame.Length;
-                _wake.Release();
+                SignalWriterLocked();
                 return;
             }
         }
         Fail(outbound, new IOException("The connection is closed."));
+    }
+
+    private void SignalWriterLocked()
+    {
+        if (!_wakeSignaled)
+        {
+            _wakeSignaled = true;
+            _wake.Release();
+        }
+    }
+
+    private bool TryPeekNextLengthLocked(out int length)
+    {
+        if (_control.TryPeek(out var c)) { length = c.Length; return true; }
+        if (_video.TryPeek(out var v)) { length = v.Length; return true; }
+        if (_bulk.TryPeek(out var b)) { length = b.Length; return true; }
+        length = 0;
+        return false;
     }
 
     private Outbound? DequeueLocked()
@@ -314,7 +433,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         if (_video.Count > 0)
         {
             var next = _video.Dequeue();
-            _videoBytes -= next.Frame.Length;
+            _videoBytes -= next.Length;
             return next;
         }
         return _bulk.Count > 0 ? _bulk.Dequeue() : null;
@@ -323,29 +442,71 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     private async Task WriteLoopAsync()
     {
         var token = _closing.Token;
-        Outbound? next = null;
+        var batch = new List<Outbound>(MaxCoalescedFrames);
+        var coalesceBuffer = ArrayPool<byte>.Shared.Rent(WriteCoalesceBytes);
         try
         {
             while (true)
             {
-                next = null;
-                await _wake.WaitAsync(token).ConfigureAwait(false);
-                bool drained;
+                batch.Clear();
+                var batchBytes = 0;
+                var sentVideo = false;
+                var drained = false;
                 lock (_lock)
                 {
-                    next = DequeueLocked();
-                    drained = next is { IsVideo: true } && _video.Count == 0 && _videoDropped;
+                    if (DequeueLocked() is { } first)
+                    {
+                        batch.Add(first);
+                        batchBytes = first.Length;
+                        sentVideo = first.IsVideo;
+                        if (batchBytes <= WriteCoalesceBytes)
+                        {
+                            while (batch.Count < MaxCoalescedFrames
+                                && TryPeekNextLengthLocked(out var nextLen)
+                                && batchBytes + nextLen <= WriteCoalesceBytes)
+                            {
+                                var extra = DequeueLocked()!;
+                                batch.Add(extra);
+                                batchBytes += extra.Length;
+                                sentVideo |= extra.IsVideo;
+                            }
+                        }
+                        drained = sentVideo && _video.Count == 0 && _videoDropped;
+                    }
+                    else
+                    {
+                        _wakeSignaled = false;
+                    }
                 }
-                if (next is null) continue;
-                var written = 0;
-                while (written < next.Frame.Length)
+                if (batch.Count == 0)
                 {
-                    written += await _socket.SendAsync(next.Frame.AsMemory(written), SocketFlags.None, token).ConfigureAwait(false);
+                    await _wake.WaitAsync(token).ConfigureAwait(false);
+                    continue;
                 }
-                var done = next;
-                next = null;
-                done.Done?.TrySetResult();
-                done.Completion?.Invoke(null);
+
+                if (batch.Count == 1)
+                {
+                    await SendAllAsync(batch[0].Memory, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    var offset = 0;
+                    foreach (var item in batch)
+                    {
+                        item.Memory.Span.CopyTo(coalesceBuffer.AsSpan(offset));
+                        offset += item.Length;
+                    }
+                    await SendAllAsync(coalesceBuffer.AsMemory(0, offset), token).ConfigureAwait(false);
+                }
+
+                for (var i = 0; i < batch.Count; i++)
+                {
+                    var done = batch[i];
+                    done.Release();
+                    done.Done?.TrySetResult();
+                    done.Completion?.Invoke(null);
+                }
+                batch.Clear();
                 if (drained)
                 {
                     lock (_lock) _videoDropped = false;
@@ -356,43 +517,72 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
             Finish(null);
-            if (next is not null) Fail(next, new IOException("The connection was closed."));
+            foreach (var item in batch) Fail(item, new IOException("The connection was closed."));
         }
         catch (Exception error)
         {
             Finish(error);
-            if (next is not null) Fail(next, new IOException("The connection was lost.", error));
+            foreach (var item in batch) Fail(item, new IOException("The connection was lost.", error));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(coalesceBuffer);
+        }
+    }
+
+    private async ValueTask SendAllAsync(ReadOnlyMemory<byte> data, CancellationToken token)
+    {
+        var written = 0;
+        while (written < data.Length)
+        {
+            var sent = await _socket.SendAsync(data[written..], SocketFlags.None, token).ConfigureAwait(false);
+            if (sent == 0) throw new IOException("The connection closed while writing.");
+            written += sent;
         }
     }
 
     private async Task ReadLoopAsync()
     {
         var token = _closing.Token;
-        var header = new byte[Frame.HeaderLength];
+        var readBuffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
+        var readPos = 0;
+        var readLen = 0;
         try
         {
             while (true)
             {
-                if (!await ReadExactlyAsync(header, token).ConfigureAwait(false)) break;
-                var parsed = Frame.ReadHeader(header);
-                var payload = parsed.Length == 0 ? [] : new byte[parsed.Length];
-                if (payload.Length > 0 && !await ReadExactlyAsync(payload, token).ConfigureAwait(false))
-                    throw new IOException("The connection closed in the middle of a message.");
+                // Ensure the 8-byte frame header is buffered; clean EOF only at a frame boundary.
+                if (readLen - readPos < Frame.HeaderLength)
+                {
+                    var gotHeader = await FillAtLeastAsync(Frame.HeaderLength, allowCleanEofAtZero: true).ConfigureAwait(false);
+                    if (!gotHeader) break;
+                }
+                var parsed = Frame.ReadHeader(readBuffer.AsSpan(readPos, Frame.HeaderLength));
+                readPos += Frame.HeaderLength;
+
                 IMessage message;
                 if (!parsed.IsKnownKind)
                 {
+                    if (parsed.Length > 0) await SkipBufferedAsync((int)parsed.Length).ConfigureAwait(false);
                     message = new UnknownMessage(parsed.RawKind, parsed.Length);
+                }
+                else if (parsed.Length == 0)
+                {
+                    message = DecodeSafe(parsed.Kind, ReadOnlyMemory<byte>.Empty);
+                }
+                else if (!RetainsPayloadBuffer(parsed.Kind) && parsed.Length <= ReadBufferBytes)
+                {
+                    var length = (int)parsed.Length;
+                    if (readLen - readPos < length)
+                        await FillAtLeastAsync(length, allowCleanEofAtZero: false).ConfigureAwait(false);
+                    message = DecodeSafe(parsed.Kind, readBuffer.AsMemory(readPos, length));
+                    readPos += length;
                 }
                 else
                 {
-                    try
-                    {
-                        message = MessageCodec.Decode(parsed.Kind, payload);
-                    }
-                    catch (Exception error) when (error is JsonException or WireFormatException or FrameException or FormatException or NotSupportedException)
-                    {
-                        message = new UndecodableMessage(parsed.Kind, error);
-                    }
+                    var payload = new byte[parsed.Length];
+                    await ReadIntoAsync(payload).ConfigureAwait(false);
+                    message = DecodeSafe(parsed.Kind, payload);
                 }
                 await _inbound.Writer.WriteAsync(message, token).ConfigureAwait(false);
             }
@@ -407,23 +597,87 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             if (!IsClosed) _log.LogDebug("receive loop ended: {Error}", error.Message);
             Finish(error);
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(readBuffer);
+        }
+
+        async ValueTask<bool> FillAtLeastAsync(int needed, bool allowCleanEofAtZero)
+        {
+            var available = readLen - readPos;
+            if (available >= needed) return true;
+            if (readPos > 0)
+            {
+                if (available > 0) Buffer.BlockCopy(readBuffer, readPos, readBuffer, 0, available);
+                readPos = 0;
+                readLen = available;
+            }
+            while (readLen < needed)
+            {
+                var count = await _socket.ReceiveAsync(readBuffer.AsMemory(readLen, ReadBufferBytes - readLen), SocketFlags.None, token).ConfigureAwait(false);
+                if (count == 0)
+                {
+                    if (allowCleanEofAtZero && readLen == 0) return false;
+                    throw new IOException("The connection closed in the middle of a message.");
+                }
+                readLen += count;
+            }
+            return true;
+        }
+
+        async ValueTask ReadIntoAsync(byte[] destination)
+        {
+            var copied = 0;
+            var available = readLen - readPos;
+            if (available > 0)
+            {
+                var take = Math.Min(available, destination.Length);
+                Buffer.BlockCopy(readBuffer, readPos, destination, 0, take);
+                readPos += take;
+                copied += take;
+            }
+            while (copied < destination.Length)
+            {
+                var count = await _socket.ReceiveAsync(destination.AsMemory(copied), SocketFlags.None, token).ConfigureAwait(false);
+                if (count == 0) throw new IOException("The connection closed in the middle of a message.");
+                copied += count;
+            }
+        }
+
+        async ValueTask SkipBufferedAsync(int remaining)
+        {
+            var available = readLen - readPos;
+            if (available > 0)
+            {
+                var take = Math.Min(available, remaining);
+                readPos += take;
+                remaining -= take;
+            }
+            while (remaining > 0)
+            {
+                var count = await _socket.ReceiveAsync(readBuffer.AsMemory(0, Math.Min(remaining, ReadBufferBytes)), SocketFlags.None, token).ConfigureAwait(false);
+                if (count == 0) throw new IOException("The connection closed in the middle of a message.");
+                remaining -= count;
+            }
+        }
     }
 
-    private async Task<bool> ReadExactlyAsync(Memory<byte> buffer, CancellationToken token)
+    private static IMessage DecodeSafe(MessageKind kind, ReadOnlyMemory<byte> payload)
     {
-        var read = 0;
-        while (read < buffer.Length)
+        try
         {
-            var count = await _socket.ReceiveAsync(buffer[read..], SocketFlags.None, token).ConfigureAwait(false);
-            if (count == 0)
-            {
-                if (read == 0) return false;
-                throw new IOException("The connection closed in the middle of a message.");
-            }
-            read += count;
+            return MessageCodec.Decode(kind, payload);
         }
-        return true;
+        catch (Exception error) when (error is JsonException or WireFormatException or FrameException or FormatException or NotSupportedException)
+        {
+            return new UndecodableMessage(kind, error);
+        }
     }
+
+    /// <summary>Binary kinds whose decoded object retains a slice of the payload buffer rather than copying out fields.</summary>
+    private static bool RetainsPayloadBuffer(MessageKind kind) => kind is
+        MessageKind.VideoFrame or MessageKind.StillFrame or MessageKind.AudioPacket
+        or MessageKind.MicAudio or MessageKind.FileChunkToClient or MessageKind.FileChunkToHost;
 
     private void Finish(Exception? error)
     {
@@ -458,9 +712,23 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
 
     private static void Fail(Outbound outbound, Exception error)
     {
+        outbound.Release();
         outbound.Done?.TrySetException(error);
         outbound.Completion?.Invoke(error);
     }
 
-    private sealed record Outbound(byte[] Frame, bool IsVideo, TaskCompletionSource? Done, Action<Exception?>? Completion, bool IsAudio = false);
+    private sealed class Outbound(PooledBuffer? pooled, byte[]? raw, bool IsVideo, bool Droppable, TaskCompletionSource? done, Action<Exception?>? completion, bool IsAudio = false)
+    {
+        public PooledBuffer? Pooled { get; } = pooled;
+        public byte[]? Raw { get; } = raw;
+        public bool IsVideo { get; } = IsVideo;
+        public bool Droppable { get; } = Droppable;
+        public TaskCompletionSource? Done { get; } = done;
+        public Action<Exception?>? Completion { get; } = completion;
+        public bool IsAudio { get; } = IsAudio;
+
+        public int Length => Pooled?.Length ?? Raw!.Length;
+        public ReadOnlyMemory<byte> Memory => Pooled is not null ? Pooled.Memory : Raw!;
+        public void Release() => Pooled?.Dispose();
+    }
 }

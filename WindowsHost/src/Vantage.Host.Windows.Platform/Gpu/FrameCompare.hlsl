@@ -10,7 +10,7 @@ Texture2D<float4> Current : register(t0);
 RWTexture2D<uint> Previous : register(u0);
 RWTexture2D<uint> Blocks : register(u1);
 
-groupshared uint s_changed;
+groupshared uint s_changed[256];
 
 uint Pack(float4 colour)
 {
@@ -18,25 +18,43 @@ uint Pack(float4 colour)
     return c.r | (c.g << 8) | (c.b << 16);
 }
 
-[numthreads(32, 32, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
-    if (index == 0) s_changed = 0;
-    GroupMemoryBarrierWithGroupSync();
-
     uint width, height;
     Current.GetDimensions(width, height);
-    uint2 pixel = group.xy * 32 + local.xy;
-    if (pixel.x < width && pixel.y < height)
+
+    uint2 basePixel = group.xy * 32 + local.xy;
+    uint changed = 0;
+
+    [unroll]
+    for (uint dy = 0; dy < 32; dy += 16)
     {
-        uint now = Pack(Current[pixel]);
-        if (now != Previous[pixel])
+        [unroll]
+        for (uint dx = 0; dx < 32; dx += 16)
         {
-            Previous[pixel] = now;
-            InterlockedOr(s_changed, 1);
+            uint2 pixel = basePixel + uint2(dx, dy);
+            if (pixel.x < width && pixel.y < height)
+            {
+                uint now = Pack(Current[pixel]);
+                if (now != Previous[pixel])
+                {
+                    Previous[pixel] = now;
+                    changed = 1;
+                }
+            }
         }
     }
 
+    s_changed[index] = changed;
     GroupMemoryBarrierWithGroupSync();
-    if (index == 0) Blocks[group.xy] = s_changed;
+
+    [unroll]
+    for (uint stride = 128; stride > 0; stride >>= 1)
+    {
+        if (index < stride) s_changed[index] |= s_changed[index + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (index == 0) Blocks[group.xy] = s_changed[0];
 }

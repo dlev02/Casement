@@ -39,8 +39,10 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
     private readonly GraphicsCaptureSession _session;
     private readonly TexturePool _textures;
     private readonly SizeInt32 _size;
+    private readonly bool _includesCursor;
     private readonly bool _hasMinUpdateInterval;
     private readonly FrameComparer? _comparer;
+    private readonly List<PixelRect> _dirtyScratch = new(16);
     private long _minIntervalTicks;
     private long _lastDeliveredTicks = long.MinValue;
     private bool _stopped;
@@ -57,6 +59,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         _onFrame = onFrame;
         _onStopped = onStopped;
         _size = item.Size;
+        _includesCursor = includesCursor;
         FrameWidth = _size.Width;
         FrameHeight = _size.Height;
         _textures = new TexturePool(gpu, _size.Width, _size.Height);
@@ -193,52 +196,76 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
             if (_stopped) return;
             try
             {
-                using var frame = sender.TryGetNextFrame();
+                // Drain the frame pool to the latest frame so capture never falls behind on stale queued frames.
+                var frame = sender.TryGetNextFrame();
                 if (frame is null) return;
-
-                var contentSize = frame.ContentSize;
-                if (contentSize.Width != _size.Width || contentSize.Height != _size.Height)
-                {
-                    StopLocked($"the display changed size from {_size.Width}×{_size.Height} to {contentSize.Width}×{contentSize.Height}");
-                    return;
-                }
-
-                var time = frame.SystemRelativeTime.Ticks; // QPC-based, the same clock as HostClock
-                var interval = Interlocked.Read(ref _minIntervalTicks);
-                if (_lastDeliveredTicks != long.MinValue && time - _lastDeliveredTicks < interval - s_throttleSlackTicks) return;
-
-                var dirty = 1.0;
-                if (DirtyRegions == DirtyRegionSource.Native && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)
-                    && frame.DirtyRegionMode == GraphicsCaptureDirtyRegionMode.ReportOnly)
-                {
-                    var regions = frame.DirtyRegions;
-                    var rects = new PixelRect[regions.Count];
-                    for (var i = 0; i < rects.Length; i++)
-                    {
-                        var r = regions[i];
-                        rects[i] = new PixelRect(r.X, r.Y, r.Width, r.Height);
-                    }
-                    dirty = DirtyRegionMath.Ratio(rects, _size.Width, _size.Height);
-                }
-
-                var target = _textures.Rent();
-                FrameEstimate? estimate;
+                var collectNativeDirty = DirtyRegions == DirtyRegionSource.Native && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100);
+                var nativeDirtyValid = collectNativeDirty;
+                if (collectNativeDirty) _dirtyScratch.Clear();
                 try
                 {
-                    using var source = GpuDevice.TextureFromSurface(frame.Surface);
-                    using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
-                    // Queued behind the copy on the same context; read when the core asks.
-                    estimate = _comparer?.Compare(target);
+                    while (true)
+                    {
+                        if (nativeDirtyValid && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+                        {
+                            if (frame.DirtyRegionMode == GraphicsCaptureDirtyRegionMode.ReportOnly)
+                            {
+                                var regions = frame.DirtyRegions;
+                                for (var i = 0; i < regions.Count; i++)
+                                {
+                                    var r = regions[i];
+                                    _dirtyScratch.Add(new PixelRect(r.X, r.Y, r.Width, r.Height));
+                                }
+                            }
+                            else
+                            {
+                                nativeDirtyValid = false;
+                            }
+                        }
+                        var newer = sender.TryGetNextFrame();
+                        if (newer is null) break;
+                        frame.Dispose();
+                        frame = newer;
+                    }
+
+                    var contentSize = frame.ContentSize;
+                    if (contentSize.Width != _size.Width || contentSize.Height != _size.Height)
+                    {
+                        StopLocked($"the display changed size from {_size.Width}×{_size.Height} to {contentSize.Width}×{contentSize.Height}");
+                        return;
+                    }
+
+                    var time = frame.SystemRelativeTime.Ticks; // QPC-based, the same clock as HostClock
+                    var interval = Interlocked.Read(ref _minIntervalTicks);
+                    if (_lastDeliveredTicks != long.MinValue && time - _lastDeliveredTicks < interval - s_throttleSlackTicks) return;
+
+                    var dirty = nativeDirtyValid
+                        ? DirtyRegionMath.Ratio(_dirtyScratch, _size.Width, _size.Height, _includesCursor)
+                        : 1.0;
+
+                    var target = _textures.Rent();
+                    FrameEstimate? estimate;
+                    try
+                    {
+                        using var source = GpuDevice.TextureFromSurface(frame.Surface);
+                        using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
+                        // Queued behind the copy on the same context; read 1-frame-delayed when the core asks.
+                        estimate = _comparer?.Compare(target);
+                    }
+                    catch
+                    {
+                        _textures.Return(target);
+                        throw;
+                    }
+                    _lastDeliveredTicks = time;
+                    var captured = new CapturedTexture(Gpu, target, _textures, (ulong)time * 100, dirty, estimate);
+                    if (++_framesSinceLog == 1) _log.LogDebug("first frame from {Name}", Display.Name);
+                    _onFrame(captured);
                 }
-                catch
+                finally
                 {
-                    _textures.Return(target);
-                    throw;
+                    frame.Dispose();
                 }
-                _lastDeliveredTicks = time;
-                var captured = new CapturedTexture(Gpu, target, _textures, (ulong)time * 100, dirty, estimate);
-                if (++_framesSinceLog == 1) _log.LogDebug("first frame from {Name}", Display.Name);
-                _onFrame(captured);
             }
             catch (Exception ex)
             {

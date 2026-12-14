@@ -49,9 +49,13 @@ public class VirtualDisplayTests
         // CTL_CODE(FILE_DEVICE_UNKNOWN, fn, METHOD_BUFFERED, FILE_ANY_ACCESS) from sudovda-ioctl.h.
         Assert.Equal(0x222000u, VirtualDisplayProtocol.Add);
         Assert.Equal(0x222004u, VirtualDisplayProtocol.Remove);
+        Assert.Equal(0x222008u, VirtualDisplayProtocol.SetRenderAdapter);
         Assert.Equal(0x22200Cu, VirtualDisplayProtocol.GetWatchdog);
         Assert.Equal(0x222220u, VirtualDisplayProtocol.Ping);
         Assert.Equal(0x2223FCu, VirtualDisplayProtocol.GetProtocolVersion);
+
+        Assert.Equal(new byte[] { 0x01, 0x00, 0x00, 0x80, 0x02, 0x00, 0x00, 0x00 },
+                     VirtualDisplayProtocol.EncodeRenderAdapter(0x0000_0002_8000_0001));
 
         var id = new Guid("01020304-0506-0708-090a-0b0c0d0e0f10");
         var bytes = VirtualDisplayProtocol.EncodeAdd(new VirtualDisplaySpec(2420, 1668, 120, 200, id), "Casement", "2420x1668");
@@ -150,14 +154,24 @@ public class VirtualDisplayTests
         Assert.Equal(DisplayFitResult.Changed, fitter.Fit(Guid.NewGuid(), s_monitor, View(1210, 834, 2)));
     }
 
+    [Fact]
+    public void PreferredRenderAdapterIsSentWhenOpeningTheDriver()
+    {
+        const long luid = 0x0000_0001_0001_4321;
+        var (fitter, driver, _, _, _) = Make(preferredAdapterLuid: luid);
+        Assert.Equal(DisplayFitResult.Changed, fitter.Fit(Guid.NewGuid(), s_monitor, View(1210, 834, 2)));
+        Assert.Equal(luid, driver.RenderAdapterLuid);
+    }
+
     private static (VirtualDisplayFitter Fitter, FakeDriver Driver, FakeTopology Topology, RecordingModes Modes, FakeTimeProvider Time) Make(
-        bool installed = true, bool enabled = true)
+        bool installed = true, bool enabled = true, long? preferredAdapterLuid = null)
     {
         var time = new FakeTimeProvider();
         var driver = new FakeDriver();
         var topology = new FakeTopology(time);
         var modes = new RecordingModes();
-        var fitter = new VirtualDisplayFitter(modes, () => enabled, () => installed ? driver : null, topology, time, NullLoggerFactory.Instance);
+        var fitter = new VirtualDisplayFitter(modes, () => enabled, () => installed ? driver : null, topology, time, NullLoggerFactory.Instance,
+                                              preferredAdapterLuid is { } luid ? () => luid : null);
         return (fitter, driver, topology, modes, time);
     }
 
@@ -168,8 +182,15 @@ public class VirtualDisplayTests
         public readonly List<VirtualDisplayTarget> Targets = [];
         public bool Refuse, Gone;
         public int Pings;
+        public long? RenderAdapterLuid;
 
         public string Name => "fake";
+
+        public bool SetRenderAdapter(long adapterLuid)
+        {
+            RenderAdapterLuid = adapterLuid;
+            return true;
+        }
 
         public VirtualDisplayTarget Add(VirtualDisplaySpec spec)
         {

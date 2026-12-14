@@ -57,7 +57,16 @@ public static class Frame
 /// <summary>A decoded frame header. <see cref="RawKind"/> may be a kind this build doesn't know.</summary>
 public readonly record struct FrameHeader(byte RawKind, ushort Flags, uint Length)
 {
-    public bool IsKnownKind => Enum.IsDefined(typeof(MessageKind), RawKind);
+    private static readonly bool[] s_knownKinds = BuildKnownKinds();
+
+    private static bool[] BuildKnownKinds()
+    {
+        var table = new bool[256];
+        foreach (var kind in Enum.GetValues<MessageKind>()) table[(byte)kind] = true;
+        return table;
+    }
+
+    public bool IsKnownKind => s_knownKinds[RawKind];
     public MessageKind Kind => (MessageKind)RawKind;
 }
 

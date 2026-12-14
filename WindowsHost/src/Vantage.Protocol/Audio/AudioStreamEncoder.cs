@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Threading.Channels;
 using Concentus.Enums;
@@ -23,26 +24,51 @@ public sealed class OpusBlockEncoder
     /// <summary>The largest Opus packet for one frame (RFC 6716 §3.2.1: 1275 bytes) with room to spare.</summary>
     public const int MaxPacketBytes = 1_500;
 
+    /// <summary>Balanced Opus complexity (0–10): 5 roughly halves managed C# CPU cost at 128 kbps stereo.</summary>
+    public const int DefaultComplexity = 5;
+
 #pragma warning disable CS0618 // The factory may load a native opus.dll; the managed encoder is what we test and ship.
     private readonly Concentus.Structs.OpusEncoder _encoder = new(AudioFormat.SampleRate, AudioFormat.Channels, OpusApplication.OPUS_APPLICATION_AUDIO);
 #pragma warning restore CS0618
     private readonly byte[] _packet = new byte[MaxPacketBytes];
 
-    public OpusBlockEncoder(int bitrate = 128_000)
+    public OpusBlockEncoder(int bitrate = 128_000, int complexity = DefaultComplexity)
     {
         _encoder.Bitrate = bitrate;
+        _encoder.Complexity = Math.Clamp(complexity, 0, 10);
         Bitrate = bitrate;
     }
 
     /// <summary>Target bits per second.</summary>
     public int Bitrate { get; }
 
+    /// <summary>Encoder computational complexity (0–10).</summary>
+    public int Complexity => _encoder.Complexity;
+
     /// <summary>Encodes one block (<see cref="AudioFormat.SamplesPerBlock"/> interleaved samples) into a new packet.</summary>
     public byte[] Encode(ReadOnlySpan<float> samples)
     {
         if (samples.Length != AudioFormat.SamplesPerBlock) throw new ArgumentException("An Opus packet here is exactly one 480-frame block.", nameof(samples));
-        var length = _encoder.Encode(samples, AudioFormat.FramesPerBlock, _packet, _packet.Length);
-        return _packet.AsSpan(0, length).ToArray();
+        // Convert float32 → int16 into a pooled buffer so Concentus's managed float overload doesn't
+        // allocate a fresh short[] on every 10 ms packet.
+        var pcm = ArrayPool<short>.Shared.Rent(AudioFormat.SamplesPerBlock);
+        try
+        {
+            for (var i = 0; i < AudioFormat.SamplesPerBlock; i++)
+            {
+                var scaled = samples[i] * 32_768f;
+                pcm[i] = scaled >= 32_767f ? short.MaxValue
+                       : scaled <= -32_768f ? short.MinValue
+                       : float.IsFinite(scaled) ? (short)MathF.Round(scaled)
+                       : (short)0;
+            }
+            var length = _encoder.Encode(pcm.AsSpan(0, AudioFormat.SamplesPerBlock), AudioFormat.FramesPerBlock, _packet, _packet.Length);
+            return _packet.AsSpan(0, length).ToArray();
+        }
+        finally
+        {
+            ArrayPool<short>.Shared.Return(pcm);
+        }
     }
 }
 

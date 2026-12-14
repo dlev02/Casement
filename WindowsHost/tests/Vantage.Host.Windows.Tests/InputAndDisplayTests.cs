@@ -1,5 +1,6 @@
 using Vantage.Host.Windows.Capture;
 using Vantage.Host.Windows.Input;
+using Vantage.Protocol.Host;
 
 namespace Vantage.Host.Windows.Tests;
 
@@ -130,5 +131,27 @@ public class DirtyRegionMathTests
     {
         PixelRect[] rects = [new(0, 0, 10, 1000), new(20, 0, 10, 1000), new(0, 0, 1000, 10)];
         Assert.Equal(10 * 1000 + 10 * 1000 + (1000 - 20) * 10, DirtyRegionMath.UnionArea(rects, 1000, 1000));
+    }
+
+    [Fact]
+    public void LocalCursorModeReturnsZeroWhenNoDirtyRectsIntersectFrame()
+    {
+        Assert.Equal(0.0, DirtyRegionMath.Ratio([], 1920, 1080, includesCursor: false));
+        Assert.Equal(0.0, DirtyRegionMath.Ratio([], 5120, 2880, includesCursor: false));
+        Assert.Equal(0.0, DirtyRegionMath.Ratio([new PixelRect(6000, 0, 32, 32)], 5120, 2880, includesCursor: false));
+        Assert.Equal(0.0, DirtyRegionMath.Ratio([new PixelRect(100, 100, -50, 50)], 5120, 2880, includesCursor: false));
+    }
+
+    [Fact]
+    public void FiveKCursorAndSmallCaretStayAboveIdleThreshold()
+    {
+        // On 5K (5120×2880 = 14.7M px), 32×32 = 0.0000694 would fall below IdleDirtyRatio (0.0001) without MinChangedRatio.
+        var cursorOnly = DirtyRegionMath.Ratio([], 5120, 2880, includesCursor: true);
+        Assert.True(cursorOnly > HostSessionCore.IdleDirtyRatio);
+        Assert.Equal(DirtyRegionMath.MinChangedRatio, cursorOnly);
+
+        var caret = DirtyRegionMath.Ratio([new PixelRect(4000, 2000, 2, 20)], 5120, 2880, includesCursor: false);
+        Assert.True(caret > HostSessionCore.IdleDirtyRatio);
+        Assert.Equal(DirtyRegionMath.MinChangedRatio, caret);
     }
 }

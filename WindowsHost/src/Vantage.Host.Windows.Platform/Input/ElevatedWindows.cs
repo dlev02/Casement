@@ -15,8 +15,31 @@ namespace Vantage.Host.Windows.Input;
 /// </summary>
 public static class ElevatedWindows
 {
+    private const int MaxCachedPids = 64;
+    private static readonly TimeSpan s_pidCacheTtl = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan s_windowCacheTtl = TimeSpan.FromMilliseconds(500);
+    private static readonly Lock s_cacheLock = new();
+    private static readonly Dictionary<uint, (bool Elevated, long Timestamp)> s_pidElevation = [];
+    private static nint s_lastRoot;
+    private static uint s_lastPid;
+    private static long s_lastWindowStamp;
+    private static ElevatedWindow? s_lastWindowResult;
+
     /// <summary>Whether this process runs as administrator (elevated), which UIPI lets reach every window.</summary>
     public static bool ThisProcessIsElevated { get; } = IsElevated();
+
+    /// <summary>Clears cached process elevation and window results.</summary>
+    public static void InvalidateCache()
+    {
+        lock (s_cacheLock)
+        {
+            s_pidElevation.Clear();
+            s_lastRoot = 0;
+            s_lastPid = 0;
+            s_lastWindowStamp = 0;
+            s_lastWindowResult = null;
+        }
+    }
 
     /// <summary>The top-level window at a virtual-desktop pixel, if its process is elevated; else null.</summary>
     public static ElevatedWindow? At(int x, int y) => Check(PInvoke.WindowFromPoint(new System.Drawing.Point(x, y)));
@@ -31,13 +54,56 @@ public static class ElevatedWindows
         if (root.IsNull) root = window;
         uint pid = 0;
         PInvoke.GetWindowThreadProcessId(root, &pid);
-        if (pid == 0 || pid == Environment.ProcessId || !ProcessIsElevated(pid)) return null;
+        if (pid == 0 || pid == Environment.ProcessId) return null;
 
-        Span<char> title = stackalloc char[256];
-        int length;
-        fixed (char* buffer = title) length = PInvoke.GetWindowText(root, buffer, title.Length);
-        var name = length > 0 ? new string(title[..length]) : ProcessName(pid);
-        return new ElevatedWindow((nint)root.Value, name);
+        var now = Stopwatch.GetTimestamp();
+        var rootHandle = (nint)root.Value;
+        lock (s_cacheLock)
+        {
+            if (rootHandle == s_lastRoot && pid == s_lastPid && s_lastWindowStamp != 0
+                && Stopwatch.GetElapsedTime(s_lastWindowStamp, now) < s_windowCacheTtl)
+            {
+                return s_lastWindowResult;
+            }
+        }
+
+        ElevatedWindow? resolved = null;
+        if (ProcessIsElevatedCached(pid, now))
+        {
+            Span<char> title = stackalloc char[256];
+            int length;
+            fixed (char* buffer = title) length = PInvoke.GetWindowText(root, buffer, title.Length);
+            var name = length > 0 ? new string(title[..length]) : ProcessName(pid);
+            resolved = new ElevatedWindow(rootHandle, name);
+        }
+
+        lock (s_cacheLock)
+        {
+            s_lastRoot = rootHandle;
+            s_lastPid = pid;
+            s_lastWindowStamp = now == 0 ? 1 : now;
+            s_lastWindowResult = resolved;
+        }
+        return resolved;
+    }
+
+    private static bool ProcessIsElevatedCached(uint pid, long now)
+    {
+        lock (s_cacheLock)
+        {
+            if (s_pidElevation.TryGetValue(pid, out var cached)
+                && Stopwatch.GetElapsedTime(cached.Timestamp, now) < s_pidCacheTtl)
+            {
+                return cached.Elevated;
+            }
+        }
+        var elevated = ProcessIsElevated(pid);
+        lock (s_cacheLock)
+        {
+            if (s_pidElevation.Count >= MaxCachedPids) s_pidElevation.Clear();
+            s_pidElevation[pid] = (elevated, now == 0 ? 1 : now);
+        }
+        return elevated;
     }
 
     private static unsafe bool ProcessIsElevated(uint pid)

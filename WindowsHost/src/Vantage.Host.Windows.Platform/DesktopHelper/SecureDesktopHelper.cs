@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -6,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.Input;
+using Vantage.Host.Windows.Interop;
 using Vantage.Protocol.Auth;
 using Vantage.Protocol.DesktopHelper;
 using Vantage.Protocol.Input;
@@ -329,7 +331,7 @@ public sealed class SecureDesktopHelper
                 }
             }
             notify?.Invoke(now);
-            Thread.Sleep(s_desktopPoll);
+            if (cancellationToken.WaitHandle.WaitOne(s_desktopPoll)) break;
         }
     }
 
@@ -363,9 +365,10 @@ public sealed class SecureDesktopHelper
         private static void Run(string monitorDevice, TimeSpan interval, BlockingCollection<HelperMessage> outgoing, ILogger log, CancellationToken stop)
         {
             using var desktop = new InputDesktop();
+            using var timer = new HighResTimer();
             DesktopDuplicator? duplicator = null;
-            var failingSince = (DateTime?)null;
-            var last = DateTime.MinValue;
+            long? failingSince = null;
+            long last = 0;
             try
             {
                 while (!stop.IsCancellationRequested)
@@ -378,16 +381,19 @@ public sealed class SecureDesktopHelper
                             duplicator = DesktopDuplicator.Open(monitorDevice, log);
                             log.LogInformation("capturing {Monitor} on {Desktop} at {Width}×{Height}", monitorDevice, desktop.Name, duplicator.Width, duplicator.Height);
                         }
-                        var wait = interval - (DateTime.UtcNow - last);
-                        if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+                        if (last != 0)
+                        {
+                            var wait = interval - Stopwatch.GetElapsedTime(last);
+                            if (wait > TimeSpan.Zero && !timer.Wait(wait, stop.WaitHandle)) break;
+                        }
                         if (duplicator.Next(100) is { } frame)
                         {
                             // Reopening DXGI can succeed while every first read still fails.
                             failingSince = null;
-                            last = DateTime.UtcNow;
+                            last = Stopwatch.GetTimestamp();
                             if (!stop.IsCancellationRequested) outgoing.Add(frame, stop);
                         }
-                        else if (failingSince is { } lost && DateTime.UtcNow - lost > TimeSpan.FromSeconds(5))
+                        else if (failingSince is { } lost && Stopwatch.GetElapsedTime(lost) > TimeSpan.FromSeconds(5))
                         {
                             outgoing.Add(new HelperCaptureStopped("desktop duplication sent no frame after reopening"), stop);
                             return;
@@ -398,14 +404,14 @@ public sealed class SecureDesktopHelper
                     {
                         duplicator?.Dispose();
                         duplicator = null;
-                        failingSince ??= DateTime.UtcNow;
+                        failingSince ??= Stopwatch.GetTimestamp();
                         log.LogDebug("duplication: {Message}", ex.Message);
-                        if (DateTime.UtcNow - failingSince > TimeSpan.FromSeconds(5))
+                        if (Stopwatch.GetElapsedTime(failingSince.Value) > TimeSpan.FromSeconds(5))
                         {
                             outgoing.Add(new HelperCaptureStopped(ex.Message), stop);
                             return;
                         }
-                        Thread.Sleep(100);
+                        if (stop.WaitHandle.WaitOne(100)) break;
                     }
                 }
             }

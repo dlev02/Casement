@@ -1,4 +1,5 @@
 using Vantage.Protocol.Messages;
+using Vantage.Protocol.Wire;
 
 namespace Vantage.Protocol.Host;
 
@@ -53,6 +54,9 @@ public sealed record VideoEncoderSettings(VideoCodec Codec, int Width, int Heigh
 /// </remarks>
 public interface IVideoEncoder : IAsyncDisposable
 {
+    /// <summary>Maximum encodes this encoder allows in flight concurrently (2 for hardware async encoders, 1 otherwise).</summary>
+    int MaxInFlight => 1;
+
     /// <summary>Starts the encoder. Output and errors go to <paramref name="sink"/>, from any thread, one call at a time.</summary>
     void Start(IEncodedFrameSink sink);
 
@@ -108,7 +112,7 @@ public enum NalFormat
 }
 
 /// <summary>One encoded access unit.</summary>
-public sealed class EncodedFrame
+public sealed class EncodedFrame : IDisposable
 {
     /// <summary>
     /// The access unit. For <see cref="NalFormat.AnnexB"/> it may include (VPS/)SPS/PPS/AUD/SEI: the
@@ -119,6 +123,13 @@ public sealed class EncodedFrame
 
     /// <summary>How <see cref="Data"/> is delimited.</summary>
     public required NalFormat Format { get; init; }
+
+    /// <summary>
+    /// Optional pooled wire buffer owning <see cref="Data"/> at offset <see cref="VideoFrame.WireHeaderLength"/>
+    /// (33 bytes reserved at the front for frame + <c>videoFrame</c> headers). Owned by the pipeline
+    /// once delivered to <see cref="IEncodedFrameSink.OnFrame"/> and returned to <c>ArrayPool</c> on send or drop.
+    /// </summary>
+    public PooledBuffer? WireBuffer { get; init; }
 
     /// <summary>
     /// SPS and PPS (HEVC: VPS, SPS and PPS) as raw NAL units (no start code or length) when they aren't inside
@@ -137,6 +148,9 @@ public sealed class EncodedFrame
 
     /// <summary>Encoded height.</summary>
     public required int Height { get; init; }
+
+    /// <summary>Returns <see cref="WireBuffer"/> to its pool, if present.</summary>
+    public void Dispose() => WireBuffer?.Dispose();
 }
 
 /// <summary>Pure sizing rules for the encoded picture.</summary>
