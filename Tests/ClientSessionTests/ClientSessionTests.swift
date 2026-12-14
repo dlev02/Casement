@@ -7,25 +7,45 @@ import VantageCore
 
 private func listen() async throws -> (NWListener, AsyncStream<MessageChannel>) {
     let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
-    let stream = AsyncStream<MessageChannel> { continuation in
-        listener.newConnectionHandler = { connection in
-            continuation.yield(MessageChannel(connection: connection))
-        }
+    let (stream, streamContinuation) = AsyncStream<MessageChannel>.makeStream()
+    listener.newConnectionHandler = { connection in
+        streamContinuation.yield(MessageChannel(connection: connection))
     }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-        // The local listener reaches ready once; later transitions belong to the test cleanup.
+        // Keep watching after ready so cancelling the listener finishes the connection stream
+        // instead of leaving an awaiting mock server stuck forever if a test fails or times out.
+        let started = Atomic<Bool>(false)
         listener.stateUpdateHandler = { state in
-            if case .ready = state {
-                listener.stateUpdateHandler = nil
-                continuation.resume()
-            } else if case .failed(let error) = state {
-                listener.stateUpdateHandler = nil
-                continuation.resume(throwing: error)
+            switch state {
+            case .ready:
+                if !started.exchange(true, ordering: .relaxed) {
+                    continuation.resume()
+                }
+            case .failed(let error):
+                streamContinuation.finish()
+                if !started.exchange(true, ordering: .relaxed) {
+                    continuation.resume(throwing: error)
+                }
+            case .cancelled:
+                streamContinuation.finish()
+            default:
+                break
             }
         }
         listener.start(queue: .global())
     }
     return (listener, stream)
+}
+
+/// Awaits an unstructured mock-server task while propagating Swift Testing's timeout cancellation
+/// to both the server task and its listener so a failed or timed-out test never wedges `swift test`.
+private func awaitServer<T: Sendable>(_ server: Task<T, any Error>, listener: NWListener) async throws -> T {
+    try await withTaskCancellationHandler {
+        try await server.value
+    } onCancel: {
+        server.cancel()
+        listener.cancel()
+    }
 }
 
 private func authenticate(_ channel: MessageChannel, status: AuthStatus, paired: Bool) async throws -> Authenticate {
@@ -274,7 +294,12 @@ struct SessionLifecycleTests {
             }
             let result = await HostAvailabilityProbe.check(SavedDevice(name: "Test", host: "127.0.0.1", port: listener.port!.rawValue), identity: DeviceIdentity())
             #expect(result == expected)
-            try await server.value
+            guard result == expected else {
+                server.cancel()
+                listener.cancel()
+                continue
+            }
+            try await awaitServer(server, listener: listener)
         }
     }
 

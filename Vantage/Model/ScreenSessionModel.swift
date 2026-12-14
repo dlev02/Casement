@@ -695,10 +695,17 @@ final class ScreenSessionModel {
     }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
-    /// host is asked to fit the new shape, so a live resize asks once, not per frame.
+    /// host is asked to fit the new shape, so a live resize asks once, not per frame. Tiny safe-area
+    /// jitter (<= 4 pt at the same scale while a picture is already live) is ignored so 1–2 pt
+    /// Dynamic Island / home-indicator fluctuations never trigger a multi-second virtual display swap.
     func viewportChanged(_ viewport: Viewport) {
         guard viewport.widthPoints > 0, viewport.heightPoints > 0, viewport.scale > 0,
               viewport != self.viewport else { return }
+        if hasPicture, viewport.scale == self.viewport.scale,
+           abs(viewport.widthPoints - self.viewport.widthPoints) <= 4,
+           abs(viewport.heightPoints - self.viewport.heightPoints) <= 4 {
+            return
+        }
         self.viewport = viewport
         viewportDebounce?.cancel()
         // Select Text reads the picture as it was; the computer refits once it closes.
@@ -713,7 +720,7 @@ final class ScreenSessionModel {
             return
         }
         viewportDebounce = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             guard let self else { return }
             if isSelectingText { viewportHeldForSelectText = true; return }
             session.updateViewport(requestedViewport)

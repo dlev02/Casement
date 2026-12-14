@@ -585,7 +585,9 @@ final class ClientSession {
         // A host that never answers (an older one, a capture that won't start) still gets its
         // picture shown once it has one.
         fitWaitLimit = Task { [weak self] in
-            do { try await Task.sleep(for: holdPicture ? .seconds(8) : .seconds(2)) } catch { return }
+            // A Mac virtual display swap on rotation can take ~2-3 s; give refits enough headroom
+            // so a live rotation never times out and triggers a duplicate virtual display rebuild.
+            do { try await Task.sleep(for: holdPicture ? .seconds(8) : .seconds(5)) } catch { return }
             guard let self, self.connectionID == id else { return }
             self.stopAwaitingFittedStream()
             // A rotated viewport might otherwise be forgotten if the old request never answered.

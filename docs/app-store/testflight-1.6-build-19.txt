@@ -1,0 +1,17 @@
+Casement 1.6 (19): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.19 on Mac (and 1.18 on PC): https://github.com/dlev02/Casement/releases/tag/host-1.19
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.6.md
+
+NEW IN BUILD 19
+- Faster, steadier iPhone rotation with Fill Windows: rotating between portrait and landscape ignores minor safe-area jitter, waits for the virtual display swap before refitting, resizes the front Mac window first before the new frame streams, and retries clamped resizes. (Needs Host 1.19 on the Mac.)
+- Tighter floating control strip on iPhone and iPad: in landscape on iPhone the pill now hugs the open screen edge cleanly (aligned with the session panel) instead of leaving a wide gap, while keeping full clearance on the Dynamic Island side and 12 pt from the top.
+- Smoother Mac window sharing: search by app or window name in the toolbar, pick with arrow keys and Return, refresh with ⌘R, view edge-to-edge windows whose traffic lights belong to the remote app, and use the red Disconnect control to leave the remote app open.
+- Guided Quick Setup for browser window sharing in Casement Host for Mac (with Tailscale Funnel and Casement Relay).
+
+WHAT TO TEST
+1. On iPhone with Fit Display and Fill Windows turned on (and Host 1.19 on the Mac), rotate back and forth between portrait and landscape with a Mac window in front and confirm it fills the viewport quickly without staying narrow.
+2. In landscape on iPhone (both camera-left and camera-right) and on iPad, check the floating control strip placement in every corner and while dragging it between corners.
+3. On Mac, open a single window with Open a Window…, filter by name in the toolbar, and disconnect via the red Disconnect control while leaving the remote window open.
+
+Report anything broken from Settings > Report a Problem.

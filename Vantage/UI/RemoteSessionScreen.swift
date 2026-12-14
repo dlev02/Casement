@@ -817,6 +817,12 @@ struct RemoteSessionLayout: View {
                 }
             }
         }
+        #if os(iOS)
+        // Ignore horizontal container safe areas so `toolbarInsets` can apply `CameraSide.insets`
+        // directly (keeping the full Dynamic Island inset on the camera side while hugging the
+        // open side at `CameraSide.openSideMargin`), while preserving vertical and keyboard safe areas.
+        .ignoresSafeArea(.container, edges: .horizontal)
+        #endif
         .coordinateSpace(.named(Self.toolbarSpace))
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
@@ -826,27 +832,38 @@ struct RemoteSessionLayout: View {
     #if os(macOS)
     private static let toolbarInsets = EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
     #else
-    /// The top inset keeps drags below iPadOS window-management gestures.
+    /// Default iPad/fallback insets; `toolbarInsets` computes the live per-orientation values.
     private static let toolbarInsets = EdgeInsets(top: 44, leading: 12, bottom: 12, trailing: 12)
     #endif
 
-    /// On a phone use the short margin in portrait, and while reviewing dictation so the
-    /// transcript and its actions have room above the landscape keyboard.
+    /// Margins for the floating control strip: on iOS, horizontal margins are measured from the
+    /// physical screen edges (because `floatingControls` ignores horizontal container safe areas),
+    /// keeping the Dynamic Island inset only on the camera side (`phoneLandscapeInsets`) and
+    /// hugging the open side tightly; iPhone uses 12 pt at the top in both orientations while iPad
+    /// keeps 44 pt to stay below iPadOS window-management gestures.
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
-        if isPhone && (verticalSizeClass == .regular || model.dictation.phase == .review) {
-            var insets = Self.toolbarInsets
-            insets.top = insets.bottom
-            return insets
-        }
-        #endif
+        let horizontal = phoneLandscapeInsets
+        let margins = SessionChromeLayout.toolbarMargins(isPhone: isPhone,
+                                                         safeLeading: horizontal.leading,
+                                                         safeTrailing: horizontal.trailing)
+        return EdgeInsets(top: margins.top, leading: margins.leading, bottom: margins.bottom, trailing: margins.trailing)
+        #else
         return Self.toolbarInsets
+        #endif
     }
 
     private func toolbarArea(in size: CGSize) -> CGRect {
-        CGRect(x: toolbarInsets.leading, y: toolbarInsets.top,
-               width: size.width - toolbarInsets.leading - toolbarInsets.trailing,
-               height: size.height - toolbarInsets.top - toolbarInsets.bottom)
+        #if os(iOS)
+        let left = layoutDirection == .leftToRight ? toolbarInsets.leading : toolbarInsets.trailing
+        let right = layoutDirection == .leftToRight ? toolbarInsets.trailing : toolbarInsets.leading
+        #else
+        let left = toolbarInsets.leading
+        let right = toolbarInsets.trailing
+        #endif
+        return CGRect(x: left, y: toolbarInsets.top,
+                      width: size.width - left - right,
+                      height: size.height - toolbarInsets.top - toolbarInsets.bottom)
     }
 
     /// Picks the corner from where the throw would carry the strip, then glides there in one
@@ -882,10 +899,18 @@ struct RemoteSessionLayout: View {
     /// Extra top padding for centered top banners when a visible top-docked control strip (or
     /// App Keys / dictation / clipboard offer stacked under it) would horizontally overlap them.
     private var topBannerClearance: CGFloat {
-        SessionChromeLayout.topBannerClearance(
+        #if os(iOS)
+        // `floatingControls` ignores horizontal container safe areas, while the top banner stack
+        // stays inside them; shift `topControlsFrame` into the banner's safe-area x coordinates.
+        let leftSafeInset = layoutDirection == .leftToRight ? screenInsets.leading : screenInsets.trailing
+        let stripFrame = topControlsFrame.offsetBy(dx: -leftSafeInset, dy: 0)
+        #else
+        let stripFrame = topControlsFrame
+        #endif
+        return SessionChromeLayout.topBannerClearance(
             safeWidth: safeAreaWidth,
             bannerWidth: topBannerWidth,
-            stripFrame: hasVisibleTopControls ? topControlsFrame : nil,
+            stripFrame: hasVisibleTopControls ? stripFrame : nil,
             dockIsTop: toolbarDock.isTop
         )
     }
@@ -922,13 +947,27 @@ struct RemoteSessionLayout: View {
         return CGRect(x: 0, y: top, width: screen.width, height: height)
     }
 
+    /// The live window orientation while rotating to landscape, in case SwiftUI's compact height
+    /// arrives one turn before `InterfaceOrientationReader`'s async KVO update (which would
+    /// otherwise emit a narrower intermediate `measuredViewport` and waste a virtual display rebuild).
+    private var effectiveInterfaceOrientation: UIInterfaceOrientation {
+        if interfaceOrientation.isLandscape || verticalSizeClass != .compact { return interfaceOrientation }
+        if let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) {
+            let live = scene.effectiveGeometry.interfaceOrientation
+            if live.isLandscape { return live }
+        }
+        return interfaceOrientation
+    }
+
     /// An iPhone held sideways: the picture stops at the Dynamic Island on the camera's side and
     /// keeps every corner inside the screen's rounded ones (`CameraSide.pictureInsets`). A half
     /// turn moves it across without changing its size, so the computer isn't asked to refit.
     private var landscapePictureArea: CGRect? {
         guard isPhone, verticalSizeClass == .compact, tabletop == nil, externalScreen == nil, !model.isInputOnly,
               let screen = screenSize else { return nil }
-        let insets = CameraSide.pictureInsets(screenInsets, camera: CameraSide(interfaceOrientation, layoutDirection: layoutDirection))
+        let insets = CameraSide.pictureInsets(screenInsets, camera: CameraSide(effectiveInterfaceOrientation, layoutDirection: layoutDirection))
         let left = layoutDirection == .leftToRight ? insets.leading : insets.trailing
         let width = screen.width - insets.leading - insets.trailing
         let height = screen.height - insets.top - insets.bottom
@@ -1182,11 +1221,11 @@ struct RemoteSessionLayout: View {
         .ignoresSafeArea()
     }
 
-    /// The safe area the session panel and the Apps rail keep to. On an iPhone held sideways the
-    /// camera's side keeps its inset and the other side only clears the corner (`CameraSide`).
+    /// The safe area the control strip, session panel and Apps rail keep to. On an iPhone held
+    /// sideways the camera's side keeps its inset and the other side only clears the corner (`CameraSide`).
     private var phoneLandscapeInsets: EdgeInsets {
         guard isPhone, verticalSizeClass == .compact else { return screenInsets }
-        return CameraSide.insets(screenInsets, camera: CameraSide(interfaceOrientation, layoutDirection: layoutDirection))
+        return CameraSide.insets(screenInsets, camera: CameraSide(effectiveInterfaceOrientation, layoutDirection: layoutDirection))
     }
 
     /// While the panel floats, a tap on the picture closes it rather than clicking the computer.

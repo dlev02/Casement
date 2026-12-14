@@ -8,8 +8,16 @@ sign=()
 dd=.deriveddata
 [[ -n ${CI:-} ]] && sign=(CODE_SIGNING_ALLOWED=NO) && dd=.deriveddata-unsigned
 scripts/lint.sh
-xcrun swift test --package-path Packages/VantageCore
-xcrun swift test
+# Bound `swift test` when coreutils `gtimeout` is installed so a wedged socket test never stalls a run silently.
+run_swift_test() {
+    if command -v gtimeout >/dev/null 2>&1; then
+        gtimeout 180 xcrun swift test "$@"
+    else
+        xcrun swift test "$@"
+    fi
+}
+run_swift_test --package-path Packages/VantageCore
+run_swift_test
 xcodebuild build -project Vantage.xcodeproj -scheme VantageHost -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
 xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" "${sign[@]}"
 # UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.

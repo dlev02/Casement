@@ -21,10 +21,15 @@ import os
 actor VirtualDisplayManager {
     static let shared = VirtualDisplayManager()
 
-    /// After the display shows the requested mode, the window server still moves and redraws
-    /// windows onto it for a moment; capture starts once that has settled, so the device never
-    /// watches the layout shift.
+    /// After the display shows the requested mode and any replaced display is gone, the window
+    /// server moves windows onto it briefly before Fill Windows resizes them; capture starts after
+    /// the windows have had a moment to repaint, so the device never watches the layout shift.
     static let layoutSettle: Duration = .milliseconds(500)
+    /// Short pause after the new virtual display is main and the old one is offline, before
+    /// asking Fill Windows to refit windows to its visible frame.
+    static let preRefitSettle: Duration = .milliseconds(150)
+    /// Short pause after Fill Windows runs so resized windows paint before capture starts.
+    static let postRefitSettle: Duration = .milliseconds(200)
     /// How long to wait for the display to show the requested mode.
     static let modeLimit: Duration = .seconds(4)
     /// How long the helper may take to say which display it made.
@@ -41,6 +46,11 @@ actor VirtualDisplayManager {
     /// The display Casement made, readable without waiting on the actor (display lists, Fill
     /// Windows). Zero when there is none.
     private static let owned = Atomic<UInt32>(0)
+    /// True while a virtual display is being created, switched to its 2× mode, made main, or
+    /// swapping out an older display: Fill Windows defers screen-change notifications until the
+    /// transition completes (`WindowAssist.virtualDisplayReady`), instead of refitting onto a
+    /// half-configured display.
+    private static let transitioning = Atomic<Bool>(false)
 
     /// The display is one Casement Host made.
     nonisolated static func owns(_ id: CGDirectDisplayID) -> Bool { id != 0 && owned.load(ordering: .relaxed) == id }
@@ -48,6 +58,7 @@ actor VirtualDisplayManager {
         let id = owned.load(ordering: .relaxed)
         return id == 0 ? nil : id
     }
+    nonisolated static var isTransitioning: Bool { transitioning.load(ordering: .relaxed) }
 
     /// Whether this Mac can make a virtual display at all.
     nonisolated static var isAvailable: Bool { NativeVirtualDisplay.isSupported || hasBetterDisplay }
@@ -184,9 +195,14 @@ actor VirtualDisplayManager {
         if betterDisplayInUse { await disconnectBetterDisplay() }
     }
 
+    /// How many points a live virtual display may differ from a new viewport request and still be
+    /// reused in place: iOS safe-area insets wobble by 1–2 pt (which scales to ~4 pt on a phone's
+    /// 640 pt floor), and rebuilding a virtual display for a 4 pt difference costs 3–4 seconds.
+    static let reuseTolerance = 8
+
     private func provisionNative(_ points: VirtualDisplayGeometry.Size, refreshHz: Int) async throws -> CGDirectDisplayID {
         if let helper, helper.process.isRunning, Self.isOnline(helper.displayID) {
-            if Self.shows(helper.displayID, points) {
+            if Self.shows(helper.displayID, points, tolerance: Self.reuseTolerance) {
                 if ensureMainAndUnmirrored(helper.displayID) {
                     try await waitForListing(helper.displayID)
                 }
@@ -194,17 +210,25 @@ actor VirtualDisplayManager {
             }
             if let mode = Self.hiDPIMode(of: helper.displayID, points) {
                 // A smaller size of the same shape (Display Size): switched in place, so windows stay.
+                Self.transitioning.store(true, ordering: .relaxed)
                 do {
                     try configure { CGConfigureDisplayWithDisplayMode($0, helper.displayID, mode, nil) }
                     try await waitForMode(helper.displayID, points)
                     ensureMainAndUnmirrored(helper.displayID)
-                    try await Task.sleep(for: Self.layoutSettle)
+                    Self.transitioning.store(false, ordering: .relaxed)
+                    try await Task.sleep(for: Self.preRefitSettle)
+                    await WindowAssist.shared.virtualDisplayReady()
+                    try await Task.sleep(for: Self.postRefitSettle)
                     return helper.displayID
                 } catch {
+                    Self.transitioning.store(false, ordering: .relaxed)
                     log.error("couldn't switch virtual display \(helper.displayID) to \(points.description, privacy: .public) in place: \(error); replacing it")
                 }
             }
         }
+
+        Self.transitioning.store(true, ordering: .relaxed)
+        defer { Self.transitioning.store(false, ordering: .relaxed) }
 
         if helper == nil { previousMain = CGMainDisplayID() }
         // CoreGraphics refuses a second virtual display with the same vendor/product/serial as a
@@ -237,20 +261,23 @@ actor VirtualDisplayManager {
             }
         }
         helper = made
-        Self.owned.store(made.displayID, ordering: .relaxed)
-        watchReconfiguration()
         do {
             try await waitForAppearance(made.displayID)
-            if !Self.shows(made.displayID, points), let mode = Self.hiDPIMode(of: made.displayID, points) {
-                // macOS chose the low-resolution twin; the 2× one is what fits the device.
-                try configure { CGConfigureDisplayWithDisplayMode($0, made.displayID, mode, nil) }
-            }
-            try await waitForMode(made.displayID, points)
+            try await waitForMode(made.displayID, points, switchingIfNeeded: true)
             ensureMainAndUnmirrored(made.displayID)
+            Self.owned.store(made.displayID, ordering: .relaxed)
+            watchReconfiguration()
             // Only now does the old display go: its windows move to the main display, the new one.
+            // Wait for the old display to leave the online list concurrently with ScreenCaptureKit
+            // listing the new one, so windows finish migrating before Fill Windows and capture run.
             if let old { stop(old) }
-            try await waitForListing(made.displayID)
-            try await Task.sleep(for: Self.layoutSettle)
+            async let listed: Void = waitForListing(made.displayID)
+            if let old { await waitForOffline(old.displayID, limit: .milliseconds(1500)) }
+            try await listed
+            Self.transitioning.store(false, ordering: .relaxed)
+            try await Task.sleep(for: Self.preRefitSettle)
+            await WindowAssist.shared.virtualDisplayReady()
+            try await Task.sleep(for: Self.postRefitSettle)
             return made.displayID
         } catch {
             if let old { await tearDownHelper(old) }
@@ -386,16 +413,34 @@ actor VirtualDisplayManager {
         }
     }
 
-    /// Waits for the mode; a display that never reaches it is used as it is (logged).
-    private func waitForMode(_ id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size) async throws {
+    /// Waits for the mode; when `switchingIfNeeded` is set (a freshly created portrait display
+    /// often comes up in 1× and exposes its 2× twin slightly after appearing), keeps checking for
+    /// the 2× mode and switching to it instead of spinning until `modeLimit`. A display that never
+    /// reaches it is used as it is (logged).
+    private func waitForMode(_ id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size,
+                             switchingIfNeeded: Bool = false) async throws {
         let started = ContinuousClock.now
+        var lastSwitch: ContinuousClock.Instant?
         while !Self.shows(id, points) {
-            guard ContinuousClock.now - started < Self.modeLimit else {
+            let now = ContinuousClock.now
+            guard now - started < Self.modeLimit else {
                 let mode = CGDisplayCopyDisplayMode(id)
                 log.error("virtual display \(id) shows \(mode?.width ?? 0)×\(mode?.height ?? 0) pt (\(mode?.pixelWidth ?? 0) px), not \(points.description, privacy: .public) at 2×; streaming it as it is")
                 return
             }
+            if switchingIfNeeded, lastSwitch == nil || now - lastSwitch! >= .milliseconds(250),
+               let mode = Self.hiDPIMode(of: id, points) {
+                lastSwitch = now
+                try? configure { CGConfigureDisplayWithDisplayMode($0, id, mode, nil) }
+            }
             try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func waitForOffline(_ id: CGDirectDisplayID, limit: Duration) async {
+        let started = ContinuousClock.now
+        while Self.isOnline(id), ContinuousClock.now - started < limit {
+            try? await Task.sleep(for: .milliseconds(30))
         }
     }
 
@@ -404,9 +449,10 @@ actor VirtualDisplayManager {
         while true {
             if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
                content.displays.contains(where: { $0.displayID == id }) { return }
-            guard ContinuousClock.now - started < Self.listingLimit else { throw VirtualDisplayError.notListed }
+            let elapsed = ContinuousClock.now - started
+            guard elapsed < Self.listingLimit else { throw VirtualDisplayError.notListed }
             ensureMainAndUnmirrored(id)
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(for: elapsed < .milliseconds(500) ? .milliseconds(50) : .milliseconds(150))
         }
     }
 
@@ -487,10 +533,11 @@ actor VirtualDisplayManager {
 
     // MARK: Reading displays
 
-    /// The display shows this size in points at 2× (a point either way for rounding).
-    private static func shows(_ id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size) -> Bool {
+    /// The display shows this size in points at 2× (within `tolerance` points per axis).
+    private static func shows(_ id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size, tolerance: Int = 1) -> Bool {
         guard let mode = CGDisplayCopyDisplayMode(id) else { return false }
-        return abs(mode.width - points.width) <= 1 && abs(mode.height - points.height) <= 1 && mode.pixelWidth >= mode.width * 2 - 2
+        return abs(mode.width - points.width) <= tolerance && abs(mode.height - points.height) <= tolerance
+            && mode.pixelWidth >= mode.width * 2 - 2
     }
 
     /// The display's 2× mode at this size, if it has one.
