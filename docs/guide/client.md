@@ -466,7 +466,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
   in one place (`watch`, built on `Observations`: a lost connection resets the first frame,
   dictation and sound; connecting records the platform and host identity; a refused Curtain clears
   the saved choice and says why), owns the notices that clear themselves (`TimedNotice`: received
-  file, sound, Wake), the 250 ms feedback loop and the 200 ms viewport debounce, Type Password's
+  file, sound, Wake), the 250 ms feedback loop and the 150 ms viewport debounce, Type Password's
   routing (`TypePasswordDecision`, pure, in `TypePassword.swift`), the Disconnect guard
   (`disconnectWouldStopFiles`), and every action the control strip, session menu, Mac menu bar,
   toolbar and visionOS ornament call. `start(viewport:)` and `stop()` are explicit and idempotent;
@@ -501,11 +501,15 @@ before showing a picture. A browser link opens directly in a browser and needs n
   .compact || verticalSizeClass == .compact`), one-shot strip actions (`StripItem.collapsesStrip`:
   launchers, desktop switches, Siri, Type Password, Clipboard, Send Files) auto-collapse an
   expanded strip so multi-row pills don't linger over what just opened, and the floating strip
-  steps aside for the software keyboard's accessory row (`usesCompactKeyboardBar`). Whenever a
+  steps aside for the software keyboard's accessory row (`usesCompactKeyboardBar`). On iOS,
+  `floatingControls` ignores horizontal container safe areas so `SessionChromeLayout.toolbarMargins`
+  can apply `CameraSide.insets` directly — keeping the full Dynamic Island inset on the camera side
+  while hugging the open side at 14 pt (`CameraSide.openSideMargin`), with a 12 pt top margin on
+  iPhone in both orientations and 44 pt on iPad below iPadOS window-management gestures. Whenever a
   visible top-docked strip would horizontally overlap the centered top banner stack (`HostStatusBanner`,
   `AgentBanner`, notices), `SessionChromeLayout.topBannerClearance` pushes the banners clear below
-  the strip rather than overlapping; wide screens where they sit side by side keep zero extra
-  offset. Covered by `ToolbarDockTests` and
+  the strip rather than overlapping (shifting the strip frame into safe-area coordinates on iOS);
+  wide screens where they sit side by side keep zero extra offset. Covered by `ToolbarDockTests` and
   `SessionUITests.testToolbarThrowsLandInTheIntendedCorner`.
 - **Control strip layout** (`ControlStripLayout.swift`, `ControlStripEditor.swift`): the strip
   renders a `ControlStripLayout` (ordered `StripItem`s; each case carries label, symbol, detail,

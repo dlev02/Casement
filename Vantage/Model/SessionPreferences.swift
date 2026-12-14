@@ -89,6 +89,31 @@ struct ToolbarPlacement {
 /// screens (iPhone, narrow iPad Split View, or an expanded strip at the top) without branching
 /// on device kind.
 nonisolated enum SessionChromeLayout {
+    /// Edge margins (from the physical horizontal screen edges and vertical safe area) for the
+    /// floating control strip on iPhone and iPad.
+    ///
+    /// - iPhone (portrait and landscape): 12 pt top/bottom; horizontally `safeLeading`/`safeTrailing`
+    ///   (already trimmed on the side away from the Dynamic Island by `CameraSide.insets`) floored to
+    ///   12 pt, so the strip hugs the open edge instead of sitting ~74 pt inboard.
+    /// - iPad: 44 pt top to stay below iPadOS window-management / menu-bar gestures, 12 pt on the
+    ///   remaining edges (floored above any horizontal safe inset).
+    struct ToolbarMargins: Equatable, Sendable {
+        var top: CGFloat
+        var leading: CGFloat
+        var bottom: CGFloat
+        var trailing: CGFloat
+    }
+
+    static func toolbarMargins(isPhone: Bool, safeLeading: CGFloat, safeTrailing: CGFloat) -> ToolbarMargins {
+        let edge: CGFloat = 12
+        return ToolbarMargins(
+            top: isPhone ? edge : 44,
+            leading: max(safeLeading, edge),
+            bottom: edge,
+            trailing: max(safeTrailing, edge)
+        )
+    }
+
     /// Extra top padding for the centered top-banner stack so it clears a visible top-docked
     /// control strip whenever their horizontal spans would collide. Returns 0 when the strip is
     /// hidden, docked at the bottom, or horizontally clear of the banner.

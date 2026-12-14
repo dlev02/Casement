@@ -57,8 +57,11 @@ struct SelectTextScreen: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .accessibilityIdentifier("session.selectText.done")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: doneAlignment)
                 .padding(doneInsets)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: doneAlignment)
+                #if os(iOS)
+                .ignoresSafeArea(.container, edges: .horizontal)
+                #endif
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: reading)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.2), value: model.selectTextImage == nil)
