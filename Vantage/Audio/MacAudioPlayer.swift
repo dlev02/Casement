@@ -504,7 +504,9 @@ nonisolated final class MacAudioPipeline: @unchecked Sendable {
                         completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             guard generation.load(ordering: .acquiring) == expectedGeneration else { return }
-            guard let decoder = OpusDecoder(config: config) else {
+            let maybeDecoder = OpusDecoder(config: config)
+            guard generation.load(ordering: .acquiring) == expectedGeneration else { return }
+            guard let decoder = maybeDecoder else {
                 configured.store(false, ordering: .releasing)
                 completion(false)
                 return

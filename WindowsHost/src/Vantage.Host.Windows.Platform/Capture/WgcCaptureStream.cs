@@ -249,7 +249,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
                     {
                         using var source = GpuDevice.TextureFromSurface(frame.Surface);
                         using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
-                        // Queued behind the copy on the same context; read 1-frame-delayed when the core asks.
+                        // Own slot read non-blockingly when the core asks (with delayed fallback for adaptation).
                         estimate = _comparer?.Compare(target);
                     }
                     catch

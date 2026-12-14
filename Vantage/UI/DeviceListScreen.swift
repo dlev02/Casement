@@ -219,7 +219,7 @@ struct DeviceListScreen: View {
     }
 
     private var availabilityKey: String {
-        guard scenePhase == .active, selectedDevice == nil, !ActiveSessionTracker.shared.hasActiveSession, availabilityChecks else { return "paused" }
+        guard scenePhase == .active, selectedDevice == nil, availabilityChecks else { return "paused" }
         return store.devices.map { "\($0.id):\($0.host):\($0.port):\($0.identityCheckKey)" }.joined(separator: "|")
     }
 }

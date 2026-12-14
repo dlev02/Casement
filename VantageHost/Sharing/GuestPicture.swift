@@ -117,6 +117,7 @@ actor GuestPicture {
     private var sentFirstJPEG = false
     private var lastJPEGData: Data?
     private var jpegEncoding = false
+    private var jpegEpoch: UInt64 = 0
     private var pendingJPEG: (data: Data, isFirst: Bool)?
     private var jpegSentHistory: [(at: ContinuousClock.Instant, bytes: Int)] = []
     private var jpegSentBytesInWindow = 0
@@ -182,13 +183,11 @@ actor GuestPicture {
             schedule()
         } else {
             stopEncoder()
+            cancelJPEGWork()
             viewerInFlight = 0
             mode = .jpeg
             sentFirstJPEG = false
             lastJPEGData = nil
-            pendingJPEG = nil
-            jpegPaceJob?.cancel()
-            jpegPaceJob = nil
             source.updateFPS(Self.jpegFPS)
             if latest == nil { latest = lastFrame }
             schedule()
@@ -234,6 +233,7 @@ actor GuestPicture {
     }
 
     private func cancelJPEGWork() {
+        jpegEpoch &+= 1
         jpegJob?.cancel()
         jpegJob = nil
         jpegPaceJob?.cancel()
@@ -329,9 +329,10 @@ actor GuestPicture {
                 jpegPaceJob?.cancel()
                 jpegPaceJob = nil
                 jpegEncoding = true
+                let epoch = jpegEpoch
                 jpegJob = Task { [weak self] in
                     guard let self else { return }
-                    await self.finishJPEG(pending.data, isFirst: pending.isFirst)
+                    await self.finishJPEG(pending.data, isFirst: pending.isFirst, epoch: epoch)
                 }
                 return
             }
@@ -352,23 +353,24 @@ actor GuestPicture {
             jpegPaceJob?.cancel()
             jpegPaceJob = nil
             jpegEncoding = true
+            let epoch = jpegEpoch
             let isFirst = !sentFirstJPEG
             jpegJob = Task { [weak self] in
                 guard let self else { return }
                 let data = await self.encodeJPEG.compress(frame, budgetCeiling: budgetCeiling)
                 guard !Task.isCancelled else { return }
-                await self.finishJPEG(data, isFirst: isFirst)
+                await self.finishJPEG(data, isFirst: isFirst, epoch: epoch)
             }
         }
     }
 
-    private func finishJPEG(_ data: Data?, isFirst: Bool) async {
-        jpegEncoding = false
-        guard !ended, mode == .jpeg else { return }
+    private func finishJPEG(_ data: Data?, isFirst: Bool, epoch: UInt64) async {
+        guard !ended, mode == .jpeg, epoch == jpegEpoch else { return }
         if let data {
             // Some apps draw repeatedly with a non-zero dirty rect without changing pixels.
             // Data equality checks length in O(1) first, avoiding per-frame cryptographic hashing.
             if !isFirst, data == lastJPEGData {
+                jpegEncoding = false
                 schedule()
                 return
             }
@@ -377,6 +379,7 @@ actor GuestPicture {
                 if latest == nil {
                     pendingJPEG = (data, isFirst)
                 }
+                jpegEncoding = false
                 scheduleJPEGPace(delay)
                 return
             }
@@ -385,7 +388,9 @@ actor GuestPicture {
             lastJPEGData = data
             viewerInFlight += 1
             await deliver(.jpeg(data))
+            guard !ended, mode == .jpeg, epoch == jpegEpoch else { return }
         }
+        jpegEncoding = false
         schedule()
     }
 
@@ -460,13 +465,11 @@ actor GuestPicture {
     private func fallbackToJPEG(reason: String) {
         log.error("guest H.264 failed (\(reason, privacy: .public)); falling back to JPEG")
         stopEncoder()
+        cancelJPEGWork()
         mode = .jpeg
         viewerInFlight = 0
         sentFirstJPEG = false
         lastJPEGData = nil
-        pendingJPEG = nil
-        jpegPaceJob?.cancel()
-        jpegPaceJob = nil
         source.updateFPS(Self.jpegFPS)
         if latest == nil { latest = lastFrame }
         schedule()

@@ -318,12 +318,14 @@ the grant and target after any Accessibility call that can block.
   one device ID, and proximity exit on `leave` or `releaseAll`. Squeeze and double-tap actions are
   unchanged. Needs a check with a real Pencil and drawing apps (Photoshop, Affinity, Krita):
   whether they need tablet x/y fields or vendor proximity fields too, and the tilt signs.
-- **120 Hz** (audited 2026-11-22): pointer updates go out as each pan/hover/touch callback fires,
-  one `sendDetached` per event, `TCP_NODELAY` on, no throttle on either side; the host's injector
-  posts from its own user-interactive queue, off the session actor. ProMotion iPhones ran the app at
+- **120 Hz** (audited 2026-11-22): live sessions coalesce latest-wins pointer moves and Apple Pencil
+  hover to 125 Hz (`8 ms`) on the client while flushing ahead of every click, drag, scroll, and key
+  and keeping every coalesced Apple Pencil pen-down move (`phase == .move`, up to 240 Hz); both
+  hosts also coalesce consecutive pointer moves ahead of clicks, drags, scrolls, and keys (`TCP_NODELAY`
+  on, `sendDetached` per packet). ProMotion iPhones ran the app at
   60 Hz until `CADisableMinimumFrameDurationOnPhone` (Info.plist), which halves pointer update rate
-  there; iPads are 120 Hz anyway. The Pencil sends its coalesced samples; fingers and trackpads send
-  the latest position per frame, which is what the Mac shows.
+  there; iPads are 120 Hz anyway. Fingers and trackpads still deliver responsive per-frame pointer
+  movement while eliminating redundant mid-frame queue buildup.
 - **Taking dictation back** (`DictationUndo`, `ScreenSessionModel.undoDictation`): Undo on the
   dictation panel removes the last text sent the way the host delivered it: one Backspace (0x33)
   per character for text up to 16 UTF-16 units (typed), Z with ⌘ on a Mac or Ctrl on a PC for

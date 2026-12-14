@@ -57,6 +57,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private bool _pendingEncode;
     private long _lastEncodeId;
     private bool _stallArmed;
+    private DateTimeOffset? _readinessDeadline;
     private bool _sharpenArmed;
     private bool _sharpenPending;
     private DateTimeOffset _sharpenDueAt;
@@ -113,6 +114,16 @@ internal sealed class VideoPipeline : IAsyncDisposable
     }
 
     private bool CanStartEncode => _inFlight.Count < _maxInFlight && _encoder.CanAcceptInput;
+
+    private bool WantsEncodeNow => _pendingEncode || (_needsKeyframe && _latest is not null);
+
+    private void ArmReadinessWatchdogIfNeeded()
+    {
+        if (_disposed || _failed || _inFlight.Count > 0 || _encoder.CanAcceptInput || _lane.IsVideoBacklogged || !WantsEncodeNow)
+            return;
+        _readinessDeadline ??= _time.GetUtcNow() + EncodeStallLimit;
+        EnsureStallTimerArmed();
+    }
 
     private void RequireKeyframe()
     {
@@ -180,6 +191,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         if (!CanStartEncode)
         {
             _pendingEncode = true;
+            ArmReadinessWatchdogIfNeeded();
             return;
         }
         if (_lane.TryMarkBacklogged())
@@ -200,13 +212,18 @@ internal sealed class VideoPipeline : IAsyncDisposable
     {
         RequireKeyframe();
         if (CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
-        else if (_latest is not null) _pendingEncode = true;
+        else if (_latest is not null)
+        {
+            _pendingEncode = true;
+            ArmReadinessWatchdogIfNeeded();
+        }
     }
 
     /// <summary>The video lane emptied after refusing a frame: a due IDR can go now.</summary>
     public async Task LaneDrainedAsync()
     {
-        if ((_needsKeyframe || _pendingEncode) && CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
+        if (WantsEncodeNow && CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
+        else ArmReadinessWatchdogIfNeeded();
     }
 
     private void OnEncoderInputReady() => _queue.Post(InputReadyAsync);
@@ -214,10 +231,13 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private async Task InputReadyAsync()
     {
         if (_disposed || _failed) return;
-        if ((_pendingEncode || (_needsKeyframe && _latest is not null)) && CanStartEncode)
+        if (_encoder.CanAcceptInput) _readinessDeadline = null;
+        if (WantsEncodeNow && CanStartEncode)
             await EncodeLatestAsync().ConfigureAwait(false);
         else if (_sharpenDue && _inFlight.Count == 0 && _encoder.CanAcceptInput)
             await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
+        else
+            ArmReadinessWatchdogIfNeeded();
     }
 
     /// <summary>Input arrived: the adaptive controller holds motion rate for a moment.</summary>
@@ -252,6 +272,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _readinessDeadline = null;
         _encoder.InputReady -= OnEncoderInputReady;
         _stall.Dispose();
         _sharpen.Dispose();
@@ -279,9 +300,14 @@ internal sealed class VideoPipeline : IAsyncDisposable
         if (!CanStartEncode)
         {
             if (sharpening) _sharpenDue = true;
-            else _pendingEncode = true;
+            else
+            {
+                _pendingEncode = true;
+                ArmReadinessWatchdogIfNeeded();
+            }
             return;
         }
+        _readinessDeadline = null;
         if (_lane.TryMarkBacklogged())
         {
             if (!_needsKeyframe && !sharpening)
@@ -355,8 +381,10 @@ internal sealed class VideoPipeline : IAsyncDisposable
 
     private void EnsureStallTimerArmed()
     {
-        if (_stallArmed || _inFlight.Count == 0) return;
-        var delay = _inFlight[0].Deadline - _time.GetUtcNow();
+        if (_stallArmed) return;
+        var nextDeadline = _inFlight.Count > 0 ? _inFlight[0].Deadline : _readinessDeadline;
+        if (nextDeadline is null) return;
+        var delay = nextDeadline.Value - _time.GetUtcNow();
         if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
         _stallArmed = true;
         _stall.Change(delay, Timeout.InfiniteTimeSpan);
@@ -470,21 +498,49 @@ internal sealed class VideoPipeline : IAsyncDisposable
         {
             RequireKeyframe(); // the IDR it was asked for never came: the next encode is one
         }
-        if ((_pendingEncode || (_needsKeyframe && _latest is not null)) && CanStartEncode)
+        if (WantsEncodeNow && CanStartEncode)
             await EncodeLatestAsync().ConfigureAwait(false);
         else if (_sharpenDue && _inFlight.Count == 0 && _encoder.CanAcceptInput)
             await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
+        else
+            ArmReadinessWatchdogIfNeeded();
     }
 
     /// <summary>
-    /// The stall timer fired. Checks the oldest in-flight encode against its deadline; if it has
-    /// expired, abandons it, forces a keyframe, and re-arms for any remaining in-flight encodes.
+    /// The stall timer fired. Checks the oldest in-flight encode (or a parked frame waiting on
+    /// <see cref="IVideoEncoder.CanAcceptInput"/> with nothing in flight) against its deadline; if
+    /// expired, abandons/counts the stall, forces a keyframe, and re-arms until <see cref="FailureLimit"/>.
     /// </summary>
     private async Task StallAsync()
     {
         _stallArmed = false;
-        if (_disposed || _inFlight.Count == 0) return;
+        if (_disposed || _failed) return;
         var now = _time.GetUtcNow();
+        if (_inFlight.Count == 0)
+        {
+            if (_readinessDeadline is not { } readyDeadline) return;
+            if (_encoder.CanAcceptInput || _lane.IsVideoBacklogged || !WantsEncodeNow)
+            {
+                _readinessDeadline = null;
+                if (CanStartEncode && WantsEncodeNow) await EncodeLatestAsync().ConfigureAwait(false);
+                return;
+            }
+            var waitRemaining = readyDeadline - now;
+            if (waitRemaining > TimeSpan.Zero)
+            {
+                _stallArmed = true;
+                _stall.Change(waitRemaining, Timeout.InfiniteTimeSpan);
+                return;
+            }
+            _readinessDeadline = null;
+            _stalls++;
+            _log.LogWarning("encoder did not request input within {Ms} ms ({Count} stalls so far); forcing a keyframe",
+                            (int)EncodeStallLimit.TotalMilliseconds, _stalls);
+            RequireKeyframe();
+            if (NoteFailure($"encoder did not request input in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
+            ArmReadinessWatchdogIfNeeded();
+            return;
+        }
         var oldest = _inFlight[0];
         var remaining = oldest.Deadline - now;
         if (remaining > TimeSpan.Zero)
@@ -501,6 +557,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         if (_inFlight.Count > 0) EnsureStallTimerArmed();
         if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
         await EncodeLatestAsync().ConfigureAwait(false);
+        if (_inFlight.Count == 0) ArmReadinessWatchdogIfNeeded();
     }
 
     private bool Send(EncodedFrame output)

@@ -313,12 +313,14 @@ nonisolated struct VideoPacer {
     }
 
     /// Holds the stream while the device is away: no encodes start, no sharper pass is owed, and
-    /// feedback (a device receiving nothing on purpose) doesn't move the bitrate.
+    /// feedback (a device receiving nothing on purpose) doesn't move the bitrate. Also clears
+    /// `sentParameterSets` so a paused-away `videoConfig` never skips re-emission on resume.
     mutating func pause() {
         isPaused = true
         pendingEncode = false
         pendingReencode = false
         sharpenAt = nil
+        sentParameterSets = nil
     }
 
     /// The device is back: the screen as it is now goes out as a keyframe at once.

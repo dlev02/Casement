@@ -18,7 +18,7 @@
   const decoded = text => Uint8Array.from(atob(text.replaceAll("_", "/").replaceAll("-", "+")), c => c.charCodeAt(0));
   const hexByte = b => b.toString(16).padStart(2, "0");
 
-  let socket, pendingSecret, keys, timeout, feedbackTimeout, ackTimer;
+  let socket, pendingSecret, keys, timeout, feedbackTimeout, ackTimer, idrRetryTimer = null;
   let closed = false, canClick = false, paused = false, shown = null;
   let expires = Infinity, uninterruptedUntil = Infinity, lastRecord;
   let lastDeadlineAt = 0, lastAckAt = -Infinity, lastIdrAt = -Infinity;
@@ -31,7 +31,13 @@
   const pendingFrames = new Map();
   const events = new AbortController();
 
+  function cancelIdrRetry() {
+    clearTimeout(idrRetryTimer);
+    idrRetryTimer = null;
+  }
+
   function closeDecoder() {
+    cancelIdrRetry();
     if (decoder) {
       try { if (decoder.state !== "closed") decoder.close(); } catch {}
       decoder = null;
@@ -53,6 +59,7 @@
     clearTimeout(timeout);
     clearTimeout(feedbackTimeout);
     cancelPendingAck();
+    cancelIdrRetry();
     closeDecoder();
     lastVideoConfig = null;
     pendingSecret?.fill(0);
@@ -157,6 +164,7 @@
   function fallbackToJPEG() {
     if (videoFailed) return;
     videoFailed = true;
+    cancelIdrRetry();
     closeDecoder();
     lastVideoConfig = null;
     if (!closed && keys) send(Uint8Array.of(18, 0));
@@ -165,7 +173,17 @@
   function requestIDR() {
     if (closed || paused || !keys || videoFailed) return;
     const now = performance.now();
-    if (now - lastIdrAt < 500) return;
+    const wait = 500 - (now - lastIdrAt);
+    if (wait > 0) {
+      if (idrRetryTimer === null) {
+        idrRetryTimer = setTimeout(() => {
+          idrRetryTimer = null;
+          if (needKeyframe) requestIDR();
+        }, Math.ceil(wait));
+      }
+      return;
+    }
+    cancelIdrRetry();
     lastIdrAt = now;
     if (++idrSinceFrame > 20) {
       fallbackToJPEG();
@@ -203,6 +221,7 @@
         checkDeadline();
         scheduleAck(seqBytes);
       }
+      cancelIdrRetry();
       decoderErrors = 0;
       idrSinceFrame = 0;
     } finally {

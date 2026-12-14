@@ -518,6 +518,38 @@ public class OptimizationTests
     }
 
     [Fact]
+    public async Task VideoPipelineFailsOverWhenEncoderNeverRequestsInput()
+    {
+        var clock = new FakeTimeProvider();
+        var queue = new SerialQueue(NullLogger.Instance);
+        var encoder = new TwoInFlightEncoder { Ready = false };
+        var failed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pipeline = new VideoPipeline(encoder, new DummyCapture(), VideoCodec.H264, 120,
+                                         new AdaptiveController(20_000, clock, QualityPreset.Motion), new SimpleLane(), queue, clock,
+                                         firstSequence: 0, error => { failed.TrySetResult(error); return Task.CompletedTask; }, NullLogger.Instance);
+        pipeline.Start();
+        try
+        {
+            await queue.RunAsync(() => pipeline.IngestAsync(new CountingFrame(1)));
+            Assert.Empty(encoder.StartedIds);
+
+            for (var i = 0; i < VideoPipeline.FailureLimit; i++)
+            {
+                clock.Advance(VideoPipeline.EncodeStallLimit);
+                await queue.RunAsync(() => Task.CompletedTask);
+            }
+
+            var error = await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsType<EncoderFailedException>(error);
+        }
+        finally
+        {
+            await queue.RunAsync(() => pipeline.DisposeAsync().AsTask());
+            queue.Complete();
+        }
+    }
+
+    [Fact]
     public async Task FramedConnectionWriterWakeNeverOverflowsSemaphore()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

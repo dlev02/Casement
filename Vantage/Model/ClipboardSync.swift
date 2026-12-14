@@ -404,7 +404,6 @@ final class PasteboardSync {
     func prepareCurrentPayload() -> ClipboardSync.PreparedSend {
         let (base, tiff) = readRaw()
         let count = pasteboard.changeCount
-        lastChangeCount = count
         return ClipboardSync.PreparedSend(basePayload: base, tiffToEncode: tiff,
                                           pasteboardIsEmpty: pasteboard.pasteboardItems?.isEmpty ?? true,
                                           changeCount: count, isChanged: true)
@@ -415,8 +414,10 @@ final class PasteboardSync {
         guard pasteboard.changeCount != lastChangeCount else { return nil }
         let (base, tiff) = readRaw()
         let count = pasteboard.changeCount
-        lastChangeCount = count
-        if tiff == nil, (base.isEmpty || base == lastSynced) { return nil }
+        if tiff == nil, (base.isEmpty || base == lastSynced) {
+            lastChangeCount = count
+            return nil
+        }
         return ClipboardSync.PreparedSend(basePayload: base, tiffToEncode: tiff,
                                           pasteboardIsEmpty: pasteboard.pasteboardItems?.isEmpty ?? true,
                                           changeCount: count, isChanged: true)
@@ -428,10 +429,10 @@ final class PasteboardSync {
     @discardableResult
     func recordSent(_ raw: ClipboardPayload, changeCount: Int, skipEcho: Bool = false) -> Bool {
         guard pasteboard.changeCount == changeCount else { return false }
+        lastChangeCount = changeCount
         if skipEcho, raw == lastSynced { return false }
         if !raw.isEmpty {
             lastSynced = raw
-            lastChangeCount = changeCount
         }
         return true
     }

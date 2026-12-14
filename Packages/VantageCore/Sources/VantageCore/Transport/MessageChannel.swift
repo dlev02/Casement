@@ -579,6 +579,7 @@ private final class ReceivePump: @unchecked Sendable {
                 let firstByte = buffer[headerStart]
                 let message: Message
                 let isEncryptionBoundary: Bool
+                let isSealed: Bool
 
                 if firstByte == SessionCrypto.recordMagic {
                     let headerSlice = buffer[headerStart ..< headerStart + Frame.headerLength]
@@ -617,6 +618,7 @@ private final class ReceivePump: @unchecked Sendable {
                     advanceBuffer(by: totalLength)
                     message = try Self.decodeFrame(frame)
                     isEncryptionBoundary = false
+                    isSealed = true
                 } else {
                     if opener == nil {
                         let installed: RecordOpener? = inbound.withLock { state in
@@ -664,12 +666,18 @@ private final class ReceivePump: @unchecked Sendable {
                     default:
                         isEncryptionBoundary = false
                     }
+                    isSealed = false
                 }
 
+                if !isSealed && inbound.withLock({ $0.isEncrypted }) {
+                    throw RecordError.plaintextAfterEncryption
+                }
                 if !isEncryptionBoundary, let fast = fastPath.withLock({ $0 }), fast.handle(message) {
                     continue
                 }
-                deliver(message, pauseAtBoundary: isEncryptionBoundary)
+                if !deliver(message, sealed: isSealed, pauseAtBoundary: isEncryptionBoundary) {
+                    return
+                }
             }
         } catch {
             if !inbound.withLock({ $0.isClosed }) {
@@ -688,23 +696,42 @@ private final class ReceivePump: @unchecked Sendable {
         }
     }
 
-    private func deliver(_ message: Message, pauseAtBoundary: Bool) {
-        let waiter: CheckedContinuation<Message?, any Error>? = inbound.withLock { state in
-            guard !state.isClosed else { return nil }
+    @discardableResult
+    private func deliver(_ message: Message, sealed: Bool, pauseAtBoundary: Bool) -> Bool {
+        enum Delivery {
+            case failPlaintext
+            case resume(CheckedContinuation<Message?, any Error>)
+            case queued
+        }
+        let result: Delivery = inbound.withLock { state in
+            guard !state.isClosed else { return .queued }
+            if !sealed && state.isEncrypted {
+                state.pending = MessageRingBuffer()
+                return .failPlaintext
+            }
             if pauseAtBoundary && !state.isEncrypted {
                 state.pausedAtEncryptionBoundary = true
             }
             if let waiter = state.waiter {
                 state.waiter = nil
-                return waiter
+                return .resume(waiter)
             }
             state.pending.append(message)
             if let max = state.maxBufferedMessages, state.pending.count >= max {
                 state.pausedForBackpressure = true
             }
-            return nil
+            return .queued
         }
-        waiter?.resume(returning: message)
+        switch result {
+        case .failPlaintext:
+            finish(error: RecordError.plaintextAfterEncryption, dropPending: true)
+            return false
+        case .resume(let waiter):
+            waiter.resume(returning: message)
+            return true
+        case .queued:
+            return true
+        }
     }
 
     /// One whole frame opened from a record: its header must account for every byte.

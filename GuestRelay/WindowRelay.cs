@@ -87,8 +87,8 @@ sealed class WindowRelay(byte[] publishKey)
         var inputBuffer = ArrayPool<byte>.Shared.Rent(MaxViewerMessage + 1);
         try
         {
-            if (!await room.Host.TextAsync("join", room.End)) return;
             if (room.HostSupportsH264 && !await viewer.TextAsync("caps h264", room.End)) return;
+            if (!await room.Host.TextAsync("join", room.End)) return;
             while (true)
             {
                 var read = await viewer.ReadAsync(inputBuffer, MaxViewerMessage);

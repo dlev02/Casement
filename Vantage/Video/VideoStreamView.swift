@@ -229,7 +229,6 @@ nonisolated final class VideoStreamController: @unchecked Sendable {
         hideStill()
         guard let formatDescription else {
             // Can't decode without parameter sets; ask the host for a keyframe.
-            stats.withLock { $0.framesDropped &+= 1 }
             onNeedsKeyframe?()
             return
         }

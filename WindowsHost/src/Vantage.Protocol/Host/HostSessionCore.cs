@@ -84,6 +84,7 @@ public sealed class HostSessionCore
     private IInputSink? _input;
     private DateTimeOffset? _textSettleUntil;
     private readonly Queue<IMessage> _deferredInput = new();
+    private bool _deferredHasPointerButton;
     private readonly ITimer _settleTimer;
     private bool _settleArmed;
     private readonly Lock _pointerLock = new();
@@ -374,8 +375,9 @@ public sealed class HostSessionCore
                 break;
             case PointerEvent pointer:
                 _video?.NoteInput();
-                if (_deferredInput.Count > 0 && !PointerMoveCoalescer.IsCoalescable(pointer.Action))
+                if (_deferredInput.Count > 0 && (_deferredHasPointerButton || !PointerMoveCoalescer.IsCoalescable(pointer.Action)))
                 {
+                    if (!PointerMoveCoalescer.IsCoalescable(pointer.Action)) _deferredHasPointerButton = true;
                     _deferredInput.Enqueue(pointer);
                     break;
                 }
@@ -463,6 +465,11 @@ public sealed class HostSessionCore
         if (State == SessionState.Streaming)
         {
             _video?.NoteInput();
+            if (_deferredHasPointerButton)
+            {
+                _deferredInput.Enqueue(pointer);
+                return;
+            }
             if (AdmitsInput(false)) _input?.Pointer(pointer);
         }
     }
@@ -474,6 +481,11 @@ public sealed class HostSessionCore
             pending = generation is { } expected ? _moveCoalescer.TakeIfGeneration(expected) : _moveCoalescer.Take();
         if (pending is null || State != SessionState.Streaming) return;
         _video?.NoteInput();
+        if (_deferredHasPointerButton)
+        {
+            _deferredInput.Enqueue(pending);
+            return;
+        }
         if (AdmitsInput(false)) _input?.Pointer(pending);
     }
 
@@ -519,6 +531,7 @@ public sealed class HostSessionCore
     private void ClearDeferredInput()
     {
         _deferredInput.Clear();
+        _deferredHasPointerButton = false;
         _textSettleUntil = null;
         if (_settleArmed)
         {
@@ -533,6 +546,7 @@ public sealed class HostSessionCore
         if (State != SessionState.Streaming)
         {
             _deferredInput.Clear();
+            _deferredHasPointerButton = false;
             _textSettleUntil = null;
             return;
         }
@@ -578,6 +592,7 @@ public sealed class HostSessionCore
                     break;
             }
         }
+        _deferredHasPointerButton = false;
     }
 
     private void HandleCurtain(bool enabled)

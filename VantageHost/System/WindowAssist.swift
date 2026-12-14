@@ -53,7 +53,7 @@ import os
     private nonisolated struct RefitOutcome: Sendable {
         let deadKeys: [WindowKey]
         let refilled: [(key: WindowKey, filled: CGRect, target: CGRect)]
-        let resizedOriginals: [(key: WindowKey, original: CGRect)]
+        let resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)]
         let pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)]
         let moved: Int
         let elapsedMillis: Int64
@@ -62,7 +62,7 @@ import os
     private nonisolated struct VerifyOutcome: Sendable {
         let deadKeys: [WindowKey]
         let refilled: [(key: WindowKey, filled: CGRect, target: CGRect)]
-        let resizedOriginals: [(key: WindowKey, original: CGRect)]
+        let resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)]
         let retried: Int
     }
 
@@ -258,7 +258,7 @@ import os
                 }, screens: layout.frames, preferring: layout.preferred, prioritizing: focusedKey)
                 var moved = 0
                 var refilled: [(key: WindowKey, filled: CGRect, target: CGRect)] = []
-                var resizedOriginals: [(key: WindowKey, original: CGRect)] = []
+                var resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)] = []
                 var pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)] = []
                 for refit in refits where WindowFillRule.isEligible(Self.traits(of: refit.key.element)) {
                     if isCancelled() { break }
@@ -268,7 +268,7 @@ import os
                     } else {
                         actual = Self.setFrame(refit.target, of: refit.key.element) ?? refit.target
                         if let original = ledgerSnapshot.ledger.entries[refit.key]?.original {
-                            resizedOriginals.append((refit.key, original))
+                            resizedOriginals.append((refit.key, original, actual))
                         }
                     }
                     let reached = WindowFillRule.isSame(actual, refit.target)
@@ -299,10 +299,7 @@ import os
                     }
                 }
             } else if !outcome.resizedOriginals.isEmpty {
-                let toRestore = outcome.resizedOriginals
-                self.axQueue.async {
-                    for (key, original) in toRestore { _ = Self.setFrame(original, of: key.element) }
-                }
+                self.restoreUncommitted(outcome.resizedOriginals)
             }
         }
     }
@@ -321,7 +318,7 @@ import os
             let outcome = await self.runAX { isCancelled -> VerifyOutcome in
                 var deadKeys: [WindowKey] = []
                 var refilled: [(key: WindowKey, filled: CGRect, target: CGRect)] = []
-                var resizedOriginals: [(key: WindowKey, original: CGRect)] = []
+                var resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)] = []
                 var retried = 0
                 for item in pending {
                     if isCancelled() { break }
@@ -342,7 +339,7 @@ import os
                     let final = Self.setFrame(item.target, of: item.key.element) ?? item.target
                     refilled.append((item.key, final, item.target))
                     if let original = ledgerSnapshot.ledger.entries[item.key]?.original {
-                        resizedOriginals.append((item.key, original))
+                        resizedOriginals.append((item.key, original, final))
                     }
                     retried += 1
                 }
@@ -355,10 +352,7 @@ import os
                 self.refitVerify = nil
                 if outcome.retried > 0 { self.log.info("refit follow-up resized \(outcome.retried) window(s)") }
             } else if !outcome.resizedOriginals.isEmpty {
-                let toRestore = outcome.resizedOriginals
-                self.axQueue.async {
-                    for (key, original) in toRestore { _ = Self.setFrame(original, of: key.element) }
-                }
+                self.restoreUncommitted(outcome.resizedOriginals)
             }
         }
     }
@@ -568,9 +562,18 @@ import os
                     self.log.info("filled a window of pid \(pid) to \(Int(outcome.target.width))×\(Int(outcome.target.height))")
                 }
             } else if !WindowFillRule.isSame(outcome.original, outcome.filled) {
-                let key = outcome.key
-                let original = outcome.original
-                self.axQueue.async {
+                self.restoreUncommitted([(outcome.key, outcome.original, outcome.filled)])
+            }
+        }
+    }
+
+    /// Restores windows resized just as Fill Windows turned off, only if they are still where
+    /// Casement put them so a subsequent user move/resize is never overwritten.
+    private func restoreUncommitted(_ entries: [(key: WindowKey, original: CGRect, filled: CGRect)]) {
+        axQueue.async {
+            for (key, original, filled) in entries {
+                AXUIElementSetMessagingTimeout(key.element, 0.25)
+                if let current = Self.frame(of: key.element), WindowFillRule.isSame(current, filled) {
                     _ = Self.setFrame(original, of: key.element)
                 }
             }

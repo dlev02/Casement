@@ -49,6 +49,7 @@ actor GuestBroadcast {
     private var paused = false
     private var viewerSupportsH264 = false
     private var modeSwitches = 0
+    private var modeGeneration: UInt64 = 0
     private var sequence: UInt32 = 0
     private var lastAckedSequence: UInt32 = 0
     private var pictureStartSequence: UInt32 = 0
@@ -204,6 +205,7 @@ actor GuestBroadcast {
             let wantsH264 = (message[1] & 0x01) != 0
             guard wantsH264 != viewerSupportsH264, modeSwitches < Self.maxModeSwitchesPerViewer else { return }
             modeSwitches += 1
+            modeGeneration &+= 1
             viewerSupportsH264 = wantsH264
             pictureStartSequence = sequence
             displayed.withLock { $0 = nil }
@@ -213,6 +215,7 @@ actor GuestBroadcast {
             guard !paused, viewerSupportsH264,
                   lastIDRRequest.map({ .now - $0 >= Self.minIDRInterval }) ?? true else { return }
             lastIDRRequest = .now
+            modeGeneration &+= 1
             pictureStartSequence = sequence
             displayed.withLock { $0 = nil }
             oldestUnackedAt = nil
@@ -319,6 +322,7 @@ actor GuestBroadcast {
         guard live, !paused, let target, phase == .joined, picture == nil, let viewer else { return }
         let id = UUID()
         pictureID = id
+        modeGeneration &+= 1
         pictureStartSequence = sequence
         let mode: GuestVideoMode = viewerSupportsH264 ? .h264 : .jpeg
         let captureFPS = mode == .h264 ? GuestPicture.h264FPS : GuestPicture.jpegFPS
@@ -345,9 +349,10 @@ actor GuestBroadcast {
             return
         }
         guard target.stillVisible() else { await stop(.windowUnavailable); return }
+        let generation = modeGeneration
         if let liveVisible = target.liveVisible {
             let visible = await Self.checkVisible(liveVisible)
-            guard live, !paused, self.viewer == viewer, self.pictureID == pictureID else { return }
+            guard live, !paused, self.viewer == viewer, self.pictureID == pictureID, self.modeGeneration == generation else { return }
             guard visible else { await stop(.windowUnavailable); return }
         }
         switch media {
@@ -380,6 +385,7 @@ actor GuestBroadcast {
     private func stopPicture() async {
         let old = picture
         pictureID = UUID()
+        modeGeneration &+= 1
         picture = nil
         pictureStartSequence = sequence
         displayed.withLock { $0 = nil }

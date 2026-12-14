@@ -129,7 +129,11 @@ internal sealed class FrameComparer : IDisposable
                 context.CSSetUnorderedAccessView(0, null);
                 context.CSSetUnorderedAccessView(1, null);
                 context.CSSetShader(null);
-                if (ticket is { } slotTicket) context.CopyResource(_staging[slotTicket.Slot]!, _blocks!);
+                if (ticket is { } slotTicket)
+                {
+                    context.CopyResource(_staging[slotTicket.Slot]!, _blocks!);
+                    context.Flush();
+                }
             }
             return new FrameEstimate(this, ticket, delayed, first, afterPause);
         }
