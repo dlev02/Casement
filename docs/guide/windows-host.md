@@ -81,8 +81,11 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   `videoFrame` on the connection's video lane (`IVideoLane`, which `FramedConnection` implements).
   It owns the adaptive controller (frame rate and max QP to the capture and encoder, bitrate from
   `qualityFeedback` and backlog, the input hold), idle suppression (`HostSessionCore.IdleDirtyRatio`,
-  never over a due keyframe), latest frame wins with one encode in flight, keyframes when due
-  (start, `requestKeyframe`, a dropped P-frame, output that didn't parse) and only once the lane
+  never over a due keyframe or a frame that replaced an earlier unobserved parked frame), latest
+  frame wins with up to 2 encodes in flight for async hardware encoders (1 for software/sync) paced
+  non-blockingly via `IVideoEncoder.CanAcceptInput`/`InputReady`, keyframes when due
+  (start, `requestKeyframe`, a dropped P-frame, output that didn't parse; dependent P-frames
+  arriving while a keyframe is due are dropped and disposed) and only once the lane
   has drained, Annex-B → AVCC/HVCC with the parameter sets pulled out, `videoConfig` before an IDR
   whose sets changed, no frame before the first `videoConfig`, and P-frames dropped while the lane
   is backed up. `videoFrame.sequence` carries on across captures (`NextSequence`). The encoder's
@@ -423,9 +426,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   embedded, compiled once at runtime with Vortice.D3DCompiler, `cs_5_0`) compares each delivered
   frame with the last in 32 × 32 blocks, writes the changed pixels into its own R32_UINT copy of
   the previous frame (no extra full-frame copy) and one byte per block (8 KB at 4K) to a ring of 8
-  staging textures. The capture thread only queues it and flushes; `CapturedTexture.DirtyRatio`
-  reads the map when the core first asks (`DO_NOT_WAIT` polls for 4 ms, then waits; 1 if the slot
-  was reused). Pure rules in `FrameChange`: no changed block = exactly 0 (the core skips it), else
+  staging textures. The capture thread only queues the compute pass and staging copy without
+  flushing; `CapturedTexture.DirtyRatio` tries the frame's own staging slot non-blockingly
+  (`DO_NOT_WAIT`) and returns `0` only when that own slot resolved unchanged. If the frame's own
+  pass isn't ready yet, it reads the previous frame's slot (`DO_NOT_WAIT`) to update
+  `_lastKnownRatio` for text-vs-motion adaptation and returns at least `FrameChange.MinChangedRatio`
+  (or the last non-zero fallback / `1` if slots were reused), so a previous unchanged frame never
+  suppresses a newer changed frame. Pure rules in `FrameChange`: no changed block = exactly 0 (the core skips it), else
   the changed share but at least 0.0005 (a caret blink at 4K–8K stays above `IdleDirtyRatio`);
   alpha is ignored; the first frame is 1. Every sequence on the shared context holds
   `GpuDevice.LockContext()`. `--dirty-regions native|compare|none` (default native, which falls

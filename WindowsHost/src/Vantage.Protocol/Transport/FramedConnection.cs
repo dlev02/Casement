@@ -475,6 +475,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
                     }
                     else
                     {
+                        _wake.Wait(0);
                         _wakeSignaled = false;
                     }
                 }

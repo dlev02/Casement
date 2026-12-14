@@ -57,6 +57,20 @@ public interface IVideoEncoder : IAsyncDisposable
     /// <summary>Maximum encodes this encoder allows in flight concurrently (2 for hardware async encoders, 1 otherwise).</summary>
     int MaxInFlight => 1;
 
+    /// <summary>
+    /// Whether the encoder can accept an input frame right now without blocking (e.g. an async MFT
+    /// has an unconsumed <c>METransformNeedInput</c> permit). When <c>false</c>, the pipeline parks
+    /// the latest frame and waits for <see cref="InputReady"/> instead of blocking the session queue.
+    /// </summary>
+    bool CanAcceptInput => true;
+
+    /// <summary>Raised (from any thread) when an encoder whose <see cref="CanAcceptInput"/> was <c>false</c> is ready for input again.</summary>
+    event Action? InputReady
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>Starts the encoder. Output and errors go to <paramref name="sink"/>, from any thread, one call at a time.</summary>
     void Start(IEncodedFrameSink sink);
 

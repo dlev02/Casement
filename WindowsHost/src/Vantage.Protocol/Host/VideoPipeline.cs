@@ -53,6 +53,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private readonly List<InFlightEncode> _inFlight = new(2);
     private ICapturedFrame? _latest;
     private bool _latestObserved;
+    private bool _replacedUnobserved;
     private bool _pendingEncode;
     private long _lastEncodeId;
     private bool _stallArmed;
@@ -61,6 +62,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private DateTimeOffset _sharpenDueAt;
     private bool _sharpenDue; // the idle timer fired while an encode was in flight: sharpen once idle
     private bool _needsKeyframe = true;
+    private bool _dropUntilKeyframe = true;
     private bool _configSent;
     private byte[][]? _lastParameterSets;
     private ulong _sequence;
@@ -107,6 +109,15 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _startBitrate = adaptive.BitrateKbps;
         _stall = time.CreateTimer(_ => _queue.Post(StallAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _sharpen = time.CreateTimer(_ => _queue.Post(SharpenAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _encoder.InputReady += OnEncoderInputReady;
+    }
+
+    private bool CanStartEncode => _inFlight.Count < _maxInFlight && _encoder.CanAcceptInput;
+
+    private void RequireKeyframe()
+    {
+        _needsKeyframe = true;
+        _dropUntilKeyframe = true;
     }
 
     /// <summary>The codec on the wire.</summary>
@@ -160,12 +171,13 @@ internal sealed class VideoPipeline : IAsyncDisposable
             return;
         }
         var previous = _latest;
+        if (previous is not null && !_latestObserved) _replacedUnobserved = true;
         _latest = frame;
         _latestObserved = false;
         previous?.Dispose();
 
-        // Check pipeline and connection capacity before spending GPU/CPU work computing DirtyRatio.
-        if (_inFlight.Count >= _maxInFlight)
+        // Check pipeline, encoder input readiness, and connection capacity before spending GPU/CPU work computing DirtyRatio.
+        if (!CanStartEncode)
         {
             _pendingEncode = true;
             return;
@@ -174,7 +186,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         {
             if (!_needsKeyframe)
             {
-                _needsKeyframe = true;
+                RequireKeyframe();
                 if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
             }
             _pendingEncode = true; // LaneDrainedAsync brings it back
@@ -186,14 +198,26 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>The client (or the session) needs an IDR. A static screen sends no new frames, so the last one is re-encoded now.</summary>
     public async Task RequestKeyframeAsync()
     {
-        _needsKeyframe = true;
-        if (_inFlight.Count < _maxInFlight) await EncodeLatestAsync().ConfigureAwait(false);
+        RequireKeyframe();
+        if (CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
+        else if (_latest is not null) _pendingEncode = true;
     }
 
     /// <summary>The video lane emptied after refusing a frame: a due IDR can go now.</summary>
     public async Task LaneDrainedAsync()
     {
-        if ((_needsKeyframe || _pendingEncode) && _inFlight.Count < _maxInFlight) await EncodeLatestAsync().ConfigureAwait(false);
+        if ((_needsKeyframe || _pendingEncode) && CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
+    }
+
+    private void OnEncoderInputReady() => _queue.Post(InputReadyAsync);
+
+    private async Task InputReadyAsync()
+    {
+        if (_disposed || _failed) return;
+        if ((_pendingEncode || (_needsKeyframe && _latest is not null)) && CanStartEncode)
+            await EncodeLatestAsync().ConfigureAwait(false);
+        else if (_sharpenDue && _inFlight.Count == 0 && _encoder.CanAcceptInput)
+            await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
     }
 
     /// <summary>Input arrived: the adaptive controller holds motion rate for a moment.</summary>
@@ -228,6 +252,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _encoder.InputReady -= OnEncoderInputReady;
         _stall.Dispose();
         _sharpen.Dispose();
         _latest?.Dispose();
@@ -249,13 +274,19 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// </summary>
     private async Task EncodeLatestAsync(bool sharpening = false)
     {
-        if (_disposed || _failed || _latest is not { } frame || _inFlight.Count >= _maxInFlight) return;
+        if (_disposed || _failed || _latest is not { } frame) return;
         if (sharpening && _inFlight.Count > 0) return;
+        if (!CanStartEncode)
+        {
+            if (sharpening) _sharpenDue = true;
+            else _pendingEncode = true;
+            return;
+        }
         if (_lane.TryMarkBacklogged())
         {
             if (!_needsKeyframe && !sharpening)
             {
-                _needsKeyframe = true;
+                RequireKeyframe();
                 if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
             }
             _pendingEncode = true; // LaneDrainedAsync brings it back
@@ -279,8 +310,9 @@ internal sealed class VideoPipeline : IAsyncDisposable
                 _capture.SetFrameRate(fps);
                 _encoder.SetFrameRate(fps);
             }
-            // Idle suppression: skip a static frame, but always honour a pending keyframe.
-            if (!sharpening && dirtyRatio <= HostSessionCore.IdleDirtyRatio && !_needsKeyframe && _framesSent > 0)
+            // Idle suppression: skip a static frame, unless a keyframe is due or this frame replaced
+            // an earlier parked frame whose changes were never observed or encoded.
+            if (!sharpening && !_replacedUnobserved && dirtyRatio <= HostSessionCore.IdleDirtyRatio && !_needsKeyframe && _framesSent > 0)
             {
                 _idleSkipped++;
                 _pendingEncode = false;
@@ -289,6 +321,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
 
         _pendingEncode = false;
+        _replacedUnobserved = false;
         var force = _needsKeyframe;
         _needsKeyframe = false;
         var idleQP = _adaptive.IdleMaxQP;
@@ -314,7 +347,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         catch (Exception error)
         {
             RemoveInFlight(encodeId, out _);
-            if (force) _needsKeyframe = true;
+            if (force) RequireKeyframe();
             _log.LogError("encode failed: {Error}", error.Message);
             NoteFailure("encode failed: " + error.Message);
         }
@@ -403,7 +436,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
             return;
         }
         _sharpenPending = false;
-        if (_inFlight.Count > 0)
+        if (_inFlight.Count > 0 || !_encoder.CanAcceptInput)
         {
             _sharpenDue = true;
             return;
@@ -428,10 +461,19 @@ internal sealed class VideoPipeline : IAsyncDisposable
             return;
         }
         _failuresInARow = 0; // it answered: a frame, or one rate control left out
-        if (output is not null) Send(output);
-        else if (finished.Forced) _needsKeyframe = true; // the IDR it was asked for never came: the next encode is one
-        if (_pendingEncode || (_needsKeyframe && _latest is not null && _inFlight.Count < _maxInFlight)) await EncodeLatestAsync().ConfigureAwait(false);
-        else if (_sharpenDue && _inFlight.Count == 0) await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
+        if (output is not null)
+        {
+            var sentKeyframe = Send(output);
+            if (finished.Forced && !sentKeyframe) RequireKeyframe();
+        }
+        else if (finished.Forced)
+        {
+            RequireKeyframe(); // the IDR it was asked for never came: the next encode is one
+        }
+        if ((_pendingEncode || (_needsKeyframe && _latest is not null)) && CanStartEncode)
+            await EncodeLatestAsync().ConfigureAwait(false);
+        else if (_sharpenDue && _inFlight.Count == 0 && _encoder.CanAcceptInput)
+            await EncodeLatestAsync(sharpening: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -455,13 +497,13 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _stalls++;
         _log.LogWarning("encode {Id} returned nothing for {Ms} ms ({Count} stalls so far); giving up on it and forcing a keyframe",
                         oldest.Id, (int)EncodeStallLimit.TotalMilliseconds, _stalls);
-        _needsKeyframe = true;
+        RequireKeyframe();
         if (_inFlight.Count > 0) EnsureStallTimerArmed();
         if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
         await EncodeLatestAsync().ConfigureAwait(false);
     }
 
-    private void Send(EncodedFrame output)
+    private bool Send(EncodedFrame output)
     {
         // Fast path: encoder already converted Annex-B → AVCC in a single pass into a pooled wire buffer.
         if (output.Format == NalFormat.Avcc && output.WireBuffer is { } preFramed)
@@ -469,7 +511,12 @@ internal sealed class VideoPipeline : IAsyncDisposable
             if (output.Data.Length == 0)
             {
                 preFramed.Dispose();
-                return;
+                return false;
+            }
+            if ((_needsKeyframe || _dropUntilKeyframe) && !output.IsKeyframe)
+            {
+                preFramed.Dispose();
+                return false;
             }
             if (output.IsKeyframe && WireParameterSets(null, null, null, output.ParameterSets) is { } preSets
                 && (!_configSent || _lastParameterSets is null || !SameSets(preSets, _lastParameterSets)))
@@ -488,9 +535,9 @@ internal sealed class VideoPipeline : IAsyncDisposable
             }
             if (!_configSent)
             {
-                _needsKeyframe = true;
+                RequireKeyframe();
                 preFramed.Dispose();
-                return;
+                return false;
             }
             var preFrame = new VideoFrame
             {
@@ -505,11 +552,12 @@ internal sealed class VideoPipeline : IAsyncDisposable
             {
                 if (_framesSent == 0) FirstFrameSent?.Invoke();
                 _framesSent++;
-                return;
+                if (output.IsKeyframe) _dropUntilKeyframe = false;
+                return output.IsKeyframe;
             }
-            _needsKeyframe = true;
+            RequireKeyframe();
             if (_adaptive.NoteBacklog() is { } preBitrate) SetBitrate(preBitrate);
-            return;
+            return false;
         }
 
         // Standard path: Annex-B (single-pass SIMD into pooled wire buffer) or unpooled AVCC.
@@ -544,15 +592,20 @@ internal sealed class VideoPipeline : IAsyncDisposable
             pooledWire?.Dispose();
             output.Dispose();
             _log.LogError("encoder output didn't parse: {Error}", error.Message);
-            _needsKeyframe = true;
-            return;
+            RequireKeyframe();
+            return false;
         }
         output.Dispose();
 
         if (avcc.Length == 0)
         {
             pooledWire?.Dispose();
-            return;
+            return false;
+        }
+        if ((_needsKeyframe || _dropUntilKeyframe) && !isKeyframe)
+        {
+            pooledWire?.Dispose();
+            return false;
         }
         if (isKeyframe && WireParameterSets(vps, sps, pps, output.ParameterSets) is { } sets
             && (!_configSent || _lastParameterSets is null || !SameSets(sets, _lastParameterSets)))
@@ -572,9 +625,9 @@ internal sealed class VideoPipeline : IAsyncDisposable
         if (!_configSent)
         {
             // The client can't decode anything before a videoConfig: wait for an IDR.
-            _needsKeyframe = true;
+            RequireKeyframe();
             pooledWire?.Dispose();
-            return;
+            return false;
         }
         var frame = new VideoFrame
         {
@@ -589,11 +642,13 @@ internal sealed class VideoPipeline : IAsyncDisposable
         {
             if (_framesSent == 0) FirstFrameSent?.Invoke();
             _framesSent++;
-            return;
+            if (isKeyframe) _dropUntilKeyframe = false;
+            return isKeyframe;
         }
         // The link is behind: this P-frame is gone, so the picture needs an IDR once it catches up.
-        _needsKeyframe = true;
+        RequireKeyframe();
         if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
+        return false;
     }
 
     /// <summary>

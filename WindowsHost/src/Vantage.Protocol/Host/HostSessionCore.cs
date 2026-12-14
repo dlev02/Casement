@@ -313,17 +313,23 @@ public sealed class HostSessionCore
                 case PointerEvent move when PointerMoveCoalescer.IsCoalescable(move.Action):
                     PointerEvent? flushed;
                     bool merged;
-                    lock (_pointerLock) merged = _moveCoalescer.Enqueue(move, out flushed);
+                    long generation;
+                    lock (_pointerLock) merged = _moveCoalescer.Enqueue(move, out flushed, out generation);
                     if (flushed is not null)
                     {
-                        try { await _queue.RunAsync(() => InjectPointerMoveAsync(flushed)).ConfigureAwait(false); }
-                        catch (Exception error) when (error is not OperationCanceledException)
+                        var toFlush = flushed;
+                        var flushGen = generation;
+                        _queue.Post(() =>
                         {
-                            if (_connection.IsClosed) return;
-                            _log.LogError("handling PointerEvent failed: {Error}", error.Message);
-                        }
+                            InjectPointerMove(toFlush);
+                            FlushPendingPointerMove(flushGen);
+                        });
                     }
-                    if (!merged) _queue.Post(FlushPendingPointerMove);
+                    else if (!merged)
+                    {
+                        var flushGen = generation;
+                        _queue.Post(() => FlushPendingPointerMove(flushGen));
+                    }
                     continue;
             }
             try
@@ -368,11 +374,21 @@ public sealed class HostSessionCore
                 break;
             case PointerEvent pointer:
                 _video?.NoteInput();
-                if (AdmitsInput(pointer.Action == PointerAction.Up)) _input?.Pointer(pointer);
+                if (_deferredInput.Count > 0 && !PointerMoveCoalescer.IsCoalescable(pointer.Action))
+                {
+                    _deferredInput.Enqueue(pointer);
+                    break;
+                }
+                InjectPointer(pointer);
                 break;
             case ScrollEvent scroll:
                 _video?.NoteInput();
-                if (AdmitsInput(false)) _input?.Scroll(scroll);
+                if (_deferredInput.Count > 0)
+                {
+                    _deferredInput.Enqueue(scroll);
+                    break;
+                }
+                InjectScroll(scroll);
                 break;
             case KeyEvent key:
                 _video?.NoteInput();
@@ -404,7 +420,12 @@ public sealed class HostSessionCore
                 InjectText(text);
                 break;
             case ClipboardPayload clipboard:
-                if (!clipboard.IsEmpty) _env.Clipboard.Apply(clipboard);
+                if (_deferredInput.Count > 0)
+                {
+                    _deferredInput.Enqueue(clipboard);
+                    break;
+                }
+                ApplyClipboard(clipboard);
                 break;
             case QualityFeedback feedback:
                 _video?.ApplyFeedback(feedback);
@@ -437,23 +458,38 @@ public sealed class HostSessionCore
         }
     }
 
-    private Task InjectPointerMoveAsync(PointerEvent pointer)
+    private void InjectPointerMove(PointerEvent pointer)
     {
         if (State == SessionState.Streaming)
         {
             _video?.NoteInput();
             if (AdmitsInput(false)) _input?.Pointer(pointer);
         }
-        return Task.CompletedTask;
     }
 
-    private void FlushPendingPointerMove()
+    private void FlushPendingPointerMove(long? generation = null)
     {
         PointerEvent? pending;
-        lock (_pointerLock) pending = _moveCoalescer.Take();
+        lock (_pointerLock)
+            pending = generation is { } expected ? _moveCoalescer.TakeIfGeneration(expected) : _moveCoalescer.Take();
         if (pending is null || State != SessionState.Streaming) return;
         _video?.NoteInput();
         if (AdmitsInput(false)) _input?.Pointer(pending);
+    }
+
+    private void InjectPointer(PointerEvent pointer)
+    {
+        if (AdmitsInput(pointer.Action == PointerAction.Up)) _input?.Pointer(pointer);
+    }
+
+    private void InjectScroll(ScrollEvent scroll)
+    {
+        if (AdmitsInput(false)) _input?.Scroll(scroll);
+    }
+
+    private void ApplyClipboard(ClipboardPayload clipboard)
+    {
+        if (!clipboard.IsEmpty) _env.Clipboard.Apply(clipboard);
     }
 
     private void InjectKey(KeyEvent key)
@@ -513,23 +549,33 @@ public sealed class HostSessionCore
         while (_deferredInput.Count > 0)
         {
             var next = _deferredInput.Dequeue();
-            if (next is KeyEvent key)
+            switch (next)
             {
-                InjectKey(key);
-            }
-            else if (next is TextInput text)
-            {
-                InjectText(text);
-                if (_deferredInput.Count > 0 && _textSettleUntil is { } nextUntil)
-                {
-                    var rem = nextUntil - _env.Time.GetUtcNow();
-                    if (rem > TimeSpan.Zero)
+                case KeyEvent key:
+                    InjectKey(key);
+                    break;
+                case TextInput text:
+                    InjectText(text);
+                    if (_deferredInput.Count > 0 && _textSettleUntil is { } nextUntil)
                     {
-                        ArmSettleTimer(rem);
-                        return;
+                        var rem = nextUntil - _env.Time.GetUtcNow();
+                        if (rem > TimeSpan.Zero)
+                        {
+                            ArmSettleTimer(rem);
+                            return;
+                        }
+                        _textSettleUntil = null;
                     }
-                    _textSettleUntil = null;
-                }
+                    break;
+                case PointerEvent pointer:
+                    InjectPointer(pointer);
+                    break;
+                case ScrollEvent scroll:
+                    InjectScroll(scroll);
+                    break;
+                case ClipboardPayload clipboard:
+                    ApplyClipboard(clipboard);
+                    break;
             }
         }
     }

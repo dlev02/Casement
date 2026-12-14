@@ -38,6 +38,7 @@ namespace Vantage.Host.Windows.Encode;
 internal sealed class MfVideoEncoder : IVideoEncoder
 {
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan NeedInputTimeout = TimeSpan.FromSeconds(2);
     private const int RingSize = 6;
 
     private readonly GpuDevice _gpu;
@@ -58,6 +59,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private int _inFlightCalls;
     private readonly Queue<Pending> _pending = new();
     private readonly SemaphoreSlim _needInput = new(0);
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly Timer _stallTimer;
     private readonly Dictionary<nint, IMFSample> _gpuSamples = [];
     private readonly int _width;
@@ -152,6 +154,12 @@ internal sealed class MfVideoEncoder : IVideoEncoder
 
     /// <inheritdoc />
     public int MaxInFlight => _isHardware && _isAsync ? 2 : 1;
+
+    /// <inheritdoc />
+    public bool CanAcceptInput => !_isAsync || _needInput.CurrentCount > 0;
+
+    /// <inheritdoc />
+    public event Action? InputReady;
 
     /// <summary>"H.264" or "HEVC", for messages.</summary>
     public static string CodecName(VideoCodec codec) => codec == VideoCodec.Hevc ? "HEVC" : "H.264";
@@ -341,8 +349,25 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         if (_sink is null) throw new InvalidOperationException("Start the encoder first.");
         if (frame is not CapturedTexture captured) throw new ArgumentException("Not a frame from this host's capture.", nameof(frame));
 
-        if (_isAsync) await _needInput.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (_isAsync && !_needInput.Wait(0))
+        {
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            waitCts.CancelAfter(NeedInputTimeout);
+            try
+            {
+                await _needInput.WaitAsync(waitCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_disposed || _disposeCts.IsCancellationRequested)
+            {
+                throw new ObjectDisposedException(nameof(MfVideoEncoder));
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"{_name} did not request input within {NeedInputTimeout.TotalSeconds:0.#} s.");
+            }
+        }
         if (!TryEnterApi()) throw new ObjectDisposedException(nameof(MfVideoEncoder));
+        var exitApiInFinally = true;
         try
         {
             long sampleTime;
@@ -385,9 +410,10 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             else
             {
                 // Offload blocking staging readback + software MFT encode onto BlockingWorker so
-                // the session queue never blocks on GPU-to-CPU Map() or CPU encoding.
+                // the session queue never blocks on GPU-to-CPU Map() or CPU encoding. Transfer
+                // the active API count into the worker so DisposeAsync waits for it to finish.
                 lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
-                _worker!.Post(() =>
+                if (_worker!.TryPost(() =>
                 {
                     IMFSample? sample = null;
                     try
@@ -408,13 +434,28 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                     finally
                     {
                         if (!_isHardware) sample?.Dispose();
+                        ExitApi();
                     }
-                });
+                }))
+                {
+                    exitApiInFinally = false;
+                }
+                else
+                {
+                    lock (_lock)
+                    {
+                        foreach (var pending in _pending)
+                        {
+                            if (pending.EncodeId == encodeId) pending.Abandoned = true;
+                        }
+                        _forceNextKeyframe = true;
+                    }
+                }
             }
         }
         finally
         {
-            ExitApi();
+            if (exitApiInFinally) ExitApi();
         }
     }
 
@@ -469,6 +510,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             _disposed = true;
         }
         await _stallTimer.DisposeAsync().ConfigureAwait(false);
+        _disposeCts.Cancel();
         _needInput.Release(64); // wake any EncodeAsync still waiting; it exits before entering the API gate
         var drained = await Task.Run(() => _idle.Wait(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
         if (!drained)
@@ -476,7 +518,15 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             _log.LogWarning("encoder {Name} still had an encode call in flight after 5 s; skipping native release to avoid use-after-free", _name);
             return;
         }
-        _worker?.Dispose();
+        if (_worker is { } worker)
+        {
+            var workerStopped = await Task.Run(() => worker.TryStop(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+            if (!workerStopped)
+            {
+                _log.LogWarning("encoder {Name} software worker didn't stop within 5 s; skipping native release to avoid use-after-free", _name);
+                return;
+            }
+        }
         try { _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0); } catch (SharpGenException) { }
         var eventThreadStopped = true;
         if (_isAsync)
@@ -504,6 +554,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         _converter.Dispose();
         _gpu.Dispose();
         _idle.Dispose();
+        _disposeCts.Dispose();
         _log.LogDebug("encoder {Name} stopped after {Frames} frames", _name, Interlocked.Read(ref _framesOut));
     }
 
@@ -766,6 +817,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                     {
                         case MediaEventTypes.TransformNeedInput:
                             _needInput.Release();
+                            InputReady?.Invoke();
                             break;
                         case MediaEventTypes.TransformHaveOutput:
                             DrainOne();
