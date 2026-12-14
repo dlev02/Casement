@@ -64,6 +64,25 @@ import Testing
     #expect(FileChunk.standardSize + FileChunk.headerLength < Int(Frame.maxPayloadLength))
 }
 
+@Test func sendWindowTryAcquireAndDrainFastPaths() async throws {
+    let config = FileTransferConfiguration(receiveDirectory: FileManager.default.temporaryDirectory)
+    #expect(config.window == 12)
+
+    let window = SendWindow(size: 2)
+    #expect(try window.tryAcquire() == true)
+    #expect(try window.tryAcquire() == true)
+    #expect(try window.tryAcquire() == false)
+
+    window.release(nil)
+    #expect(try window.tryAcquire() == true)
+    window.release(nil)
+    window.release(nil)
+    try await window.drain()
+
+    window.abort(CancellationError())
+    #expect(throws: CancellationError.self) { try window.tryAcquire() }
+}
+
 @Test func capabilitiesAndFeaturesStayOptional() throws {
     // An older host's capabilities and an older client's features decode with the new field nil.
     let old = #"{"codecs":["hevc"],"canManageVirtualDisplay":false,"clipboard":true,"maxFPS":60}"#

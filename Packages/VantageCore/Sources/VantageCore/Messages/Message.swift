@@ -215,9 +215,47 @@ extension Message {
         }
     }
 
-    /// Encodes a complete frame (header + payload).
+    private static func encodeBinaryFrame(kind: MessageKind, payloadLength: Int, _ body: (inout BinaryWriter) -> Void) -> Data {
+        var writer = BinaryWriter(capacity: Frame.headerLength + payloadLength)
+        Frame.writeHeader(kind: kind, length: UInt32(payloadLength), into: &writer)
+        body(&writer)
+        assert(writer.data.count == Frame.headerLength + payloadLength)
+        return writer.data
+    }
+
+    /// Encodes a complete frame (header + payload). Binary messages write directly into a single
+    /// pre-sized buffer so large payloads (video frames, stills, audio, file chunks) are copied once.
     public func encodedFrame() throws -> Data {
-        Frame.encode(kind: kind, payload: try encodedPayload())
+        switch self {
+        case .requestKeyframe:
+            Self.encodeBinaryFrame(kind: .requestKeyframe, payloadLength: 0) { _ in }
+        case .videoFrame(let value):
+            Self.encodeBinaryFrame(kind: .videoFrame, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .stillFrame(let value):
+            Self.encodeBinaryFrame(kind: .stillFrame, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .cursorPosition(let value):
+            Self.encodeBinaryFrame(kind: .cursorPosition, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .pointerEvent(let value):
+            Self.encodeBinaryFrame(kind: .pointerEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .scrollEvent(let value):
+            Self.encodeBinaryFrame(kind: .scrollEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .keyEvent(let value):
+            Self.encodeBinaryFrame(kind: .keyEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .stylusEvent(let value):
+            Self.encodeBinaryFrame(kind: .stylusEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .touchEvent(let value):
+            Self.encodeBinaryFrame(kind: .touchEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .micAudio(let value):
+            Self.encodeBinaryFrame(kind: .micAudio, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .audioPacket(let value):
+            Self.encodeBinaryFrame(kind: .audioPacket, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .fileChunkToClient(let value):
+            Self.encodeBinaryFrame(kind: .fileChunkToClient, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .fileChunkToHost(let value):
+            Self.encodeBinaryFrame(kind: .fileChunkToHost, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        default:
+            Frame.encode(kind: kind, payload: try encodedPayload())
+        }
     }
 
     public static func decode(kind: MessageKind, payload: Data) throws -> Message {

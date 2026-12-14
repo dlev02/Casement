@@ -170,7 +170,7 @@ final class FileLink {
     private func runScreenChannel(token: Data, endpoint: NWEndpoint, keys: SessionKeys?) async {
         phase = .connecting
         let opened = ContinuousClock.now
-        await runChannel(token: token, endpoint: endpoint, keys: keys)
+        await runChannel(token: token, endpoint: endpoint, keys: keys, isFilesOnly: !screenConnected)
         guard !Task.isCancelled else { return }
         if macKeepsFiles == true {
             if screenConnected || files.hasPendingWork { await runFilesOnly() } else { phase = .idle }
@@ -206,7 +206,7 @@ final class FileLink {
                 onHostKeyVerified?(device, session.hostPublicKey)
                 primary = session.primary
                 let opened = ContinuousClock.now
-                await runChannel(token: token, endpoint: session.endpoint, keys: session.keys)
+                await runChannel(token: token, endpoint: session.endpoint, keys: session.keys, isFilesOnly: !screenConnected)
                 if let primary { self.primary = nil; await primary.close() }
                 if ContinuousClock.now - opened > .seconds(10) { attempt = 0 }
             } catch let failure as FilesOnlySession.Failure {
@@ -230,9 +230,11 @@ final class FileLink {
     }
 
     /// Opens the file channel with `token`, runs it until it closes (or goes idle), and hands the
-    /// queue back.
-    private func runChannel(token: Data, endpoint: NWEndpoint, keys: SessionKeys?) async {
-        let connection = NWConnection(to: endpoint, using: VantageNetwork.bulkParameters())
+    /// queue back. Uses `.responsiveData` when no live screen stream is active so files-only
+    /// transfers saturate the link instead of throttling behind LEDBAT `.background`.
+    private func runChannel(token: Data, endpoint: NWEndpoint, keys: SessionKeys?, isFilesOnly: Bool) async {
+        let parameters = VantageNetwork.bulkParameters(serviceClass: isFilesOnly ? .responsiveData : .background)
+        let connection = NWConnection(to: endpoint, using: parameters)
         let channel = MessageChannel(connection: connection, label: "vantage.client.files", maxBufferedMessages: 64)
         do {
             try await channel.start()

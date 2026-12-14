@@ -19,14 +19,20 @@ public struct VideoFrame: Sendable, Equatable {
         self.data = data
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 32 + data.count)
+    var encodedLength: Int { 25 + data.count }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(sequence)
         writer.write(captureNanos)
         writer.write(isKeyframe)
         writer.write(width)
         writer.write(height)
         writer.writeRaw(data)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -70,13 +76,19 @@ public struct StillFrame: Sendable, Equatable {
         self.data = data
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 17 + data.count)
+    var encodedLength: Int { 17 + data.count }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(sequence)
         writer.write(width)
         writer.write(height)
         writer.write(format.rawValue)
         writer.writeRaw(data)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -102,11 +114,17 @@ public struct CursorPosition: Sendable, Equatable {
         self.isVisible = isVisible
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 9)
+    var encodedLength: Int { 9 }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(x)
         writer.write(y)
         writer.write(isVisible)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -153,14 +171,20 @@ public struct PointerEvent: Sendable, Equatable {
         self.modifiers = modifiers
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 16)
+    var encodedLength: Int { 15 }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(action.rawValue)
         writer.write(button.rawValue)
         writer.write(x)
         writer.write(y)
         writer.write(clickCount)
         writer.write(modifiers.rawValue)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -222,8 +246,9 @@ public struct ScrollEvent: Sendable, Equatable {
         self.modifiers = modifiers
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 32)
+    var encodedLength: Int { 31 }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(phase.rawValue)
         writer.write(momentum.rawValue)
         writer.write(isContinuous)
@@ -234,6 +259,11 @@ public struct ScrollEvent: Sendable, Equatable {
         writer.write(velocityX)
         writer.write(velocityY)
         writer.write(modifiers.rawValue)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -300,8 +330,9 @@ public struct StylusEvent: Sendable, Equatable {
         return (lean * cos(Double(azimuth)), lean * sin(Double(azimuth)))
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 26)
+    var encodedLength: Int { 26 }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(phase.rawValue)
         writer.write(x)
         writer.write(y)
@@ -310,6 +341,11 @@ public struct StylusEvent: Sendable, Equatable {
         writer.write(azimuth)
         writer.write(clickCount)
         writer.write(modifiers.rawValue)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -368,9 +404,10 @@ public struct TouchEvent: Sendable, Equatable {
         self.modifiers = modifiers
     }
 
-    func encode() -> Data {
+    var encodedLength: Int { 5 + 10 * min(contacts.count, Self.maxContacts) }
+
+    func encode(into writer: inout BinaryWriter) {
         let listed = contacts.prefix(Self.maxContacts)
-        var writer = BinaryWriter(capacity: 5 + 10 * listed.count)
         writer.write(UInt8(listed.count))
         for contact in listed {
             writer.write(contact.id)
@@ -379,6 +416,11 @@ public struct TouchEvent: Sendable, Equatable {
             writer.write(contact.y)
         }
         writer.write(modifiers.rawValue)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 
@@ -419,12 +461,18 @@ public struct KeyEvent: Sendable, Equatable {
             || keyCode == 0x35 || keyCode == 0x24)
     }
 
-    func encode() -> Data {
-        var writer = BinaryWriter(capacity: 8)
+    var encodedLength: Int { 8 }
+
+    func encode(into writer: inout BinaryWriter) {
         writer.write(keyCode)
         writer.write(isDown)
         writer.write(modifiers.rawValue)
         writer.write(isRepeat)
+    }
+
+    func encode() -> Data {
+        var writer = BinaryWriter(capacity: encodedLength)
+        encode(into: &writer)
         return writer.data
     }
 

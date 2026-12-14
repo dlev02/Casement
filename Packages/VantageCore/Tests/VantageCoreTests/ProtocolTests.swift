@@ -231,3 +231,52 @@ import Testing
     payload.append(Data(repeating: 0, count: 10 * (TouchEvent.maxContacts + 1) + 4))
     #expect(throws: BinaryDecodingError.self) { try Message.decode(kind: .touchEvent, payload: payload) }
 }
+
+@Test func binaryMessagesDecodeFromNonZeroStartIndexSlicesAndEncodeInSingleBuffer() throws {
+    let id = UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF")!
+    let sampleMessages: [Message] = [
+        .requestKeyframe,
+        .videoFrame(VideoFrame(sequence: 9, captureNanos: 123_456, isKeyframe: true, width: 1920, height: 1080, data: Data([1, 2, 3, 4, 5]))),
+        .stillFrame(StillFrame(sequence: 9, width: 1920, height: 1080, format: .png, data: Data([0x89, 0x50, 0x4E, 0x47]))),
+        .cursorPosition(CursorPosition(x: 12.5, y: 34.25, isVisible: true)),
+        .pointerEvent(PointerEvent(action: .moveBy, button: .right, x: -3.5, y: 7.25, clickCount: 2, modifiers: [.command])),
+        .scrollEvent(ScrollEvent(phase: .changed, momentum: .none, isContinuous: true, deltaX: 1, deltaY: -2, x: 5, y: 6, velocityX: 10, velocityY: -20, modifiers: [.shift])),
+        .keyEvent(KeyEvent(keyCode: 0x35, isDown: true, modifiers: [.control], isRepeat: true)),
+        .stylusEvent(StylusEvent(phase: .move, x: 100, y: 200, pressure: 0.5, altitude: 1.0, azimuth: 0.25, clickCount: 1, modifiers: [.option])),
+        .touchEvent(TouchEvent(contacts: [TouchContact(id: 2, phase: .move, x: 10, y: 20)], modifiers: [.command])),
+        .audioPacket(AudioPacket(sequence: 4, captureNanos: 789, frameCount: 480, data: Data([0xAA, 0xBB, 0xCC]))),
+        .micAudio(MicAudio(dictationID: id, sequence: 7, format: .pcm16LE16k, samples: Data([1, 2, 3, 4]))),
+        .fileChunkToClient(FileChunk(id: id, offset: 4096, data: Data([9, 8, 7, 6]))),
+        .fileChunkToHost(FileChunk(id: id, offset: 8192, data: Data([5, 4, 3, 2]))),
+    ]
+
+    for message in sampleMessages {
+        let singleBufferFrame = try message.encodedFrame()
+        let referenceFrame = Frame.encode(kind: message.kind, payload: try message.encodedPayload())
+        #expect(singleBufferFrame == referenceFrame, "single-buffer fast path must match Frame.encode for \(message.kind)")
+
+        // Embed the frame after a non-zero prefix so every slice has `startIndex > 0`.
+        var padded = Data([0xDE, 0xAD, 0xBE, 0xEF, 0x11, 0x22, 0x33])
+        let frameStart = padded.count
+        padded.append(singleBufferFrame)
+        padded.append(contentsOf: [0x99, 0x88])
+
+        let frameSlice = padded[frameStart ..< frameStart + singleBufferFrame.count]
+        #expect(frameSlice.startIndex == 7)
+        let header = try Frame.Header.decode(frameSlice.prefix(Frame.headerLength))
+        #expect(header.kind == message.kind)
+        let payloadSlice = frameSlice.dropFirst(Frame.headerLength)
+        #expect(payloadSlice.startIndex == 7 + Frame.headerLength)
+        let decoded = try Message.decode(kind: header.kind, payload: payloadSlice)
+        #expect(try decoded.encodedFrame() == singleBufferFrame)
+
+        if case .videoFrame(let vf) = decoded {
+            #expect(vf.data.startIndex > 0)
+            #expect(vf.data == Data([1, 2, 3, 4, 5]))
+        }
+        if case .fileChunkToClient(let chunk) = decoded {
+            #expect(chunk.data.startIndex > 0)
+            #expect(chunk.data == Data([9, 8, 7, 6]))
+        }
+    }
+}

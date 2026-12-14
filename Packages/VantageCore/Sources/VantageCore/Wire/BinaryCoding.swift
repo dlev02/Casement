@@ -54,6 +54,11 @@ public struct BinaryWriter: Sendable {
     public mutating func writeRaw(_ value: Data) {
         data.append(value)
     }
+
+    mutating func write(_ id: UUID) {
+        var uuid = id.uuid
+        withUnsafeBytes(of: &uuid) { data.append(contentsOf: $0) }
+    }
 }
 
 public enum BinaryDecodingError: Error, Sendable {
@@ -84,8 +89,25 @@ public struct BinaryReader {
         return slice
     }
 
+    private mutating func readInteger<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
+        let count = MemoryLayout<T>.size
+        guard remaining >= count else {
+            throw BinaryDecodingError.truncated(expected: count, remaining: remaining)
+        }
+        let relative = offset - data.startIndex
+        offset += count
+        return data.withUnsafeBytes { raw in
+            T(littleEndian: raw.loadUnaligned(fromByteOffset: relative, as: T.self))
+        }
+    }
+
     public mutating func readUInt8() throws -> UInt8 {
-        try take(1).first!
+        guard remaining >= 1 else {
+            throw BinaryDecodingError.truncated(expected: 1, remaining: remaining)
+        }
+        let byte = data[offset]
+        offset += 1
+        return byte
     }
 
     public mutating func readBool() throws -> Bool {
@@ -93,18 +115,15 @@ public struct BinaryReader {
     }
 
     public mutating func readUInt16() throws -> UInt16 {
-        let bytes = try take(2)
-        return bytes.withUnsafeBytes { UInt16(littleEndian: $0.loadUnaligned(as: UInt16.self)) }
+        try readInteger(UInt16.self)
     }
 
     public mutating func readUInt32() throws -> UInt32 {
-        let bytes = try take(4)
-        return bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+        try readInteger(UInt32.self)
     }
 
     public mutating func readUInt64() throws -> UInt64 {
-        let bytes = try take(8)
-        return bytes.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
+        try readInteger(UInt64.self)
     }
 
     public mutating func readInt32() throws -> Int32 {
@@ -136,10 +155,24 @@ public struct BinaryReader {
         Data(try take(count))
     }
 
+    mutating func readUUID() throws -> UUID {
+        guard remaining >= 16 else {
+            throw BinaryDecodingError.truncated(expected: 16, remaining: remaining)
+        }
+        let relative = offset - data.startIndex
+        offset += 16
+        let uuid = data.withUnsafeBytes { raw in
+            raw.loadUnaligned(fromByteOffset: relative, as: uuid_t.self)
+        }
+        return UUID(uuid: uuid)
+    }
+
+    /// Returns a zero-copy slice of all unread bytes (note: `startIndex` may be non-zero).
     public mutating func readRemaining() -> Data {
+        guard offset < data.endIndex else { return Data() }
         let slice = data[offset...]
         offset = data.endIndex
-        return Data(slice)
+        return slice
     }
 
     public mutating func readEnum<E: RawRepresentable>(_ type: E.Type) throws -> E where E.RawValue == UInt8 {

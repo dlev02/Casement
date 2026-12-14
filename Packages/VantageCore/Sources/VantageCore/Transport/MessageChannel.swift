@@ -12,8 +12,13 @@ public enum ChannelError: Error, Sendable {
 
 /// A framed, bidirectional message stream over one `NWConnection`.
 ///
-/// Sends are serialized by the actor; inbound messages are read with `receive()`, which returns
-/// `nil` on clean close and throws on failure.
+/// Outbound encoding, optional record sealing, and `NWConnection.send` run on a dedicated serial
+/// send queue so callers' actors/threads never block on cryptography while strictly preserving
+/// wire FIFO order and key transitions (`send(_:thenEncryptWith:)`).
+///
+/// Inbound reads run in a buffered loop on the connection's `.userInteractive` queue, parsing all
+/// complete frames synchronously per TCP chunk and delivering into an O(1) ring buffer (or an
+/// optional inline fast-path handler installed with `setFastPathHandler(_:)`).
 ///
 /// After `encrypt(with:)` (or `send(_:thenEncryptWith:)`) every frame travels as a sealed record
 /// (`SessionCrypto`). A sealed record that arrives before this side has its keys waits for them;
@@ -21,31 +26,19 @@ public enum ChannelError: Error, Sendable {
 public actor MessageChannel {
     private let connection: NWConnection
     private let queue: DispatchQueue
+    private let sendQueue: DispatchQueue
     private let log = Log(.channel)
     private var isStarted = false
-    private(set) public var isClosed = false
 
-    // Inbound queue: messages wait here until `receive()` takes them; at most one waiter.
-    private var pending: [Message] = []
-    private var waiter: CheckedContinuation<Message?, any Error>?
-    private var terminalError: (any Error)?
-    /// When set, the receive loop stops reading once this many messages wait unread, so a slow
-    /// consumer (a file being written to disk) pushes back through TCP instead of buffering.
-    private let maxBufferedMessages: Int?
-    private var drainWaiter: CheckedContinuation<Void, Never>?
-    /// Seals outgoing frames once the connection is encrypted. Locked, not actor state, because
-    /// the hot path sends from any isolation: sealing and handing the record to the connection
-    /// happen under one lock, so the record counter follows the order on the wire.
-    private nonisolated let sealer = Mutex<RecordSealer?>(nil)
-    private var opener: RecordOpener?
-    /// The receive loop, holding a sealed record that came before the keys.
-    private var keyWaiter: CheckedContinuation<Void, Never>?
-    /// The largest frame payload accepted until `liftFrameLimit()`: a host keeps a peer that
-    /// hasn't signed in to small frames, so nobody can make it buffer megabytes before then.
-    private var frameLimit: UInt32?
+    private let receiver: ReceivePump
+    private let sendState = SendState()
+
+    private static let ignoreSendError: @Sendable (NWError?) -> Void = { _ in }
+
+    public var isClosed: Bool { receiver.inbound.withLock { $0.isClosed } }
 
     /// Whether frames in both directions are sealed records now.
-    public var isEncrypted: Bool { opener != nil }
+    public var isEncrypted: Bool { receiver.inbound.withLock { $0.isEncrypted } }
 
     public nonisolated var remoteEndpoint: NWEndpoint? { connection.currentPath?.remoteEndpoint }
     /// The address this side of the connection is bound to, once it has started (for an inbound
@@ -57,33 +50,54 @@ public actor MessageChannel {
     /// `liftFrameLimit()`; nil allows up to `Frame.maxPayloadLength`.
     public init(connection: NWConnection, label: String = "vantage.channel", maxBufferedMessages: Int? = nil, frameLimit: UInt32? = nil) {
         self.connection = connection
-        self.queue = DispatchQueue(label: label, qos: .userInteractive)
-        self.maxBufferedMessages = maxBufferedMessages
-        self.frameLimit = frameLimit
+        let receiveQueue = DispatchQueue(label: label, qos: .userInteractive)
+        self.queue = receiveQueue
+        self.sendQueue = DispatchQueue(label: "\(label).send", qos: .userInteractive)
+        self.receiver = ReceivePump(connection: connection, queue: receiveQueue,
+                                    maxBufferedMessages: maxBufferedMessages, frameLimit: frameLimit, log: log)
+    }
+
+    /// Installs (or clears when `nil`) a thread-safe inline fast-path handler invoked on the
+    /// channel's serial receive queue (`vantage.channel`) for every message decoded after the
+    /// handler is set.
+    ///
+    /// - Returning `true` consumes the message inline: it is neither enqueued into `pending` nor
+    ///   delivered to `receive()` waiters, and it does not count toward `maxBufferedMessages`.
+    /// - Returning `false` falls through to normal FIFO delivery via `pending` / `receive()`.
+    /// - Ordering: every message decoded after installation is passed to `handler` synchronously
+    ///   in strict wire FIFO order on the serial receive queue. Messages that were already
+    ///   received and buffered in `pending` before `setFastPathHandler` was called remain in
+    ///   `pending` and are delivered by `receive()` in FIFO order (they are not replayed through
+    ///   `handler`). Callers should install the handler before streaming begins (or drain
+    ///   `pending`) if earlier control messages establish state needed by fast-path messages.
+    /// - The handler must be non-blocking and must not call `receive()`.
+    public nonisolated func setFastPathHandler(_ handler: (@Sendable (Message) -> Bool)?) {
+        receiver.fastPath.withLock { $0 = handler }
     }
 
     /// A host allows full-size frames once the peer has signed in (or proved its file channel token).
     public func liftFrameLimit() {
-        frameLimit = nil
+        receiver.inbound.withLock { $0.frameLimit = nil }
     }
 
     /// Opens the connection and starts the receive loop. Resolves once the connection is ready.
     public func start() async throws {
         guard !isStarted else { return }
         isStarted = true
+        let pump = receiver
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
             let box = ResumeOnce(cont)
-            connection.stateUpdateHandler = { [weak self] state in
+            connection.stateUpdateHandler = { [weak pump] state in
                 switch state {
                 case .ready:
                     box.resume(.success(()))
-                    Task { await self?.receiveLoop() }
+                    pump?.start()
                 case .failed(let error):
                     box.resume(.failure(ChannelError.connectionFailed(error.localizedDescription)))
-                    Task { await self?.finish(error: error) }
+                    pump?.finish(error: error)
                 case .cancelled:
                     box.resume(.failure(ChannelError.cancelled))
-                    Task { await self?.finish(error: nil) }
+                    pump?.finish(error: nil)
                 case .waiting(let error):
                     // Waiting means no viable path yet; surface as failure quickly so callers can retry.
                     box.resume(.failure(ChannelError.connectionFailed(error.localizedDescription)))
@@ -98,28 +112,37 @@ public actor MessageChannel {
     /// Returns the next message from the peer, or `nil` once the channel has closed cleanly.
     /// Single consumer: callers must not overlap `receive()` calls.
     public func receive() async throws -> Message? {
-        if !pending.isEmpty {
-            let message = pending.removeFirst()
-            if let drainWaiter, pending.count < (maxBufferedMessages ?? .max) {
-                self.drainWaiter = nil
-                drainWaiter.resume()
+        let pump = receiver
+        let (immediate, shouldResume): (Result<Message?, any Error>?, Bool) = pump.inbound.withLock { state in
+            if let message = state.pending.popFirst() {
+                let resume = state.shouldResumeBackpressure()
+                return (.success(message), resume)
             }
-            return message
+            if let error = state.terminalError { return (.failure(error), false) }
+            if state.isClosed { return (.success(nil), false) }
+            return (nil, false)
         }
-        if let terminalError { throw terminalError }
-        if isClosed { return nil }
-        precondition(waiter == nil, "MessageChannel.receive() called concurrently")
-        return try await withCheckedThrowingContinuation { cont in
-            waiter = cont
+        if shouldResume {
+            queue.async { pump.resumeFromBackpressure() }
         }
-    }
+        if let immediate { return try immediate.get() }
 
-    private func deliver(_ message: Message) {
-        if let waiter {
-            self.waiter = nil
-            waiter.resume(returning: message)
-        } else {
-            pending.append(message)
+        return try await withCheckedThrowingContinuation { cont in
+            let (resolved, resumeBackpressure): (Result<Message?, any Error>?, Bool) = pump.inbound.withLock { state in
+                if let message = state.pending.popFirst() {
+                    let resume = state.shouldResumeBackpressure()
+                    return (.success(message), resume)
+                }
+                if let error = state.terminalError { return (.failure(error), false) }
+                if state.isClosed { return (.success(nil), false) }
+                precondition(state.waiter == nil, "MessageChannel.receive() called concurrently")
+                state.waiter = cont
+                return (nil, false)
+            }
+            if resumeBackpressure {
+                queue.async { pump.resumeFromBackpressure() }
+            }
+            if let resolved { cont.resume(with: resolved) }
         }
     }
 
@@ -127,9 +150,28 @@ public actor MessageChannel {
     public func send(_ message: Message) async throws {
         guard !isClosed else { throw ChannelError.closed }
         let frame = try message.encodedFrame()
+        let connection = self.connection
+        let sendState = self.sendState
+        let pump = self.receiver
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-            transmit(frame) { error in
-                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            sendQueue.async {
+                if pump.inbound.withLock({ $0.isClosed }) {
+                    cont.resume(throwing: ChannelError.closed)
+                    return
+                }
+                let content: Data
+                if sendState.sealer != nil {
+                    do { content = try sendState.sealer!.seal(frame) } catch { cont.resume(throwing: error); return }
+                } else {
+                    content = frame
+                }
+                connection.send(content: content, completion: .contentProcessed { error in
+                    if let error {
+                        cont.resume(throwing: ChannelError.connectionFailed(error.localizedDescription))
+                    } else {
+                        cont.resume()
+                    }
+                })
             }
         }
     }
@@ -139,47 +181,78 @@ public actor MessageChannel {
     /// channel right after `attachMedia`, and the host side once it has looked up the token.
     public func encrypt(with keys: SessionKeys) {
         installOpener(keys)
-        sealer.withLock { $0 = RecordSealer(key: keys.sendKey) }
+        let sendState = self.sendState
+        sendQueue.async {
+            sendState.sealer = RecordSealer(key: keys.sendKey)
+        }
     }
 
     /// Sends `message` as it is, then seals everything after it: the host's `challenge`, which
     /// carries its key share. The receive side switches first, since the peer's next frame is
-    /// already sealed.
+    /// already sealed; on the send queue the unsealed send and sealer install happen atomically
+    /// in a single turn so no concurrent `sendDetached` can slip out unsealed after `message`.
     public func send(_ message: Message, thenEncryptWith keys: SessionKeys) async throws {
+        guard !isClosed else { throw ChannelError.closed }
         installOpener(keys)
-        try await send(message)
-        sealer.withLock { $0 = RecordSealer(key: keys.sendKey) }
+        let frame = try message.encodedFrame()
+        let connection = self.connection
+        let sendState = self.sendState
+        let pump = self.receiver
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+            sendQueue.async {
+                if pump.inbound.withLock({ $0.isClosed }) {
+                    cont.resume(throwing: ChannelError.closed)
+                    return
+                }
+                let content: Data
+                if sendState.sealer != nil {
+                    do { content = try sendState.sealer!.seal(frame) } catch { cont.resume(throwing: error); return }
+                } else {
+                    content = frame
+                }
+                sendState.sealer = RecordSealer(key: keys.sendKey)
+                connection.send(content: content, completion: .contentProcessed { error in
+                    if let error {
+                        cont.resume(throwing: ChannelError.connectionFailed(error.localizedDescription))
+                    } else {
+                        cont.resume()
+                    }
+                })
+            }
+        }
     }
 
     private func installOpener(_ keys: SessionKeys) {
-        precondition(opener == nil, "MessageChannel is already encrypted")
-        opener = RecordOpener(key: keys.receiveKey)
-        if let keyWaiter {
-            self.keyWaiter = nil
-            keyWaiter.resume()
+        let pump = receiver
+        let shouldWake: Bool = pump.inbound.withLock { state in
+            precondition(!state.isEncrypted, "MessageChannel is already encrypted")
+            state.isEncrypted = true
+            state.installedOpener = RecordOpener(key: keys.receiveKey)
+            if state.waitingForKeys && !state.isClosed {
+                state.waitingForKeys = false
+                return true
+            }
+            return false
+        }
+        if shouldWake {
+            queue.async { pump.onKeysAvailable() }
         }
     }
 
     /// Tests only: a frame that skips the sealer, as something splicing into the stream would send.
     func sendUnsealedForTesting(_ message: Message) async throws {
         let frame = try message.encodedFrame()
+        let connection = self.connection
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-            connection.send(content: frame, completion: .contentProcessed { error in
-                if let error { cont.resume(throwing: error) } else { cont.resume() }
-            })
-        }
-    }
-
-    /// Hands one encoded frame to the connection, sealed when the channel is encrypted.
-    private nonisolated func transmit(_ frame: Data, completion: @escaping @Sendable ((any Error)?) -> Void) {
-        sealer.withLock { sealer in
-            var content = frame
-            if sealer != nil {
-                do { content = try sealer!.seal(frame) } catch { completion(error); return }
+            sendQueue.async {
+                connection.send(content: frame, completion: .contentProcessed { error in
+                    if let error {
+                        cont.resume(throwing: ChannelError.connectionFailed(error.localizedDescription))
+                    } else {
+                        cont.resume()
+                    }
+                })
             }
-            connection.send(content: content, completion: .contentProcessed { error in
-                completion(error.map { ChannelError.connectionFailed($0.localizedDescription) })
-            })
         }
     }
 
@@ -187,20 +260,50 @@ public actor MessageChannel {
     /// has taken it (`.contentProcessed`) or failed. Lets a bulk sender keep a few messages in
     /// flight while still pacing to the link.
     public nonisolated func send(_ message: Message, completion: @escaping @Sendable ((any Error)?) -> Void) {
-        let frame: Data
-        do { frame = try message.encodedFrame() } catch { completion(error); return }
-        transmit(frame, completion: completion)
+        let connection = self.connection
+        let sendState = self.sendState
+        let pump = self.receiver
+        sendQueue.async {
+            if pump.inbound.withLock({ $0.isClosed }) {
+                completion(ChannelError.closed)
+                return
+            }
+            let frame: Data
+            do { frame = try message.encodedFrame() } catch { completion(error); return }
+            let content: Data
+            if sendState.sealer != nil {
+                do { content = try sendState.sealer!.seal(frame) } catch { completion(error); return }
+            } else {
+                content = frame
+            }
+            connection.send(content: content, completion: .contentProcessed { error in
+                completion(error.map { ChannelError.connectionFailed($0.localizedDescription) })
+            })
+        }
     }
 
     /// Fire-and-forget send for hot-path messages (video, cursor, input). Safe to call from any
     /// isolation; a send failure is surfaced by the receive loop ending, so it is ignored here.
     public nonisolated func sendDetached(_ message: Message) {
-        guard let frame = try? message.encodedFrame() else { return }
-        transmit(frame) { _ in }
+        let connection = self.connection
+        let sendState = self.sendState
+        let pump = self.receiver
+        sendQueue.async {
+            if pump.inbound.withLock({ $0.isClosed }) { return }
+            guard let frame = try? message.encodedFrame() else { return }
+            let content: Data
+            if sendState.sealer != nil {
+                guard let sealed = try? sendState.sealer!.seal(frame) else { return }
+                content = sealed
+            } else {
+                content = frame
+            }
+            connection.send(content: content, completion: .contentProcessed(Self.ignoreSendError))
+        }
     }
 
     public func close() {
-        finish(error: nil)
+        receiver.finish(error: nil)
     }
 
     /// Cancels the connection from any isolation, now, for a caller that may not get to await
@@ -208,100 +311,378 @@ public actor MessageChannel {
     public nonisolated func cancelNow() {
         connection.cancel()
     }
+}
 
-    private func finish(error: (any Error)?) {
-        guard !isClosed else { return }
-        isClosed = true
-        terminalError = error
-        if let waiter {
-            self.waiter = nil
-            if let error { waiter.resume(throwing: error) } else { waiter.resume(returning: nil) }
-        }
-        if let drainWaiter {
-            self.drainWaiter = nil
-            drainWaiter.resume()
-        }
-        if let keyWaiter {
-            self.keyWaiter = nil
-            keyWaiter.resume()
-        }
-        connection.cancel()
+/// Outbound sealer state confined exclusively to `MessageChannel.sendQueue`.
+private final class SendState: @unchecked Sendable {
+    var sealer: RecordSealer?
+}
+
+/// Shared synchronization state between the receive queue (`ReceivePump`) and actor callers.
+private struct InboundState: ~Copyable {
+    var pending = MessageRingBuffer()
+    var waiter: CheckedContinuation<Message?, any Error>?
+    var terminalError: (any Error)?
+    var isClosed = false
+    let maxBufferedMessages: Int?
+    var pausedForBackpressure = false
+    var isEncrypted = false
+    var installedOpener: RecordOpener?
+    var waitingForKeys = false
+    var frameLimit: UInt32?
+
+    init(maxBufferedMessages: Int?, frameLimit: UInt32?) {
+        self.maxBufferedMessages = maxBufferedMessages
+        self.frameLimit = frameLimit
     }
 
-    private func receiveLoop() async {
+    mutating func shouldResumeBackpressure() -> Bool {
+        guard pausedForBackpressure, !isClosed, pending.count < (maxBufferedMessages ?? .max) else {
+            return false
+        }
+        pausedForBackpressure = false
+        return true
+    }
+}
+
+/// O(1) circular FIFO buffer for decoded inbound messages. Clears popped slots immediately so
+/// large video frames and file chunks are never retained after consumption.
+struct MessageRingBuffer: Sendable {
+    private var storage: [Message?] = []
+    private var head: Int = 0
+    private(set) var count: Int = 0
+
+    var isEmpty: Bool { count == 0 }
+
+    mutating func append(_ message: Message) {
+        if count == storage.count {
+            grow()
+        }
+        let tail = (head + count) & (storage.count - 1)
+        storage[tail] = message
+        count += 1
+    }
+
+    mutating func popFirst() -> Message? {
+        guard count > 0 else { return nil }
+        let message = storage[head]!
+        storage[head] = nil
+        head = (head + 1) & (storage.count - 1)
+        count -= 1
+        if count == 0 {
+            head = 0
+        }
+        return message
+    }
+
+    private mutating func grow() {
+        let newCapacity = max(16, storage.count * 2)
+        var newStorage = [Message?](repeating: nil, count: newCapacity)
+        if count > 0 {
+            let firstPart = min(count, storage.count - head)
+            for index in 0 ..< firstPart {
+                newStorage[index] = storage[head + index]
+            }
+            let remaining = count - firstPart
+            for index in 0 ..< remaining {
+                newStorage[firstPart + index] = storage[index]
+            }
+        }
+        storage = newStorage
+        head = 0
+    }
+}
+
+/// Runs the buffered TCP receive + frame parse loop directly on `queue` (`vantage.channel`,
+/// `.userInteractive`), avoiding per-frame actor hops and continuation storms.
+///
+/// Mutable parser properties (`buffer`, `readOffset`, `opener`, `limitLifted`, `receiveInFlight`,
+/// `sawEOF`) are touched exclusively on `queue`.
+private final class ReceivePump: @unchecked Sendable {
+    /// Upper bound per `NWConnection.receive` call. `minimumIncompleteLength` stays at `1` so
+    /// macOS content filters (`ne_filter`) never drop chunks.
+    private static let maxReceiveChunk = 262_144
+    /// Cap pre-allocation hints on partially received frames.
+    private static let maxReserveHint = 4 * 1024 * 1024
+    /// Compact the sliding receive buffer once at least this much prefix has been consumed.
+    private static let compactThreshold = 65_536
+
+    private let connection: NWConnection
+    private let queue: DispatchQueue
+    let inbound: Mutex<InboundState>
+    let fastPath = Mutex<(@Sendable (Message) -> Bool)?>(nil)
+    private let log: Log
+
+    // Queue-confined state.
+    private var buffer = Data()
+    private var readOffset = 0
+    private var opener: RecordOpener?
+    private var limitLifted = false
+    private var receiveInFlight = false
+    private var sawEOF = false
+
+    init(connection: NWConnection, queue: DispatchQueue, maxBufferedMessages: Int?, frameLimit: UInt32?, log: Log) {
+        self.connection = connection
+        self.queue = queue
+        self.inbound = Mutex(InboundState(maxBufferedMessages: maxBufferedMessages, frameLimit: frameLimit))
+        self.log = log
+    }
+
+    private var unreadCount: Int { buffer.count - readOffset }
+
+    /// Called on `queue` when the connection becomes `.ready`.
+    func start() {
+        scheduleReceiveIfNeeded()
+    }
+
+    /// Called on `queue` when `receive()` drains `pending` below `maxBufferedMessages`.
+    func resumeFromBackpressure() {
+        drainBufferAndContinue()
+    }
+
+    /// Called on `queue` after `encrypt(with:)` or `send(_:thenEncryptWith:)` installs keys while
+    /// a sealed record was waiting in `buffer`.
+    func onKeysAvailable() {
+        drainBufferAndContinue()
+    }
+
+    /// Safe to call from any thread/actor.
+    func finish(error: (any Error)?) {
+        let (didClose, waiter): (Bool, CheckedContinuation<Message?, any Error>?) = inbound.withLock { state in
+            guard !state.isClosed else { return (false, nil) }
+            state.isClosed = true
+            state.terminalError = error
+            state.pausedForBackpressure = false
+            state.waitingForKeys = false
+            let waiter = state.waiter
+            state.waiter = nil
+            return (true, waiter)
+        }
+        guard didClose else { return }
+        if let waiter {
+            if let error { waiter.resume(throwing: error) } else { waiter.resume(returning: nil) }
+        }
+        connection.cancel()
+        queue.async { [weak self] in
+            self?.buffer = Data()
+            self?.readOffset = 0
+        }
+    }
+
+    private func scheduleReceiveIfNeeded() {
+        guard !receiveInFlight else { return }
+        let shouldStop = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys }
+        guard !shouldStop else { return }
+        if sawEOF {
+            finish(error: nil)
+            return
+        }
+        receiveInFlight = true
+        // Never ask `NWConnection` for a large `minimumIncompleteLength`: on a Mac with a content
+        // filter (Little Snitch, macOS 27), non-loopback connections run through `ne_filter`,
+        // which silently dropped chunks whenever a receive waited for 16 KB or more.
+        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.maxReceiveChunk) { [weak self] content, _, isComplete, error in
+            guard let self else { return }
+            self.receiveInFlight = false
+            self.handleReceive(content: content, isComplete: isComplete, error: error)
+        }
+    }
+
+    private func handleReceive(content: Data?, isComplete: Bool, error: NWError?) {
+        if let error {
+            let channelError = ChannelError.connectionFailed(error.localizedDescription)
+            if !inbound.withLock({ $0.isClosed }) {
+                log.debug("receive loop ended: \(channelError.localizedDescription)")
+            }
+            finish(error: channelError)
+            return
+        }
+        if let content, !content.isEmpty {
+            appendToBuffer(content)
+            if isComplete {
+                sawEOF = true
+            }
+            drainBufferAndContinue()
+        } else {
+            finish(error: nil)
+        }
+    }
+
+    private func appendToBuffer(_ chunk: Data) {
+        if unreadCount == 0 {
+            buffer = chunk
+            readOffset = 0
+            return
+        }
+        if readOffset > 0 && (readOffset >= Self.compactThreshold || readOffset >= unreadCount) {
+            let unread = unreadCount
+            var next = Data(capacity: unread + chunk.count)
+            next.append(buffer[(buffer.startIndex + readOffset)...])
+            next.append(chunk)
+            buffer = next
+            readOffset = 0
+        } else {
+            buffer.append(chunk)
+        }
+    }
+
+    private func advanceBuffer(by count: Int) {
+        readOffset += count
+        if readOffset >= buffer.count {
+            buffer = Data()
+            readOffset = 0
+        }
+    }
+
+    private func currentFrameLimit() -> UInt32? {
+        if limitLifted { return nil }
+        let limit = inbound.withLock { $0.frameLimit }
+        if limit == nil { limitLifted = true }
+        return limit
+    }
+
+    private func drainBufferAndContinue() {
         do {
-            while !isClosed {
-                let headerData = try await receiveExactly(Frame.headerLength)
+            while true {
+                let pausedOrClosed = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys }
+                if pausedOrClosed { return }
+
+                guard unreadCount >= Frame.headerLength else { break }
+
+                let headerStart = buffer.startIndex + readOffset
+                let firstByte = buffer[headerStart]
                 let message: Message
-                if headerData.first == SessionCrypto.recordMagic {
-                    let sealedLength = try RecordOpener.sealedLength(ofHeader: headerData)
-                    if let frameLimit, sealedLength > Int(frameLimit) + Frame.headerLength + SessionCrypto.tagLength {
+
+                if firstByte == SessionCrypto.recordMagic {
+                    let headerSlice = buffer[headerStart ..< headerStart + Frame.headerLength]
+                    let sealedLength = try RecordOpener.sealedLength(ofHeader: headerSlice)
+                    if let limit = currentFrameLimit(),
+                       sealedLength > Int(limit) + Frame.headerLength + SessionCrypto.tagLength {
                         throw FrameError.payloadTooLarge(UInt32(sealedLength))
                     }
-                    let sealed = try await receiveExactly(sealedLength)
-                    // The peer switched first (the host's challenge, a file channel's attach):
-                    // hold the record until this side has the keys, or the channel closes.
-                    if opener == nil { await withCheckedContinuation { keyWaiter = $0 } }
-                    guard !isClosed else { break }
-                    guard var opener else { throw RecordError.malformed }
-                    let frame = try opener.open(header: headerData, sealed: sealed)
-                    self.opener = opener
+                    let totalLength = Frame.headerLength + sealedLength
+                    guard unreadCount >= totalLength else {
+                        reserveIfAligned(totalLength)
+                        break
+                    }
+
+                    if opener == nil {
+                        let installed: RecordOpener? = inbound.withLock { state in
+                            if let ready = state.installedOpener {
+                                state.installedOpener = nil
+                                return ready
+                            }
+                            if !state.isClosed {
+                                // The peer switched first (the host's challenge, a file channel's
+                                // attach): hold the record in `buffer` until this side installs
+                                // keys or closes.
+                                state.waitingForKeys = true
+                            }
+                            return nil
+                        }
+                        guard let installed else { return }
+                        opener = installed
+                    }
+
+                    let sealedStart = headerStart + Frame.headerLength
+                    let sealedSlice = buffer[sealedStart ..< headerStart + totalLength]
+                    let frame = try opener!.open(header: headerSlice, sealed: sealedSlice)
+                    advanceBuffer(by: totalLength)
                     message = try Self.decodeFrame(frame)
                 } else {
+                    if opener == nil {
+                        let installed: RecordOpener? = inbound.withLock { state in
+                            guard let ready = state.installedOpener else { return nil }
+                            state.installedOpener = nil
+                            return ready
+                        }
+                        if let installed { opener = installed }
+                    }
                     guard opener == nil else { throw RecordError.plaintextAfterEncryption }
-                    let header = try Frame.Header.decode(headerData)
-                    if let frameLimit, header.length > frameLimit { throw FrameError.payloadTooLarge(header.length) }
-                    let payload = header.length == 0 ? Data() : try await receiveExactly(Int(header.length))
+
+                    let headerSlice = buffer[headerStart ..< headerStart + Frame.headerLength]
+                    let header = try Frame.Header.decode(headerSlice)
+                    if let limit = currentFrameLimit(), header.length > limit {
+                        throw FrameError.payloadTooLarge(header.length)
+                    }
+                    let payloadLength = Int(header.length)
+                    let totalLength = Frame.headerLength + payloadLength
+                    guard unreadCount >= totalLength else {
+                        reserveIfAligned(totalLength)
+                        break
+                    }
+
+                    let payload: Data
+                    if payloadLength == 0 {
+                        payload = Data()
+                    } else {
+                        let payloadStart = headerStart + Frame.headerLength
+                        let payloadEnd = headerStart + totalLength
+                        if !Self.retainsPayloadSlice(header.kind)
+                            || buffer.count <= payloadLength * 2
+                            || buffer.count - payloadLength <= 4_096 {
+                            payload = buffer[payloadStart ..< payloadEnd]
+                        } else {
+                            // Avoid pinning a large multi-frame receive buffer for a tiny retained
+                            // packet (e.g. a 60-byte audio packet beside a 256 KiB frame).
+                            payload = Data(buffer[payloadStart ..< payloadEnd])
+                        }
+                    }
+                    advanceBuffer(by: totalLength)
                     message = try Message.decode(kind: header.kind, payload: payload)
                 }
-                deliver(message)
-                if let maxBufferedMessages, pending.count >= maxBufferedMessages, !isClosed {
-                    await withCheckedContinuation { drainWaiter = $0 }
+
+                if let handler = fastPath.withLock({ $0 }), handler(message) {
+                    continue
                 }
+                deliver(message)
             }
         } catch {
-            if !isClosed {
+            if !inbound.withLock({ $0.isClosed }) {
                 log.debug("receive loop ended: \(error.localizedDescription)")
             }
             finish(error: (error as? ChannelError) == .closed ? nil : error)
+            return
         }
+
+        scheduleReceiveIfNeeded()
+    }
+
+    private func reserveIfAligned(_ totalLength: Int) {
+        if readOffset == 0 && buffer.count < totalLength {
+            buffer.reserveCapacity(min(totalLength, Self.maxReserveHint))
+        }
+    }
+
+    private func deliver(_ message: Message) {
+        let waiter: CheckedContinuation<Message?, any Error>? = inbound.withLock { state in
+            guard !state.isClosed else { return nil }
+            if let waiter = state.waiter {
+                state.waiter = nil
+                return waiter
+            }
+            state.pending.append(message)
+            if let max = state.maxBufferedMessages, state.pending.count >= max {
+                state.pausedForBackpressure = true
+            }
+            return nil
+        }
+        waiter?.resume(returning: message)
     }
 
     /// One whole frame opened from a record: its header must account for every byte.
     private static func decodeFrame(_ frame: Data) throws -> Message {
         let header = try Frame.Header.decode(frame.prefix(Frame.headerLength))
         guard Int(header.length) == frame.count - Frame.headerLength else { throw RecordError.malformed }
-        return try Message.decode(kind: header.kind, payload: Data(frame.dropFirst(Frame.headerLength)))
+        return try Message.decode(kind: header.kind, payload: frame.dropFirst(Frame.headerLength))
     }
 
-    /// Reads `length` bytes by taking whatever has arrived and appending. Never ask
-    /// `NWConnection` for a large `minimumIncompleteLength`: on a Mac with a content filter
-    /// (Little Snitch here, macOS 27), non-loopback connections run through Network.framework's
-    /// `ne_filter` protocol, which silently dropped chunks of the stream whenever a receive
-    /// waited for 16 KB or more — a 4K keyframe arrived with holes and the next header read as
-    /// `badMagic`. A 1-byte minimum is clean there.
-    private func receiveExactly(_ length: Int) async throws -> Data {
-        let first = try await receiveAvailable(upTo: length)
-        if first.count == length { return first }
-        var buffer = Data(capacity: length)
-        buffer.append(first)
-        while buffer.count < length {
-            buffer.append(try await receiveAvailable(upTo: length - buffer.count))
-        }
-        return buffer
-    }
-
-    private func receiveAvailable(upTo maximum: Int) async throws -> Data {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, any Error>) in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: maximum) { content, _, _, error in
-                if let error {
-                    cont.resume(throwing: ChannelError.connectionFailed(error.localizedDescription))
-                } else if let content, !content.isEmpty {
-                    cont.resume(returning: content)
-                } else {
-                    cont.resume(throwing: ChannelError.closed)
-                }
-            }
+    private static func retainsPayloadSlice(_ kind: MessageKind) -> Bool {
+        switch kind {
+        case .videoFrame, .stillFrame, .audioPacket, .micAudio, .fileChunkToClient, .fileChunkToHost:
+            true
+        default:
+            false
         }
     }
 }
