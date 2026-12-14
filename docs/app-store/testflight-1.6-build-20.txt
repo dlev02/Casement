@@ -1,0 +1,22 @@
+Casement 1.6 (20): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.20 on Mac and Windows: https://github.com/dlev02/Casement/releases/tag/host-1.20
+Full notes: https://github.com/dlev02/Casement/blob/main/docs/releases/1.6.md
+
+NEW IN BUILD 20
+- Lower-latency video streaming and smoother motion: faster binary framing, leaner video decoding, and steadier frame pacing with quicker recovery from hiccups (pairs best with Host 1.20).
+- Snappier input and reliable paste ordering: coalesced pointer movement, plus Mac paste now preserves shortcut modifiers and keeps typing in order while an image clipboard converts.
+- Cleaner low-latency audio playback with improved jitter handling.
+- Faster file transfers: larger in-flight window, background read-ahead, and full-speed files-only transfers (with Host 1.20).
+
+ALSO IN 1.6
+- Open one Mac window (Open a Window…) with toolbar search, arrow keys + Return, ⌘R refresh, edge-to-edge window controls, and the red Disconnect button.
+- Faster iPhone rotation with Fill Windows and a tighter floating control strip in landscape.
+- Clearer Paste menu (Paste from Mac/PC, Paste from This Device, Send Clipboard), unlimited-length dictation, faster Face ID unlock, and an Esc button for hidden Windows prompts.
+
+WHAT TO TEST
+1. Stream a Mac or PC running Host 1.20 and check scrolling, video motion, audio smoothness, and pointer/typing responsiveness.
+2. On Mac, paste an image or rich clipboard content and immediately keep typing to verify paste modifiers and keystroke order stay intact.
+3. Send a large file both ways (and in a files-only session) to verify speed and completion.
+
+Report anything broken from Settings > Report a Problem.
