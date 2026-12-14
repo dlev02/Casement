@@ -1,6 +1,15 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 import VantageCore
+
+/// Lock-free-style shared visibility gate updated off the main actor and read on the video hot path.
+nonisolated final class WindowVisibility: Sendable {
+    private let visible = Mutex(true)
+
+    var isVisible: Bool { visible.withLock { $0 } }
+    func invalidate() { visible.withLock { $0 = false } }
+}
 
 /// A window source always supplies its own sound and input. Using the desktop defaults even
 /// briefly (while the picker is up, during a resize, or when the app quits) would cross scopes.
@@ -14,7 +23,7 @@ nonisolated struct WindowTarget: Sendable {
     var clipboard: (any HostClipboard)?
     // The browser adapter can check liveness and press a verified Accessibility button.
     // It never forwards a native input message, clipboard, sound or file channel.
-    var stillVisible: @MainActor @Sendable () -> Bool = { true }
+    var stillVisible: @Sendable () -> Bool = { true }
     var pressButton: (@Sendable (CGPoint, @Sendable () -> Bool) async -> Bool)?
 }
 
@@ -32,12 +41,16 @@ nonisolated protocol HostWindowSession: Sendable {
 nonisolated enum WindowGeometry {
     /// Keep the source's native backing density up to the encoder budget. Neither the requested
     /// scale nor untrusted dimensions are converted to integers before they are bounded.
-    static func stream(size: CGSize, scale: Double, refresh: Double = 60) throws -> DisplayInfo {
-        guard (1...32_768).contains(size.width), (1...32_768).contains(size.height), (0.5...4).contains(scale) else {
+    static func stream(size: CGSize, scale: Double, refresh: Double = 60, maxEdge: CGFloat = 4096) throws -> DisplayInfo {
+        guard (1...32_768).contains(size.width), (1...32_768).contains(size.height), (0.5...4).contains(scale),
+              (2...4096).contains(maxEdge) else {
             throw WindowSessionError.unavailable
         }
-        let factor = min(scale, 4096 / max(size.width, size.height), sqrt(9_437_184 / (size.width * size.height)))
-        func even(_ value: CGFloat) -> Int { max(2, Int((value * factor / 2).rounded()) * 2) }
+        let maxEven = Int(maxEdge) & ~1
+        let factor = min(scale, maxEdge / max(size.width, size.height), sqrt(9_437_184 / (size.width * size.height)))
+        func even(_ value: CGFloat) -> Int {
+            min(maxEven, max(2, Int((value * factor / 2).rounded()) * 2))
+        }
         return DisplayInfo(id: 0, name: "Window", pixelWidth: even(size.width), pixelHeight: even(size.height),
                            pointWidth: Int(size.width.rounded()), pointHeight: Int(size.height.rounded()), scale: factor,
                            originX: 0, originY: 0, isMain: false, isBuiltIn: false, isVirtual: false, refreshRate: refresh)

@@ -6,6 +6,7 @@ struct GuestSharingView: View {
     private var search: String { model.search }
     @State private var formHeight: CGFloat = 250
     @State private var approving: UUID?
+    @State private var iconCache = WindowIconCache()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -22,6 +23,9 @@ struct GuestSharingView: View {
         .fixedSize()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             Task { @MainActor in model.fitContent(size) }
+        }
+        .onChange(of: model.windows?.icons.keys.sorted() ?? []) { _, keys in
+            iconCache.retainOnly(Set(keys))
         }
         .onChange(of: model.viewer) { _, _ in approving = nil }
         .alert("Allow clicks in this window?", isPresented: Binding(get: { approving != nil }, set: { if !$0 { approving = nil } }),
@@ -136,7 +140,7 @@ struct GuestSharingView: View {
 
     private func row(_ item: SharedWindow) -> some View {
         HStack(spacing: 10) {
-            if let data = model.windows?.icons[item.iconID], let image = NSImage(data: data) {
+            if let image = iconCache.image(for: item.iconID, data: model.windows?.icons[item.iconID]) {
                 Image(nsImage: image).resizable().frame(width: 32, height: 32).accessibilityHidden(true)
             } else {
                 Image(systemName: "macwindow").font(.title2).frame(width: 32)
@@ -200,5 +204,22 @@ struct GuestSharingView: View {
             .disabled(!model.connected)
             .keyboardShortcut(.defaultAction)
         }
+    }
+}
+
+@MainActor private final class WindowIconCache {
+    private var images: [String: NSImage] = [:]
+
+    func image(for id: String, data: Data?) -> NSImage? {
+        if let cached = images[id] { return cached }
+        guard let data, let decoded = NSImage(data: data) else { return nil }
+        images[id] = decoded
+        return decoded
+    }
+
+    func retainOnly(_ keys: Set<String>) {
+        guard !images.isEmpty else { return }
+        if keys.isEmpty { images.removeAll() }
+        else { images = images.filter { keys.contains($0.key) } }
     }
 }

@@ -94,7 +94,7 @@ This test mode accepts only `http://127.0.0.1:48069` with that port setting. Onl
 
 ## What the server can see
 
-The server sees addresses, a random-looking room identifier, lifetime, message sizes and timing. It authenticates publishers using a fresh challenge and an HMAC. Each guest proves knowledge of the separate secret in the link's URL fragment. The Mac and browser derive fresh keys for each join using P-256, HKDF-SHA256 and that secret. Pictures, clicks and acknowledgments use AES-256-GCM with independent direction keys. The relay forwards encrypted bytes and has no screen-capture credentials or Mac device keys.
+The server sees addresses, a random-looking room identifier, lifetime, message sizes and timing. It authenticates publishers using a fresh challenge and an HMAC. Each guest proves knowledge of the separate secret in the link's URL fragment. The Mac and browser derive fresh keys for each join using P-256, HKDF-SHA256 and that secret. H.264 video (via WebCodecs when supported, or JPEG otherwise), clicks and acknowledgments use AES-256-GCM with independent direction keys. The relay forwards encrypted bytes and has no screen-capture credentials or Mac device keys.
 
 The browser removes the fragment from its address bar when the viewer opens. A link can still be exposed through sharing apps, browser extensions, clipboard history, screenshots or a modified viewer. Encryption cannot protect against an operator who serves a malicious viewer. The six digits are for confirming the current guest before granting clicks. They do not make it safe to share the link publicly.
 

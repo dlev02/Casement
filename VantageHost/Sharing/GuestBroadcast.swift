@@ -17,6 +17,12 @@ actor GuestBroadcast {
 
     private enum Phase { case idle, registering, authenticating, waiting, joined, closing, ended }
     private typealias Message = URLSessionWebSocketTask.Message
+    private static let outboxCapacity = 64
+    private static let outboxBackpressureHigh = 12
+    private static let outboxBackpressureLow = 8
+    private static let maxModeSwitchesPerViewer = 4
+    private static let minIDRInterval: Duration = .milliseconds(250)
+
     private let link: GuestLink
     private let session: any HostWindowSession
     private let selection: UUID
@@ -25,11 +31,13 @@ actor GuestBroadcast {
     private let update: @MainActor @Sendable (Update) -> Void
     private let client: URLSession
     private let socket: URLSessionWebSocketTask
-    private let outbox = AsyncStream<Message>.makeStream(bufferingPolicy: .bufferingOldest(6))
+    private let outbox = AsyncStream<Message>.makeStream(bufferingPolicy: .bufferingOldest(outboxCapacity))
+    private let sendDepth = OutboxDepth()
     private var phase = Phase.idle
     private var lastResponse = ContinuousClock.now
     private var lastPing = ContinuousClock.now
     private var lastPress: ContinuousClock.Instant?
+    private var lastIDRRequest: ContinuousClock.Instant?
     private var invitation: P256.KeyAgreement.PrivateKey?
     private var viewer: UUID?
     private var cipher: GuestCipher?
@@ -39,12 +47,15 @@ actor GuestBroadcast {
     private var picture: GuestPicture?
     private var pictureID = UUID()
     private var paused = false
+    private var viewerSupportsH264 = false
+    private var modeSwitches = 0
     private var sequence: UInt32 = 0
-    private var outstanding: UInt32?
+    private var lastAckedSequence: UInt32 = 0
+    private var pictureStartSequence: UInt32 = 0
     // Accessibility rechecks this off the actor just before performing the press.
     // A changed picture invalidates the previous target even during a slow AX call.
     private nonisolated let displayed = Mutex<UInt32?>(nil)
-    private var sentFrameAt: ContinuousClock.Instant?
+    private var oldestUnackedAt: ContinuousClock.Instant?
 
     init(link: GuestLink, session: any HostWindowSession, selection: UUID, expires: Date,
          update: @escaping @MainActor @Sendable (Update) -> Void) {
@@ -75,11 +86,14 @@ actor GuestBroadcast {
         await bind()
         guard live else { await stop(); return }
         socket.resume()
-        let writer = Task { [weak self, outbox, socket] in
+        let writer = Task { [weak self, outbox, socket, sendDepth] in
             do {
                 for await message in outbox.stream {
                     try Task.checkCancellation()
                     try await socket.send(message)
+                    if sendDepth.decrementedBelow(Self.outboxBackpressureLow) {
+                        await self?.outboxDrained()
+                    }
                 }
             } catch { await self?.stop(.relayUnavailable) }
         }
@@ -126,6 +140,11 @@ actor GuestBroadcast {
         await update(.waiting)
     }
 
+    private func outboxDrained() async {
+        guard live, !paused, phase == .joined else { return }
+        await picture?.networkDrained()
+    }
+
     private func tick() async {
         guard live else { await stop(); return }
         let silence = ContinuousClock.now - lastResponse
@@ -134,7 +153,7 @@ actor GuestBroadcast {
         case .authenticating where silence >= .seconds(8): await reject()
         case .closing where silence >= .seconds(10): await stop(.relayUnavailable)
         case .joined:
-            if silence >= .seconds(30) || sentFrameAt.map({ .now - $0 >= .seconds(20) }) == true {
+            if silence >= .seconds(30) || oldestUnackedAt.map({ .now - $0 >= .seconds(20) }) == true {
                 await reject()
             } else if .now - lastPing >= .seconds(10) {
                 lastPing = .now
@@ -162,22 +181,40 @@ actor GuestBroadcast {
         switch (message.first, message.count) {
         case (16, 5):
             let number = message.guestUInt32(at: 1)
-            // A resize may retire the old encoder while its last picture is in the browser.
-            guard outstanding == number else {
-                if number <= sequence { return }
+            // Enforce strict monotonicity and upper bound against host-issued sequence numbers.
+            guard number <= sequence, number >= lastAckedSequence else {
                 throw GuestLink.Failure.invalid
             }
-            displayed.withLock { $0 = number }
-            outstanding = nil
-            sentFrameAt = nil
-            await picture?.acknowledged()
+            guard number > lastAckedSequence else { return }
+            lastAckedSequence = number
+            if number == sequence {
+                oldestUnackedAt = nil
+                if number > pictureStartSequence {
+                    displayed.withLock { $0 = number }
+                }
+            } else {
+                oldestUnackedAt = .now
+            }
+            let inFlight = Int(sequence - max(pictureStartSequence, lastAckedSequence))
+            await picture?.acknowledged(inFlight: inFlight)
         case (17, 1): break
+        case (18, 2):
+            let wantsH264 = (message[1] & 0x01) != 0
+            guard wantsH264 != viewerSupportsH264, modeSwitches < Self.maxModeSwitchesPerViewer else { return }
+            modeSwitches += 1
+            viewerSupportsH264 = wantsH264
+            await picture?.setMode(wantsH264 ? .h264 : .jpeg)
+        case (19, 1):
+            guard !paused, viewerSupportsH264,
+                  lastIDRRequest.map({ .now - $0 >= Self.minIDRInterval }) ?? true else { return }
+            lastIDRRequest = .now
+            await picture?.requestKeyframe()
         case (32, 9):
             guard !paused, let consent, let press = target?.pressButton,
                   lastPress.map({ .now - $0 >= .milliseconds(180) }) ?? true else { return }
             lastPress = .now
             let number = message.guestUInt32(at: 1)
-            guard outstanding == nil, displayed.withLock({ $0 == number }) else {
+            guard lastAckedSequence == sequence, displayed.withLock({ $0 == number }) else {
                 try send(Data([3]))
                 return
             }
@@ -224,7 +261,13 @@ actor GuestBroadcast {
         consent?.revoke()
         consent = nil
         lastPress = nil
+        lastIDRRequest = nil
+        viewerSupportsH264 = false
+        modeSwitches = 0
         await stopPicture()
+        sequence = 0
+        lastAckedSequence = 0
+        pictureStartSequence = 0
     }
 
     private func bind() async {
@@ -268,8 +311,14 @@ actor GuestBroadcast {
         guard live, !paused, let target, phase == .joined, picture == nil, let viewer else { return }
         let id = UUID()
         pictureID = id
-        let next = GuestPicture(source: target.makeCapture(12)) { [weak self] jpeg in
-            await self?.frame(jpeg, viewer: viewer, pictureID: id)
+        pictureStartSequence = sequence
+        let mode: GuestVideoMode = viewerSupportsH264 ? .h264 : .jpeg
+        let captureFPS = mode == .h264 ? GuestPicture.h264FPS : GuestPicture.jpegFPS
+        let depth = sendDepth
+        let next = GuestPicture(source: target.makeCapture(captureFPS),
+                                initialMode: mode,
+                                isBackpressured: { depth.isAbove(Self.outboxBackpressureHigh) }) { [weak self] media in
+            await self?.deliver(media, viewer: viewer, pictureID: id)
         }
         picture = next
         do { try await next.start() } catch {
@@ -277,25 +326,43 @@ actor GuestBroadcast {
         }
     }
 
-    private func frame(_ jpeg: Data?, viewer: UUID, pictureID: UUID) async {
+    private func deliver(_ media: GuestMedia, viewer: UUID, pictureID: UUID) async {
         guard live, !paused, self.viewer == viewer, self.pictureID == pictureID, let target else { return }
-        let visible = await target.stillVisible()
-        guard live, !paused, self.viewer == viewer, self.pictureID == pictureID else { return }
-        guard let jpeg, visible else { await stop(.windowUnavailable); return }
-        sequence &+= 1
-        displayed.withLock { $0 = nil }
-        outstanding = sequence
-        sentFrameAt = .now
-        do { try send(Data([1]) + sequence.guestBytes + jpeg) } catch { await stop(.relayUnavailable) }
+        guard target.stillVisible() else { await stop(.windowUnavailable); return }
+        switch media {
+        case .failed:
+            await stop(.windowUnavailable)
+        case .jpeg(let jpeg):
+            guard sequence < .max else { await stop(.ended); return }
+            sequence += 1
+            displayed.withLock { $0 = nil }
+            if oldestUnackedAt == nil { oldestUnackedAt = .now }
+            do { try send(Data([1]) + sequence.guestBytes + jpeg) } catch { await stop(.relayUnavailable) }
+        case .h264(let config, let keyframe, let timestampUs, let payload):
+            guard sequence < .max else { await stop(.ended); return }
+            if let config {
+                do { try send(config) } catch { await stop(.relayUnavailable); return }
+            }
+            sequence += 1
+            displayed.withLock { $0 = nil }
+            if oldestUnackedAt == nil { oldestUnackedAt = .now }
+            var packet = Data(capacity: 14 + payload.count)
+            packet.append(6)
+            packet.append(sequence.guestBytes)
+            packet.append(keyframe ? 1 : 0)
+            packet.append(timestampUs.guestBytes)
+            packet.append(payload)
+            do { try send(packet) } catch { await stop(.relayUnavailable) }
+        }
     }
 
     private func stopPicture() async {
         let old = picture
         pictureID = UUID()
         picture = nil
-        outstanding = nil
+        pictureStartSequence = sequence
         displayed.withLock { $0 = nil }
-        sentFrameAt = nil
+        oldestUnackedAt = nil
         await old?.stop()
     }
 
@@ -306,6 +373,7 @@ actor GuestBroadcast {
 
     private func queue(_ message: Message) throws {
         guard live, case .enqueued = outbox.continuation.yield(message) else { throw GuestLink.Failure.ended }
+        sendDepth.increment()
     }
 
     func stop(_ reason: Update = .ended) async {
@@ -338,11 +406,44 @@ actor GuestBroadcast {
     }
 }
 
+private nonisolated final class OutboxDepth: Sendable {
+    private let state = Mutex((count: 0, wasHigh: false))
+
+    func increment() {
+        state.withLock { $0.count += 1 }
+    }
+
+    func isAbove(_ high: Int) -> Bool {
+        state.withLock {
+            if $0.count >= high {
+                $0.wasHigh = true
+                return true
+            }
+            return false
+        }
+    }
+
+    func decrementedBelow(_ low: Int) -> Bool {
+        state.withLock {
+            $0.count = max(0, $0.count - 1)
+            if $0.wasHigh && $0.count < low {
+                $0.wasHigh = false
+                return true
+            }
+            return false
+        }
+    }
+}
+
 private nonisolated final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
     }
+}
+
+private nonisolated extension UInt64 {
+    var guestBytes: Data { withUnsafeBytes(of: bigEndian) { Data($0) } }
 }
 
 private nonisolated extension Data {
