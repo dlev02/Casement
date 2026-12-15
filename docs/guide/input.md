@@ -13,6 +13,10 @@ the grant and target after any Accessibility call that can block.
 - **Software keyboard**: `SoftwareKeyboardMode` (Unicode Text or Keystrokes). Keystrokes maps
   characters through `CharacterKeyMap` (US layout) to real key events; unmapped characters fall
   back to Unicode text. Held ⌘/⌥/⌃ from the control strip always route through keystrokes.
+  `RemoteKeyboardView` conforms to `UITextInput` over a sentinel-prefixed UTF-16 buffer
+  (`SoftwareKeyboardBuffer`, `SoftwareKeyboardBufferTests`) so multistage IME composition
+  (Japanese, Chinese, Korean, dead keys) and third-party keyboards compose locally and forward
+  committed text once confirmed while Backspace still reaches the computer on an empty buffer.
 - **Input routing** (`RemoteInteractionView`): finger and Pencil gestures go through gesture
   recognizers restricted by `allowedTouchTypes`; trackpad/mouse input goes through
   `touchesBegan/Moved/Ended`, diffing `UIEvent.buttonMask` so right- and middle-button drags work.
