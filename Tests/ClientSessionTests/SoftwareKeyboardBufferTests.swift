@@ -1,0 +1,106 @@
+import Foundation
+import Testing
+@testable import VantageClientLogic
+
+struct SoftwareKeyboardBufferTests {
+    @Test func japaneseCandidateInsertReplacesMarkedKanaWithoutSendingRawKana() {
+        var buffer = SoftwareKeyboardBuffer()
+
+        #expect(buffer.setMarkedText("き", selectedRange: NSRange(location: 1, length: 0)).isEmpty)
+        #expect(buffer.setMarkedText("きよ", selectedRange: NSRange(location: 2, length: 0)).isEmpty)
+        #expect(buffer.setMarkedText("きょ", selectedRange: NSRange(location: 2, length: 0)).isEmpty)
+        #expect(buffer.setMarkedText("きょうは", selectedRange: NSRange(location: 4, length: 0)).isEmpty)
+        #expect(buffer.markedRange == NSRange(location: 1, length: 4))
+        #expect(buffer.text(in: NSRange(location: 1, length: 4)) == "きょうは")
+
+        // Tapping a conversion candidate replaces the marked text and sends only the candidate.
+        let committed = buffer.insertText("今日は")
+        #expect(committed == [.text("今日は")])
+        #expect(buffer.markedRange == nil)
+        #expect(buffer.selectedRange == NSRange(location: 4, length: 0))
+        #expect(buffer.text(in: NSRange(location: 1, length: 3)) == "今日は")
+    }
+
+    @Test func japaneseSpaceConversionAndUnmarkCommitsConvertedCandidate() {
+        var buffer = SoftwareKeyboardBuffer()
+
+        #expect(buffer.setMarkedText("きょうは", selectedRange: NSRange(location: 4, length: 0)).isEmpty)
+        // Space cycles conversion candidate with a clause selection inside marked text.
+        #expect(buffer.setMarkedText("今日は", selectedRange: NSRange(location: 0, length: 2)).isEmpty)
+        #expect(buffer.markedRange == NSRange(location: 1, length: 3))
+        #expect(buffer.selectedRange == NSRange(location: 1, length: 2))
+
+        // Return confirms composition via unmarkText without sending a newline.
+        #expect(buffer.unmarkText() == [.text("今日は")])
+        #expect(buffer.markedRange == nil)
+        #expect(buffer.selectedRange == NSRange(location: 4, length: 0))
+
+        // Subsequent Return sends key 0x24 and resets the context tail.
+        #expect(buffer.insertText("\n") == [.key(SoftwareKeyboardBuffer.returnKeyCode)])
+        #expect(buffer.utf16Length == SoftwareKeyboardBuffer.sentinelLength)
+    }
+
+    @Test func partialConversionAndFullReplacementViaReplaceRange() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.setMarkedText("きょうは", selectedRange: NSRange(location: 4, length: 0)).isEmpty)
+
+        // Convert prefix "きょう" -> "今日", leaving "は" marked.
+        let prefixActions = buffer.replace(NSRange(location: 1, length: 3), withText: "今日")
+        #expect(prefixActions == [.text("今日")])
+        #expect(buffer.markedRange == NSRange(location: 3, length: 1))
+        #expect(buffer.text(in: NSRange(location: 3, length: 1)) == "は")
+
+        // Replace remaining marked text with final candidate.
+        let restActions = buffer.replace(NSRange(location: 3, length: 1), withText: "は")
+        #expect(restActions == [.text("は")])
+        #expect(buffer.markedRange == nil)
+    }
+
+    @Test func backspaceDeletesLocallyInsideMarkedTextAndForwardsWhenUnmarked() {
+        var buffer = SoftwareKeyboardBuffer()
+        // Empty buffer still forwards Backspace without deleting the sentinel.
+        #expect(buffer.deleteBackward() == [.key(SoftwareKeyboardBuffer.backspaceKeyCode)])
+        #expect(buffer.utf16Length == SoftwareKeyboardBuffer.sentinelLength)
+        #expect(buffer.hasText)
+
+        #expect(buffer.setMarkedText("きょ", selectedRange: NSRange(location: 2, length: 0)).isEmpty)
+        #expect(buffer.deleteBackward().isEmpty)
+        #expect(buffer.markedRange == NSRange(location: 1, length: 1))
+        #expect(buffer.deleteBackward().isEmpty)
+        #expect(buffer.markedRange == nil)
+
+        // Now unmarked at sentinel: Backspace reaches the remote computer again.
+        #expect(buffer.deleteBackward() == [.key(SoftwareKeyboardBuffer.backspaceKeyCode)])
+    }
+
+    @Test func thirdPartyContextReplacementAndEmojiBackspace() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.insertText("きよ") == [.text("きよ")])
+        #expect(buffer.text(in: NSRange(location: 0, length: buffer.utf16Length)) == " きよ")
+
+        // Replace committed suffix "きよ" -> "きょ" diffs to 1 Backspace + "ょ".
+        #expect(buffer.replace(NSRange(location: 1, length: 2), withText: "きょ") == [
+            .key(SoftwareKeyboardBuffer.backspaceKeyCode),
+            .text("ょ"),
+        ])
+
+        // Surrogate-pair emoji is deleted as one composed character.
+        #expect(buffer.insertText("😀") == [.text("😀")])
+        #expect(buffer.deleteBackward() == [.key(SoftwareKeyboardBuffer.backspaceKeyCode)])
+        #expect(buffer.text(in: NSRange(location: 1, length: 2)) == "きょ")
+    }
+
+    @Test func clearingMarkedTextAndLongCommittedTailTrimming() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.setMarkedText("き", selectedRange: NSRange(location: 1, length: 0)).isEmpty)
+        #expect(buffer.setMarkedText("", selectedRange: NSRange(location: 0, length: 0)).isEmpty)
+        #expect(buffer.markedRange == nil)
+
+        for _ in 0 ..< 40 {
+            #expect(buffer.insertText("😀") == [.text("😀")])
+        }
+        #expect(buffer.utf16Length <= SoftwareKeyboardBuffer.sentinelLength + SoftwareKeyboardBuffer.maxCommittedUTF16)
+        #expect(buffer.text(in: NSRange(location: 0, length: 1)) == SoftwareKeyboardBuffer.sentinel)
+        #expect(buffer.selectedRange == NSRange(location: buffer.utf16Length, length: 0))
+    }
+}

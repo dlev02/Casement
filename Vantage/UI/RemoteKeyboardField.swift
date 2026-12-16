@@ -2,8 +2,9 @@
 import SwiftUI
 import UIKit
 
-/// A text-input responder with no local buffer. Keeping hasText true lets Backspace reach the
-/// remote Mac even when this view has never stored a character.
+/// A text-input responder backed by `SoftwareKeyboardBuffer` so multistage IME composition
+/// (Japanese, Chinese, Korean, dead keys) works locally while committed text and Backspace
+/// reach the remote computer.
 struct RemoteKeyboardField: UIViewRepresentable {
     @Binding var isPresented: Bool
     let onText: (String) -> Void
@@ -19,64 +20,39 @@ struct RemoteKeyboardField: UIViewRepresentable {
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
-        if !isPresented { view.clearPendingDismiss() }
-        view.wantsKeyboard = isPresented && !view.hasPendingDismiss
-        if view.wantsKeyboard, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
+        view.wantsKeyboard = isPresented
+        if isPresented, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
         else if !isPresented, view.isFirstResponder { view.resignFirstResponder() }
     }
 
     static func dismantleUIView(_ view: RemoteKeyboardView, coordinator: ()) {
-        view.prepareForRemoval()
         view.resignFirstResponder()
     }
 }
 
-final class RemoteKeyboardView: UIView, UIKeyInput {
+final class RemoteKeyboardView: UIView, UITextInput {
     var onText: ((String) -> Void)?
     var onKey: ((UInt16) -> Void)?
     var onDismiss: (() -> Void)?
     var wantsKeyboard = false
-    /// Set between UIKit resigning this view on a user hide (iPadOS's hide-keyboard key) and the
-    /// async `onDismiss` flipping `isPresented`, so an intervening SwiftUI update can't raise it again.
-    private(set) var hasPendingDismiss = false
+    private var buffer = SoftwareKeyboardBuffer()
+
     override var canBecomeFirstResponder: Bool { true }
-
-    func clearPendingDismiss() { hasPendingDismiss = false }
-
-    func prepareForRemoval() {
-        wantsKeyboard = false
-        hasPendingDismiss = false
-        onDismiss = nil
-    }
+    override var textInputContextIdentifier: String? { "casement.remoteKeyboard" }
 
     /// Never over a sheet, cover or alert in front of the session (`SessionKeyboardGate`): this is
     /// asked again on every update of the session's view, and took the keyboard back from a field
     /// in a pairing link's Add Computer, so typing went to the computer.
-    @discardableResult
     override func becomeFirstResponder() -> Bool {
         guard SessionKeyboardGate.isInFront(self) else { return false }
         return super.becomeFirstResponder()
     }
 
-    /// When the person hides the keyboard through the system (iPadOS's hide-keyboard key or a swipe
-    /// down), UIKit resigns this view without going through `isPresented`. Sync `isPresented` back
-    /// to false so the next SwiftUI update (tapping Apps or any control on the strip) doesn't call
-    /// `becomeFirstResponder()` and bring the keyboard back. Leave `isPresented` alone while a
-    /// sheet or cover is in front (`!SessionKeyboardGate.isInFront(self)`) so UIKit still restores
-    /// the keyboard when that sheet closes.
-    @discardableResult
     override func resignFirstResponder() -> Bool {
-        let wasWanted = wantsKeyboard
-        let inFront = window != nil && SessionKeyboardGate.isInFront(self)
         let resigned = super.resignFirstResponder()
-        if resigned, wasWanted, inFront {
-            wantsKeyboard = false
-            hasPendingDismiss = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.hasPendingDismiss else { return }
-                self.hasPendingDismiss = false
-                self.onDismiss?()
-            }
+        if resigned {
+            if SessionKeyboardGate.isInFront(self) { emit(buffer.unmarkText()) }
+            buffer.reset()
         }
         return resigned
     }
@@ -85,16 +61,25 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
         super.didMoveToWindow()
         if window != nil, wantsKeyboard { becomeFirstResponder() }
     }
-    var hasText: Bool { true }
+
+    // MARK: UITextInputTraits
+
+    var hasText: Bool { buffer.hasText }
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
+    var spellCheckingType: UITextSpellCheckingType = .no
     var smartQuotesType: UITextSmartQuotesType = .no
     var smartDashesType: UITextSmartDashesType = .no
+    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
+    var inlinePredictionType: UITextInlinePredictionType = .no
+    var writingToolsBehavior: UIWritingToolsBehavior = .none
 
     override init(frame: CGRect) { super.init(frame: frame) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    #if !os(visionOS) // no keyboard accessory views on visionOS
+    #if !os(visionOS) // no keyboard accessory views or 3-finger editing gestures on visionOS
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+
     /// iPadOS puts a hide-keyboard key on its own keyboard, and the control strip toggles
     /// the keyboard too, so an accessory bar there only covers more of the Mac and can't line
     /// up with the floating controls. iPhone's keyboard has no dismiss key, so it keeps one: the
@@ -126,31 +111,160 @@ final class RemoteKeyboardView: UIView, UIKeyInput {
         #endif
     }
 
+    // MARK: UIKeyInput
+
     func insertText(_ text: String) {
         guard keepsTyping() else { return }
-        if text == "\n" || text == "\r" { onKey?(0x24) }
-        else { onText?(text) }
+        emit(buffer.insertText(text))
     }
 
     func deleteBackward() {
         guard keepsTyping() else { return }
-        onKey?(0x33)
+        emit(buffer.deleteBackward())
+    }
+
+    // MARK: UITextInput
+
+    weak var inputDelegate: (any UITextInputDelegate)?
+    var markedTextStyle: [NSAttributedString.Key: Any]?
+    private lazy var stringTokenizer = UITextInputStringTokenizer(textInput: self)
+    var tokenizer: any UITextInputTokenizer { stringTokenizer }
+
+    var beginningOfDocument: UITextPosition { RemoteTextPosition(0) }
+    var endOfDocument: UITextPosition { RemoteTextPosition(buffer.utf16Length) }
+
+    var selectedTextRange: UITextRange? {
+        get { RemoteTextRange(buffer.selectedRange) }
+        set {
+            guard let range = newValue as? RemoteTextRange else { return }
+            buffer.setSelectedRange(range.range)
+        }
+    }
+
+    var markedTextRange: UITextRange? {
+        buffer.markedRange.map(RemoteTextRange.init)
+    }
+
+    func text(in range: UITextRange) -> String? {
+        guard let range = range as? RemoteTextRange else { return nil }
+        return buffer.text(in: range.range)
+    }
+
+    func replace(_ range: UITextRange, withText text: String) {
+        guard keepsTyping(), let range = range as? RemoteTextRange else { return }
+        emit(buffer.replace(range.range, withText: text))
+    }
+
+    func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        guard keepsTyping() else { return }
+        emit(buffer.setMarkedText(markedText, selectedRange: selectedRange))
+    }
+
+    func unmarkText() {
+        guard keepsTyping() else { return }
+        emit(buffer.unmarkText())
+    }
+
+    func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
+        guard let from = fromPosition as? RemoteTextPosition, let to = toPosition as? RemoteTextPosition else { return nil }
+        let start = min(from.offset, to.offset)
+        let end = max(from.offset, to.offset)
+        guard start >= 0, end <= buffer.utf16Length else { return nil }
+        return RemoteTextRange(NSRange(location: start, length: end - start))
+    }
+
+    func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+        guard let pos = position as? RemoteTextPosition else { return nil }
+        let target = pos.offset + offset
+        guard target >= 0, target <= buffer.utf16Length else { return nil }
+        return RemoteTextPosition(target)
+    }
+
+    func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
+        switch direction {
+        case .left, .up: self.position(from: position, offset: -offset)
+        case .right, .down: self.position(from: position, offset: offset)
+        @unknown default: nil
+        }
+    }
+
+    func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
+        guard let lhs = position as? RemoteTextPosition, let rhs = other as? RemoteTextPosition else { return .orderedSame }
+        if lhs.offset < rhs.offset { return .orderedAscending }
+        if lhs.offset > rhs.offset { return .orderedDescending }
+        return .orderedSame
+    }
+
+    func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
+        guard let start = from as? RemoteTextPosition, let end = toPosition as? RemoteTextPosition else { return 0 }
+        return end.offset - start.offset
+    }
+
+    func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? {
+        switch direction {
+        case .left, .up: range.start
+        case .right, .down: range.end
+        @unknown default: range.end
+        }
+    }
+
+    func characterRange(byExtending position: UITextPosition, in direction: UITextLayoutDirection) -> UITextRange? {
+        guard let pos = position as? RemoteTextPosition else { return nil }
+        switch direction {
+        case .left, .up: return RemoteTextRange(NSRange(location: 0, length: pos.offset))
+        case .right, .down: return RemoteTextRange(NSRange(location: pos.offset, length: buffer.utf16Length - pos.offset))
+        @unknown default: return nil
+        }
+    }
+
+    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .natural }
+    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+    func firstRect(for range: UITextRange) -> CGRect { .zero }
+    func caretRect(for position: UITextPosition) -> CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
+    func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+    func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
+    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { range.end }
+    func characterRange(at point: CGPoint) -> UITextRange? { nil }
+
+    // MARK: Helpers
+
+    private func emit(_ actions: [SoftwareKeyboardBuffer.Action]) {
+        for action in actions {
+            switch action {
+            case .text(let text): onText?(text)
+            case .key(let keyCode): onKey?(keyCode)
+            }
+        }
     }
 
     /// Something came in front without taking the keyboard: what was typed is for it, not the computer.
     private func keepsTyping() -> Bool {
         guard SessionKeyboardGate.isInFront(self) else {
+            buffer.reset()
             resignFirstResponder()
             return false
         }
         return true
     }
-    @objc private func dismissKeyboard() {
-        wantsKeyboard = false
-        hasPendingDismiss = false
-        resignFirstResponder()
-        onDismiss?()
-    }
+
+    @objc private func dismissKeyboard() { resignFirstResponder(); onDismiss?() }
+}
+
+private final class RemoteTextPosition: UITextPosition {
+    nonisolated let offset: Int
+    nonisolated init(_ offset: Int) { self.offset = offset }
+    nonisolated override func isEqual(_ object: Any?) -> Bool { (object as? RemoteTextPosition)?.offset == offset }
+    nonisolated override var hash: Int { offset.hashValue }
+}
+
+private final class RemoteTextRange: UITextRange {
+    nonisolated let range: NSRange
+    nonisolated init(_ range: NSRange) { self.range = range }
+    override var start: UITextPosition { RemoteTextPosition(range.location) }
+    override var end: UITextPosition { RemoteTextPosition(range.upperBound) }
+    override var isEmpty: Bool { range.length == 0 }
+    nonisolated override func isEqual(_ object: Any?) -> Bool { (object as? RemoteTextRange)?.range == range }
+    nonisolated override var hash: Int { range.hashValue }
 }
 
 #if !os(visionOS)
