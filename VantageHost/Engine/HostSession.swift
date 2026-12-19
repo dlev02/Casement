@@ -829,7 +829,7 @@ actor HostSession {
         }
         self.encoder = encoder
         pipeline.prepare(epoch: epoch, encoder: encoder, adaptive: adaptive, fps: startFPS,
-                         waitForFirstFrame: window != nil, quality: select.quality,
+                         quality: select.quality,
                          startBitrateKbps: adaptive.bitrateKbps,
                          clientTakesStillFrame: clientTakesStillFrame, isPaused: isPaused)
         // A frame may arrive before `start` returns; the lifecycle credits it to this start.
@@ -1919,12 +1919,12 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
     }
 
     func prepare(epoch: UInt64, encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int,
-                 waitForFirstFrame: Bool, quality: QualityPreset, startBitrateKbps: Int,
+                 quality: QualityPreset, startBitrateKbps: Int,
                  clientTakesStillFrame: Bool, isPaused: Bool) {
         let backlog = self.backlog
         let collector = ActionCollector()
         var pacer = VideoPacer(encoder: collector, adaptive: adaptive, fps: fps, maxInFlight: 2,
-                               waitForFirstFrame: waitForFirstFrame, isLinkFull: { backlog.isCapped }) { message in
+                               isLinkFull: { backlog.isCapped }) { message in
             collector.recordSend(message)
         }
         if isPaused { pacer.pause() }

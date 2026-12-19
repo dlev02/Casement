@@ -640,7 +640,15 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   `async`, the thread ends after `stop`'s invalidate (or the encoder's deinit), and an answer
   never comes back inside the `encode` that asked for it (the session hears it through a task).
   On this M3 Max a 4K HEVC session, hardware or software, creates and encodes in 64 KB of stack,
-  so the room is a margin for other Macs and modes, not a measured need. A dropped frame is
+  so the room is a margin for other Macs and modes, not a measured need.
+  **Startup on displays and windows** waits for the first picture before allowing two encodes
+  in flight. On 2026-12-18 a sample of Host 1.20 showed 16 sessions blocked checking the next
+  frame's color properties while the pixel-buffer setup callback waited for a lock. The next
+  session blocked in creation. A silent first encode now retires that encoder after one second
+  because submitting another frame can race the same setup. Creation gets two seconds on its
+  dedicated thread before the caller reports an encoder failure. A late return cannot start
+  the stream. Once pictures are flowing, the normal overlap and retry rules apply.
+  A dropped frame is
   still retried at once as a keyframe, but `VideoPacer.failureLimit` (4) drops or one-second
   write-offs in a row and the pacer gives up on the encoder (`hasFailed`: it used to feed a
   session VideoToolbox had invalidated as fast as it could answer, for good); the session tells
