@@ -502,8 +502,9 @@ When Stage Manager shrinks the source to a tile, a screenshot can include the ti
 or shadow. Pause and wait for a full-size source. The guest browser clears its canvas on pause.
 
 In a real 2×, 120 Hz window trial the low-latency encoder stalled if its first two frames overlapped.
-A window's `VideoPacer` waits for the first completion before allowing normal concurrency. Keep the
-callback inside `VideoEncoder.Handler`. Repeatedly copying a bare optional closure through the Swift
+The same stall appeared on a 120 Hz virtual display in Host 1.20. Every `VideoPacer` waits for
+the first picture before allowing normal concurrency. Keep the callback inside
+`VideoEncoder.Receiver`. Repeatedly copying a bare optional closure through the Swift
 mutex introduced another conversion thunk on every read on this toolchain.
 
 A browser guest uses a separate bounded JPEG path. The Mac keeps the newest candidate and one

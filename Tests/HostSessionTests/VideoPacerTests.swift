@@ -88,9 +88,9 @@ struct VideoPacerTests {
         var pacer = VideoPacer(encoder: encoder, adaptive: AdaptiveController(startBitrateKbps: 20_000), fps: 120, maxInFlight: 2) { wire.append($0) }
         _ = pacer.ingest(frame(at: 1), now: t0)
         _ = pacer.ingest(frame(at: 2), now: t0)
-        _ = pacer.ingest(frame(at: 3), now: t0)
-        #expect(encoder.encodes.map(\.ptsNanos) == [1, 2], "two in flight, the newest waits")
+        #expect(encoder.encodes.map(\.ptsNanos) == [1], "the first picture must finish alone")
         pacer.encoderReported(encoded(sequence: 0, keyframe: true), now: t0)
+        _ = pacer.ingest(frame(at: 3), now: t0)
         #expect(encoder.encodes.map(\.ptsNanos) == [1, 2, 3])
         pacer.encoderReported(.dropped("frame dropped by the encoder", encodeID: 2), now: t0)
         _ = pacer.ingest(frame(at: 4), now: t0)
@@ -146,20 +146,14 @@ struct VideoPacerTests {
         #expect(encoder.encodes.count == before)
     }
 
-    /// An encoder that stops answering at all (a hung hardware session) is given up on too, after
-    /// as many one-second write-offs in a row.
-    @Test func anEncoderThatNeverAnswersIsGivenUpAfterAFewWriteOffs() throws {
+    @Test func aSilentFirstEncodeReplacesTheEncoderWithoutSubmittingAnotherFrame() throws {
         let encoder = FakeEncoder(), wire = Wire()
         var pacer = pacer(encoder, wire)
         _ = pacer.ingest(frame(at: 1), now: t0)
-        var now = t0
-        for _ in 0 ..< VideoPacer.failureLimit {
-            let watch = try #require(pacer.outstanding)
-            now = watch.deadline
-            pacer.encodeTimedOut(watch.encodeID, now: now)
-        }
+        let watch = try #require(pacer.outstanding)
+        pacer.encodeTimedOut(watch.encodeID, now: watch.deadline)
         #expect(pacer.hasFailed)
-        #expect(encoder.encodes.count == VideoPacer.failureLimit)
+        #expect(encoder.encodes.count == 1)
         #expect(pacer.outstanding == nil)
     }
 
@@ -367,9 +361,9 @@ struct VideoPacerTests {
         #expect(last <= first + 32)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theDecoderConfigurationReachesTheWireEvenWhenTheFirstEncodeWasWrittenOff() async throws {
+    @Test(.timeLimit(.minutes(1))) func theDecoderConfigurationReachesTheWireWhenPausedDuringTheFirstEncode() async throws {
         // The real VideoToolbox encoder: its first IDR carries the parameter sets. The pacer
-        // writes that encode off before the answer arrives (the answer is late) and re-encodes as
+        // pauses before the answer arrives and resumes with
         // an IDR; the device never saw the first answer, so the replacement must still bring the
         // configuration, or the device can't decode anything. Unchanged sets are then not sent again.
         let encoder = VideoEncoder(configuration: .init(codec: .h264, width: 320, height: 240, fps: 30, bitrateKbps: 2_000, maxQP: nil))
@@ -383,10 +377,10 @@ struct VideoPacerTests {
         _ = pacer.ingest(frame(at: 1, width: 320, height: 240), now: t0)
         let first = try #require(await iterator.next())
         #expect(first.encodeID == 1)
-        // Before that answer is handed over, the limit passes and the next frame goes in as an IDR.
-        _ = pacer.ingest(frame(at: 2, width: 320, height: 240), now: t0 + .milliseconds(1200))
-        pacer.encoderReported(first, now: t0 + .milliseconds(1250))
-        #expect(wire.kinds.isEmpty) // the written-off encode's answer stays off the wire
+        pacer.pause()
+        pacer.encoderReported(first, now: t0 + .milliseconds(50))
+        #expect(wire.kinds.isEmpty)
+        pacer.resume(now: t0 + .milliseconds(1200))
         let second = try #require(await iterator.next())
         #expect(second.encodeID == 2)
         pacer.encoderReported(second, now: t0 + .milliseconds(1300))
@@ -416,18 +410,20 @@ struct VideoPacerTests {
     @Test func aLateAnswerFromAWrittenOffEncodeIsIgnored() {
         let encoder = FakeEncoder(), wire = Wire()
         var pacer = pacer(encoder, wire)
+        _ = pacer.ingest(frame(at: 0), now: t0)
+        pacer.encoderReported(encoded(sequence: 0, keyframe: true), now: t0)
         _ = pacer.ingest(frame(at: 1), now: t0) // A, never answered in time
         _ = pacer.ingest(frame(at: 2), now: t0 + .milliseconds(1200)) // A written off; B goes in as an IDR
-        #expect(encoder.encodes.count == 2 && encoder.encodes[1].forceKeyframe == true)
+        #expect(encoder.encodes.count == 3 && encoder.encodes[2].forceKeyframe == true)
         // A answers after all: its stale picture stays off the wire, and B's slot stays taken.
-        pacer.encoderReported(encoded(sequence: 0, keyframe: true, config: true, index: 0), now: t0 + .milliseconds(1300))
-        #expect(wire.kinds.isEmpty)
-        #expect(pacer.outstanding?.encodeID == encoder.encodes[1].id)
+        pacer.encoderReported(encoded(sequence: 1, keyframe: true, config: true, index: 1), now: t0 + .milliseconds(1300))
+        #expect(wire.kinds == [.videoFrame])
+        #expect(pacer.outstanding?.encodeID == encoder.encodes[2].id)
         _ = pacer.ingest(frame(at: 3), now: t0 + .milliseconds(1400)) // C waits for B
-        #expect(encoder.encodes.count == 2)
-        pacer.encoderReported(encoded(sequence: 1, keyframe: true, config: true, index: 1), now: t0 + .milliseconds(1500))
-        #expect(wire.kinds == [.videoConfig, .videoFrame])
-        #expect(encoder.encodes.count == 3 && encoder.encodes[2].ptsNanos == 3)
+        #expect(encoder.encodes.count == 3)
+        pacer.encoderReported(encoded(sequence: 2, keyframe: true, config: true, index: 2), now: t0 + .milliseconds(1500))
+        #expect(wire.kinds == [.videoFrame, .videoConfig, .videoFrame])
+        #expect(encoder.encodes.count == 4 && encoder.encodes[3].ptsNanos == 3)
     }
 
     @Test func fullSendQueueHoldsAndCoalescesFramesUntilTheLinkDrains() {

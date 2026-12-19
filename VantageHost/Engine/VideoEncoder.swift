@@ -87,15 +87,30 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     func start(onOutcome: @escaping @Sendable (Outcome) -> Void) async throws {
         receiver.withLock { $0 = Receiver(report: onOutcome) }
         try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
-            let accepted = thread.async { [self] in
-                do {
-                    try createSession()
-                    started.resume()
-                } catch {
-                    started.resume(throwing: error)
+            // A wedged VideoToolbox service can block even session creation. A late
+            // return releases the encoder through deinit and must never resume us twice.
+            let pending = Mutex<CheckedContinuation<Void, any Error>?>(started)
+            let take: @Sendable () -> CheckedContinuation<Void, any Error>? = {
+                pending.withLock { value in
+                    defer { value = nil }
+                    return value
                 }
             }
-            if !accepted { started.resume(throwing: EncoderError.stopped) }
+            let timer = Task.detached { [log] in
+                try await Task.sleep(for: .seconds(2))
+                guard let waiting = take() else { return }
+                log.error("encoder startup timed out after 2 s")
+                waiting.resume(throwing: EncoderError.startTimedOut)
+            }
+            let accepted = thread.async { [self] in
+                defer { timer.cancel() }
+                let result = Result { try createSession() }
+                take()?.resume(with: result)
+            }
+            if !accepted {
+                timer.cancel()
+                take()?.resume(throwing: EncoderError.stopped)
+            }
         }
     }
 
@@ -394,6 +409,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
 enum EncoderError: Error {
     case sessionCreateFailed(OSStatus)
+    case startTimedOut
     /// `stop` came before the session was made.
     case stopped
 }

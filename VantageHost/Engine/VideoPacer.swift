@@ -90,7 +90,6 @@ nonisolated struct VideoPacer {
     private var inFlight: [(encodeID: UInt64, deadline: ContinuousClock.Instant, forced: Bool, sharpening: Bool)] = []
     /// How many encodes may overlap.
     let maxInFlight: Int
-    private let waitForFirstFrame: Bool
     /// An encode older than one still in flight was dropped or written off: the encodes after it
     /// may refer to a frame the device never got, so their pictures are discarded too, up to and
     /// including this id, and the keyframe that follows repairs the stream.
@@ -125,12 +124,11 @@ nonisolated struct VideoPacer {
     private(set) var failureReason = ""
 
     init(encoder: any VideoEncoding, adaptive: AdaptiveController, fps: Int, maxInFlight: Int = 1,
-         waitForFirstFrame: Bool = false, isLinkFull: @escaping @Sendable () -> Bool = { false },
+         isLinkFull: @escaping @Sendable () -> Bool = { false },
          send: @escaping @Sendable (Message) -> Void) {
         self.encoder = encoder
         self.isLinkFull = isLinkFull
         self.maxInFlight = max(1, maxInFlight)
-        self.waitForFirstFrame = waitForFirstFrame
         self.adaptive = adaptive
         self.currentFPS = fps
         self.encoderMaxQP = adaptive.maxQP
@@ -166,11 +164,11 @@ nonisolated struct VideoPacer {
     /// Whether another encode may start now: the send queue has room, and either nothing is in
     /// flight or an ordinary changed frame (no keyframe owed) can overlap.
     private var canStartEncode: Bool {
-        // During the first 120 Hz window frames, VideoToolbox can deadlock checking
+        // On both displays and windows, VideoToolbox can deadlock checking
         // the second frame's color properties while still creating its pixel buffer
         // pool for the first. Overlap encodes only once we have the first picture.
         !isLinkFull() && (inFlight.isEmpty ||
-            (inFlight.count < maxInFlight && !needsKeyframe && (!waitForFirstFrame || framesSent > 0)))
+            (inFlight.count < maxInFlight && !needsKeyframe && framesSent > 0))
     }
 
     /// Pointer, scroll or key input: wakes the motion frame rate immediately when idle/throttled.
@@ -288,11 +286,10 @@ nonisolated struct VideoPacer {
         if latest != nil { encodeLatest(now: now, reencoding: true) }
     }
 
-    /// One more encode came to nothing; true once that makes `failureLimit` in a row, when the
-    /// encoder is given up on.
-    private mutating func noteFailure(_ reason: String) -> Bool {
+    /// True when this failure exhausts the retry budget for this encoder.
+    private mutating func noteFailure(_ reason: String, limit: Int = Self.failureLimit) -> Bool {
         failuresInARow += 1
-        guard failuresInARow >= Self.failureLimit else { return false }
+        guard failuresInARow >= limit else { return false }
         if !hasFailed {
             hasFailed = true
             failureReason = "\(failuresInARow) encodes in a row failed, the last: \(reason)"
@@ -378,7 +375,9 @@ nonisolated struct VideoPacer {
         // Everything behind it goes too: its answers would refer to the frame given up on.
         markLost(through: inFlight.last!.encodeID)
         inFlight.removeAll()
-        _ = noteFailure("no answer from the encoder in \(Self.encodeLimit)")
+        // A timeout doesn't cancel the hardware call. Until the first picture, even a
+        // retry could race the initial pool setup. Replace this encoder instead.
+        _ = noteFailure("no answer from the encoder in \(Self.encodeLimit)", limit: framesSent == 0 ? 1 : Self.failureLimit)
         return true
     }
 
