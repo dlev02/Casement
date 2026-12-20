@@ -504,6 +504,51 @@ public sealed record MicAudio : IBinaryMessage
     }
 }
 
+/// <summary>Kind 127: <c>streamID 16 B | seq u32 | sampleRate u32 | pcm16le mono…</c>. Parse-only on Windows v1.</summary>
+public sealed record LiveMicAudio : IBinaryMessage
+{
+    public const int HeaderLength = 24;
+    public const int MaxPayloadBytes = 16_384;
+    public const int MaxPcmBytes = MaxPayloadBytes - HeaderLength;
+
+    MessageKind IMessage.Kind => MessageKind.LiveMicAudio;
+    public required Guid StreamId { get; init; }
+    public required uint Sequence { get; init; }
+    public required uint SampleRate { get; init; }
+    public required ReadOnlyMemory<byte> Pcm16 { get; init; }
+
+    public int EncodedLength => HeaderLength + Pcm16.Length;
+
+    public void Encode(Span<byte> destination)
+    {
+        var writer = new LittleEndianWriter(destination);
+        writer.WriteUuid(StreamId);
+        writer.Write(Sequence);
+        writer.Write(SampleRate);
+        writer.WriteBytes(Pcm16.Span);
+    }
+
+    public static LiveMicAudio Decode(ReadOnlyMemory<byte> payload)
+    {
+        if (payload.Length > MaxPayloadBytes)
+            throw new WireFormatException($"LiveMicAudio payload {payload.Length} exceeds {MaxPayloadBytes} bytes.");
+        var reader = new LittleEndianReader(payload.Span);
+        var streamId = reader.ReadUuid();
+        var sequence = reader.ReadUInt32();
+        var sampleRate = reader.ReadUInt32();
+        var pcm = payload[reader.Offset..];
+        if ((pcm.Length & 1) != 0)
+            throw new WireFormatException($"LiveMicAudio PCM byte count {pcm.Length} must be even.");
+        return new LiveMicAudio
+        {
+            StreamId = streamId,
+            Sequence = sequence,
+            SampleRate = sampleRate,
+            Pcm16 = pcm,
+        };
+    }
+}
+
 /// <summary>
 /// Kinds 103 (host → client) and 124 (client → host): <c>id 16 B (RFC order) | offset u64 | bytes</c>.
 /// </summary>

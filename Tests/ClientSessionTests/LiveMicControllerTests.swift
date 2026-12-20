@@ -1,0 +1,289 @@
+import Foundation
+import Testing
+@testable import VantageClientLogic
+import VantageCore
+
+@MainActor
+@Suite struct LiveMicControllerTests {
+    private final class StubCapture: LiveMicCapturing, @unchecked Sendable {
+        var startCount = 0
+        var stopCount = 0
+        var onChunk: (@Sendable (Data) -> Void)?
+        var onLevel: (@Sendable (Float) -> Void)?
+        var onFailure: (@Sendable (String) -> Void)?
+
+        func start(onChunk: @escaping @Sendable (Data) -> Void,
+                   onLevel: @escaping @Sendable (Float) -> Void,
+                   onFailure: @escaping @Sendable (String) -> Void) throws {
+            startCount += 1
+            self.onChunk = onChunk
+            self.onLevel = onLevel
+            self.onFailure = onFailure
+        }
+
+        func stop() {
+            stopCount += 1
+        }
+    }
+
+    private func makeController(stub: StubCapture, hostSupports: Bool = true) -> (LiveMicController, [Message]) {
+        let box = MessageLog()
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { hostSupports }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.send = { box.messages.append($0) }
+        return (controller, box.messages)
+    }
+
+    private final class MessageLog {
+        var messages: [Message] = []
+    }
+
+    @Test func requiresMatchingHostAckBeforeGoingLiveAndIgnoresStaleStreamIDs() async throws {
+        let stub = StubCapture()
+        let log = MessageLog()
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.send = { log.messages.append($0) }
+
+        controller.start()
+        #expect(controller.state == .starting)
+        #expect(stub.startCount == 0)
+
+        let streamID = try #require(controller.currentStreamID)
+        #expect(log.messages.count == 1)
+        guard case .liveMicControl(let startMsg) = log.messages[0] else {
+            Issue.record("expected liveMicControl start")
+            return
+        }
+        #expect(startMsg.action == .start)
+        #expect(startMsg.streamID == streamID)
+
+        // Mismatched streamID must not start capture or transition to live.
+        let staleID = UUID()
+        controller.handle(LiveMicStatus(state: .active, streamID: staleID))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(controller.state == .starting)
+        #expect(stub.startCount == 0)
+
+        // Matching streamID transitions to live and starts capture.
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+        #expect(stub.startCount == 1)
+
+        // Stale unavailable/ready status while live must be ignored.
+        controller.handle(LiveMicStatus(state: .unavailable, streamID: staleID, message: "stale"))
+        controller.handle(LiveMicStatus(state: .ready, streamID: staleID))
+        #expect(controller.state == .live)
+        #expect(stub.stopCount == 0)
+    }
+
+    @Test func mutuallyExclusiveWithDictation() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        let dictation = DictationController()
+        var cancelledDictation = false
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.onWillStart = {
+            cancelledDictation = true
+            dictation.cancel()
+        }
+        dictation.onWillStart = {
+            controller.stop()
+        }
+
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        #expect(cancelledDictation)
+
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+
+        // Starting dictation immediately stops Live Mic.
+        dictation.start(route: .iPad)
+        #expect(controller.state == .idle)
+        #expect(controller.currentStreamID == nil)
+        #expect(stub.stopCount == 1)
+        dictation.cancel()
+    }
+
+    @Test func stopsOnBackgroundAndDisconnectWithoutAutoResuming() async throws {
+        let stub = StubCapture()
+        let log = MessageLog()
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.send = { log.messages.append($0) }
+
+        // Background stop sends .stop to host and stays idle.
+        controller.start()
+        let firstID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: firstID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+
+        controller.stopForBackgroundOrLock()
+        #expect(controller.state == .idle)
+        #expect(controller.currentStreamID == nil)
+        #expect(stub.stopCount == 1)
+        if case .liveMicControl(let stopMsg) = log.messages.last {
+            #expect(stopMsg.action == .stop)
+            #expect(stopMsg.streamID == firstID)
+        } else {
+            Issue.record("expected liveMicControl stop")
+        }
+
+        // Disconnect stops without sending on dead socket and does not auto-resume on host ready.
+        log.messages.removeAll()
+        controller.start()
+        let secondID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: secondID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+        log.messages.removeAll()
+
+        controller.connectionLost()
+        #expect(controller.state == .idle)
+        #expect(log.messages.isEmpty)
+
+        // Reconnect status does not auto-resume.
+        controller.handle(LiveMicStatus(state: .ready))
+        #expect(controller.state == .idle)
+        #expect(controller.currentStreamID == nil)
+    }
+
+    @Test func boundedUplinkQueueDropsOldestPackets() {
+        let streamID = UUID()
+        var queue = LiveMicUplinkQueue(maxPackets: 5)
+        for seq: UInt32 in 0..<8 {
+            queue.enqueue(LiveMicAudio(streamID: streamID, sequence: seq, sampleRate: 48_000, pcm16: Data([0, 0])))
+        }
+        #expect(queue.count == 5)
+        #expect(queue.droppedCount == 3)
+        let remaining = (0..<5).compactMap { _ in queue.dequeue()?.sequence }
+        #expect(remaining == [3, 4, 5, 6, 7])
+        #expect(queue.isEmpty)
+
+        queue.enqueue(LiveMicAudio(streamID: streamID, sequence: 99, sampleRate: 48_000, pcm16: Data([0, 0])))
+        queue.flush()
+        #expect(queue.isEmpty)
+    }
+
+    @Test func completionDrivenBackpressureDropsOldestAndMuteFlushes() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        var inFlight: CheckedContinuation<Bool, Never>?
+        var startedSeqs: [UInt32] = []
+        var waitForFirstPacket: CheckedContinuation<Void, Never>?
+
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.sendAsync = { message in
+            guard case .liveMicAudio(let audio) = message else { return true }
+            startedSeqs.append(audio.sequence)
+            if startedSeqs.count == 1 {
+                waitForFirstPacket?.resume()
+                waitForFirstPacket = nil
+            }
+            return await withCheckedContinuation { cont in
+                inFlight = cont
+            }
+        }
+
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+
+        // Emit chunk 0 and wait until the serial pump is blocked awaiting its completion.
+        let sampleChunk = Data(repeating: 0, count: LiveMicController.chunkBytes)
+        let firstStarted = Task {
+            await withCheckedContinuation { cont in
+                waitForFirstPacket = cont
+            }
+        }
+        stub.onChunk?(sampleChunk)
+        await firstStarted.value
+
+        // Now emit 9 more chunks while packet 0 is blocked waiting for network completion.
+        for _ in 1..<10 {
+            stub.onChunk?(sampleChunk)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+
+        // Only packet 0 should be in flight; packets 1..3 were dropped and 4..9 remain bounded (capacity 6).
+        #expect(startedSeqs == [0])
+        #expect(controller.uplinkQueue.count == LiveMicController.maxQueuedPackets)
+        #expect(controller.uplinkQueue.packets.map(\.sequence) == [4, 5, 6, 7, 8, 9])
+
+        // Muting flushes all stale queued packets immediately.
+        controller.setMuted(true)
+        #expect(controller.uplinkQueue.isEmpty)
+        inFlight?.resume(returning: true)
+        inFlight = nil
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(startedSeqs == [0])
+    }
+
+    @Test func captureFailureTransitionsToFailedAndReleasesSession() async throws {
+        let stub = StubCapture()
+        var sessionActiveTransitions: [Bool] = []
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.onSessionActive = { sessionActiveTransitions.append($0) }
+
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .live)
+        #expect(sessionActiveTransitions == [true])
+
+        stub.onFailure?("The microphone stopped after an audio route change.")
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(controller.state == .failed("The microphone stopped after an audio route change."))
+        #expect(sessionActiveTransitions == [true, false])
+        #expect(stub.stopCount == 1)
+
+        // Retrying start after failure/unavailable succeeds immediately.
+        controller.handle(LiveMicStatus(state: .busy, message: "Busy"))
+        controller.handle(LiveMicStatus(state: .ready))
+        controller.start()
+        #expect(controller.state == .starting)
+    }
+
+    @Test func liveMicPreservesUnsentDictationReviewText() async throws {
+        let stub = StubCapture()
+        let dictation = DictationController()
+        dictation.showFixture("review")
+        #expect(dictation.phase == .review)
+        let savedText = dictation.text
+        #expect(!savedText.isEmpty)
+
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.onWillStart = { [weak dictation] in
+            guard let dictation, dictation.isListening || dictation.isPaused || dictation.isPreparing else { return }
+            dictation.cancel()
+        }
+
+        controller.start()
+        #expect(controller.state == .starting)
+        #expect(dictation.phase == .review)
+        #expect(dictation.text == savedText)
+    }
+}

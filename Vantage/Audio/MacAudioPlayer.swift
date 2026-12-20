@@ -59,6 +59,7 @@ final class MacAudioPlayer {
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private let wantedMirror = Atomic<Bool>(false)
     @ObservationIgnored private var microphoneActive = false
+    @ObservationIgnored private var liveMicActive = false
     @ObservationIgnored private var pipPaused = false
     @ObservationIgnored private var interrupted = false
 
@@ -108,7 +109,7 @@ final class MacAudioPlayer {
                 status = .paused
             }
             setup.finishPending() // nothing of ours may change the session once the microphone has it
-        } else if status == .paused && !pipPaused {
+        } else if status == .paused && !liveMicActive && !pipPaused {
             startOutput()
         }
     }
@@ -131,6 +132,16 @@ final class MacAudioPlayer {
     /// Coordinates with Live Mic duplex `.playAndRecord` (`.voiceChat`) mode. Unlike dictation,
     /// Mac audio can remain playing alongside Live Mic; we wait for any in-flight output setup
     /// before Live Mic reconfigures the session so the two never race or leave the session wedged.
+    func setLiveMicActive(_ active: Bool) {
+        guard active != liveMicActive else { return }
+        liveMicActive = active
+        if active {
+            setup.finishPending()
+            pipeline.buffer.reset()
+        } else if wanted, !microphoneActive, !isOutputRunning, !isStartingOutput, pipeline.isConfigured {
+            startOutput()
+        }
+    }
 
     /// Thread-safe fast-path entry point invoked directly on the transport receive queue.
     /// Steady-state `.audioPacket` messages decode straight on `MacAudioPipeline` with zero

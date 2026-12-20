@@ -152,6 +152,38 @@ public class GoldenVectorTests
         ("appCommandIcons", new AppCommand { Action = AppActions.Icons, IconIDs = ["3f2a9c01b7e4d5a6", "0011223344556677"] }),
         ("windowOptions", new WindowOptions { FillWindows = true, ReportTextFocus = false }),
         ("windowOptionsHideCursor", new WindowOptions { ShowsCursor = false }),
+        ("windowOptionsReportButtons", new WindowOptions { ReportWindowButtons = true }),
+        ("authResultWindowButtons", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120,
+                Platform = "macos", WindowButtons = true,
+            },
+        }),
+        ("windowButtons", new WindowButtonsSnapshot
+        {
+            DisplayID = 1,
+            Revision = 7,
+            Windows =
+            [
+                new WindowButtonCluster
+                {
+                    Token = "a1b2c3d4e5f60708",
+                    Buttons =
+                    [
+                        new WindowButton { Kind = WindowButtonKind.Close, X = 0.01, Y = 0.02, Width = 0.01, Height = 0.015, Enabled = true },
+                        new WindowButton { Kind = WindowButtonKind.Minimize, X = 0.025, Y = 0.02, Width = 0.01, Height = 0.015, Enabled = false },
+                        new WindowButton { Kind = WindowButtonKind.Zoom, X = 0.04, Y = 0.02, Width = 0.01, Height = 0.015, Enabled = true, IsFullScreen = true },
+                    ],
+                },
+            ],
+        }),
+        ("windowButtonAction", new WindowButtonAction
+        {
+            Token = "a1b2c3d4e5f60708", Revision = 7, DisplayID = 1, Button = WindowButtonKind.Close,
+        }),
         ("helloWindow", new Hello
         {
             ProtocolVersion = 2, ClientName = "iPad", DeviceModel = "iPad16,6", AppVersion = "1.0", ClientPublicKey = Key32,
@@ -352,6 +384,27 @@ public class GoldenVectorTests
         ("keyEvent", new KeyEvent { KeyCode = 0x7E, IsDown = true, Modifiers = KeyModifiers.Control | KeyModifiers.Function, IsRepeat = true }),
         ("fileChunkToClient", new FileChunk { ToHost = false, Id = Id, Offset = 262_144, Data = new byte[] { 1, 2, 3, 4, 5 } }),
         ("fileChunkToHost", new FileChunk { ToHost = true, Id = Id, Offset = 0x0102_0304_0506_0708, Data = new byte[] { 0xFF } }),
+        ("helloLiveMic", new Hello
+        {
+            ProtocolVersion = 2, ClientName = "iPad", DeviceModel = "iPad16,6", AppVersion = "1.0", ClientPublicKey = Key32,
+            SupportedCodecs = [VideoCodec.Hevc, VideoCodec.H264], MaxDecodeWidth = 4096, MaxDecodeHeight = 2304,
+            Viewport = new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 },
+            Features = new ClientFeatures { Dictation = true, MacAudio = true, LiveMic = true },
+        }),
+        ("authResultLiveMic", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120,
+                Platform = "macos", LiveMic = true,
+            },
+        }),
+        ("liveMicControlStart", new LiveMicControl { Action = LiveMicAction.Start, StreamId = Id, SampleRate = 48_000, Channels = 1 }),
+        ("liveMicControlStop", new LiveMicControl { Action = LiveMicAction.Stop, StreamId = Id }),
+        ("liveMicStatusActive", new LiveMicStatus { State = LiveMicState.Active, StreamId = Id }),
+        ("liveMicStatusDriverMissing", new LiveMicStatus { State = LiveMicState.DriverMissing, Message = "Install Casement Microphone in Casement Host Settings." }),
+        ("liveMicAudio", new LiveMicAudio { StreamId = Id, Sequence = 7, SampleRate = 48_000, Pcm16 = new byte[] { 0x00, 0x01, 0xFE, 0xFF, 0x34, 0x12 } }),
     ];
 
     public static TheoryData<string> Names => [.. Vectors.Select(v => v.Name)];

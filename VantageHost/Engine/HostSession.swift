@@ -121,6 +121,9 @@ actor HostSession {
     private var dictationEngines: [DictationEngineID] = []
     /// The client said it understands `audioConfig`/`audioPacket`; audio kinds go to no one else.
     private var clientTakesAudio = false
+    /// The client said it understands `liveMicStatus` and streams live mic audio to a desktop session.
+    private var clientTakesLiveMic = false { didSet { fastPath.setClientTakesLiveMic(clientTakesLiveMic) } }
+    private var activeLiveMicStreamID: UUID? { didSet { fastPath.setActiveLiveMic(activeLiveMicStreamID != nil) } }
     private var audioSource: (any AudioSource)? { didSet { held.withLock { $0.audio = audioSource } } }
     private var audioStartup: Task<Void, Never>?
     private var audioEncoder: AudioEncoder?
@@ -158,8 +161,10 @@ actor HostSession {
     private var captureFailsUntil: ContinuousClock.Instant?
     /// The device subscribed to the running apps (`appCommand`).
     private var appsSubscribed = false
-    /// The device asked for Fill Windows or text focus (`windowOptions`).
+    /// The device asked for Fill Windows, text focus, or window traffic-light buttons (`windowOptions`).
     private var usesWindowAssist = false
+    /// The device asked for visible traffic-light button rects (`windowOptions.reportWindowButtons`).
+    private var wantsWindowButtons = false
     /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
     private var iconSender: Task<Void, Never>?
     /// The device hears about agents (`agentState`).
@@ -199,7 +204,8 @@ actor HostSession {
         self.onEnded = onEnded
         let pipeline = VideoPipeline(channel: channel, backlog: videoBacklog, clock: environment.clock)
         self.videoPipeline = pipeline
-        self.fastPath = InboundFastPath(channel: channel, videoPipeline: pipeline, power: power, agents: environment.agents)
+        self.fastPath = InboundFastPath(channel: channel, videoPipeline: pipeline, power: power, agents: environment.agents, liveMic: environment.liveMic)
+        self.fastPath.setHolder(ObjectIdentifier(self))
     }
 
     private var now: ContinuousClock.Instant { env.clock.now }
@@ -317,6 +323,8 @@ actor HostSession {
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
                                                        agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
                                                        stillFrame: env.platform == .macOS, touch: env.takesTouch(isLoopbackPeer),
+                                                       windowButtons: env.platform == .macOS && env.windows != nil,
+                                                       liveMic: env.platform == .macOS && env.liveMic != nil,
                                                        model: env.model)
 
         switch kind {
@@ -364,6 +372,7 @@ actor HostSession {
             let displays = kind == .screen ? try await env.screen.displays() : nil
             guard state == .handshaking else { return false }
             clientTakesAudio = hello.features?.macAudio == true
+            clientTakesLiveMic = kind == .screen && hello.features?.liveMic == true && abilities.liveMic
             clientTakesFiles = hello.features?.fileTransfer == true
             clientTakesStillFrame = hello.features?.stillFrame == true && abilities.stillFrame
             clientName = hello.clientName
@@ -381,6 +390,13 @@ actor HostSession {
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
             log.info("client authenticated: \(hello.clientName)")
             if kind == .window { return true }
+            if clientTakesLiveMic, let liveMic = env.liveMic {
+                let channel = self.channel
+                liveMic.subscribe(ObjectIdentifier(self)) { status in
+                    channel.sendDetached(.liveMicStatus(status))
+                }
+                channel.sendDetached(.liveMicStatus(liveMic.status(for: ObjectIdentifier(self))))
+            }
             if hello.features?.curtain == true, let curtain = env.curtain {
                 let channel = self.channel
                 let adopted = await curtain.adopt(ObjectIdentifier(self)) { status in
@@ -455,7 +471,8 @@ actor HostSession {
             case .windowRequest(let request):
                 try await handleWindowRequest(request)
             case .selectDisplay where isInputOnly, .curtainRequest where isInputOnly, .audioRequest where isInputOnly,
-                 .appCommand where isInputOnly, .windowOptions where isInputOnly:
+                 .appCommand where isInputOnly, .windowOptions where isInputOnly, .windowButtonAction where isInputOnly,
+                 .liveMicControl where isInputOnly, .liveMicAudio where isInputOnly:
                 break // nothing to show or hear
             case .selectDisplay(let select):
                 if captureFailsUntil == nil, let failsFor = env.captureFailsFor {
@@ -563,6 +580,15 @@ actor HostSession {
                 handleDictation(control)
             case .micAudio(let audio):
                 _ = dictationClips.append(audio)
+            case .liveMicControl(let control):
+                handleLiveMicControl(control)
+            case .liveMicAudio(let audio):
+                guard clientTakesLiveMic, windowSession == nil, !isInputOnly, let liveMic = env.liveMic else { break }
+                if lockMonitor.currentStatus().isScreenLocked {
+                    stopLiveMic(notify: true, state: .unavailable, message: "Unlock the Mac to use Live Mic.")
+                    break
+                }
+                liveMic.write(audio, for: ObjectIdentifier(self))
             case .audioRequest(let request):
                 guard clientTakesAudio else { break } // never send audio kinds to a client that didn't ask for them
                 if isPaused {
@@ -579,6 +605,9 @@ actor HostSession {
                 await handleApps(command)
             case .windowOptions(let options):
                 await handleWindowOptions(options)
+            case .windowButtonAction(let action):
+                guard windowSession == nil, !isInputOnly, wantsWindowButtons, let windows = env.windows else { break }
+                await windows.performWindowButtonAction(action, for: ObjectIdentifier(self))
             case .agentControl(let control):
                 // Pause, Resume and approvals come from the people at their devices, never an agent.
                 if let agents = env.agents, agents.isOn { await agents.control(control, from: clientName) }
@@ -666,11 +695,18 @@ actor HostSession {
             videoPipeline.clearStillTakenOverAndInterrupt()
         }
         guard windowSession == nil, let windows = env.windows else { return }
-        usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || usesWindowAssist
-        log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
+        usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || options.reportWindowButtons == true || usesWindowAssist
+        log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) window buttons \(options.reportWindowButtons.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
         let channel = self.channel
         await windows.set(options, for: ObjectIdentifier(self)) { focused in
             channel.sendDetached(.textFocus(TextFocus(isTextField: focused)))
+        }
+        if let reportButtons = options.reportWindowButtons {
+            wantsWindowButtons = reportButtons
+            let display = reportButtons ? streamFacts?.display : nil
+            await windows.setWindowButtons(display: display, enabled: reportButtons, for: ObjectIdentifier(self)) { snapshot in
+                channel.sendDetached(.windowButtons(snapshot))
+            }
         }
         if state != .streaming { await windows.sessionEnded(ObjectIdentifier(self)) }
     }
@@ -891,6 +927,12 @@ actor HostSession {
             throw CaptureError.stoppedWhileStarting
         }
         streamFacts = (chosen, codec, select.quality)
+        if wantsWindowButtons, windowSession == nil, let windows = env.windows {
+            let channel = self.channel
+            await windows.setWindowButtons(display: chosen, enabled: true, for: ObjectIdentifier(self)) { snapshot in
+                channel.sendDetached(.windowButtons(snapshot))
+            }
+        }
         pipeline.beginEmitting(epoch: epoch)
         log.info("streaming display \(chosen.id) at \(chosen.pixelWidth)x\(chosen.pixelHeight), up to \(fpsCap) fps (asked \(select.targetFPS), display \(Int(chosen.refreshRate)) Hz) (\(chosen.isVirtual ? "virtual" : chosen.isMain ? "main" : "secondary", privacy: .public), origin \(Int(chosen.originX)),\(Int(chosen.originY)))")
         return (chosen, codec)
@@ -1074,6 +1116,9 @@ actor HostSession {
             sharpenWatch = nil
             audioResumes = audioSource != nil
             await stopAudio()
+            if activeLiveMicStreamID != nil {
+                stopLiveMic(notify: true, state: .ready)
+            }
             log.info("stream paused: the device is away")
         } else {
             videoPipeline.resume()
@@ -1167,6 +1212,42 @@ actor HostSession {
                 }
                 channel.sendDetached(.dictationResult(result))
             }
+        }
+    }
+
+    // MARK: Live microphone passthrough
+
+    private func handleLiveMicControl(_ control: LiveMicControl) {
+        guard clientTakesLiveMic, windowSession == nil, !isInputOnly, let liveMic = env.liveMic else { return }
+        let holder = ObjectIdentifier(self)
+        switch control.action {
+        case .start:
+            guard !lockMonitor.currentStatus().isScreenLocked else {
+                channel.sendDetached(.liveMicStatus(LiveMicStatus(state: .unavailable, streamID: control.streamID,
+                                                                  message: "Unlock the Mac before using Live Mic.")))
+                return
+            }
+            let status = liveMic.start(streamID: control.streamID, for: holder)
+            if status.state == .active, let activeID = status.streamID {
+                activeLiveMicStreamID = activeID
+            } else {
+                activeLiveMicStreamID = nil
+            }
+            channel.sendDetached(.liveMicStatus(status))
+        case .stop:
+            liveMic.stop(streamID: control.streamID, for: holder)
+            if activeLiveMicStreamID == control.streamID { activeLiveMicStreamID = nil }
+            channel.sendDetached(.liveMicStatus(liveMic.status(for: holder)))
+        }
+    }
+
+    private func stopLiveMic(notify: Bool, state: LiveMicState = .ready, message: String? = nil) {
+        let hadStream = activeLiveMicStreamID != nil
+        let previousID = activeLiveMicStreamID
+        activeLiveMicStreamID = nil
+        env.liveMic?.stop(streamID: nil, for: ObjectIdentifier(self))
+        if notify && hadStream && clientTakesLiveMic {
+            channel.sendDetached(.liveMicStatus(LiveMicStatus(state: state, streamID: previousID, message: message)))
         }
     }
 
@@ -1411,6 +1492,10 @@ actor HostSession {
     /// Lock, secure input, or display sleep changed, as the monitor saw it.
     private func hostStatusChanged() async {
         let status = lockMonitor.currentStatus()
+        fastPath.setScreenLocked(status.isScreenLocked)
+        if status.isScreenLocked, activeLiveMicStreamID != nil {
+            stopLiveMic(notify: true, state: .unavailable, message: "The Mac locked, so Live Mic stopped.")
+        }
         if windowSession != nil, status.isScreenLocked || status.isDisplayAsleep == true {
             await windowChanged(.unavailable)
             return
@@ -1639,14 +1724,16 @@ actor HostSession {
         await env.apps?.unsubscribe(holder)
         await env.windows?.sessionEnded(holder)
         await env.agents?.unsubscribe(holder)
+        env.liveMic?.unsubscribe(holder)
+        env.liveMic?.sessionEnded(holder)
         await env.screen.sessionEnded(holder, immediate: true)
         await handoff?.release(self)
         onEnded(self)
     }
 
     private func teardown(immediateDisplayRelease: Bool = false) async {
-        let immediate = immediateDisplayRelease || endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
         guard state != .closed else { return }
+        let immediate = immediateDisplayRelease || endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
         let wasFilesOnly = state == .filesOnly
         state = .closed
         attachTokens.revoke(owner: self)
@@ -1671,6 +1758,9 @@ actor HostSession {
         // files-only session never started anything else.
         if !wasFilesOnly {
             dictationClips.removeAll()
+            activeLiveMicStreamID = nil
+            env.liveMic?.unsubscribe(ObjectIdentifier(self))
+            env.liveMic?.sessionEnded(ObjectIdentifier(self))
             async let audioStopped: Void = stopAudio()
             await stopStreaming()
             await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediate)
@@ -2499,6 +2589,10 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
         var windowPaused = false
         var windowEnding = false
         var displayAsleep = false
+        var screenLocked = false
+        var clientTakesLiveMic = false
+        var activeLiveMic = false
+        var holder: ObjectIdentifier?
         var injector: (any InputSink)?
         var windowStillVisible: (@Sendable () -> Bool)?
         /// Slow-path messages decoded on `vantage.channel` that `HostSession` has not finished yet.
@@ -2511,13 +2605,16 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
     private let videoPipeline: VideoPipeline
     private let power: any HostPowerControl
     private let agents: (any HostAgents)?
+    private let liveMic: (any HostLiveMic)?
     private let state = Mutex(State())
 
-    init(channel: MessageChannel, videoPipeline: VideoPipeline, power: any HostPowerControl, agents: (any HostAgents)?) {
+    init(channel: MessageChannel, videoPipeline: VideoPipeline, power: any HostPowerControl, agents: (any HostAgents)?,
+         liveMic: (any HostLiveMic)? = nil) {
         self.channel = channel
         self.videoPipeline = videoPipeline
         self.power = power
         self.agents = agents
+        self.liveMic = liveMic
     }
 
     func setSessionState(streaming: Bool, filesOnly: Bool) {
@@ -2534,6 +2631,10 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
     func setWindowEnding(_ value: Bool) { state.withLock { $0.windowEnding = value } }
     func setPaused(_ value: Bool) { state.withLock { $0.isPaused = value } }
     func setDisplayAsleep(_ value: Bool) { state.withLock { $0.displayAsleep = value } }
+    func setScreenLocked(_ value: Bool) { state.withLock { $0.screenLocked = value } }
+    func setClientTakesLiveMic(_ value: Bool) { state.withLock { $0.clientTakesLiveMic = value } }
+    func setActiveLiveMic(_ value: Bool) { state.withLock { $0.activeLiveMic = value } }
+    func setHolder(_ holder: ObjectIdentifier) { state.withLock { $0.holder = holder } }
     func setInjector(_ injector: (any InputSink)?) { state.withLock { $0.injector = injector } }
     func setWindowStillVisible(_ check: (@Sendable () -> Bool)?) { state.withLock { $0.windowStillVisible = check } }
 
@@ -2588,6 +2689,31 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
                 s.pendingSlow += 1
             }
             return false
+
+        case .liveMicAudio(let audio):
+            guard let liveMic else { return true }
+            enum Disposition { case write(ObjectIdentifier), drop, slowPath }
+            let disposition = state.withLock { s -> Disposition in
+                if s.pendingSlow > 0 {
+                    s.pendingSlow += 1
+                    return .slowPath
+                }
+                guard s.isStreaming, !s.isInputOnly, !s.isWindowSession,
+                      !s.windowEnding, !s.screenLocked, s.clientTakesLiveMic, s.activeLiveMic,
+                      let holder = s.holder else {
+                    return .drop
+                }
+                return .write(holder)
+            }
+            switch disposition {
+            case .write(let holder):
+                liveMic.write(audio, for: holder)
+                return true
+            case .drop:
+                return true
+            case .slowPath:
+                return false
+            }
 
         default:
             state.withLock { $0.pendingSlow += 1 }

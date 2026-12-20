@@ -172,6 +172,10 @@ public static class MessageCodec
         MessageKind.AppList => FromJson(payload, Json.AppList),
         MessageKind.AppIcon => FromJson(payload, Json.AppIcon),
         MessageKind.TextFocus => FromJson(payload, Json.TextFocus),
+        MessageKind.WindowButtons => FromJson(payload, Json.WindowButtonsSnapshot),
+        MessageKind.WindowButtonAction => FromJson(payload, Json.WindowButtonAction),
+        MessageKind.LiveMicControl => FromJson(payload, Json.LiveMicControl),
+        MessageKind.LiveMicStatus => FromJson(payload, Json.LiveMicStatus),
         MessageKind.AgentControl => FromJson(payload, Json.AgentControl),
         MessageKind.AgentState => FromJson(payload, Json.AgentState),
         MessageKind.DictationControl => FromJson(payload, Json.DictationControl),
@@ -197,6 +201,7 @@ public static class MessageCodec
         MessageKind.FileChunkToHost => FileChunk.Decode(payload, toHost: true),
         MessageKind.StylusEvent => StylusEvent.Decode(payload.Span),
         MessageKind.TouchEvent => TouchEvent.Decode(payload.Span),
+        MessageKind.LiveMicAudio => LiveMicAudio.Decode(payload),
         _ => throw new FrameException(FrameError.UnknownKind, $"Unknown message kind {(byte)kind}."),
     };
 

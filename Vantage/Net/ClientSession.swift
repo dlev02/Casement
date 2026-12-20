@@ -198,6 +198,7 @@ final class ClientSession {
     var onCursorShape: ((CursorShape?) -> Void)?
     var onClipboard: ((ClipboardPayload) -> Void)?
     var onDictationResult: ((DictationResult) -> Void)?
+    var onLiveMicStatus: ((LiveMicStatus) -> Void)?
     /// Mac audio (`audioConfig`, then `audioPacket`s) for the player. Only flows after
     /// `setMacAudio(true)` on a host that offers audio.
     var onAudio: ((Message) -> Void)?
@@ -214,15 +215,17 @@ final class ClientSession {
     var hostOffersAgents: Bool { capabilities?.agents == true }
     /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
     var hostOffersApps: Bool { capabilities?.apps == true }
-    /// The host fills windows, reports text focus, or reports traffic-light button rects.
+    /// The host fills windows, reports text focus, controls cursor visibility, or reports window
+    /// traffic-light buttons; never send `windowOptions` otherwise.
     var hostOffersWindowOptions: Bool {
-        capabilities?.windowFill == true || capabilities?.textFocus == true || capabilities?.cursorVisibility == true || capabilities?.windowButtons == true
+        capabilities?.windowFill == true || capabilities?.textFocus == true
+            || capabilities?.cursorVisibility == true || capabilities?.windowButtons == true
     }
-    /// The host reports visible macOS window traffic-light buttons and executes verified `AXPress` actions.
-    var hostOffersWindowButtons: Bool { capabilities?.windowButtons == true }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
+    /// The host accepts live microphone passthrough on desktop Mac sessions.
+    var hostOffersLiveMic: Bool { capabilities?.liveMic == true }
     /// The host can stream its audio. False for hosts that predate it: never send them `audioRequest`.
     var hostOffersAudio: Bool { capabilities?.audio == true }
     /// Whether this session wants the Mac's audio. Survives reconnects: every new connection asks
@@ -547,6 +550,18 @@ final class ClientSession {
             }
         }
         channel?.sendDetached(message)
+    }
+
+    /// Sends a live microphone audio packet and waits for `.contentProcessed` network completion
+    /// so `LiveMicController` applies real backpressure to its bounded uplink queue.
+    func sendLiveMicAudio(_ message: Message) async -> Bool {
+        guard !isWindowSession, !isHeldInBackground, state == .connected, let channel else { return false }
+        do {
+            try await channel.send(message)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func clearWindow() {
@@ -1086,7 +1101,7 @@ final class ClientSession {
         } else if isInputOnly {
             features = ClientFeatures(dictation: true, inputOnly: true)
         } else {
-            features = ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true, stillFrame: true)
+            features = ClientFeatures(dictation: true, macAudio: true, fileTransfer: true, localCursor: true, curtain: true, agents: true, stillFrame: true, liveMic: true)
         }
         let hello = Hello(clientName: deviceName, deviceModel: deviceModel, appVersion: "1.0",
                           clientPublicKey: identity.publicKeyData, supportedCodecs: isInputOnly ? [] : [.hevc, .h264],
@@ -1307,6 +1322,8 @@ final class ClientSession {
             onAgents?(state)
         case .dictationResult(let result):
             onDictationResult?(result)
+        case .liveMicStatus(let status):
+            onLiveMicStatus?(status)
         case .audioConfig, .audioPacket:
             onAudio?(message)
         case .displayList(let list):

@@ -319,6 +319,11 @@ struct RemoteSessionLayout: View {
                             .padding(.top, 12)
                             .allowsHitTesting(false)
                     }
+                    if model.liveMic.isActive {
+                        LiveMicPill(liveMic: model.liveMic)
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                    }
                     if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
                         HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
                                          typingState: model.screenSharingTyping, onUnlock: { model.typePassword() },

@@ -1,0 +1,728 @@
+import AVFAudio
+import Foundation
+import Observation
+import os
+import VantageCore
+
+/// Bounded FIFO uplink buffer for live microphone PCM16LE packets.
+/// Holds at most `maxPackets` chunks (6 × 20 ms = 120 ms by default); when full, drops the
+/// oldest stale packet so uplink backpressure never stalls TCP or input.
+nonisolated struct LiveMicUplinkQueue: Sendable {
+    let maxPackets: Int
+    private(set) var packets: [LiveMicAudio] = []
+    private(set) var droppedCount = 0
+
+    init(maxPackets: Int = 6) {
+        self.maxPackets = max(1, maxPackets)
+    }
+
+    var count: Int { packets.count }
+    var isEmpty: Bool { packets.isEmpty }
+
+    mutating func enqueue(_ packet: LiveMicAudio) {
+        if packets.count >= maxPackets {
+            let overflow = (packets.count - maxPackets) + 1
+            packets.removeFirst(overflow)
+            droppedCount += overflow
+        }
+        packets.append(packet)
+    }
+
+    mutating func dequeue() -> LiveMicAudio? {
+        guard !packets.isEmpty else { return nil }
+        return packets.removeFirst()
+    }
+
+    mutating func flush() {
+        packets.removeAll(keepingCapacity: true)
+    }
+}
+
+/// Abstract capture surface so `LiveMicController` can be exercised deterministically in tests.
+nonisolated protocol LiveMicCapturing: AnyObject, Sendable {
+    func start(onChunk: @escaping @Sendable (Data) -> Void,
+               onLevel: @escaping @Sendable (Float) -> Void,
+               onFailure: @escaping @Sendable (String) -> Void) throws
+    func stop()
+}
+
+/// Foreground-only Live Mic passthrough controller for desktop Mac sessions.
+///
+/// State transitions require the host to acknowledge `.liveMicStatus(.active, streamID:)` with
+/// the matching `streamID` before capturing or sending microphone audio. Mutually exclusive with
+/// `DictationController`, and never auto-resumes after backgrounding, PiP entry, App Lock, or
+/// reconnect.
+@MainActor
+@Observable
+final class LiveMicController {
+    enum State: Equatable {
+        case idle
+        case starting
+        case live
+        case unavailable(String)
+        case failed(String)
+    }
+
+    nonisolated static let sampleRate: UInt32 = 48_000
+    nonisolated static let channels = 1
+    nonisolated static let chunkFrames = 960 // 20 ms at 48 kHz
+    nonisolated static let chunkBytes = chunkFrames * 2 // 1,920 bytes PCM16LE mono
+    nonisolated static let maxQueuedPackets = 6
+
+    private let log = Log(.audio)
+
+    private(set) var state: State = .idle
+    private(set) var hostStatus: LiveMicStatus?
+    private(set) var isMuted = false
+    private(set) var level: Float = 0
+    private(set) var startedAt: Date?
+    private(set) var currentStreamID: UUID?
+
+    /// Exposed for diagnostics and tests.
+    private(set) var uplinkQueue = LiveMicUplinkQueue(maxPackets: maxQueuedPackets)
+    private(set) var nextSequence: UInt32 = 0
+
+    var isActive: Bool {
+        state == .starting || state == .live
+    }
+
+    var isLive: Bool {
+        state == .live
+    }
+
+    var unavailableReason: String? {
+        guard let hostStatus else { return nil }
+        switch hostStatus.state {
+        case .ready, .active: return nil
+        case .driverMissing: return hostStatus.message ?? "Install Casement Microphone in Casement Host Settings."
+        case .driverOutdated: return hostStatus.message ?? "Update Casement Microphone in Casement Host Settings."
+        case .unavailable: return hostStatus.message ?? "Casement Microphone isn't available on the Mac right now."
+        case .busy: return hostStatus.message ?? "Another device is using Casement Microphone right now."
+        }
+    }
+
+    /// Sends control and binary audio messages to the host.
+    var send: ((Message) -> Void)?
+    /// Sends live mic audio packets asynchronously, awaiting network `.contentProcessed` completion
+    /// for real uplink backpressure. When nil, `send` is used directly (sync test fallback).
+    var sendAsync: ((Message) async -> Bool)?
+    /// Whether the connected host advertised `HostCapabilities.liveMic == true`.
+    var hostSupportsLiveMic: () -> Bool = { false }
+    /// Called immediately before sending `.start` so dictation cancels/stops first.
+    var onWillStart: (() -> Void)?
+    /// Notifies `MacAudioPlayer` before/after Live Mic claims duplex audio.
+    var onSessionActive: ((Bool) -> Void)?
+    /// Requests microphone permission (injectable for tests).
+    var requestMicrophonePermission: () async -> Bool = {
+        await AVAudioApplication.requestRecordPermission()
+    }
+    /// Creates the low-latency 48 kHz mono capture engine (injectable for tests).
+    var makeCapture: () -> any LiveMicCapturing = { LiveMicAudioCapture() }
+
+    @ObservationIgnored private var capture: (any LiveMicCapturing)?
+    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var drainGeneration: UInt64 = 0
+    @ObservationIgnored private var activateTask: Task<Void, Never>?
+    @ObservationIgnored private var drainTask: Task<Void, Never>?
+
+    init() {}
+
+    // MARK: Actions
+
+    func toggle() {
+        if isActive {
+            stop()
+        } else {
+            start()
+        }
+    }
+
+    func start() {
+        guard !isActive else { return }
+        guard hostSupportsLiveMic() else {
+            state = .unavailable("Live Mic isn't available on this computer.")
+            return
+        }
+
+        // Strict mutual exclusion: cancel/stop dictation before asking the host for the mic lease.
+        onWillStart?()
+
+        attempt &+= 1
+        let streamID = UUID()
+        currentStreamID = streamID
+        nextSequence = 0
+        uplinkQueue.flush()
+        isMuted = false
+        level = 0
+        startedAt = nil
+        state = .starting
+        log.info("live mic requesting start (stream \(streamID.uuidString, privacy: .public))")
+        send?(.liveMicControl(LiveMicControl(
+            action: .start,
+            streamID: streamID,
+            sampleRate: Int(Self.sampleRate),
+            channels: Self.channels
+        )))
+    }
+
+    func toggleMute() {
+        guard isActive else { return }
+        isMuted.toggle()
+        if isMuted {
+            cancelDrain()
+            uplinkQueue.flush()
+            level = 0
+        }
+    }
+
+    func setMuted(_ muted: Bool) {
+        guard isActive, muted != isMuted else { return }
+        isMuted = muted
+        if muted {
+            cancelDrain()
+            uplinkQueue.flush()
+            level = 0
+        }
+    }
+
+    /// Stops Live Mic immediately, flushes queued audio, releases the audio session claim, and
+    /// optionally informs the host. Never auto-resumes.
+    func stop(sendStopToHost: Bool = true) {
+        let previousStreamID = currentStreamID
+        let wasActiveOrStarting = isActive || capture != nil || activateTask != nil
+        attempt &+= 1
+        activateTask?.cancel()
+        activateTask = nil
+        cancelDrain()
+        uplinkQueue.flush()
+
+        let activeCapture = capture
+        capture = nil
+        activeCapture?.stop()
+        if wasActiveOrStarting {
+            onSessionActive?(false)
+        }
+
+        currentStreamID = nil
+        isMuted = false
+        level = 0
+        startedAt = nil
+        if state != .idle {
+            state = .idle
+        }
+        if sendStopToHost, let previousStreamID {
+            log.info("live mic sending stop (stream \(previousStreamID.uuidString, privacy: .public))")
+            send?(.liveMicControl(LiveMicControl(action: .stop, streamID: previousStreamID)))
+        }
+    }
+
+    /// Stops immediately on disconnect without attempting to write `.stop` on a dead socket.
+    /// Never auto-resumes on reconnect.
+    func connectionLost() {
+        hostStatus = nil
+        stop(sendStopToHost: false)
+    }
+
+    /// Foreground-only enforcement: stops on backgrounding, PiP entry, App Lock, or leaving.
+    func stopForBackgroundOrLock() {
+        stop(sendStopToHost: true)
+    }
+
+    // MARK: Host status handling
+
+    func handle(_ status: LiveMicStatus) {
+        switch state {
+        case .idle, .unavailable, .failed:
+            // Record host readiness updates so the session panel displays accurate status.
+            if status.streamID == nil {
+                hostStatus = status
+                if case .unavailable = state, status.state == .ready {
+                    state = .idle
+                }
+            }
+            return
+
+        case .starting:
+            switch status.state {
+            case .active:
+                // Only transition to live for an ack that matches the exact in-flight streamID.
+                guard let currentStreamID, status.streamID == currentStreamID else {
+                    log.info("live mic ignoring stale active ack")
+                    return
+                }
+                hostStatus = status
+                let myAttempt = attempt
+                activateTask?.cancel()
+                activateTask = Task { [weak self] in
+                    await self?.beginCapture(streamID: currentStreamID, attempt: myAttempt)
+                }
+
+            case .driverMissing, .driverOutdated, .unavailable, .busy:
+                guard status.streamID == nil || status.streamID == currentStreamID else {
+                    return
+                }
+                hostStatus = status
+                let message = status.message ?? Self.defaultMessage(for: status.state)
+                stop(sendStopToHost: false)
+                state = .unavailable(message)
+
+            case .ready:
+                if status.streamID == nil {
+                    hostStatus = status
+                }
+            }
+
+        case .live:
+            // Ignore any status carrying a mismatched streamID.
+            if let incomingID = status.streamID, incomingID != currentStreamID {
+                log.info("live mic ignoring status for stale stream \(incomingID.uuidString, privacy: .public)")
+                return
+            }
+            hostStatus = status
+            switch status.state {
+            case .active:
+                break
+            case .ready:
+                stop(sendStopToHost: false)
+            case .driverMissing, .driverOutdated, .unavailable, .busy:
+                let message = status.message ?? Self.defaultMessage(for: status.state)
+                stop(sendStopToHost: false)
+                state = .unavailable(message)
+            }
+        }
+    }
+
+    // MARK: Capture & uplink
+
+    private func beginCapture(streamID: UUID, attempt myAttempt: Int) async {
+        let granted = await requestMicrophonePermission()
+        guard !Task.isCancelled, attempt == myAttempt, currentStreamID == streamID, state == .starting else { return }
+        guard granted else {
+            log.info("live mic denied microphone permission")
+            stop(sendStopToHost: true)
+            state = .failed("Allow Microphone access in Settings to use Live Mic.")
+            return
+        }
+
+        onSessionActive?(true)
+        let newCapture = makeCapture()
+        capture = newCapture
+        do {
+            try newCapture.start(
+                onChunk: { [weak self] chunk in
+                    Task { @MainActor [weak self] in
+                        self?.enqueueChunk(chunk, streamID: streamID, attempt: myAttempt)
+                    }
+                },
+                onLevel: { [weak self] value in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.attempt == myAttempt, self.state == .live, !self.isMuted else { return }
+                        self.level = value
+                    }
+                },
+                onFailure: { [weak self] message in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.attempt == myAttempt, self.isActive else { return }
+                        self.log.error("live mic capture failed: \(message, privacy: .public)")
+                        self.stop(sendStopToHost: true)
+                        self.state = .failed(message)
+                    }
+                }
+            )
+        } catch {
+            guard attempt == myAttempt, currentStreamID == streamID else {
+                newCapture.stop()
+                return
+            }
+            capture = nil
+            onSessionActive?(false)
+            log.error("live mic failed to start capture: \(error.localizedDescription, privacy: .public)")
+            stop(sendStopToHost: true)
+            state = .failed("Casement couldn't start the microphone. Try again in a moment.")
+            return
+        }
+
+        guard attempt == myAttempt, currentStreamID == streamID, state == .starting else {
+            newCapture.stop()
+            return
+        }
+        startedAt = Date()
+        state = .live
+        log.info("live mic streaming active (stream \(streamID.uuidString, privacy: .public))")
+    }
+
+    private func enqueueChunk(_ pcm16: Data, streamID: UUID, attempt myAttempt: Int) {
+        guard attempt == myAttempt, state == .live, currentStreamID == streamID else { return }
+        guard !isMuted, !pcm16.isEmpty else { return }
+        guard pcm16.count <= LiveMicAudio.maxPCMBytes, pcm16.count % 2 == 0 else { return }
+
+        let seq = nextSequence
+        nextSequence &+= 1
+        uplinkQueue.enqueue(LiveMicAudio(streamID: streamID, sequence: seq, sampleRate: Self.sampleRate, pcm16: pcm16))
+        startDrainIfNeeded(streamID: streamID, attempt: myAttempt)
+    }
+
+    private func startDrainIfNeeded(streamID: UUID, attempt myAttempt: Int) {
+        guard drainTask == nil else { return }
+        guard let sendAsync else {
+            while let packet = uplinkQueue.dequeue() {
+                send?(.liveMicAudio(packet))
+            }
+            return
+        }
+        drainGeneration &+= 1
+        let myDrainGen = drainGeneration
+        drainTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.drainGeneration == myDrainGen {
+                    self.drainTask = nil
+                }
+            }
+            while !Task.isCancelled {
+                guard let self,
+                      self.attempt == myAttempt,
+                      self.drainGeneration == myDrainGen,
+                      self.state == .live,
+                      self.currentStreamID == streamID,
+                      !self.isMuted,
+                      let packet = self.uplinkQueue.dequeue() else {
+                    return
+                }
+                let ok = await sendAsync(.liveMicAudio(packet))
+                if !ok {
+                    return
+                }
+            }
+        }
+    }
+
+    private func cancelDrain() {
+        drainGeneration &+= 1
+        drainTask?.cancel()
+        drainTask = nil
+    }
+
+    private static func defaultMessage(for state: LiveMicState) -> String {
+        switch state {
+        case .driverMissing: "Install Casement Microphone in Casement Host Settings."
+        case .driverOutdated: "Update Casement Microphone in Casement Host Settings."
+        case .busy: "Another device is using Casement Microphone right now."
+        case .unavailable: "Casement Microphone isn't available on the Mac right now."
+        case .ready, .active: ""
+        }
+    }
+}
+
+/// Low-latency 48 kHz mono PCM16LE `AVAudioEngine` capture with iOS voice processing and
+/// automatic route/configuration rebuild.
+nonisolated final class LiveMicAudioCapture: LiveMicCapturing, @unchecked Sendable {
+    private static let outputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatInt16,
+        sampleRate: Double(LiveMicController.sampleRate),
+        channels: AVAudioChannelCount(LiveMicController.channels),
+        interleaved: true
+    )!
+
+    private let log = Log(.audio)
+    private let queue = DispatchQueue(label: "vantage.livemic.capture", qos: .userInteractive)
+
+    // Guarded by `stateLock` so real-time tap reads are cheap and never deadlock with `stop()`.
+    private let stateLock = NSLock()
+    private var isRunning = false
+    /// Tracked independently of `isRunning` so exhausted route-change retries or any error/stop
+    /// path always releases `.liveMic` in `AudioSessionCoordinator` exactly once.
+    private var holdsAudioClaim = false
+    private var resampler: AudioResampler?
+    private var pendingPCM = Data()
+    private var onChunk: (@Sendable (Data) -> Void)?
+    private var onLevel: (@Sendable (Float) -> Void)?
+    private var onFailure: (@Sendable (String) -> Void)?
+
+    // Confined to `queue`.
+    private var engine: AVAudioEngine?
+    private var configObserver: (any NSObjectProtocol)?
+    private var sessionObservers: [any NSObjectProtocol] = []
+    private var activeInputPort = ""
+    private var activeSampleRate: Double = 0
+    private var restartWork: DispatchWorkItem?
+    private var configRetries = 0
+    private var interrupted = false
+
+    func start(onChunk: @escaping @Sendable (Data) -> Void,
+               onLevel: @escaping @Sendable (Float) -> Void,
+               onFailure: @escaping @Sendable (String) -> Void) throws {
+        try queue.sync {
+            stateLock.withLock {
+                self.onChunk = onChunk
+                self.onLevel = onLevel
+                self.onFailure = onFailure
+                self.pendingPCM.removeAll(keepingCapacity: true)
+            }
+            #if !os(macOS)
+            try AudioSessionCoordinator.shared.setClaimSync(.liveMic, active: true, forceActivate: true)
+            stateLock.withLock { holdsAudioClaim = true }
+            #endif
+            do {
+                try startEngineLocked()
+                #if !os(macOS)
+                observeSessionLocked()
+                #endif
+            } catch {
+                tearDownLocked()
+                let shouldRelease = stateLock.withLock {
+                    isRunning = false
+                    resampler = nil
+                    pendingPCM.removeAll(keepingCapacity: false)
+                    let held = holdsAudioClaim
+                    holdsAudioClaim = false
+                    return held
+                }
+                #if !os(macOS)
+                if shouldRelease {
+                    AudioSessionCoordinator.shared.setClaim(.liveMic, active: false)
+                }
+                #endif
+                throw error
+            }
+        }
+    }
+
+    func stop() {
+        let shouldRelease = stateLock.withLock {
+            isRunning = false
+            let held = holdsAudioClaim
+            holdsAudioClaim = false
+            return held
+        }
+        queue.sync {
+            tearDownLocked()
+            stateLock.withLock {
+                resampler = nil
+                pendingPCM.removeAll(keepingCapacity: false)
+                onChunk = nil
+                onLevel = nil
+                onFailure = nil
+            }
+        }
+        #if !os(macOS)
+        if shouldRelease {
+            AudioSessionCoordinator.shared.setClaim(.liveMic, active: false)
+        }
+        #endif
+    }
+
+    // MARK: Engine management (`queue`)
+
+    private func startEngineLocked() throws {
+        let newEngine = AVAudioEngine()
+        let input = newEngine.inputNode
+        #if os(iOS)
+        // Enable hardware echo cancellation when available so Mac Audio plays cleanly in duplex.
+        do {
+            try input.setVoiceProcessingEnabled(true)
+        } catch {
+            log.info("live mic voice processing unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+        #endif
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let newResampler = AudioResampler(from: inputFormat, to: Self.outputFormat) else {
+            throw MicrophoneCapture.CaptureError.noInput
+        }
+
+        let observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: newEngine, queue: nil
+        ) { [weak self] _ in
+            self?.queue.async { [weak self] in
+                guard let self, self.engine === newEngine, !self.interrupted,
+                      self.stateLock.withLock({ self.isRunning }) else { return }
+                self.log.info("live mic engine configuration changed; rebuilding")
+                self.scheduleRestartLocked(reason: "configuration change", delay: .milliseconds(100))
+            }
+        }
+
+        stateLock.withLock {
+            resampler = newResampler
+            pendingPCM.removeAll(keepingCapacity: true)
+            isRunning = true
+        }
+
+        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(LiveMicController.chunkFrames), format: inputFormat) { [weak self] buffer, _ in
+            self?.handleTapBuffer(buffer)
+        }
+
+        newEngine.prepare()
+        do {
+            try newEngine.start()
+        } catch {
+            NotificationCenter.default.removeObserver(observer)
+            input.removeTap(onBus: 0)
+            newEngine.stop()
+            throw error
+        }
+
+        engine = newEngine
+        configObserver = observer
+        activeSampleRate = inputFormat.sampleRate
+        #if !os(macOS)
+        let session = AVAudioSession.sharedInstance()
+        activeInputPort = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+        #endif
+        log.info("live mic capture started at \(inputFormat.sampleRate, privacy: .public) Hz")
+    }
+
+    #if !os(macOS)
+    private func observeSessionLocked() {
+        guard sessionObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        sessionObservers.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
+                .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            self?.queue.async { [weak self] in
+                self?.handleRouteChangeLocked(reason)
+            }
+        })
+        sessionObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                if type == .began {
+                    self.interrupted = true
+                    self.restartWork?.cancel()
+                    self.restartWork = nil
+                } else {
+                    self.interrupted = false
+                    if self.stateLock.withLock({ self.isRunning }) {
+                        self.scheduleRestartLocked(reason: "interruption ended", delay: .milliseconds(150))
+                    }
+                }
+            }
+        })
+    }
+
+    private func handleRouteChangeLocked(_ reason: AVAudioSession.RouteChangeReason?) {
+        guard !interrupted, stateLock.withLock({ isRunning }) else { return }
+        let session = AVAudioSession.sharedInstance()
+        let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+        let rate = session.sampleRate
+        let running = engine?.isRunning ?? false
+        if !running || port != activeInputPort || rate != activeSampleRate {
+            log.info("live mic route changed (\(reason?.rawValue ?? 0, privacy: .public)): \(port, privacy: .public) \(rate, privacy: .public) Hz")
+            scheduleRestartLocked(reason: "route change", delay: .milliseconds(100))
+        }
+    }
+    #endif
+
+    private func scheduleRestartLocked(reason: String, delay: DispatchTimeInterval) {
+        restartWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.restartLocked(reason: reason)
+        }
+        restartWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func restartLocked(reason: String) {
+        restartWork = nil
+        guard !interrupted, stateLock.withLock({ isRunning }) else { return }
+        tearDownEngineOnlyLocked()
+        stateLock.withLock {
+            resampler = nil
+            pendingPCM.removeAll(keepingCapacity: true)
+        }
+        do {
+            try startEngineLocked()
+            configRetries = 0
+        } catch {
+            if configRetries < 2 {
+                configRetries += 1
+                scheduleRestartLocked(reason: "retry after \(reason)", delay: .milliseconds(250))
+            } else {
+                let (failure, shouldRelease) = stateLock.withLock { () -> ((@Sendable (String) -> Void)?, Bool) in
+                    isRunning = false
+                    let held = holdsAudioClaim
+                    holdsAudioClaim = false
+                    return (onFailure, held)
+                }
+                tearDownLocked()
+                #if !os(macOS)
+                if shouldRelease {
+                    AudioSessionCoordinator.shared.setClaim(.liveMic, active: false)
+                }
+                #endif
+                failure?("The microphone stopped after an audio route change.")
+            }
+        }
+    }
+
+    private func tearDownEngineOnlyLocked() {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            self.engine = nil
+        }
+    }
+
+    private func tearDownLocked() {
+        restartWork?.cancel()
+        restartWork = nil
+        tearDownEngineOnlyLocked()
+        for observer in sessionObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        sessionObservers.removeAll()
+    }
+
+    private func handleTapBuffer(_ buffer: AVAudioPCMBuffer) {
+        var chunks: [Data] = []
+        var chunkCallback: (@Sendable (Data) -> Void)?
+        var levelCallback: (@Sendable (Float) -> Void)?
+        var computedLevel: Float = 0
+
+        stateLock.withLock {
+            guard isRunning, let resampler, let converted = resampler.convert(buffer),
+                  let pcm = PCM16.data(from: converted), !pcm.isEmpty else { return }
+            computedLevel = Self.rmsLevel(of: pcm)
+            pendingPCM.append(pcm)
+            let chunkSize = LiveMicController.chunkBytes
+            var offset = pendingPCM.startIndex
+            while pendingPCM.endIndex - offset >= chunkSize {
+                chunks.append(Data(pendingPCM[offset..<(offset + chunkSize)]))
+                offset += chunkSize
+            }
+            if offset > pendingPCM.startIndex {
+                pendingPCM = Data(pendingPCM[offset...])
+            }
+            chunkCallback = onChunk
+            levelCallback = onLevel
+        }
+
+        if let levelCallback { levelCallback(computedLevel) }
+        if let chunkCallback {
+            for chunk in chunks { chunkCallback(chunk) }
+        }
+    }
+
+    private static func rmsLevel(of pcm16LE: Data) -> Float {
+        let count = pcm16LE.count / 2
+        guard count > 0 else { return 0 }
+        var sumSquares: Double = 0
+        pcm16LE.withUnsafeBytes { raw in
+            for i in 0..<count {
+                let sample = Double(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768.0
+                sumSquares += sample * sample
+            }
+        }
+        let rms = sqrt(sumSquares / Double(count))
+        return Float(min(1.0, max(0.0, rms * 3.0)))
+    }
+}

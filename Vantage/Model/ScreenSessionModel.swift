@@ -101,6 +101,7 @@ final class ScreenSessionModel {
     let pictureInPicture: PictureInPictureController
     let input = InputController()
     let dictation = DictationController()
+    let liveMic = LiveMicController()
     let macAudio = MacAudioPlayer()
     /// Log In for a Mac that doesn't answer, on the connecting screen.
     let logInOffer = LogInOffer()
@@ -541,6 +542,7 @@ final class ScreenSessionModel {
         // Before the watchers go: a clip being prepared, recorded or transcribed is dropped (and
         // the computer told, while the connection is still up), so the mic never opens afterwards.
         dictation.cancel()
+        liveMic.stop()
         feedbackTask?.cancel()
         feedbackTask = nil
         pipStartGraceTask?.cancel()
@@ -654,6 +656,7 @@ final class ScreenSessionModel {
             sendHostCommand(.releaseAllInput)
         }
         if dictation.isListening { dictation.stop(then: .review) }
+        liveMic.stopForBackgroundOrLock()
         stickyModifiers = []
         noteLeaving()
     }
@@ -1774,6 +1777,7 @@ final class ScreenSessionModel {
     }
 
     private func pictureInPictureWillStart() {
+        liveMic.stopForBackgroundOrLock()
         pipStartGraceTask?.cancel()
         pipStartGraceTask = nil
         if isInBackground, isAppLockedProvider() {
@@ -2335,6 +2339,7 @@ final class ScreenSessionModel {
         session.onCursorShape = { [input] shape in input.setCursorShape(shape) }
         session.onCursor = { [input] position in input.setCursorVisible(position.isVisible) }
         session.onDictationResult = { [dictation] result in dictation.handle(result) }
+        session.onLiveMicStatus = { [liveMic] status in liveMic.handle(status) }
         session.onAudio = { [macAudio] message in macAudio.handle(message) }
         session.onAudioFastPath = { [macAudio] message in macAudio.consumeFastPath(message) }
         video.onNeedsKeyframe = { [weak self] in
@@ -2366,12 +2371,18 @@ final class ScreenSessionModel {
             self?.deliverDictation(text, pressReturn: pressReturn)
         }
         dictation.onMicrophoneActive = { [macAudio] active in macAudio.setMicrophoneActive(active) }
+        dictation.onWillStart = { [weak liveMic] in liveMic?.stop() }
+        liveMic.send = { [weak self] message in self?.session.send(message) }
+        liveMic.sendAsync = { [weak self] message in
             guard let self else { return false }
             return await self.session.sendLiveMicAudio(message)
         }
+        liveMic.hostSupportsLiveMic = { [weak self] in self?.session.hostOffersLiveMic == true }
+        liveMic.onWillStart = { [weak dictation] in
             guard let dictation, dictation.isListening || dictation.isPaused || dictation.isPreparing else { return }
             dictation.cancel()
         }
+        liveMic.onSessionActive = { [macAudio] active in macAudio.setLiveMicActive(active) }
         #if os(iOS)
         pictureInPicture.attach(displayLayer: video.displayLayer)
         #endif
@@ -2418,6 +2429,14 @@ final class ScreenSessionModel {
         }
         watch({ $0.macAudio.status }, same: { $0 == $1 }) { model, status in
             if case .unavailable(let reason) = status { model.showMacAudioNotice(reason) }
+        }
+        watch({ $0.liveMic.state }, same: { $0 == $1 }) { model, state in
+            switch state {
+            case .unavailable(let reason), .failed(let reason):
+                model.showMacAudioNotice(reason)
+            default:
+                break
+            }
         }
         if isWindowSession {
             watch({ _ in AutoUnlock.isAppLocked() }) { model, _ in model.applyAudioChoice() }
@@ -2493,19 +2512,28 @@ final class ScreenSessionModel {
         watch({ $0.canSelectText }) { model, can in if !can { model.endSelectText(returningToSession: false) } }
         watch({ $0.session.activeConfig?.display.id }) { model, display in
             if model.isSelectingText, let frozen = model.selectTextDisplay, display != frozen { model.endSelectText(returningToSession: true) }
+            if let snapshot = model.windowButtonsSnapshot, display != snapshot.displayID {
+                model.windowButtonsSnapshot = nil
+                model.trafficLightsBubble = nil
             }
         }
         watch({ $0.wantsWindowButtons }) { model, wants in
             if !wants {
+                model.windowButtonsSnapshot = nil
+                model.trafficLightsBubble = nil
             }
         }
         watch({ $0.isShowingSessionPanel || $0.isShowingConnection || $0.isEditingControls || $0.isSelectingText || $0.isInBackground }) { model, covered in
+            if covered { model.trafficLightsBubble = nil }
         }
         watch({ $0.pictureInPictureEligibility }, initial: true) { model, eligibility in
             model.pictureInPicture.updateEligibility(eligibility)
         }
         watch({ $0.isAppLockedProvider() }) { model, locked in
             if locked {
+                model.windowButtonsSnapshot = nil
+                model.trafficLightsBubble = nil
+                model.liveMic.stopForBackgroundOrLock()
             }
             if locked, model.isInBackground, !model.didEnterBackgroundFallback {
                 model.didEnterBackgroundFallback = true
@@ -2630,6 +2658,7 @@ final class ScreenSessionModel {
             unlockEndedAt = nil
             expectFirstFrame(requiringNewConfig: false)
             dictation.connectionLost()
+            liveMic.connectionLost()
             macAudio.connectionLost()
             sentDictation = nil
             clipboardOffer.clear()
@@ -2697,7 +2726,7 @@ final class ScreenSessionModel {
         if let text { AccessibilityNotification.Announcement(text).post() }
     }
 
-    private func showMacAudioNotice(_ message: String) {
+    func showMacAudioNotice(_ message: String) {
         macAudioNotice.show(message, for: .seconds(5))
     }
 

@@ -113,6 +113,8 @@ final class DictationController {
     /// True right before the microphone takes the audio session (`.playAndRecord`), false right
     /// after it has released it, so Mac audio can step aside instead of fighting over the category.
     var onMicrophoneActive: ((Bool) -> Void)?
+    /// Called immediately before dictation begins so mutually exclusive modes (Live Mic) stop.
+    var onWillStart: (() -> Void)?
     /// This device's Parakeet, when its model is downloaded and switched on (Settings → Dictation).
     var onDeviceParakeet: () -> (any OnDeviceSpeechEngine)? = { OnDeviceSpeechEngines.parakeet }
 
@@ -206,7 +208,7 @@ final class DictationController {
         }
     }
 
-    private var isPreparing: Bool {
+    var isPreparing: Bool {
         if case .preparing = phase { true } else { false }
     }
 
@@ -214,6 +216,7 @@ final class DictationController {
 
     /// Starts listening. Text already under review is kept and the new speech is appended.
     func start(route: DictationRoute) {
+        onWillStart?()
         let keep = phase == .review ? text : ""
         sentText = ""
         reset(keepingPhase: true)

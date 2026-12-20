@@ -74,8 +74,14 @@ public enum MessageKind : byte
     // Only on Mac window sessions.
     WindowRequest = 85,
     WindowList = 86,
+    /// <summary>Only to a client that asked in <c>windowOptions.reportWindowButtons</c> (never from this host).</summary>
     WindowButtons = 87,
+    /// <summary>Gated on <c>HostCapabilities.windowButtons</c>; never advertised by this host.</summary>
     WindowButtonAction = 88,
+    /// <summary>Gated on <c>HostCapabilities.liveMic</c>; never advertised by this host.</summary>
+    LiveMicControl = 89,
+    /// <summary>Only to a client that said <c>features.liveMic</c>; never sent by this host.</summary>
+    LiveMicStatus = 90,
 
     // Hot path (binary)
     VideoFrame = 100,
@@ -95,6 +101,8 @@ public enum MessageKind : byte
     StylusEvent = 125,
     /// <summary>Fingers as real touches; only sent to hosts that offer <c>touch</c>.</summary>
     TouchEvent = 126,
+    /// <summary>Live microphone PCM16LE mono audio; only sent to desktop hosts that offer <c>liveMic</c>.</summary>
+    LiveMicAudio = 127,
 }
 
 public static class MessageKindExtensions

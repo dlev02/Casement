@@ -69,6 +69,10 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case windowButtons = 87
     /// Capability-gated: only sent to hosts whose capabilities say `windowButtons`.
     case windowButtonAction = 88
+    /// Capability-gated: only sent to desktop hosts whose capabilities say `liveMic`.
+    case liveMicControl = 89
+    /// Only sent to desktop clients whose `ClientFeatures.liveMic` is true.
+    case liveMicStatus = 90
 
     // MARK: Hot path (binary)
     case videoFrame = 100
@@ -90,6 +94,8 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case stylusEvent = 125
     /// Capability-gated: only sent to hosts whose capabilities say `touch`.
     case touchEvent = 126
+    /// Capability-gated: only sent to desktop hosts whose capabilities say `liveMic`.
+    case liveMicAudio = 127
 
     public var isBinary: Bool { rawValue >= 100 }
 }

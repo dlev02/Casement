@@ -71,9 +71,12 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
     public var stillFrame: Bool?
     /// A window session, never a request for a whole screen. Signed with purpose 3.
     public var windowSharing: Bool?
+    /// The client understands `liveMicStatus` and can stream live microphone audio to a Mac host.
+    public var liveMic: Bool?
 
     public init(dictation: Bool? = nil, macAudio: Bool? = nil, fileTransfer: Bool? = nil, filesOnly: Bool? = nil, localCursor: Bool? = nil, curtain: Bool? = nil,
-                inputOnly: Bool? = nil, agents: Bool? = nil, stillFrame: Bool? = nil, windowSharing: Bool? = nil) {
+                inputOnly: Bool? = nil, agents: Bool? = nil, stillFrame: Bool? = nil, windowSharing: Bool? = nil,
+                liveMic: Bool? = nil) {
         self.dictation = dictation
         self.macAudio = macAudio
         self.fileTransfer = fileTransfer
@@ -84,6 +87,7 @@ public struct ClientFeatures: Codable, Sendable, Equatable {
         self.agents = agents
         self.stillFrame = stillFrame
         self.windowSharing = windowSharing
+        self.liveMic = liveMic
     }
 }
 

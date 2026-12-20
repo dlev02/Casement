@@ -928,6 +928,19 @@ before showing a picture. A browser link opens directly in a browser and needs n
   (`notEntitled`): then only the entry's id goes, so another device still keeping that computer keeps
   its password. A failed save throws `DeviceSecrets.SaveError`
   and the Edit sheet and the password sheet stay open with an alert.
+- **Live Mic** (iPhone and iPad, desktop Mac sessions where `HostCapabilities.liveMic` is true):
+  the Control Strip's mic button stays **Dictation**; the session panel adds a **Live Mic** tile
+  (showing `"Install Casement Microphone in Casement Host Settings."` if the Mac driver isn't
+  installed yet). While starting or live, `LiveMicPill` floats unmistakably at the top of the
+  session with a live level meter, Mute button, and Stop button. Foreground-only: stops on leaving,
+  PiP entry, App Lock, or disconnect and never auto-resumes.
+- **Enlarged traffic lights bubble** (iPhone and iPad, Direct Touch desktop sessions only):
+  `ScreenSessionModel` keeps the latest `windowButtonsSnapshot` and active `trafficLightsBubble`,
+  clearing both on disconnect, display change, switching out of Direct Touch, App Lock, Select Text,
+  backgrounding, or opening session overlays. `TrafficLightsBubble` floats a Liquid Glass capsule
+  (`glassEffect(.regular, in: .capsule)`) over the picture with ≥ 44×44 pt Close, Minimize, and
+  Zoom/Exit Full Screen buttons, VoiceOver labels, dimmed disabled states, and Reduce Motion support.
+  See [input.md](input.md) for touch ownership and wire gating.
 - **visionOS** (native, not "Designed for iPad"): each session opens in its own `WindowGroup(id:
   "session", for: UUID.self)` window (`SessionWindow` in `ContentView.swift`; list and sessions share
   `DeviceStore.shared` / `AppLock.shared`), which `WindowAspectMatcher` reshapes to the Mac's display

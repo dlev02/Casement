@@ -79,6 +79,18 @@ import Testing
         ("appCommandIcons", .appCommand(AppCommand(action: .icons, iconIDs: ["3f2a9c01b7e4d5a6", "0011223344556677"]))),
         ("windowOptions", .windowOptions(WindowOptions(fillWindows: true, reportTextFocus: false))),
         ("windowOptionsHideCursor", .windowOptions(WindowOptions(showsCursor: false))),
+        ("windowOptionsReportButtons", .windowOptions(WindowOptions(reportWindowButtons: true))),
+        ("authResultWindowButtons", .authResult(AuthResult(status: .ok,
+                                                           capabilities: HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
+                                                                                          platform: .macOS, windowButtons: true)))),
+        ("windowButtons", .windowButtons(WindowButtonsSnapshot(displayID: 1, revision: 7, windows: [
+            WindowButtonCluster(token: "a1b2c3d4e5f60708", buttons: [
+                WindowButton(kind: .close, x: 0.01, y: 0.02, width: 0.01, height: 0.015, enabled: true),
+                WindowButton(kind: .minimize, x: 0.025, y: 0.02, width: 0.01, height: 0.015, enabled: false),
+                WindowButton(kind: .zoom, x: 0.04, y: 0.02, width: 0.01, height: 0.015, enabled: true, isFullScreen: true),
+            ]),
+        ]))),
+        ("windowButtonAction", .windowButtonAction(WindowButtonAction(token: "a1b2c3d4e5f60708", revision: 7, displayID: 1, button: .close))),
         ("helloWindow", .hello(Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: key32,
                                      supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil,
                                      features: ClientFeatures(windowSharing: true), clientNonce: token))),
@@ -179,6 +191,18 @@ import Testing
         ("keyEvent", .keyEvent(KeyEvent(keyCode: 0x7E, isDown: true, modifiers: [.control, .function], isRepeat: true))),
         ("fileChunkToClient", .fileChunkToClient(FileChunk(id: id, offset: 262_144, data: Data([1, 2, 3, 4, 5])))),
         ("fileChunkToHost", .fileChunkToHost(FileChunk(id: id, offset: 0x0102_0304_0506_0708, data: Data([0xFF])))),
+        ("helloLiveMic", .hello(Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: key32,
+                                      supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 2304,
+                                      viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
+                                      features: ClientFeatures(dictation: true, macAudio: true, liveMic: true)))),
+        ("authResultLiveMic", .authResult(AuthResult(status: .ok,
+                                                       capabilities: HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
+                                                                                      platform: .macOS, liveMic: true)))),
+        ("liveMicControlStart", .liveMicControl(LiveMicControl(action: .start, streamID: id, sampleRate: 48_000, channels: 1))),
+        ("liveMicControlStop", .liveMicControl(LiveMicControl(action: .stop, streamID: id))),
+        ("liveMicStatusActive", .liveMicStatus(LiveMicStatus(state: .active, streamID: id))),
+        ("liveMicStatusDriverMissing", .liveMicStatus(LiveMicStatus(state: .driverMissing, message: "Install Casement Microphone in Casement Host Settings."))),
+        ("liveMicAudio", .liveMicAudio(LiveMicAudio(streamID: id, sequence: 7, sampleRate: 48_000, pcm16: Data([0x00, 0x01, 0xFE, 0xFF, 0x34, 0x12])))),
     ]
 
     static var golden: URL {
@@ -232,5 +256,91 @@ import Testing
     static func canonical(_ json: Data) throws -> Data {
         let object = try JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed])
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+    }
+
+    @Test func windowButtonsOmitAbsentFieldsAndGateBySessionKind() throws {
+        let legacyOptions = WindowOptions(fillWindows: true, reportTextFocus: false)
+        let encoded = try Message.windowOptions(legacyOptions).encodedPayload()
+        let jsonObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(jsonObject["reportWindowButtons"] == nil)
+
+        let decodedOptions = try Message.decode(kind: .windowOptions, payload: encoded)
+        guard case .windowOptions(let roundTripped) = decodedOptions else {
+            Issue.record("expected windowOptions")
+            return
+        }
+        #expect(roundTripped.reportWindowButtons == nil)
+
+        let snapshot = WindowButtonsSnapshot(displayID: 42, revision: 3, windows: [
+            WindowButtonCluster(token: "tok1", buttons: [
+                WindowButton(kind: .close, x: 0.1, y: 0.1, width: 0.02, height: 0.03, enabled: true),
+            ]),
+        ])
+        let snapData = try Message.windowButtons(snapshot).encodedPayload()
+        let snapJSON = try #require(JSONSerialization.jsonObject(with: snapData) as? [String: Any])
+        let clusters = try #require(snapJSON["windows"] as? [[String: Any]])
+        let buttons = try #require(clusters.first?["buttons"] as? [[String: Any]])
+        #expect(buttons.first?["isFullScreen"] == nil)
+
+        let action = WindowButtonAction(token: "tok1", revision: 3, displayID: 42, button: .zoom)
+        let actionData = try Message.windowButtonAction(action).encodedPayload()
+        guard case .windowButtonAction(let decodedAction) = try Message.decode(kind: .windowButtonAction, payload: actionData) else {
+            Issue.record("expected windowButtonAction")
+            return
+        }
+        #expect(decodedAction == action)
+
+        let hello = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: Self.key32,
+                          supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil)
+        let abilities = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
+                                                       canManageVirtualDisplay: true, dictationEngines: [], appsAndWindows: true,
+                                                       windowButtons: true)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities).windowButtons == true)
+        #expect(SessionAdmission.capabilities(for: .availabilityCheck, hello: hello, host: abilities).windowButtons == nil)
+        #expect(SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities).windowButtons == nil)
+        #expect(SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities).windowButtons == nil)
+        #expect(SessionAdmission.capabilities(for: .window, hello: hello, host: abilities).windowButtons == nil)
+    }
+
+    @Test func liveMicOmitsAbsentFieldsGatesBySessionAndValidatesLengths() throws {
+        let legacyHello = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: Self.key32,
+                                supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil,
+                                features: ClientFeatures(dictation: true, macAudio: true))
+        let legacyData = try Message.hello(legacyHello).encodedPayload()
+        let legacyJSON = try #require(JSONSerialization.jsonObject(with: legacyData) as? [String: Any])
+        let legacyFeatures = try #require(legacyJSON["features"] as? [String: Any])
+        #expect(legacyFeatures["liveMic"] == nil)
+
+        let liveMicHello = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: Self.key32,
+                                 supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil,
+                                 features: ClientFeatures(liveMic: true))
+        let abilities = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
+                                                       canManageVirtualDisplay: true, dictationEngines: [], liveMic: true)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: liveMicHello, host: abilities).liveMic == true)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: legacyHello, host: abilities).liveMic == nil)
+        #expect(SessionAdmission.capabilities(for: .availabilityCheck, hello: liveMicHello, host: abilities).liveMic == nil)
+        #expect(SessionAdmission.capabilities(for: .filesOnly, hello: liveMicHello, host: abilities).liveMic == nil)
+        #expect(SessionAdmission.capabilities(for: .inputOnly, hello: liveMicHello, host: abilities).liveMic == nil)
+        #expect(SessionAdmission.capabilities(for: .window, hello: liveMicHello, host: abilities).liveMic == nil)
+
+        let control = LiveMicControl(action: .stop, streamID: Self.id)
+        let controlData = try Message.liveMicControl(control).encodedPayload()
+        let controlJSON = try #require(JSONSerialization.jsonObject(with: controlData) as? [String: Any])
+        #expect(controlJSON["sampleRate"] == nil)
+        #expect(controlJSON["channels"] == nil)
+
+        // Malformed binary payloads must be rejected.
+        #expect(throws: BinaryDecodingError.self) {
+            _ = try LiveMicAudio.decode(Data(repeating: 0, count: LiveMicAudio.headerLength - 1))
+        }
+        #expect(throws: LiveMicDecodeError.self) {
+            _ = try LiveMicAudio.decode(Data(repeating: 0, count: LiveMicAudio.headerLength + 3))
+        }
+        #expect(throws: LiveMicDecodeError.self) {
+            _ = try LiveMicAudio.decode(Data(repeating: 0, count: LiveMicAudio.maxPayloadBytes + 2))
+        }
+        // Exact max boundary with even PCM succeeds.
+        let maxValid = try LiveMicAudio.decode(Data(repeating: 0, count: LiveMicAudio.maxPayloadBytes))
+        #expect(maxValid.pcm16.count == LiveMicAudio.maxPCMBytes)
     }
 }

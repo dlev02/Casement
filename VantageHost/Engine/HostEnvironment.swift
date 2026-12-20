@@ -68,6 +68,8 @@ nonisolated struct HostEnvironment: Sendable {
     var openSiri: (@Sendable () -> Void)? = nil
     /// Agents on this computer (Settings → Agents); nil on a host without them.
     var agents: (any HostAgents)? = nil
+    /// Live microphone virtual device feed (`Casement Microphone`); nil advertises no `liveMic`.
+    var liveMic: (any HostLiveMic)? = nil
 }
 
 /// Displays and the frames captured from them.
@@ -172,6 +174,22 @@ nonisolated protocol HostAudio: Sendable {
     func makeSource() -> any AudioSource
     /// What to tell the device when the source fails to start.
     func message(for error: any Error) -> String
+}
+
+/// Live microphone virtual input feed (`Casement Microphone`).
+nonisolated protocol HostLiveMic: Sendable {
+    func status(for holder: ObjectIdentifier) -> LiveMicStatus
+    func start(streamID: UUID, for holder: ObjectIdentifier) -> LiveMicStatus
+    func write(_ audio: LiveMicAudio, for holder: ObjectIdentifier)
+    func stop(streamID: UUID?, for holder: ObjectIdentifier)
+    func sessionEnded(_ holder: ObjectIdentifier)
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable (LiveMicStatus) -> Void)
+    func unsubscribe(_ holder: ObjectIdentifier)
+}
+
+extension HostLiveMic {
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable (LiveMicStatus) -> Void) {}
+    func unsubscribe(_ holder: ObjectIdentifier) {}
 }
 
 /// The curtain: the computer's panels go black and its own input stops while a device wants it.

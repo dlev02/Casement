@@ -256,6 +256,40 @@ no host dictation engines and exposes no saved-password action.
   the synthetic host streams a −18 dBFS two-note chime (`SyntheticAudioSource`). Some simulators
   can't reach CoreAudio ("there is no system object", engine start −10851); DEBUG simulator builds
   then play into `NullAudioOutput` so the rest of the path still runs. Out of scope on purpose:
-  muting the Mac (needs a Core Audio process tap and its own TCC prompt), background audio (a
-  separate decision: `UIBackgroundModes` audio would keep the session alive and has App Review
-  implications), and UDP. Still needs hardware: real SCK audio, AirPods, drift over hours.
+  muting the Mac (needs a Core Audio process tap and its own TCC prompt) and UDP. `UIBackgroundModes`
+  `audio` is enabled on iOS/iPadOS for Casement Picture in Picture (see [client.md](client.md)).
+  Still needs hardware: real SCK audio, AirPods, drift over hours.
+- **Live Mic passthrough** (`CasementMic/`, `VantageHost/Audio/{VirtualMicManager,VirtualMicOutput}.swift`,
+  `Vantage/Dictation/LiveMicController.swift`): streams low-latency 48 kHz mono PCM16LE (~20 ms /
+  960-frame chunks, 1,920 bytes) from a desktop session's foreground device straight into the Mac's
+  `Casement Microphone` CoreAudio HAL loopback driver (`me.drewlevinson.casement.mic.driver`, hidden
+  feed UID `me.drewlevinson.casement.mic.feed`, public input UID `me.drewlevinson.casement.mic.input`).
+  Wire kinds stay on `VantageProtocol.version = 2`: `liveMicControl` (89, JSON), `liveMicStatus`
+  (90, JSON), and `liveMicAudio` (127, binary fast-path, max 16,384-byte payload), gated strictly to
+  Mac desktop `.screen` sessions where both `ClientFeatures.liveMic` and `HostCapabilities.liveMic`
+  are true (omitted for Windows, legacy peers, probes, guest, files-only, input-only, and window
+  sessions). `VirtualMicManager` inspects `/Library/Audio/Plug-Ins/HAL/CasementMic.driver` against
+  the embedded bundle in `Casement Host.app/Contents/Resources/CasementMic.driver`, refuses symlinks
+  and mismatched bundle IDs, installs via a root-owned `mktemp -d` staging directory with symlink
+  rejection, `codesign --verify --deep --strict` against bundle ID
+  `me.drewlevinson.casement.mic.driver` and the host's pinned Team ID (`7BVMD7TA97`), `root:wheel`
+  ownership, and `u=rwX,go=rX` permissions (stripping group/world write bits), never changes system
+  default audio devices, and restarts `coreaudiod` only after explicit confirmation in Host Settings
+  → Dictation. **HAL loopback trust boundary**: CoreAudio does not enforce per-app ACLs on
+  `AudioServerPlugIn` devices, so hiding the feed UID keeps it out of UI pickers rather than acting
+  as authentication against local processes running as the same user; `CasementMicDriver.c` enforces
+  at most one active `StartIO` feed writer client (`feedIOClientID`) and rejects concurrent second
+  writers and non-owner `StopIO` calls with `kAudioHardwareIllegalOperationError`. `VirtualMicOutput`
+  enforces a single writer lease per host (`.busy` for a second session, pushing refreshed
+  `.liveMicStatus` to subscribed desktop sessions when the lease is released without auto-resuming),
+  with a strict SPSC lock-free ring buffer and immediate silence on underrun, stop, timeout
+  (> 500 ms), screen lock, disconnect, or teardown. On the client, `LiveMicController` waits for
+  `.liveMicStatus(.active, streamID:)` matching its active `streamID`, uses a 6-packet drop-oldest
+  uplink queue drained by a single serial completion-driven pump (`ClientSession.sendLiveMicAudio`
+  awaiting `.contentProcessed`), enables iOS voice processing (`setVoiceProcessingEnabled(true)`) in
+  duplex `.playAndRecord` + `.voiceChat` mode via `AudioSessionCoordinator`, allows retrying from
+  the Session Panel after temporary failures (`.busy`, `.unavailable`, `.driverMissing`), is
+  strictly mutually exclusive with active `DictationController` recording (without clearing unsent
+  `.review` text), and stops immediately on backgrounding, PiP entry, App Lock, or disconnect
+  without auto-resuming. Live `coreaudiod` installation and end-to-end audio loopback still need a
+  hardware check on a Mac with the driver installed.

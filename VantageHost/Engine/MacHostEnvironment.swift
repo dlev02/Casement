@@ -33,7 +33,8 @@ nonisolated enum MacHostEnvironment {
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
                         naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
                         makeWindowSession: { MacWindowSession() },
-                        openSiri: { Task { @MainActor in openSiri() } })
+                        openSiri: { Task { @MainActor in openSiri() } },
+                        liveMic: VirtualMicOutput.shared)
     }
 
     /// Fingers as real touches: only where a touchscreen can be made (macOS 27 and the virtual HID

@@ -174,6 +174,24 @@ struct SessionPanel: View {
                 if !on { close() } // the dictation panel takes its place
             }
 
+            if !model.isInputOnly && !model.isWindowSession && model.session.hostOffersLiveMic {
+                let liveMic = model.liveMic
+                PanelToggle(title: "Live Mic",
+                            symbol: liveMic.isActive ? (liveMic.isMuted ? "mic.slash.fill" : "waveform.circle.fill") : "waveform.circle",
+                            isOn: liveMic.isActive,
+                            unavailableReason: liveMic.isActive ? nil : liveMic.unavailableReason,
+                            identifier: "session.panel.liveMic") {
+                    let wasActive = liveMic.isActive
+                    if wasActive {
+                        liveMic.stop()
+                    } else {
+                        liveMic.start()
+                        if liveMic.isActive { close() }
+                    }
+                    switched = ModifierTap(count: switched.count + 1, latched: !wasActive && liveMic.isActive)
+                }
+            }
+
             if !model.isInputOnly {
                 PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
                             isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
