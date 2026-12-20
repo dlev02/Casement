@@ -169,10 +169,17 @@ struct HostMenuView: View {
         let needsScreen = !controller.hasScreenPermission, needsInput = !controller.hasInputPermission
         let failed: String? = if case .error(let message) = controller.status { message } else { nil }
         let pairingBlocked = controller.pairingLockout != .open
-        if failed != nil || !controller.tailscaleRunning || needsScreen || needsInput || pairingBlocked {
+        if failed != nil || !controller.tailscaleRunning || needsScreen || needsInput || pairingBlocked || controller.canRestoreDisplay {
             GroupedSection(title: "Needs Attention") {
                 if let failed {
                     SettingsRow("Can't accept connections", subtitle: failed, symbol: "exclamationmark.triangle.fill", color: .red)
+                }
+                if controller.canRestoreDisplay {
+                    Button { controller.restoreDisplay() } label: {
+                        SettingsRow("Virtual display is still active", subtitle: "No device is connected.",
+                                    symbol: "display.trianglebadge.exclamationmark", color: .orange) { RowAction("Restore Display") }
+                    }
+                    .help("Remove Casement's virtual display and switch back to this Mac's screen.")
                 }
                 switch controller.pairingLockout {
                 case .open:

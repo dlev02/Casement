@@ -115,6 +115,15 @@ xcodebuild -exportArchive -archivePath "$out/Host.xcarchive" -exportPath "$out/e
   -exportOptionsPlist "$out/ExportOptions.plist" > "$out/export.log" 2>&1 \
   || { tail -30 "$out/export.log"; die "the export failed; see $out/export.log"; }
 app="$out/export/Casement Host.app"
+driver="$app/Contents/Resources/CasementMic.driver"
+[[ -d "$driver" ]] || die "missing embedded CasementMic.driver at $driver"
+[[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$driver/Contents/Info.plist")" == "me.drewlevinson.casement.mic.driver" ]] \
+  || die "unexpected bundle identifier in embedded CasementMic.driver"
+# Sign the nested CoreAudio HAL driver explicitly (no entitlements, Developer ID + hardened runtime
+# + timestamp) before sealing the enclosing app.
+codesign --force --sign "$identity" -o runtime --timestamp --preserve-metadata=identifier "$driver" \
+  || die "signing CasementMic.driver failed"
+codesign --verify --strict "$driver" || die "CasementMic.driver signature doesn't verify"
 
 if [[ -n "$profile" ]]; then
   step "Adding the virtual HID and shared Keychain entitlements and their profile"
@@ -140,12 +149,16 @@ if [[ -n "$profile" ]]; then
     || die "signing the app with the profile failed"
   scripts/check-host-profile.sh app "$app" "$profile" || die "the signed app and its profile don't agree"
 else
+  # Re-seal the enclosing app after explicitly signing CasementMic.driver, keeping its existing
+  # entitlements (without Virtual HID or shared Keychain group).
+  codesign --force --sign "$identity" -o runtime --timestamp --preserve-metadata=identifier,entitlements,flags "$app" \
+    || die "re-signing the app after CasementMic.driver failed"
   scripts/check-host-profile.sh plain "$app" || die "the app claims an entitlement that needs a profile"
 fi
 
 codesign --verify --deep --strict "$app" || die "the app's signature doesn't verify"
 sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
-for code in "$app" "$sparkle/Autoupdate" "$sparkle/Updater.app"; do
+for code in "$driver" "$app" "$sparkle/Autoupdate" "$sparkle/Updater.app"; do
   details=$(codesign -dvv "$code" 2>&1)
   [[ "$details" == *"Authority=Developer ID Application"* && "$details" == *"TeamIdentifier=$team"* ]] \
     || die "$code isn't signed with team $team's Developer ID"

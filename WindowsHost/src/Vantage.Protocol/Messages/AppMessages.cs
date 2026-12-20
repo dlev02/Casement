@@ -57,7 +57,7 @@ public sealed record AppIcon : IMessage
 
 /// <summary>
 /// Device → host (68): this session's window choices; null leaves one as it was. Gated on
-/// <c>HostCapabilities.windowFill</c>, <c>textFocus</c> or <c>cursorVisibility</c>.
+/// <c>HostCapabilities.windowFill</c>, <c>textFocus</c>, <c>cursorVisibility</c> or <c>windowButtons</c>.
 /// </summary>
 public sealed record WindowOptions : IMessage
 {
@@ -66,6 +66,8 @@ public sealed record WindowOptions : IMessage
     [JsonPropertyName("reportTextFocus")] public bool? ReportTextFocus { get; init; }
     /// <summary>Draw the pointer into the picture (<c>cursorVisibility</c>; the Mac host only).</summary>
     [JsonPropertyName("showsCursor")] public bool? ShowsCursor { get; init; }
+    /// <summary>Send <see cref="WindowButtonsSnapshot"/> (<c>windowButtons</c>; the Mac host only).</summary>
+    [JsonPropertyName("reportWindowButtons")] public bool? ReportWindowButtons { get; init; }
 }
 
 /// <summary>Host → device (78): the front app's focus moved into or out of a text field.</summary>
@@ -73,4 +75,48 @@ public sealed record TextFocus : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.TextFocus;
     [JsonPropertyName("isTextField")] public required bool IsTextField { get; init; }
+}
+
+[JsonConverter(typeof(StrictStringEnumConverter<WindowButtonKind>))]
+public enum WindowButtonKind
+{
+    [JsonStringEnumMemberName("close")] Close,
+    [JsonStringEnumMemberName("minimize")] Minimize,
+    [JsonStringEnumMemberName("zoom")] Zoom,
+}
+
+public sealed record WindowButton
+{
+    [JsonPropertyName("kind")] public required WindowButtonKind Kind { get; init; }
+    [JsonPropertyName("x")] public required double X { get; init; }
+    [JsonPropertyName("y")] public required double Y { get; init; }
+    [JsonPropertyName("width")] public required double Width { get; init; }
+    [JsonPropertyName("height")] public required double Height { get; init; }
+    [JsonPropertyName("enabled")] public required bool Enabled { get; init; }
+    [JsonPropertyName("isFullScreen")] public bool? IsFullScreen { get; init; }
+}
+
+public sealed record WindowButtonCluster
+{
+    [JsonPropertyName("token")] public required string Token { get; init; }
+    [JsonPropertyName("buttons")] public required IReadOnlyList<WindowButton> Buttons { get; init; }
+}
+
+/// <summary>Host → device (87): front-to-back visible traffic-light clusters on the captured display.</summary>
+public sealed record WindowButtonsSnapshot : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.WindowButtons;
+    [JsonPropertyName("displayID")] public required uint DisplayID { get; init; }
+    [JsonPropertyName("revision")] public required ulong Revision { get; init; }
+    [JsonPropertyName("windows")] public required IReadOnlyList<WindowButtonCluster> Windows { get; init; }
+}
+
+/// <summary>Device → host (88): asks the host to perform <c>AXPress</c> on a window button.</summary>
+public sealed record WindowButtonAction : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.WindowButtonAction;
+    [JsonPropertyName("token")] public required string Token { get; init; }
+    [JsonPropertyName("revision")] public required ulong Revision { get; init; }
+    [JsonPropertyName("displayID")] public required uint DisplayID { get; init; }
+    [JsonPropertyName("button")] public required WindowButtonKind Button { get; init; }
 }

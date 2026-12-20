@@ -269,6 +269,90 @@ struct SessionHintNotice: View {
     }
 }
 
+/// Unmistakable floating indicator shown at the top of the session while Live Mic is starting or
+/// streaming this device's microphone into Casement Microphone on the Mac.
+struct LiveMicPill: View {
+    @Bindable var liveMic: LiveMicController
+
+    private var statusText: String {
+        if liveMic.state == .starting { return "Starting Live Mic…" }
+        if liveMic.isMuted { return "Live Mic Muted" }
+        return "Live Mic"
+    }
+
+    private var levelColor: Color {
+        if liveMic.state == .starting { return .orange }
+        if liveMic.isMuted { return .secondary }
+        return .red
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(levelColor)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+
+            if liveMic.state == .live {
+                LiveMicLevelMeter(level: liveMic.isMuted ? 0 : liveMic.level)
+                    .frame(width: 24, height: 14)
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityHidden(true)
+            }
+
+            Text(statusText)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+
+            Button {
+                liveMic.toggleMute()
+            } label: {
+                Image(systemName: liveMic.isMuted ? "mic.slash.fill" : "mic.fill")
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.onCard)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(liveMic.isMuted ? "Unmute Live Mic" : "Mute Live Mic")
+            .accessibilityIdentifier("session.liveMic.mute")
+
+            Button("Stop") {
+                liveMic.stop()
+            }
+            .buttonStyle(.onCardProminent)
+            .controlSize(.small)
+            .accessibilityLabel("Stop Live Mic")
+            .accessibilityIdentifier("session.liveMic.stop")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .platformGlass(in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.liveMic.pill")
+        .announcing(liveMic.state == .live ? "Live Mic is active" : "Starting Live Mic")
+    }
+}
+
+private struct LiveMicLevelMeter: View {
+    let level: Float
+    private static let weights: [Float] = [0.55, 0.9, 1.0, 0.7]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<Self.weights.count, id: \.self) { index in
+                let height = max(3, CGFloat(min(1, level * Self.weights[index])) * 14)
+                Capsule()
+                    .fill(level > 0.03 ? Color.red : Color.secondary.opacity(0.45))
+                    .frame(width: 3, height: height)
+            }
+        }
+        .animation(.linear(duration: 0.08), value: level)
+    }
+}
+
 /// Screen Sharing typing the password when no status banner is up to show it (a sleeping Mac's
 /// display hides the banner); otherwise the banner shows it in place of its button.
 struct ScreenSharingTypingBadge: View {

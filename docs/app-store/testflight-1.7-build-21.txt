@@ -1,0 +1,19 @@
+Casement 1.7 (21): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.22 on Mac (Windows Host 1.20 remains current): https://github.com/dlev02/Casement/releases/tag/host-1.22
+
+NEW IN BUILD 21
+- Picture in Picture on iPhone and iPad: keep a live floating window of your computer when switching apps. Starts automatically when leaving Casement (Settings > Connection > Picture in Picture) or from the session panel, and stops right away when App Lock engages.
+- Live Mic (with Mac Host 1.22): stream your iPhone or iPad microphone into Casement Microphone on your Mac from the session panel. Shows a floating pill with a live level meter, Mute, and Stop. Stops automatically when you leave the app, enter Picture in Picture, lock the app, start dictation, or disconnect.
+- Enlarged Mac window buttons in Direct Touch (with Mac Host 1.22): tap near a window's red, yellow, or green buttons to open a larger floating bubble for Close, Minimize, and Zoom or Exit Full Screen.
+- Better iPad pointer and touch feel: hover highlights on the session panel and control strip, a new Hover Moves Pointer toggle under Settings > Controls > Apple Pencil, and more reliable two-finger tap right-clicks in Direct Touch.
+- Cleaner disconnects: disconnecting on purpose removes the Mac's virtual display right away, and the session panel's Disconnect button is now red. Mac connections also start faster.
+
+WHAT TO TEST
+1. Update your Mac to Casement Host 1.22, connect from iPad, and check startup speed. Disconnect from the red button in the session panel and confirm the virtual display disappears immediately (and check Restore Display under Needs Attention if one is ever left behind).
+2. Switch away from Casement on iPad to verify Picture in Picture opens automatically, keeps streaming smoothly (including when Mac audio is turned off or after dictation), and closes when App Lock triggers.
+3. In Direct Touch on iPad, tap near a Mac window's traffic lights to open the enlarged bubble, try both tap-then-tap and slide-and-release, and check two-finger tap right-clicks (with and without Mac Touchscreen on).
+4. With a trackpad or mouse and Apple Pencil, check hover highlights across the session panel and control strip, and toggle Settings > Controls > Apple Pencil > Hover Moves Pointer off and on.
+5. In Casement Host Settings > Dictation, check Casement Microphone status, then open Live Mic from the iPad session panel and test level meter, Mute/Unmute, Stop, switching apps or entering PiP, and selecting Casement Microphone in a Mac app.
+
+Report anything broken from Settings > Report a Problem.

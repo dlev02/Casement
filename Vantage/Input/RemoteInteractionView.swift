@@ -32,6 +32,12 @@ final class RemoteInteractionView: UIView {
     var onPencilAction: ((PencilAction) -> Void)?
     var pencilSqueezeAction: PencilAction = .collapseControls
     var pencilDoubleTapAction: PencilAction = .rightClick
+    var pencilHoverMovesPointer = true {
+        didSet {
+            guard pencilHoverMovesPointer != oldValue, !pencilHoverMovesPointer else { return }
+            endPencilHoverImmediately()
+        }
+    }
 
     /// Felt when a gesture turns into a mouse press or click: a long press and multi-finger taps.
     /// Plain taps, pointer motion, and scrolling never buzz.
@@ -47,6 +53,8 @@ final class RemoteInteractionView: UIView {
     private var stylusLeave: DispatchWorkItem?
     /// Ends the Pencil's hover a moment after it leaves (`handlePencilHover`).
     private var pencilHoverEnd: DispatchWorkItem?
+    private var lastPencilHoverLocation: CGPoint?
+    private var isPencilStylusHoverActive = false
 
     /// The Pencil canvas: the host takes Pencil samples with pressure and tilt
     /// (`HostCapabilities.stylus`), so strokes skip the tap, pan and long-press recognizers and go
@@ -81,8 +89,35 @@ final class RemoteInteractionView: UIView {
 
     /// Fingers on the picture that the Mac has (or is about to have) as touches.
     private var fingerTouches = FingerTouches()
+    /// Arbitrates clean two-finger taps ahead of raw `FingerTouches` delivery.
+    private var tapArbiter = TwoFingerTapArbiter()
+    /// Flushes buffered two-finger-tap candidates if they time out without completing a tap.
+    private var bufferedFingerFlush: DispatchWorkItem?
     /// Sends fingers held back at the screen's edge once they've stayed long enough.
     private var heldFingerRelease: DispatchWorkItem?
+
+    /// Enlarged traffic-lights bubble state and touch ownership (Direct Touch only).
+    var windowButtonsSnapshot: WindowButtonsSnapshot?
+    var activeDisplayID: UInt32? {
+        didSet {
+            if activeDisplayID != oldValue { cancelTrafficLights() }
+        }
+    }
+    var windowButtonsActive = false {
+        didSet {
+            if !windowButtonsActive && oldValue { cancelTrafficLights() }
+        }
+    }
+    var onTrafficLightsBubbleChange: ((TrafficLightsBubbleState?) -> Void)?
+    var onWindowButtonAction: ((WindowButtonAction) -> Void)?
+    private var trafficLights = TrafficLightsInteraction()
+    private var claimedTrafficLightTouchID: ObjectIdentifier?
+    private var claimedTrafficLightBegan: TwoFingerTapArbiter.BeganFinger?
+    private var activeDirectTouches: Set<ObjectIdentifier> = []
+
+    func syncTrafficLightsBubbleState(_ external: TrafficLightsBubbleState?) {
+        trafficLights.sync(externalState: external)
+    }
     #endif
 
     /// ⌃⌥⌘S from a hardware keyboard: Select Text (`ScreenSessionModel.toggleSelectText`). It never
@@ -101,6 +136,7 @@ final class RemoteInteractionView: UIView {
                 releaseHeldKeys()
                 #if os(iOS)
                 cancelFingerTouches()
+                cancelTrafficLights()
                 #endif
             } else if window != nil {
                 _ = becomeFirstResponder()
@@ -232,6 +268,7 @@ final class RemoteInteractionView: UIView {
                 MainActor.assumeIsolated {
                     self?.releaseHeldKeys()
                     self?.cancelFingerTouches()
+                    self?.cancelTrafficLights()
                 }
             },
         ]
@@ -488,6 +525,16 @@ final class RemoteInteractionView: UIView {
         return pointsWhereItLands && !input.pointerMapping.takesTouch(at: touch.location(in: self))
     }
 
+    private func isDirectPointAwayFromPicture(_ point: CGPoint) -> Bool {
+        guard !isTrackpadSurface else { return false }
+        #if os(iOS)
+        let pointsWhereItLands = input.mode == .direct || fingersTouchBesidePointer
+        #else
+        let pointsWhereItLands = true
+        #endif
+        return pointsWhereItLands && !input.pointerMapping.takesTouch(at: point)
+    }
+
     private static let fingerTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     private static let directTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue),
                                            NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -501,8 +548,12 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handleTwoFingerTap(_ recognizer: UITapGestureRecognizer) {
+        let location = recognizer.location(in: self)
+        if pointsAbsolutely {
+            guard input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers) else { return }
+        }
         input.click(button: .right, modifiers: heldModifiers)
-        haptics.play(.secondaryClick, at: recognizer.location(in: self))
+        haptics.play(.secondaryClick, at: location)
     }
 
     @objc private func handleThreeFingerTap(_ recognizer: UITapGestureRecognizer) {
@@ -786,15 +837,33 @@ final class RemoteInteractionView: UIView {
         addGestureRecognizer(pencilHover)
     }
 
+    private func endPencilHoverImmediately() {
+        pencilHoverEnd?.cancel()
+        pencilHoverEnd = nil
+        input.isPencilHovering = false
+        if stylusEnabled, isPencilStylusHoverActive {
+            isPencilStylusHoverActive = false
+            stylusLeave?.cancel()
+            stylusLeave = nil
+            let point = lastPencilHoverLocation ?? input.cursorPoint
+            input.stylus(viewPoint: point, phase: .leave, pressure: 0, altitude: .pi / 2, azimuth: 0, modifiers: heldModifiers)
+        }
+        lastPencilHoverLocation = nil
+    }
+
     @objc private func handlePencilHover(_ recognizer: UIHoverGestureRecognizer) {
+        guard pencilHoverMovesPointer else { return }
         // The pointer shows while the Pencil hovers, and for a moment after, so it doesn't blink
         // out at every stroke's touch-down.
+        let location = recognizer.location(in: self)
         switch recognizer.state {
         case .began, .changed:
             pencilHoverEnd?.cancel()
+            lastPencilHoverLocation = location
             input.isPencilHovering = true
         case .ended, .cancelled, .failed:
             pencilHoverEnd?.cancel()
+            lastPencilHoverLocation = nil
             let end = DispatchWorkItem { [weak self] in self?.input.isPencilHovering = false }
             pencilHoverEnd = end
             DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: end)
@@ -805,24 +874,27 @@ final class RemoteInteractionView: UIView {
             switch recognizer.state {
             case .began, .changed:
                 stylusLeave?.cancel()
-                input.stylus(viewPoint: recognizer.location(in: self), phase: .hover, pressure: 0, altitude: recognizer.altitudeAngle,
+                isPencilStylusHoverActive = true
+                input.stylus(viewPoint: location, phase: .hover, pressure: 0, altitude: recognizer.altitudeAngle,
                              azimuth: recognizer.azimuthAngle(in: self), modifiers: heldModifiers)
             case .ended, .cancelled:
                 // Out of range, or about to touch down (a touch follows at once and cancels this).
-                scheduleStylusLeave(at: recognizer.location(in: self))
+                isPencilStylusHoverActive = false
+                scheduleStylusLeave(at: location)
             default:
                 break
             }
             return
         }
         guard recognizer.state == .began || recognizer.state == .changed else { return }
-        input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: heldModifiers)
+        input.moveAbsolute(viewPoint: location, action: .move, modifiers: heldModifiers)
     }
 
     /// Sends every coalesced Pencil sample on pen-down motion so drawing strokes keep Apple
     /// Pencil's full 240 Hz fidelity.
     private func sendStylus(_ touch: UITouch, phase: StylusPhase, event: UIEvent?) {
         stylusLeave?.cancel()
+        if phase == .down { isPencilStylusHoverActive = false }
         let samples = phase == .move ? (event?.coalescedTouches(for: touch) ?? [touch]) : [touch]
         for sample in samples {
             let pressure = sample.maximumPossibleForce > 0 ? Double(sample.force / sample.maximumPossibleForce) : (phase == .up ? 0 : 0.5)
@@ -858,7 +930,9 @@ final class RemoteInteractionView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         #if os(iOS)
-        let touches = fingersBegan(touches)
+        let afterTrafficLights = handleTrafficLightsBegan(touches)
+        guard !afterTrafficLights.isEmpty else { return }
+        let touches = fingersBegan(afterTrafficLights)
         guard !touches.isEmpty else { return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
@@ -876,7 +950,9 @@ final class RemoteInteractionView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         #if os(iOS)
-        let touches = fingersMoved(touches)
+        let afterTrafficLights = handleTrafficLightsMoved(touches)
+        guard !afterTrafficLights.isEmpty else { return }
+        let touches = fingersMoved(afterTrafficLights)
         guard !touches.isEmpty else { return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
@@ -892,7 +968,9 @@ final class RemoteInteractionView: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         #if os(iOS)
-        let touches = fingersEnded(touches)
+        let afterTrafficLights = handleTrafficLightsEnded(touches)
+        guard !afterTrafficLights.isEmpty else { return }
+        let touches = fingersEnded(afterTrafficLights)
         guard !touches.isEmpty else { return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
@@ -916,7 +994,9 @@ final class RemoteInteractionView: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         #if os(iOS)
-        let touches = fingersCancelled(touches)
+        let afterTrafficLights = handleTrafficLightsCancelled(touches)
+        guard !afterTrafficLights.isEmpty else { return }
+        let touches = fingersCancelled(afterTrafficLights)
         guard !touches.isEmpty else { return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
@@ -965,7 +1045,10 @@ final class RemoteInteractionView: UIView {
         super.didMoveToWindow()
         onWindowChange?(window)
         watchHardwareKeyboard()
-        if window == nil { cancelFingerTouches() }
+        if window == nil {
+            cancelFingerTouches()
+            cancelTrafficLights()
+        }
         guard !isTrackpadSurface else { return }
         if window == nil {
             sideButtons = nil
@@ -979,6 +1062,199 @@ final class RemoteInteractionView: UIView {
         if isDown { input.press(button: button, modifiers: heldModifiers) } else { input.release(button: button, modifiers: heldModifiers) }
     }
 
+    // MARK: Enlarged traffic-lights bubble (Direct Touch)
+
+    private var currentTrafficLightsInsets: TrafficLightsInsets {
+        TrafficLightsInsets(top: safeAreaInsets.top, leading: safeAreaInsets.left,
+                            bottom: safeAreaInsets.bottom, trailing: safeAreaInsets.right)
+    }
+
+    private func claimTrafficLightIfNeeded(_ touch: UITouch) -> Bool {
+        guard !isTrackpadSurface, !isFrozen, touch.type == .direct else { return false }
+        let key = ObjectIdentifier(touch)
+        if claimedTrafficLightTouchID == key { return true }
+        guard claimedTrafficLightTouchID == nil else { return false }
+        guard windowButtonsActive || (trafficLights.state != nil && trafficLights.state?.isTrackingSlide == false) else {
+            return false
+        }
+        // Only intercept single-finger starts outside system-edge swipe zones.
+        let otherActive = activeDirectTouches.contains { $0 != key }
+        guard !otherActive, fingerTouches.isEmpty, !tapArbiter.isBuffering else { return false }
+        let point = touch.location(in: self)
+        guard !startsAtSystemEdge(point) else { return false }
+        let decision = trafficLights.begin(
+            at: point,
+            snapshot: windowButtonsActive ? windowButtonsSnapshot : nil,
+            activeDisplayID: activeDisplayID,
+            mapping: input.pointerMapping,
+            viewport: bounds,
+            safeInsets: currentTrafficLightsInsets
+        )
+        switch decision {
+        case .none:
+            return false
+        case .opened(let bubble):
+            claimedTrafficLightTouchID = key
+            claimedTrafficLightBegan = TwoFingerTapArbiter.BeganFinger(
+                key: key,
+                point: point,
+                atSystemEdge: startsAtSystemEdge(point)
+            )
+            haptics.prepare()
+            onTrafficLightsBubbleChange?(bubble)
+            return true
+        case .updated(let bubble, _):
+            claimedTrafficLightTouchID = key
+            onTrafficLightsBubbleChange?(bubble)
+            return true
+        case .perform(let action):
+            claimedTrafficLightTouchID = key
+            onTrafficLightsBubbleChange?(nil)
+            onWindowButtonAction?(action)
+            return true
+        case .dismissed:
+            claimedTrafficLightTouchID = key
+            onTrafficLightsBubbleChange?(nil)
+            return true
+        case .leftOpen(let bubble):
+            claimedTrafficLightTouchID = key
+            onTrafficLightsBubbleChange?(bubble)
+            return true
+        }
+    }
+
+    private func handleTrafficLightsBegan(_ touches: Set<UITouch>) -> Set<UITouch> {
+        let direct = touches.filter { $0.type == .direct }
+        guard !direct.isEmpty else { return touches }
+        var remaining = touches
+        let hadActiveDirect = !activeDirectTouches.isEmpty
+
+        if let claimed = claimedTrafficLightTouchID {
+            let newOther = direct.filter { ObjectIdentifier($0) != claimed }
+            if !newOther.isEmpty {
+                // A second finger landed: cancel the active traffic-lights tracking/bubble immediately.
+                // If the first finger was only tentatively claimed (no deliberate slide/release yet),
+                // replay BOTH touches (preserving original contact IDs and positions) to the touch
+                // arbiter instead of swallowing them.
+                let wasTentative = trafficLights.state?.isTrackingSlide == true && !trafficLights.hasSlidDeliberately
+                let firstFinger = claimedTrafficLightBegan
+                cancelTrafficLights()
+                if takesFingersAsTouches, wasTentative {
+                    var replayBegan: [TwoFingerTapArbiter.BeganFinger] = []
+                    if let firstFinger,
+                       !direct.contains(where: { ObjectIdentifier($0) == firstFinger.key }),
+                       !isDirectPointAwayFromPicture(firstFinger.point) {
+                        replayBegan.append(firstFinger)
+                        activeDirectTouches.insert(firstFinger.key)
+                    }
+                    for touch in direct {
+                        let key = ObjectIdentifier(touch)
+                        activeDirectTouches.insert(key)
+                        guard !touchStartsAwayFromPicture(touch) else { continue }
+                        let point = touch.location(in: self)
+                        replayBegan.append(TwoFingerTapArbiter.BeganFinger(
+                            key: key,
+                            point: point,
+                            atSystemEdge: startsAtSystemEdge(point)
+                        ))
+                    }
+                    if !replayBegan.isEmpty {
+                        let decision = tapArbiter.update(began: replayBegan, hasActiveRawTouches: !fingerTouches.isEmpty)
+                        applyArbiterDecision(decision, fallbackBegan: replayBegan)
+                    }
+                    return touches.subtracting(direct)
+                }
+                for touch in direct { activeDirectTouches.insert(ObjectIdentifier(touch)) }
+                return touches
+            }
+            for touch in direct where ObjectIdentifier(touch) == claimed {
+                remaining.remove(touch)
+                activeDirectTouches.insert(claimed)
+            }
+            return remaining
+        }
+
+        if !hadActiveDirect, direct.count == 1, let single = direct.first, claimTrafficLightIfNeeded(single) {
+            activeDirectTouches.insert(ObjectIdentifier(single))
+            remaining.remove(single)
+            return remaining
+        }
+
+        if trafficLights.state != nil {
+            cancelTrafficLights()
+        }
+        for touch in direct { activeDirectTouches.insert(ObjectIdentifier(touch)) }
+        return remaining
+    }
+
+    private func handleTrafficLightsMoved(_ touches: Set<UITouch>) -> Set<UITouch> {
+        guard let claimed = claimedTrafficLightTouchID,
+              let touch = touches.first(where: { ObjectIdentifier($0) == claimed }) else {
+            return touches
+        }
+        let point = touch.location(in: self)
+        switch trafficLights.move(to: point) {
+        case .updated(let bubble, let highlightedChanged):
+            if highlightedChanged, bubble.highlightedButton != nil {
+                haptics.play(.changeApplied, at: point)
+            }
+            onTrafficLightsBubbleChange?(bubble)
+        default:
+            break
+        }
+        return touches.subtracting([touch])
+    }
+
+    private func handleTrafficLightsEnded(_ touches: Set<UITouch>) -> Set<UITouch> {
+        for touch in touches where touch.type == .direct {
+            activeDirectTouches.remove(ObjectIdentifier(touch))
+        }
+        guard let claimed = claimedTrafficLightTouchID,
+              let touch = touches.first(where: { ObjectIdentifier($0) == claimed }) else {
+            return touches
+        }
+        claimedTrafficLightTouchID = nil
+        claimedTrafficLightBegan = nil
+        let point = touch.location(in: self)
+        switch trafficLights.end(at: point) {
+        case .perform(let action):
+            onTrafficLightsBubbleChange?(nil)
+            onWindowButtonAction?(action)
+        case .leftOpen(let bubble):
+            onTrafficLightsBubbleChange?(bubble)
+        case .dismissed:
+            onTrafficLightsBubbleChange?(nil)
+        default:
+            break
+        }
+        return touches.subtracting([touch])
+    }
+
+    private func handleTrafficLightsCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
+        for touch in touches where touch.type == .direct {
+            activeDirectTouches.remove(ObjectIdentifier(touch))
+        }
+        guard let claimed = claimedTrafficLightTouchID,
+              let touch = touches.first(where: { ObjectIdentifier($0) == claimed }) else {
+            return touches
+        }
+        claimedTrafficLightTouchID = nil
+        claimedTrafficLightBegan = nil
+        _ = trafficLights.cancel()
+        onTrafficLightsBubbleChange?(nil)
+        return touches.subtracting([touch])
+    }
+
+    private func cancelTrafficLights() {
+        claimedTrafficLightTouchID = nil
+        claimedTrafficLightBegan = nil
+        activeDirectTouches.removeAll()
+        if trafficLights.state != nil {
+            _ = trafficLights.cancel()
+            onTrafficLightsBubbleChange?(nil)
+        }
+    }
+
     // MARK: Fingers as touches (Mac Touchscreen)
 
     /// Fingers landing while they go to a Mac as touches; returns the touches left for the usual
@@ -989,40 +1265,122 @@ final class RemoteInteractionView: UIView {
         guard !fingers.isEmpty else { return touches }
         let began = fingers.filter { !touchStartsAwayFromPicture($0) }.map { touch in
             let point = touch.location(in: self)
-            return (key: ObjectIdentifier(touch), point: point, atSystemEdge: startsAtSystemEdge(point))
+            return TwoFingerTapArbiter.BeganFinger(key: ObjectIdentifier(touch), point: point, atSystemEdge: startsAtSystemEdge(point))
         }
-        sendFingers(fingerTouches.update(began: began))
-        if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
+        guard !began.isEmpty else { return touches.subtracting(fingers) }
+        let decision = tapArbiter.update(began: began, hasActiveRawTouches: !fingerTouches.isEmpty)
+        applyArbiterDecision(decision, fallbackBegan: began)
         return touches.subtracting(fingers)
     }
 
     private func fingersMoved(_ touches: Set<UITouch>) -> Set<UITouch> {
-        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
-        sendFingers(fingerTouches.update(moved: fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }))
+        let moved = fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }
+        if tapArbiter.isBuffering {
+            let buffered = moved.filter { tapArbiter.tracks($0.key) }
+            let raw = moved.filter { fingerTouches.tracks($0.key) }
+            if !buffered.isEmpty {
+                applyArbiterDecision(tapArbiter.update(moved: buffered))
+            }
+            if !raw.isEmpty {
+                sendFingers(fingerTouches.update(moved: raw))
+            }
+        } else {
+            sendFingers(fingerTouches.update(moved: moved))
+        }
         return touches.subtracting(fingers)
     }
 
     private func fingersEnded(_ touches: Set<UITouch>) -> Set<UITouch> {
-        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
-        sendFingers(fingerTouches.update(ended: fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }))
+        let ended = fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }
+        if tapArbiter.isBuffering {
+            let buffered = ended.filter { tapArbiter.tracks($0.key) }
+            let raw = ended.filter { fingerTouches.tracks($0.key) }
+            if !buffered.isEmpty {
+                applyArbiterDecision(tapArbiter.update(ended: buffered))
+            }
+            if !raw.isEmpty {
+                sendFingers(fingerTouches.update(ended: raw))
+            }
+        } else {
+            sendFingers(fingerTouches.update(ended: ended))
+        }
         return touches.subtracting(fingers)
     }
 
     /// A system gesture took them: the Mac lets go without a tap.
     private func fingersCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
-        let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
+        let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
-        sendFingers(fingerTouches.update(cancelled: fingers.map { ObjectIdentifier($0) }))
+        let cancelled = fingers.map { ObjectIdentifier($0) }
+        if tapArbiter.isBuffering {
+            let buffered = cancelled.filter { tapArbiter.tracks($0) }
+            let raw = cancelled.filter { fingerTouches.tracks($0) }
+            if !buffered.isEmpty {
+                applyArbiterDecision(tapArbiter.update(cancelled: buffered))
+            }
+            if !raw.isEmpty {
+                sendFingers(fingerTouches.update(cancelled: raw))
+            }
+        } else {
+            sendFingers(fingerTouches.update(cancelled: cancelled))
+        }
         return touches.subtracting(fingers)
     }
 
     /// Every finger the Mac still has, cancelled: the view left the screen, something came in
     /// front of the session, or the host stopped taking touches.
     private func cancelFingerTouches() {
+        bufferedFingerFlush?.cancel()
+        bufferedFingerFlush = nil
+        tapArbiter.reset()
         heldFingerRelease?.cancel()
         sendFingers(fingerTouches.cancelAll())
+    }
+
+    private func applyArbiterDecision(_ decision: TwoFingerTapArbiter.Decision,
+                                      fallbackBegan: [TwoFingerTapArbiter.BeganFinger] = []) {
+        switch decision {
+        case .passThrough:
+            guard !fallbackBegan.isEmpty else { return }
+            let mapped = fallbackBegan.map { (key: $0.key, point: $0.point, atSystemEdge: $0.atSystemEdge) }
+            sendFingers(fingerTouches.update(began: mapped))
+            if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
+        case .buffered(let flushAfter):
+            scheduleBufferedFingerFlush(after: flushAfter)
+        case .replay(let steps):
+            bufferedFingerFlush?.cancel()
+            bufferedFingerFlush = nil
+            for step in steps {
+                let mapped = step.began.map { (key: $0.key, point: $0.point, atSystemEdge: $0.atSystemEdge) }
+                let events = fingerTouches.update(began: mapped, moved: step.moved, ended: step.ended, cancelled: step.cancelled, now: step.at)
+                sendFingers(events)
+            }
+            if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
+        case .rightClick(let midpoint):
+            bufferedFingerFlush?.cancel()
+            bufferedFingerFlush = nil
+            guard input.moveAbsolute(viewPoint: midpoint, action: .move, modifiers: heldModifiers) else { return }
+            input.click(button: .right, modifiers: heldModifiers)
+            haptics.play(.secondaryClick, at: midpoint)
+        case .drop:
+            bufferedFingerFlush?.cancel()
+            bufferedFingerFlush = nil
+        }
+    }
+
+    private func scheduleBufferedFingerFlush(after delay: Duration) {
+        bufferedFingerFlush?.cancel()
+        let seconds = max(0, Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.applyArbiterDecision(self.tapArbiter.flushIfExpired())
+        }
+        bufferedFingerFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     private func scheduleHeldFingerRelease() {
@@ -1131,10 +1489,27 @@ final class RemoteInteractionView: UIView {
 }
 
 extension RemoteInteractionView: UIGestureRecognizerDelegate {
+    private func isMultiTouchRecognizer(_ recognizer: UIGestureRecognizer) -> Bool {
+        if let tap = recognizer as? UITapGestureRecognizer { return tap.numberOfTouchesRequired > 1 }
+        if let pan = recognizer as? UIPanGestureRecognizer { return pan.minimumNumberOfTouches > 1 }
+        return false
+    }
+
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if touch.type == .direct, takesFingersAsTouches, fingerRecognizers.contains(where: { $0 === recognizer }) { return false }
-        guard pictureTouchRecognizers.contains(where: { $0 === recognizer }) else { return true }
-        return !touchStartsAwayFromPicture(touch)
+        if pictureTouchRecognizers.contains(where: { $0 === recognizer }), touchStartsAwayFromPicture(touch) { return false }
+        #if os(iOS)
+        if touch.type == .direct {
+            if let claimed = claimedTrafficLightTouchID, ObjectIdentifier(touch) != claimed {
+                cancelTrafficLights()
+                return true
+            }
+            if !isMultiTouchRecognizer(recognizer), claimTrafficLightIfNeeded(touch) {
+                return false
+            }
+        }
+        #endif
+        return true
     }
 }
 

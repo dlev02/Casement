@@ -303,6 +303,7 @@ extension SettingsSearchItem {
             .init("Middle Button", .controls, section: "Mouse", keywords: "mouse buttons wheel click"),
             .init("Back Button", .controls, section: "Mouse", keywords: "mouse side buttons"),
             .init("Forward Button", .controls, section: "Mouse", keywords: "mouse side buttons"),
+            .init("Hover Moves Pointer", .controls, section: "Apple Pencil", keywords: "pencil hover pointer cursor"),
             .init("Squeeze", .controls, section: "Apple Pencil", keywords: "pencil pro"),
             .init("Double-Tap", .controls, section: "Apple Pencil", keywords: "pencil double tap"),
         ]
@@ -332,6 +333,7 @@ extension SettingsSearchItem {
         #if os(iOS)
         items += [
             .init("Stay Connected After Leaving", .connection, keywords: "background switch apps keep session"),
+            .init("Picture in Picture", .connection, keywords: "pip floating window background multitasking video"),
             .init("Offer to Send What I Copy", .connection, section: "Clipboard", keywords: "clipboard copy paste send"),
             .init("Paste from Other Apps", .connection, section: "Clipboard", keywords: "clipboard paste permission allow"),
         ]

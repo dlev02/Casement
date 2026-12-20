@@ -93,6 +93,9 @@ final class HostController {
     private(set) var lastConnectionEndedAt: Date?
     /// A FileVault unlock key is waiting for the next restart, so don't ask again.
     private(set) var safeRestartStaged = false
+    /// True when a Casement virtual display (native or BetterDisplay fallback) is still active
+    /// while no session holds it.
+    private(set) var canRestoreDisplay = false
 
     /// This Mac's name as Sharing settings has it ("Alex's MacBook Pro"); never `Host.current()`,
     /// which can block on DNS.
@@ -220,6 +223,13 @@ final class HostController {
         refreshTailscale()
         monitorPermissions()
         observeDisplayChanges()
+        if !HostOptions.shared.syntheticCapture {
+            Task {
+                await VirtualDisplayManager.shared.setStateObserver { [weak self] lingering in
+                    Task { @MainActor in self?.canRestoreDisplay = lingering }
+                }
+            }
+        }
         ScreenCurtain.shared.onWindowsChanged = { [weak self] in
             let sessions = self?.sessions ?? []
             await withTaskGroup(of: Void.self) { group in
@@ -529,6 +539,11 @@ final class HostController {
     /// Disconnect on a connected device's row: the session ends and the device is told.
     func disconnect(_ device: ConnectedDevice) {
         Task { await device.session.endFromThisMac() }
+    }
+
+    /// Removes a lingering virtual display when no active session holds it.
+    func restoreDisplay() {
+        Task { await VirtualDisplayManager.shared.restoreDisplayIfUnused() }
     }
 
     /// The menu's live numbers, once a second for as long as the calling view's task runs (the

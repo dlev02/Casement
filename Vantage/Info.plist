@@ -48,6 +48,12 @@
 	<array>
 		<string>me.drewlevinson.casement.transfers.*</string>
 	</array>
+	<!-- Picture in Picture (iOS/iPadOS) keeps the live desktop and optional audio running when
+	     Casement moves into the background. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<!-- Local network connections: computers running Casement Host with Local Network
 	     Connections on advertise this service; the device matches them by key fingerprint. -->
 	<key>NSBonjourServices</key>

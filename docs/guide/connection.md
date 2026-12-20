@@ -412,10 +412,23 @@ choose a display. The browser relay speaks a separate protocol and never enters 
     shape, the old helper is torn down and creation is retried once. Captures restarting by display
     id on Casement's own virtual display retain it (`VirtualDisplayManager.retain`) rather than
     releasing it, and `MacScreen.resolve` refreshes `SCShareableContent` after provisioning before
-    falling back so a failed provision never tries to capture a vanished display id.
-    The display goes immediately on an explicit disconnect (`.disconnect`, Disconnect in the menu,
-    or removing the device) and `releaseGrace` (60 s) after an unexpected drop or handoff (`HostScreen.
-    sessionEnded`), and the display that was main before is main again. `ScreenCapture.stop()` and
+    falling back so a failed provision never tries to capture a vanished display id. `MacScreen`
+    passes the final resolved `SCShareableContent` snapshot (displays, applications, and windows)
+    once to `ScreenCapture.start` for the same session and display, avoiding a duplicate
+    enumeration on cold connect; `ScreenCapture` falls back to a fresh enumeration if exclusions
+    changed, curtain windows are missing, or starting with the reused snapshot fails.
+    The display goes immediately on an explicit disconnect (`.disconnect` sent with TCP FIN via
+    `MessageChannel.sendAndClose`, Disconnect in the menu, or removing the device) and
+    `releaseGrace` (60 s) after an unexpected drop, background suspension, or handoff
+    (`HostScreen.sessionEnded`), and the display that was main before is main again. Immediate
+    teardown intent is scoped to the current ownership generation (`VirtualDisplayOwnership`):
+    duplicate releases from already-released holders are ignored, repeated `provision`/`retain`
+    calls from an existing holder preserve it, and a brand-new successor session resets it so it
+    keeps its full reconnect grace. `HostMenuView` shows **Restore Display** under Needs Attention
+    whenever a native or BetterDisplay virtual display remains active with no session holding it
+    (`VirtualDisplayManager.restoreDisplayIfUnused`). `ReceivePump` drains any complete frames
+    accompanied by a receive error before surfacing the error so a queued `.disconnect` is never
+    dropped. `ScreenCapture.stop()` and
     `AudioCapture.stop()` bound `SCStream.stopCapture()` to 2 s so a stalled ScreenCaptureKit stop can
     never wedge `HostSession.teardown()` or leave the virtual display stranded as main.
     `VideoEncoder.stop()` never waits either: it stops answering at once and invalidates the

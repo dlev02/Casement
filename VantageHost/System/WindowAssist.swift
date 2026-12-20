@@ -23,10 +23,51 @@ import os
 @MainActor final class WindowAssist {
     static let shared = WindowAssist()
 
+    private nonisolated final class HolderRevocation: Sendable {
+        let generation = Atomic<UInt64>(0)
+    }
+
     private struct Wants {
         var fill = false
         var focus = false
+        var buttons = false
+        var buttonDisplay: DisplayInfo?
+        var buttonRevision: UInt64 = 0
+        var lastButtonClusters: [WindowButtonCluster]?
+        var buttonTokensByWindow: [CGWindowID: String] = [:]
+        var buttonTargets: [String: WindowButtonTarget] = [:]
+        let revocation = HolderRevocation()
+        var buttonActionTasks: [UUID: Task<Void, Never>] = [:]
         var onTextFocus: @Sendable (Bool) -> Void
+        var onWindowButtons: (@Sendable (WindowButtonsSnapshot) -> Void)?
+    }
+
+    private nonisolated struct WindowButtonTarget: @unchecked Sendable {
+        let windowID: CGWindowID
+        let ownerPID: pid_t
+        let displayID: UInt32
+        let displayBounds: CGRect
+        let windowElement: AXUIElement
+        let buttonRects: [WindowButtonKind: CGRect]
+    }
+
+    private nonisolated struct ScannedButtonWindow: @unchecked Sendable {
+        let windowID: CGWindowID
+        let ownerPID: pid_t
+        let windowElement: AXUIElement
+        let buttons: [WindowButton]
+        let buttonRects: [WindowButtonKind: CGRect]
+    }
+
+    private nonisolated struct DisplayButtonScan: Sendable {
+        let displayID: UInt32
+        let displayBounds: CGRect
+        let windows: [ScannedButtonWindow]
+    }
+
+    private nonisolated enum ButtonActionOutcome: Sendable {
+        case pressed
+        case rejected(String)
     }
 
     private nonisolated struct AXElementBox: @unchecked Sendable {
@@ -87,8 +128,19 @@ import os
     private var refitVerify: Task<Void, Never>?
     private var fillTask: Task<Void, Never>?
     private var refitTask: Task<Void, Never>?
+    /// Coalesced scan task for visible window traffic-light buttons.
+    private var buttonsScanTimer: Task<Void, Never>?
+    private var buttonsScanTask: Task<Void, Never>?
+    private var buttonsScanGeneration: UInt64 = 0
+    private var needsButtonRescan = false
+    /// Periodic reconciliation task (~750 ms) running ONLY while at least one session subscribes
+    /// to `reportWindowButtons`.
+    private var buttonsReconcileTask: Task<Void, Never>?
     static let refitDelay: Duration = .milliseconds(200)
     static let refitVerifyDelay: Duration = .milliseconds(250)
+    static let buttonsDebounceDelay: Duration = .milliseconds(90)
+    static let buttonsReconcileInterval: Duration = .milliseconds(750)
+    nonisolated static let maxScannedButtonWindows = 12
     /// Fallback delay when a screen-parameter burst arrives while a virtual display transition is
     /// still in flight (`virtualDisplayReady` cancels and replaces this once the display settles).
     static let transitionFallbackDelay: Duration = .milliseconds(1500)
@@ -122,29 +174,127 @@ import os
 
     private var wantsFill: Bool { sessions.values.contains { $0.fill } }
     private var wantsFocus: Bool { sessions.values.contains { $0.focus } }
+    private var wantsButtons: Bool { sessions.values.contains { $0.buttons && $0.buttonDisplay != nil } }
 
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) {
         let hadFill = wantsFill
+        let hadButtons = wantsButtons
         var wants = sessions[holder] ?? Wants(onTextFocus: onTextFocus)
         wants.onTextFocus = onTextFocus
         if let fill = options.fillWindows { wants.fill = fill }
         let startsFocus = options.reportTextFocus == true && !wants.focus
         if let focus = options.reportTextFocus { wants.focus = focus }
+        if let reportButtons = options.reportWindowButtons {
+            wants.buttons = reportButtons
+            if !reportButtons {
+                revokeButtonActions(&wants)
+                wants.lastButtonClusters = nil
+                wants.buttonTokensByWindow.removeAll()
+                wants.buttonTargets.removeAll()
+                wants.onWindowButtons = nil
+            }
+        }
         sessions[holder] = wants
-        update(hadFill: hadFill)
+        update(hadFill: hadFill, hadButtons: hadButtons)
         if startsFocus, let textFocus { onTextFocus(textFocus) }
+    }
+
+    func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                          onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) {
+        let hadFill = wantsFill
+        let hadButtons = wantsButtons
+        var wants = sessions[holder] ?? Wants(onTextFocus: { _ in })
+        let displayChanged = wants.buttonDisplay?.id != display?.id
+            || wants.buttonDisplay?.originX != display?.originX
+            || wants.buttonDisplay?.originY != display?.originY
+            || wants.buttonDisplay?.pointWidth != display?.pointWidth
+            || wants.buttonDisplay?.pointHeight != display?.pointHeight
+        wants.buttons = enabled
+        wants.buttonDisplay = enabled ? display : nil
+        wants.onWindowButtons = enabled ? onSnapshot : nil
+        if !enabled || displayChanged {
+            revokeButtonActions(&wants)
+            wants.lastButtonClusters = nil
+            wants.buttonTokensByWindow.removeAll()
+            wants.buttonTargets.removeAll()
+            if displayChanged {
+                cancelInFlightButtonScans()
+            }
+        }
+        sessions[holder] = wants
+        update(hadFill: hadFill, hadButtons: hadButtons)
+        if enabled, display != nil {
+            scheduleWindowButtonsScan(after: .zero)
+        }
+    }
+
+    func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) {
+        guard var wants = sessions[holder], wants.buttons,
+              let display = wants.buttonDisplay, display.id == action.displayID,
+              action.revision <= wants.buttonRevision else {
+            log.info("window button action ignored: no active subscription or invalid revision for display \(action.displayID)")
+            return
+        }
+        guard let target = wants.buttonTargets[action.token],
+              target.displayID == action.displayID,
+              let expectedRect = target.buttonRects[action.button] else {
+            log.info("window button action rejected: stale or unknown token for \(action.button.rawValue, privacy: .public)")
+            scheduleWindowButtonsScan(after: .zero)
+            return
+        }
+        let displayBounds = Self.globalBounds(of: display)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let log = self.log
+        let kind = action.button
+        let revocation = wants.revocation
+        let expectedGen = revocation.generation.load(ordering: .acquiring)
+        let taskID = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.runAX { isCancelled -> ButtonActionOutcome in
+                guard !isCancelled(), revocation.generation.load(ordering: .acquiring) == expectedGen else {
+                    return .rejected("cancelled")
+                }
+                return Self.pressWindowButton(target: target, kind: kind, expectedRect: expectedRect,
+                                              displayBounds: displayBounds, ownPID: ownPID,
+                                              isRevoked: { isCancelled() || revocation.generation.load(ordering: .acquiring) != expectedGen })
+            }
+            self.sessions[holder]?.buttonActionTasks.removeValue(forKey: taskID)
+            guard revocation.generation.load(ordering: .acquiring) == expectedGen else { return }
+            switch outcome {
+            case .pressed:
+                log.info("window button AXPress succeeded: \(kind.rawValue, privacy: .public) on display \(action.displayID)")
+                self.scheduleWindowButtonsScan(after: .milliseconds(150))
+            case .rejected(let reason):
+                log.info("window button AXPress rejected (\(kind.rawValue, privacy: .public)): \(reason, privacy: .public)")
+                self.scheduleWindowButtonsScan(after: .zero)
+            }
+        }
+        wants.buttonActionTasks[taskID] = task
+        sessions[holder] = wants
     }
 
     func sessionEnded(_ holder: ObjectIdentifier) {
         let hadFill = wantsFill
-        guard sessions.removeValue(forKey: holder) != nil else { return }
-        update(hadFill: hadFill)
+        let hadButtons = wantsButtons
+        guard var removed = sessions.removeValue(forKey: holder) else { return }
+        revokeButtonActions(&removed)
+        update(hadFill: hadFill, hadButtons: hadButtons)
     }
 
-    private func update(hadFill: Bool) {
+    private func revokeButtonActions(_ wants: inout Wants) {
+        _ = wants.revocation.generation.wrappingAdd(1, ordering: .releasing)
+        for task in wants.buttonActionTasks.values {
+            task.cancel()
+        }
+        wants.buttonActionTasks.removeAll()
+    }
+
+    private func update(hadFill: Bool, hadButtons: Bool) {
         if hadFill && !wantsFill { restoreFilledWindows() }
-        watchScreens(wantsFill)
-        let needed = wantsFill || wantsFocus
+        watchScreens(wantsFill || wantsButtons)
+        updateButtonsReconciliation(hadButtons: hadButtons)
+        let needed = wantsFill || wantsFocus || wantsButtons
         if needed && activation == nil {
             activation = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -152,7 +302,7 @@ import os
                 MainActor.assumeIsolated { if let pid { self?.observe(pid) } }
             }
             if let front = NSWorkspace.shared.frontmostApplication { observe(front.processIdentifier) }
-            log.info("watching the front app (fill \(self.wantsFill), text focus \(self.wantsFocus))")
+            log.info("watching the front app (fill \(self.wantsFill), text focus \(self.wantsFocus), window buttons \(self.wantsButtons))")
         } else if !needed, let activation {
             NSWorkspace.shared.notificationCenter.removeObserver(activation)
             self.activation = nil
@@ -192,6 +342,10 @@ import os
         refitSettle?.cancel()
         refitVerify?.cancel()
         refitVerify = nil
+        if wantsButtons {
+            scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay)
+        }
+        guard wantsFill else { return }
         let delay = VirtualDisplayManager.isTransitioning ? Self.transitionFallbackDelay : Self.refitDelay
         refitSettle = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
@@ -204,6 +358,9 @@ import os
     /// `NSScreen.screens` hasn't caught up to CoreGraphics yet) instead of waiting behind
     /// `didChangeScreenParametersNotification`'s settle debounce.
     func virtualDisplayReady() {
+        if wantsButtons {
+            scheduleWindowButtonsScan(after: .milliseconds(100))
+        }
         guard wantsFill else { return }
         refitSettle?.cancel()
         refitSettle = nil
@@ -406,6 +563,7 @@ import os
         observeGeneration &+= 1
         fillFocusedWindow()
         checkFocus(after: .zero)
+        if wantsButtons { scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay) }
     }
 
     private func detach() {
@@ -425,6 +583,7 @@ import os
         switch name {
         case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
             fillFocusedWindow()
+            if wantsButtons { scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay) }
         case kAXFocusedUIElementChangedNotification:
             checkFocus(after: .milliseconds(80))
         default:
@@ -633,6 +792,349 @@ import os
         return actual
     }
 
+    // MARK: Visible window traffic-light buttons
+
+    private func updateButtonsReconciliation(hadButtons: Bool) {
+        let active = wantsButtons
+        if active && !hadButtons {
+            buttonsReconcileTask?.cancel()
+            buttonsReconcileTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: Self.buttonsReconcileInterval) } catch { return }
+                    guard let self, self.wantsButtons else { return }
+                    self.runWindowButtonsScan()
+                }
+            }
+            scheduleWindowButtonsScan(after: .zero)
+        } else if !active && hadButtons {
+            buttonsReconcileTask?.cancel()
+            buttonsReconcileTask = nil
+            cancelInFlightButtonScans()
+        }
+    }
+
+    private func cancelInFlightButtonScans() {
+        buttonsScanGeneration &+= 1
+        needsButtonRescan = false
+        buttonsScanTimer?.cancel()
+        buttonsScanTimer = nil
+        buttonsScanTask?.cancel()
+        buttonsScanTask = nil
+    }
+
+    private func scheduleWindowButtonsScan(after delay: Duration) {
+        guard wantsButtons else { return }
+        buttonsScanTimer?.cancel()
+        buttonsScanTimer = Task { [weak self] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            self?.runWindowButtonsScan()
+        }
+    }
+
+    private func runWindowButtonsScan() {
+        guard wantsButtons else { return }
+        if buttonsScanTask != nil {
+            needsButtonRescan = true
+            return
+        }
+        var displaysByID: [UInt32: DisplayInfo] = [:]
+        for wants in sessions.values where wants.buttons {
+            if let display = wants.buttonDisplay {
+                displaysByID[display.id] = display
+            }
+        }
+        guard !displaysByID.isEmpty else { return }
+        let displays = Array(displaysByID.values)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        needsButtonRescan = false
+        buttonsScanGeneration &+= 1
+        let generation = buttonsScanGeneration
+        buttonsScanTask = Task { [weak self] in
+            guard let self else { return }
+            let scans = await self.runAX { isCancelled -> [UInt32: DisplayButtonScan] in
+                guard !isCancelled() else { return [:] }
+                return Self.scanDisplays(displays, ownPID: ownPID, isCancelled: isCancelled)
+            }
+            guard self.buttonsScanGeneration == generation else { return }
+            self.buttonsScanTask = nil
+            guard !Task.isCancelled, self.wantsButtons else {
+                self.needsButtonRescan = false
+                return
+            }
+            self.applyButtonScans(scans)
+            if self.needsButtonRescan {
+                self.needsButtonRescan = false
+                self.runWindowButtonsScan()
+            }
+        }
+    }
+
+    private func applyButtonScans(_ scans: [UInt32: DisplayButtonScan]) {
+        for holder in Array(sessions.keys) {
+            guard var wants = sessions[holder], wants.buttons,
+                  let display = wants.buttonDisplay,
+                  let scan = scans[display.id] else { continue }
+
+            var nextTokensByWindow: [CGWindowID: String] = [:]
+            var nextTargets: [String: WindowButtonTarget] = [:]
+            var clusters: [WindowButtonCluster] = []
+            clusters.reserveCapacity(scan.windows.count)
+
+            for entry in scan.windows {
+                let token = wants.buttonTokensByWindow[entry.windowID] ?? Self.makeOpaqueToken()
+                nextTokensByWindow[entry.windowID] = token
+                nextTargets[token] = WindowButtonTarget(
+                    windowID: entry.windowID,
+                    ownerPID: entry.ownerPID,
+                    displayID: scan.displayID,
+                    displayBounds: scan.displayBounds,
+                    windowElement: entry.windowElement,
+                    buttonRects: entry.buttonRects
+                )
+                clusters.append(WindowButtonCluster(token: token, buttons: entry.buttons))
+            }
+
+            wants.buttonTokensByWindow = nextTokensByWindow
+            wants.buttonTargets = nextTargets
+
+            if !Self.clustersEquivalent(wants.lastButtonClusters, clusters) {
+                wants.buttonRevision &+= 1
+                wants.lastButtonClusters = clusters
+                let snapshot = WindowButtonsSnapshot(displayID: scan.displayID, revision: wants.buttonRevision, windows: clusters)
+                wants.onWindowButtons?(snapshot)
+            }
+            sessions[holder] = wants
+        }
+    }
+
+    private nonisolated static func globalBounds(of display: DisplayInfo) -> CGRect {
+        CGRect(x: display.originX, y: display.originY,
+               width: max(0, Double(display.pointWidth)),
+               height: max(0, Double(display.pointHeight)))
+    }
+
+    private nonisolated static func makeOpaqueToken() -> String {
+        var rng = SystemRandomNumberGenerator()
+        let hi = rng.next()
+        let lo = rng.next()
+        return String(format: "%016llx%016llx", hi, lo)
+    }
+
+    private nonisolated static func clustersEquivalent(_ lhs: [WindowButtonCluster]?, _ rhs: [WindowButtonCluster]) -> Bool {
+        guard let lhs, lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) {
+            if a.token != b.token || a.buttons.count != b.buttons.count { return false }
+            for (ba, bb) in zip(a.buttons, b.buttons) {
+                if ba.kind != bb.kind || ba.enabled != bb.enabled || ba.isFullScreen != bb.isFullScreen { return false }
+                if abs(ba.x - bb.x) > 0.0005 || abs(ba.y - bb.y) > 0.0005
+                    || abs(ba.width - bb.width) > 0.0005 || abs(ba.height - bb.height) > 0.0005 {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func scanDisplays(_ displays: [DisplayInfo], ownPID: pid_t,
+                                                 isCancelled: @Sendable () -> Bool) -> [UInt32: DisplayButtonScan] {
+        guard AXIsProcessTrusted() else {
+            return Dictionary(uniqueKeysWithValues: displays.map {
+                ($0.id, DisplayButtonScan(displayID: $0.id, displayBounds: globalBounds(of: $0), windows: []))
+            })
+        }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return [:]
+        }
+        let curtainIDs = Set(CurtainWindows.current)
+        var appWindowsCache: [pid_t: [AXUIElement]] = [:]
+        var results: [UInt32: DisplayButtonScan] = [:]
+
+        for display in displays {
+            if isCancelled() { break }
+            let displayBounds = globalBounds(of: display)
+            guard displayBounds.width > 0, displayBounds.height > 0 else {
+                results[display.id] = DisplayButtonScan(displayID: display.id, displayBounds: displayBounds, windows: [])
+                continue
+            }
+
+            var occluders: [CGRect] = []
+            var scanned: [ScannedButtonWindow] = []
+
+            for info in rawList {
+                if isCancelled() { break }
+                guard let layer = info[kCGWindowLayer as String] as? Int, layer >= 0,
+                      let onscreen = info[kCGWindowIsOnscreen as String] as? Bool, onscreen,
+                      let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha > 0,
+                      let windowID = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                      !curtainIDs.contains(windowID),
+                      let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                      let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                      let cgBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                      cgBounds.width >= 8, cgBounds.height >= 8,
+                      cgBounds.intersects(displayBounds) else {
+                    continue
+                }
+
+                // Occluder eligibility: ANY higher-stacked on-screen non-curtain window (>= 8 pt,
+                // alpha > 0), including floating panels/popovers/menus at nonzero layers.
+                defer { occluders.append(cgBounds) }
+
+                // Target eligibility: standard layer-0 windows (>= 48 pt) belonging to other apps.
+                guard layer == 0, cgBounds.width >= 48, cgBounds.height >= 48,
+                      ownerPID != ownPID, scanned.count < maxScannedButtonWindows else { continue }
+                let axWindows: [AXUIElement]
+                if let cached = appWindowsCache[ownerPID] {
+                    axWindows = cached
+                } else {
+                    let app = AXUIElementCreateApplication(ownerPID)
+                    AXUIElementSetMessagingTimeout(app, 0.25)
+                    let fetched = (copyAttribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+                    let capped = Array(fetched.prefix(64))
+                    appWindowsCache[ownerPID] = capped
+                    axWindows = capped
+                }
+
+                guard let windowElement = matchAXWindow(in: axWindows, to: cgBounds) else { continue }
+                if copyBool(windowElement, kAXMinimizedAttribute) { continue }
+                let isFullScreen = copyBool(windowElement, "AXFullScreen")
+
+                let buttonSpecs: [(WindowButtonKind, [String])] = [
+                    (.close, [kAXCloseButtonAttribute]),
+                    (.minimize, [kAXMinimizeButtonAttribute]),
+                    (.zoom, [kAXFullScreenButtonAttribute, kAXZoomButtonAttribute]),
+                ]
+
+                var buttons: [WindowButton] = []
+                var buttonRects: [WindowButtonKind: CGRect] = [:]
+                for (kind, attributes) in buttonSpecs {
+                    guard let element = attributes.lazy.compactMap({ copyElement(windowElement, $0) }).first else { continue }
+                    AXUIElementSetMessagingTimeout(element, 0.25)
+                    guard let rect = frame(of: element), rect.width > 0, rect.height > 0 else { continue }
+                    let center = CGPoint(x: rect.midX, y: rect.midY)
+                    guard displayBounds.contains(center) else { continue }
+                    // Omit any button covered by a higher-stacked window on this display.
+                    if occluders.contains(where: { $0.contains(center) }) { continue }
+                    let enabled = (copyAttribute(element, kAXEnabledAttribute) as? Bool) ?? true
+                    let nx = (rect.minX - displayBounds.minX) / displayBounds.width
+                    let ny = (rect.minY - displayBounds.minY) / displayBounds.height
+                    let nw = rect.width / displayBounds.width
+                    let nh = rect.height / displayBounds.height
+                    let button = WindowButton(
+                        kind: kind,
+                        x: nx,
+                        y: ny,
+                        width: nw,
+                        height: nh,
+                        enabled: enabled,
+                        isFullScreen: kind == .zoom ? isFullScreen : nil
+                    )
+                    buttons.append(button)
+                    buttonRects[kind] = rect
+                }
+
+                guard !buttons.isEmpty else { continue }
+                scanned.append(ScannedButtonWindow(
+                    windowID: windowID,
+                    ownerPID: ownerPID,
+                    windowElement: windowElement,
+                    buttons: buttons,
+                    buttonRects: buttonRects
+                ))
+            }
+
+            results[display.id] = DisplayButtonScan(displayID: display.id, displayBounds: displayBounds, windows: scanned)
+        }
+        return results
+    }
+
+    private nonisolated static func matchAXWindow(in windows: [AXUIElement], to cgBounds: CGRect) -> AXUIElement? {
+        var match: AXUIElement?
+        for win in windows {
+            AXUIElementSetMessagingTimeout(win, 0.25)
+            guard let axFrame = frame(of: win) else { continue }
+            if WindowFillRule.isSame(axFrame, cgBounds, tolerance: 3) {
+                if match != nil { return nil } // ambiguous overlapping windows with identical frame
+                match = win
+            }
+        }
+        return match
+    }
+
+    private nonisolated static func pressWindowButton(target: WindowButtonTarget, kind: WindowButtonKind,
+                                                      expectedRect: CGRect, displayBounds: CGRect,
+                                                      ownPID: pid_t,
+                                                      isRevoked: () -> Bool) -> ButtonActionOutcome {
+        guard !isRevoked() else { return .rejected("revoked") }
+        guard AXIsProcessTrusted() else { return .rejected("accessibility not granted") }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return .rejected("window list unavailable")
+        }
+        let curtainIDs = Set(CurtainWindows.current)
+        let center = CGPoint(x: expectedRect.midX, y: expectedRect.midY)
+        guard displayBounds.contains(center) else { return .rejected("button outside captured display") }
+
+        var foundWindow = false
+        var liveWindowBounds: CGRect?
+        for info in rawList {
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer >= 0,
+                  let onscreen = info[kCGWindowIsOnscreen as String] as? Bool, onscreen,
+                  let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha > 0,
+                  let windowID = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  !curtainIDs.contains(windowID),
+                  let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let cgBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  cgBounds.width >= 8, cgBounds.height >= 8,
+                  cgBounds.intersects(displayBounds) else {
+                continue
+            }
+            if windowID == target.windowID {
+                guard layer == 0, cgBounds.width >= 48, cgBounds.height >= 48 else {
+                    return .rejected("window no longer eligible")
+                }
+                guard ownerPID == target.ownerPID else { return .rejected("window owner changed") }
+                foundWindow = true
+                liveWindowBounds = cgBounds
+                break
+            }
+            if cgBounds.contains(center) {
+                return .rejected("button occluded by higher window")
+            }
+        }
+        guard foundWindow, let liveWindowBounds else { return .rejected("window no longer visible") }
+        guard !isRevoked() else { return .rejected("revoked") }
+
+        AXUIElementSetMessagingTimeout(target.windowElement, 0.25)
+        guard let liveAXFrame = frame(of: target.windowElement),
+              WindowFillRule.isSame(liveAXFrame, liveWindowBounds, tolerance: 3) else {
+            return .rejected("window frame changed")
+        }
+
+        let attrs: [String] = switch kind {
+        case .close: [kAXCloseButtonAttribute]
+        case .minimize: [kAXMinimizeButtonAttribute]
+        case .zoom: [kAXFullScreenButtonAttribute, kAXZoomButtonAttribute]
+        }
+        guard let buttonElement = attrs.lazy.compactMap({ copyElement(target.windowElement, $0) }).first else {
+            return .rejected("button element missing")
+        }
+        AXUIElementSetMessagingTimeout(buttonElement, 0.25)
+        guard let liveButtonRect = frame(of: buttonElement),
+              WindowFillRule.isSame(liveButtonRect, expectedRect, tolerance: 6),
+              displayBounds.contains(CGPoint(x: liveButtonRect.midX, y: liveButtonRect.midY)) else {
+            return .rejected("button rect moved")
+        }
+        let enabled = (copyAttribute(buttonElement, kAXEnabledAttribute) as? Bool) ?? true
+        guard enabled else { return .rejected("button disabled") }
+
+        guard !isRevoked() else { return .rejected("revoked") }
+        let err = AXUIElementPerformAction(buttonElement, kAXPressAction as CFString)
+        guard err == .success else { return .rejected("AXPress error \(err.rawValue)") }
+        return .pressed
+    }
+
     // MARK: Accessibility reads
 
     private nonisolated static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -678,6 +1180,15 @@ nonisolated struct WindowKey: Hashable, @unchecked Sendable {
 nonisolated struct MacWindowAssist: HostWindowAssist {
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async {
         await WindowAssist.shared.set(options, for: holder, onTextFocus: onTextFocus)
+    }
+
+    func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                          onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async {
+        await WindowAssist.shared.setWindowButtons(display: display, enabled: enabled, for: holder, onSnapshot: onSnapshot)
+    }
+
+    func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) async {
+        await WindowAssist.shared.performWindowButtonAction(action, for: holder)
     }
 
     func clicked(_ holder: ObjectIdentifier, at point: CGPoint?) {

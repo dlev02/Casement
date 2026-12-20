@@ -254,10 +254,13 @@ final class InputController {
 
     /// Absolute move to a point in the client view (pointer, Pencil, direct-touch tap/drag). Points
     /// past or at the edge of the picture land on the Mac's edge (see `PointerMapping`).
-    func moveAbsolute(viewPoint: CGPoint, action: PointerAction, button: PointerButton = .left, clickCount: Int = 1, modifiers: KeyModifiers = []) {
-        guard let point = pointerMapping.displayPoint(forViewPoint: viewPoint) else { return }
+    /// Returns `false` when the view point cannot map onto the picture.
+    @discardableResult
+    func moveAbsolute(viewPoint: CGPoint, action: PointerAction, button: PointerButton = .left, clickCount: Int = 1, modifiers: KeyModifiers = []) -> Bool {
+        guard let point = pointerMapping.displayPoint(forViewPoint: viewPoint) else { return false }
         cursorPoint = point
         emitPointer(action: action, button: button, clickCount: clickCount, modifiers: modifiers)
+        return true
     }
 
     /// Relative move (trackpad mode).

@@ -1044,6 +1044,9 @@ private struct StripGlyph: ViewModifier {
             #if os(visionOS)
             .contentShape(.hoverEffect, Circle().inset(by: 4))
             .hoverEffect()
+            #elseif os(iOS)
+            .contentShape(.hoverEffect, Circle().inset(by: 4))
+            .hoverEffect(.highlight)
             #elseif os(macOS)
             .onHover { hovering in
                 withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering }

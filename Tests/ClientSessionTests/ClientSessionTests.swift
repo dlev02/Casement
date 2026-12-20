@@ -526,6 +526,73 @@ struct SessionLifecycleTests {
         #expect(!signed.withLock { $0 } && session.hostPublicKey == nil)
     }
 
+    @Test @MainActor func explicitDisconnectSendsGoodbyeWhileBackgroundSuspendDoesNot() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+
+        let receivedDisconnects = Mutex<[String]>([])
+        let server = Task {
+            for await channel in channels {
+                _ = try await authenticate(channel, status: .ok, paired: true)
+                while let message = try await channel.receive() {
+                    if case .disconnect(let goodbye) = message {
+                        receivedDisconnects.withLock { $0.append(goodbye.reason) }
+                        break
+                    }
+                }
+                await channel.close()
+            }
+        }
+        defer { server.cancel() }
+
+        let device = SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue)
+        let session = ClientSession(identity: DeviceIdentity())
+        session.reconnectDelay = { _ in .milliseconds(50) }
+
+        // Background suspend must NOT send `.disconnect` (preserves host's 60 s reconnect grace).
+        session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.state == .connected }
+        session.suspendForBackground()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(receivedDisconnects.withLock { $0 }.isEmpty)
+
+        // Explicit disconnect MUST send `.disconnect`.
+        session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.state == .connected }
+        session.disconnect(endingSession: true)
+        try await eventually { receivedDisconnects.withLock { $0 }.count == 1 }
+        #expect(receivedDisconnects.withLock { $0 } == ["closed"])
+    }
+
+    @Test @MainActor func explicitDisconnectWhileHeldInBackgroundStillSendsGoodbye() async throws {
+        let (listener, channels) = try await listen()
+        defer { listener.cancel() }
+
+        let receivedDisconnects = Mutex<[String]>([])
+        let server = Task {
+            for await channel in channels {
+                _ = try await authenticate(channel, status: .ok, paired: true)
+                while let message = try await channel.receive() {
+                    if case .disconnect(let goodbye) = message {
+                        receivedDisconnects.withLock { $0.append(goodbye.reason) }
+                        break
+                    }
+                }
+                await channel.close()
+            }
+        }
+        defer { server.cancel() }
+
+        let device = SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue)
+        let session = ClientSession(identity: DeviceIdentity())
+        session.connect(to: device, viewport: Viewport(widthPoints: 800, heightPoints: 600, scale: 2))
+        try await eventually { session.state == .connected }
+        #expect(session.holdForBackground())
+        session.disconnect(endingSession: true)
+        try await eventually { receivedDisconnects.withLock { $0 }.count == 1 }
+        #expect(receivedDisconnects.withLock { $0 } == ["closed"])
+    }
+
     /// The live pairing link a host shows, judged as `TrustStore` does.
     private final class ShownLink: PairingAuthority, @unchecked Sendable {
         let id: Data, secret: Data

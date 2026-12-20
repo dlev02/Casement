@@ -113,6 +113,7 @@ struct RemoteSessionLayout: View {
     @State private var stripTapGuard = StripTapGuard()
     @AppStorage("vantage.pencilSqueeze") private var pencilSqueeze = PencilAction.collapseControls
     @AppStorage("vantage.pencilDoubleTap") private var pencilDoubleTap = PencilAction.rightClick
+    @AppStorage("vantage.pencilHoverMovesPointer") private var pencilHoverMovesPointer = true
     @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
     #if os(macOS)
     @AppStorage(MacKeyboardSettings.swapCommandControlKey) private var swapsCommandAndControl = false
@@ -165,12 +166,23 @@ struct RemoteSessionLayout: View {
         var picture = RemoteSessionRepresentable(input: model.input, video: model.video,
                                                 stickyModifiers: model.stickyModifiers, screenLabel: screenLabel,
                                                 pencilSqueeze: pencilSqueeze, pencilDoubleTap: pencilDoubleTap,
+                                                pencilHoverMovesPointer: pencilHoverMovesPointer,
                                                 onPencilAction: performPencilAction)
         picture.isFrozen = model.isSelectingText
         picture.onSelectTextShortcut = selectTextAction
         #if os(iOS)
         picture.stylus = session.capabilities?.stylus == true
         picture.touch = session.capabilities?.touch == true
+        picture.windowButtonsSnapshot = model.windowButtonsSnapshot
+        picture.activeDisplayID = session.activeConfig?.display.id
+        picture.windowButtonsActive = model.wantsWindowButtons && model.windowButtonsSnapshot != nil && !model.isSelectingText
+        picture.trafficLightsBubble = model.trafficLightsBubble
+        picture.onTrafficLightsBubbleChange = { [weak model] state in
+            model?.trafficLightsBubble = state
+        }
+        picture.onWindowButtonAction = { [weak model] action in
+            model?.performWindowButtonAction(action)
+        }
         picture.pictureLayout = pictureLayout
         #endif
         return picture
@@ -185,6 +197,15 @@ struct RemoteSessionLayout: View {
             interactivePicture
                 .overlay { pictureCover }
                 .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
+                .overlay {
+                    if let bubble = model.trafficLightsBubble {
+                        TrafficLightsBubble(state: bubble) { action in
+                            model.performWindowButtonAction(action)
+                        }
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+                    }
+                }
+                .animation(reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.2), value: model.trafficLightsBubble != nil)
                 // The half above the fold in tabletop; nil sizes fill the screen as always.
                 .frame(width: tabletop?.picture.width, height: tabletop?.picture.height)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -297,6 +318,11 @@ struct RemoteSessionLayout: View {
                         SessionHintNotice(symbol: "eye", message: "View Only")
                             .padding(.top, 12)
                             .allowsHitTesting(false)
+                    }
+                    if model.liveMic.isActive {
+                        LiveMicPill(liveMic: model.liveMic)
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
                     }
                     if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
                         HostStatusBanner(status: status, host: host, offer: model.unlockOffer,

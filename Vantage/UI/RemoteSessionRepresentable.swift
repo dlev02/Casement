@@ -14,11 +14,21 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var screenLabel = ""
     var pencilSqueeze: PencilAction = .collapseControls
     var pencilDoubleTap: PencilAction = .rightClick
+    var pencilHoverMovesPointer = true
     var onPencilAction: (PencilAction) -> Void = { _ in }
     /// The host takes Pencil pressure and tilt (`HostCapabilities.stylus`).
     var stylus = false
     /// The host takes fingers as real touches (`HostCapabilities.touch`).
     var touch = false
+    #if os(iOS)
+    /// Visible window traffic-light buttons in Direct Touch.
+    var windowButtonsSnapshot: WindowButtonsSnapshot?
+    var activeDisplayID: UInt32?
+    var windowButtonsActive = false
+    var trafficLightsBubble: TrafficLightsBubbleState?
+    var onTrafficLightsBubbleChange: ((TrafficLightsBubbleState?) -> Void)?
+    var onWindowButtonAction: ((WindowButtonAction) -> Void)?
+    #endif
     /// Where the picture goes and what the keyboard leaves in sight.
     var pictureLayout = PictureLayout()
     /// Frozen for Select Text, which sits over it.
@@ -36,9 +46,18 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.accessibilityLabel = screenLabel
         view.pencilSqueezeAction = pencilSqueeze
         view.pencilDoubleTapAction = pencilDoubleTap
+        view.pencilHoverMovesPointer = pencilHoverMovesPointer
         view.onPencilAction = onPencilAction
         view.stylusEnabled = stylus
         view.hostTakesTouch = touch
+        #if os(iOS)
+        view.windowButtonsSnapshot = windowButtonsSnapshot
+        view.activeDisplayID = activeDisplayID
+        view.windowButtonsActive = windowButtonsActive
+        view.onTrafficLightsBubbleChange = onTrafficLightsBubbleChange
+        view.onWindowButtonAction = onWindowButtonAction
+        view.syncTrafficLightsBubbleState(trafficLightsBubble)
+        #endif
         view.pictureLayout = pictureLayout
         view.onSelectTextShortcut = onSelectTextShortcut
         view.isFrozen = isFrozen

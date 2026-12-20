@@ -39,6 +39,12 @@ public enum Message: Sendable {
     case dictationControl(DictationControl)
     case dictationResult(DictationResult)
     case micAudio(MicAudio)
+    /// Capability-gated: only sent to desktop hosts whose capabilities say `liveMic`.
+    case liveMicControl(LiveMicControl)
+    /// Only sent to desktop clients whose `ClientFeatures.liveMic` is true.
+    case liveMicStatus(LiveMicStatus)
+    /// Capability-gated: only sent to desktop hosts whose capabilities say `liveMic`.
+    case liveMicAudio(LiveMicAudio)
     case audioRequest(AudioRequest)
     case curtainRequest(CurtainRequest)
     case curtainStatus(CurtainStatus)
@@ -51,6 +57,10 @@ public enum Message: Sendable {
     case appList(AppList)
     case appIcon(AppIcon)
     case textFocus(TextFocus)
+    /// Only sent to a client that asked for it in `windowOptions.reportWindowButtons`.
+    case windowButtons(WindowButtonsSnapshot)
+    /// Capability-gated: only sent to hosts whose capabilities say `windowButtons`.
+    case windowButtonAction(WindowButtonAction)
     /// Capability-gated: only sent to hosts whose capabilities say `agents`.
     case agentControl(AgentControl)
     /// Only sent to clients that said `ClientFeatures.agents`.
@@ -101,6 +111,9 @@ public enum Message: Sendable {
         case .dictationControl: .dictationControl
         case .dictationResult: .dictationResult
         case .micAudio: .micAudio
+        case .liveMicControl: .liveMicControl
+        case .liveMicStatus: .liveMicStatus
+        case .liveMicAudio: .liveMicAudio
         case .audioRequest: .audioRequest
         case .curtainRequest: .curtainRequest
         case .curtainStatus: .curtainStatus
@@ -112,6 +125,8 @@ public enum Message: Sendable {
         case .appList: .appList
         case .appIcon: .appIcon
         case .textFocus: .textFocus
+        case .windowButtons: .windowButtons
+        case .windowButtonAction: .windowButtonAction
         case .agentControl: .agentControl
         case .agentState: .agentState
         case .audioConfig: .audioConfig
@@ -191,6 +206,9 @@ extension Message {
         case .dictationControl(let value): try Self.json(value)
         case .dictationResult(let value): try Self.json(value)
         case .micAudio(let value): value.encode()
+        case .liveMicControl(let value): try Self.json(value)
+        case .liveMicStatus(let value): try Self.json(value)
+        case .liveMicAudio(let value): value.encode()
         case .audioRequest(let value): try Self.json(value)
         case .curtainRequest(let value): try Self.json(value)
         case .curtainStatus(let value): try Self.json(value)
@@ -202,6 +220,8 @@ extension Message {
         case .appList(let value): try Self.json(value)
         case .appIcon(let value): try Self.json(value)
         case .textFocus(let value): try Self.json(value)
+        case .windowButtons(let value): try Self.json(value)
+        case .windowButtonAction(let value): try Self.json(value)
         case .agentControl(let value): try Self.json(value)
         case .agentState(let value): try Self.json(value)
         case .audioConfig(let value): try Self.json(value)
@@ -247,6 +267,8 @@ extension Message {
             Self.encodeBinaryFrame(kind: .touchEvent, payloadLength: value.encodedLength) { value.encode(into: &$0) }
         case .micAudio(let value):
             Self.encodeBinaryFrame(kind: .micAudio, payloadLength: value.encodedLength) { value.encode(into: &$0) }
+        case .liveMicAudio(let value):
+            Self.encodeBinaryFrame(kind: .liveMicAudio, payloadLength: value.encodedLength) { value.encode(into: &$0) }
         case .audioPacket(let value):
             Self.encodeBinaryFrame(kind: .audioPacket, payloadLength: value.encodedLength) { value.encode(into: &$0) }
         case .fileChunkToClient(let value):
@@ -294,6 +316,9 @@ extension Message {
         case .dictationControl: .dictationControl(try decodeJSON(DictationControl.self, payload))
         case .dictationResult: .dictationResult(try decodeJSON(DictationResult.self, payload))
         case .micAudio: .micAudio(try MicAudio.decode(payload))
+        case .liveMicControl: .liveMicControl(try decodeJSON(LiveMicControl.self, payload))
+        case .liveMicStatus: .liveMicStatus(try decodeJSON(LiveMicStatus.self, payload))
+        case .liveMicAudio: .liveMicAudio(try LiveMicAudio.decode(payload))
         case .audioRequest: .audioRequest(try decodeJSON(AudioRequest.self, payload))
         case .curtainRequest: .curtainRequest(try decodeJSON(CurtainRequest.self, payload))
         case .curtainStatus: .curtainStatus(try decodeJSON(CurtainStatus.self, payload))
@@ -305,6 +330,8 @@ extension Message {
         case .appList: .appList(try decodeJSON(AppList.self, payload))
         case .appIcon: .appIcon(try decodeJSON(AppIcon.self, payload))
         case .textFocus: .textFocus(try decodeJSON(TextFocus.self, payload))
+        case .windowButtons: .windowButtons(try decodeJSON(WindowButtonsSnapshot.self, payload))
+        case .windowButtonAction: .windowButtonAction(try decodeJSON(WindowButtonAction.self, payload))
         case .agentControl: .agentControl(try decodeJSON(AgentControl.self, payload))
         case .agentState: .agentState(try decodeJSON(AgentState.self, payload))
         case .audioConfig: .audioConfig(try decodeJSON(AudioConfig.self, payload))

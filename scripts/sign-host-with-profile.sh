@@ -23,8 +23,16 @@ identity=$(security find-identity -v -p codesigning | awk -v team="($team)" '/De
 [[ -n "$identity" ]] || die "no Developer ID Application certificate for team $team in the Keychain"
 scripts/check-host-profile.sh profile "$profile" "$identity"
 
-# Inside out: Sparkle's helpers and framework keep their own entitlements, the app's code next,
-# the app itself last with the profile embedded and the virtual HID entitlements.
+# Inside out: the embedded CoreAudio HAL driver (no entitlements), Sparkle's helpers and
+# framework (keeping their own entitlements), the app's code next, and the app itself last with
+# the profile embedded and the virtual HID entitlements.
+driver="$app/Contents/Resources/CasementMic.driver"
+if [[ -d "$driver" ]]; then
+  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$driver/Contents/Info.plist")" == "me.drewlevinson.casement.mic.driver" ]] \
+    || die "unexpected bundle identifier in embedded CasementMic.driver"
+  codesign --force --sign "$identity" -o runtime --timestamp=none --preserve-metadata=identifier "$driver"
+  codesign --verify --strict "$driver" || die "CasementMic.driver signature doesn't verify"
+fi
 sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
 nested=()
 [[ -d "$sparkle" ]] && nested=("$sparkle/XPCServices/"*.xpc(N) "$sparkle/Autoupdate" "$sparkle/Updater.app" "$app/Contents/Frameworks/Sparkle.framework")

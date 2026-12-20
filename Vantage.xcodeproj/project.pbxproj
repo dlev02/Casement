@@ -36,12 +36,33 @@
 		A100000000000000000000B4 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000D4 /* Sparkle */; };
 		A100000000000000000000B5 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; platformFilters = (ios, macos, ); productRef = A100000000000000000000D5 /* FluidAudio */; };
 		C10000000000000000000011 /* VantageWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C10000000000000000000001 /* VantageWidgets.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E10000000000000000000011 /* CasementMicDriver.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* CasementMicDriver.c */; };
+		E10000000000000000000012 /* CasementRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* CasementRingBuffer.c */; };
+		E10000000000000000000013 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* CoreFoundation.framework */; };
+		E10000000000000000000014 /* CasementMic.driver in Embed Casement Microphone Driver */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* CasementMic.driver */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E10000000000000000000020 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000020 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E10000000000000000000007;
+			remoteInfo = CasementMic;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A100000000000000000000A1 /* Casement.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Casement.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A100000000000000000000A2 /* Casement Host.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Casement Host.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000000000000000000001 /* VantageWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VantageWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000000000000000000001 /* CasementMic.driver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CasementMic.driver; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000000000000000000002 /* CasementMicDriver.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = CasementMicDriver.c; sourceTree = "<group>"; };
+		E10000000000000000000003 /* CasementRingBuffer.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = CasementRingBuffer.c; sourceTree = "<group>"; };
+		E10000000000000000000004 /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
+		E10000000000000000000005 /* CasementMicConfig.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CasementMicConfig.h; sourceTree = "<group>"; };
+		E10000000000000000000006 /* CasementRingBuffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CasementRingBuffer.h; sourceTree = "<group>"; };
+		E1000000000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -102,6 +123,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E10000000000000000000016 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E10000000000000000000013 /* CoreFoundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -112,10 +141,23 @@
 				C10000000000000000000002 /* VantageWidgets */,
 				A100000000000000000000C1 /* Vantage */,
 				A100000000000000000000C2 /* VantageHost */,
+				E10000000000000000000030 /* CasementMic */,
                 B10000000000000000000002,
                 D10000000000000000000002,
 				A100000000000000000000E1 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		E10000000000000000000030 /* CasementMic */ = {
+			isa = PBXGroup;
+			children = (
+				E10000000000000000000005 /* CasementMicConfig.h */,
+				E10000000000000000000006 /* CasementRingBuffer.h */,
+				E10000000000000000000002 /* CasementMicDriver.c */,
+				E10000000000000000000003 /* CasementRingBuffer.c */,
+				E1000000000000000000000A /* Info.plist */,
+			);
+			path = CasementMic;
 			sourceTree = "<group>";
 		};
 		A100000000000000000000E1 /* Products */ = {
@@ -124,6 +166,7 @@
 				C10000000000000000000001 /* VantageWidgets.appex */,
 				A100000000000000000000A1 /* Casement.app */,
 				A100000000000000000000A2 /* Casement Host.app */,
+				E10000000000000000000001 /* CasementMic.driver */,
                 B10000000000000000000001,
                 D10000000000000000000001,
 			);
@@ -167,10 +210,12 @@
 				A10000000000000000000042 /* Sources */,
 				A100000000000000000000F2 /* Frameworks */,
 				A10000000000000000000032 /* Resources */,
+				E10000000000000000000017 /* Embed Casement Microphone Driver */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E10000000000000000000021 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A100000000000000000000C2 /* VantageHost */,
@@ -206,6 +251,22 @@
 			productReference = C10000000000000000000001 /* VantageWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		E10000000000000000000007 /* CasementMic */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E10000000000000000000008 /* Build configuration list for PBXNativeTarget "CasementMic" */;
+			buildPhases = (
+				E10000000000000000000015 /* Sources */,
+				E10000000000000000000016 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CasementMic;
+			productName = CasementMic;
+			productReference = E10000000000000000000001 /* CasementMic.driver */;
+			productType = "com.apple.product-type.bundle";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -223,6 +284,9 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					C10000000000000000000007 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					E10000000000000000000007 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -249,6 +313,7 @@
 				A10000000000000000000051 /* Vantage */,
 				A10000000000000000000052 /* VantageHost */,
 				C10000000000000000000007 /* VantageWidgets */,
+				E10000000000000000000007 /* CasementMic */,
                 B10000000000000000000007,
                 D10000000000000000000007,
 			);
@@ -301,7 +366,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E10000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E10000000000000000000011 /* CasementMicDriver.c in Sources */,
+				E10000000000000000000012 /* CasementRingBuffer.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E10000000000000000000021 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E10000000000000000000007 /* CasementMic */;
+			targetProxy = E10000000000000000000020 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		C10000000000000000000012 /* Embed Foundation Extensions */ = {
@@ -313,6 +395,17 @@
 				C10000000000000000000011 /* VantageWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E10000000000000000000017 /* Embed Casement Microphone Driver */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 7;
+			files = (
+				E10000000000000000000014 /* CasementMic.driver in Embed Casement Microphone Driver */,
+			);
+			name = "Embed Casement Microphone Driver";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -456,7 +549,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -490,7 +583,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6;
+				MARKETING_VERSION = 1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement;
 				PRODUCT_MODULE_NAME = Vantage;
 				PRODUCT_NAME = Casement;
@@ -514,7 +607,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -548,7 +641,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6;
+				MARKETING_VERSION = 1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement;
 				PRODUCT_MODULE_NAME = Vantage;
 				PRODUCT_NAME = Casement;
@@ -572,7 +665,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -589,7 +682,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.21;
+				MARKETING_VERSION = 1.22;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -607,7 +700,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -624,7 +717,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.21;
+				MARKETING_VERSION = 1.22;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -640,7 +733,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
@@ -651,7 +744,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.6;
+				MARKETING_VERSION = 1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -669,7 +762,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
@@ -680,7 +773,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.6;
+				MARKETING_VERSION = 1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -689,6 +782,50 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		E10000000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 7BVMD7TA97;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_C_LANGUAGE_STANDARD = c11;
+				GCC_SYMBOLS_PRIVATE_EXTERN = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = CasementMic/Info.plist;
+				MACH_O_TYPE = mh_bundle;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.mic.driver;
+				PRODUCT_NAME = CasementMic;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				WRAPPER_EXTENSION = driver;
+			};
+			name = Debug;
+		};
+		E10000000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 7BVMD7TA97;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_C_LANGUAGE_STANDARD = c11;
+				GCC_SYMBOLS_PRIVATE_EXTERN = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = CasementMic/Info.plist;
+				MACH_O_TYPE = mh_bundle;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.mic.driver;
+				PRODUCT_NAME = CasementMic;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				WRAPPER_EXTENSION = driver;
 			};
 			name = Release;
 		};
@@ -727,6 +864,15 @@
 			buildConfigurations = (
 				C10000000000000000000009 /* Debug */,
 				C10000000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E10000000000000000000008 /* Build configuration list for PBXNativeTarget "CasementMic" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E10000000000000000000009 /* Debug */,
+				E10000000000000000000010 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

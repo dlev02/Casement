@@ -101,3 +101,38 @@ public sealed record DictationResult : IMessage
     [JsonPropertyName("engine")] public string? Engine { get; init; }
     [JsonPropertyName("error")] public string? Error { get; init; }
 }
+
+[JsonConverter(typeof(StrictStringEnumConverter<LiveMicAction>))]
+public enum LiveMicAction
+{
+    [JsonStringEnumMemberName("start")] Start,
+    [JsonStringEnumMemberName("stop")] Stop,
+}
+
+[JsonConverter(typeof(StrictStringEnumConverter<LiveMicState>))]
+public enum LiveMicState
+{
+    [JsonStringEnumMemberName("ready")] Ready,
+    [JsonStringEnumMemberName("active")] Active,
+    [JsonStringEnumMemberName("driverMissing")] DriverMissing,
+    [JsonStringEnumMemberName("driverOutdated")] DriverOutdated,
+    [JsonStringEnumMemberName("unavailable")] Unavailable,
+    [JsonStringEnumMemberName("busy")] Busy,
+}
+
+public sealed record LiveMicControl : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.LiveMicControl;
+    [JsonPropertyName("action")] public required LiveMicAction Action { get; init; }
+    [JsonPropertyName("streamID")] public required Guid StreamId { get; init; }
+    [JsonPropertyName("sampleRate")] public int? SampleRate { get; init; }
+    [JsonPropertyName("channels")] public int? Channels { get; init; }
+}
+
+public sealed record LiveMicStatus : IMessage
+{
+    MessageKind IMessage.Kind => MessageKind.LiveMicStatus;
+    [JsonPropertyName("state")] public required LiveMicState State { get; init; }
+    [JsonPropertyName("streamID")] public Guid? StreamId { get; init; }
+    [JsonPropertyName("message")] public string? Message { get; init; }
+}

@@ -68,6 +68,8 @@ nonisolated struct HostEnvironment: Sendable {
     var openSiri: (@Sendable () -> Void)? = nil
     /// Agents on this computer (Settings → Agents); nil on a host without them.
     var agents: (any HostAgents)? = nil
+    /// Live microphone virtual device feed (`Casement Microphone`); nil advertises no `liveMic`.
+    var liveMic: (any HostLiveMic)? = nil
 }
 
 /// Displays and the frames captured from them.
@@ -82,6 +84,9 @@ nonisolated protocol HostScreen: Sendable {
     /// A frame source for that display at that rate. `excludingClientOnThisComputer` leaves the
     /// device's own app out of the picture (a client connected to the Mac it runs on).
     func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool) -> any FrameSource
+    /// Same as `makeCapture(for:fps:excludingClientOnThisComputer:)`, scoped to the calling session
+    /// so a real Mac host can reuse that session's resolved `SCShareableContent` snapshot once.
+    func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool, holder: ObjectIdentifier) -> any FrameSource
     /// Whether a display chosen by id can be asked for again after a capture restart: real
     /// displays persist; a synthetic display is made to each request's viewport.
     var canRestartByDisplayID: Bool { get }
@@ -95,7 +100,11 @@ nonisolated protocol HostScreen: Sendable {
     func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async
 }
 
-extension HostScreen {
+nonisolated extension HostScreen {
+    func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool, holder: ObjectIdentifier) -> any FrameSource {
+        makeCapture(for: display, fps: fps, excludingClientOnThisComputer: excludingClientOnThisComputer)
+    }
+
     func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async {
         await sessionEnded(holder)
     }
@@ -167,6 +176,22 @@ nonisolated protocol HostAudio: Sendable {
     func message(for error: any Error) -> String
 }
 
+/// Live microphone virtual input feed (`Casement Microphone`).
+nonisolated protocol HostLiveMic: Sendable {
+    func status(for holder: ObjectIdentifier) -> LiveMicStatus
+    func start(streamID: UUID, for holder: ObjectIdentifier) -> LiveMicStatus
+    func write(_ audio: LiveMicAudio, for holder: ObjectIdentifier)
+    func stop(streamID: UUID?, for holder: ObjectIdentifier)
+    func sessionEnded(_ holder: ObjectIdentifier)
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable (LiveMicStatus) -> Void)
+    func unsubscribe(_ holder: ObjectIdentifier)
+}
+
+extension HostLiveMic {
+    func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable (LiveMicStatus) -> Void) {}
+    func unsubscribe(_ holder: ObjectIdentifier) {}
+}
+
 /// The curtain: the computer's panels go black and its own input stops while a device wants it.
 nonisolated protocol HostCurtain: Sendable {
     /// Joins a curtain still up from a session that just ended; true when there was one.
@@ -189,11 +214,16 @@ nonisolated protocol HostApps: Sendable {
     func perform(_ action: AppAction, pid: Int32, bundleID: String?) async
 }
 
-/// Fill Windows and the front app's text focus, for the sessions that asked.
+/// Fill Windows, the front app's text focus, and visible traffic-light buttons, for the sessions that asked.
 nonisolated protocol HostWindowAssist: Sendable {
     /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
     /// it asked for that (and the current state when it starts asking).
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async
+    /// Enables/disables visible traffic-light button reporting for a desktop session's captured display.
+    func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                          onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async
+    /// Performs a verified `AXPress` on a window button referenced by an opaque session token.
+    func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) async
     /// The session pressed a button at `point`, in global display coordinates (the same as
     /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
     /// after counts only if the press landed on that field.
@@ -208,6 +238,9 @@ nonisolated protocol HostWindowAssist: Sendable {
 
 extension HostWindowAssist {
     nonisolated func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {}
+    nonisolated func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                                      onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async {}
+    nonisolated func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) async {}
 }
 
 /// Agents using this computer, as a session sees them: input from the device pauses them, the

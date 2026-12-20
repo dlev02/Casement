@@ -153,6 +153,7 @@ struct ControlSettings: View {
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
     @AppStorage("vantage.pencilSqueeze") private var pencilSqueeze = PencilAction.collapseControls
     @AppStorage("vantage.pencilDoubleTap") private var pencilDoubleTap = PencilAction.rightClick
+    @AppStorage("vantage.pencilHoverMovesPointer") private var pencilHoverMovesPointer = true
     @AppStorage(MouseButtonAction.defaultsKey(for: .middle)) private var middleButton = MouseButtonAction.click
     @AppStorage(MouseButtonAction.defaultsKey(for: .back)) private var backButton = MouseButtonAction.click
     @AppStorage(MouseButtonAction.defaultsKey(for: .forward)) private var forwardButton = MouseButtonAction.click
@@ -279,6 +280,8 @@ struct ControlSettings: View {
             mouseSection
 
             Section {
+                Toggle("Hover Moves Pointer", isOn: $pencilHoverMovesPointer)
+                    .settingsAnchor("Hover Moves Pointer")
                 Picker("Squeeze", selection: $pencilSqueeze) {
                     ForEach(PencilAction.allCases) { action in
                         Label(action.label, systemImage: action.symbol).tag(action)
@@ -294,7 +297,7 @@ struct ControlSettings: View {
             } header: {
                 Text("Apple Pencil")
             } footer: {
-                Text("Apple Pencil clicks exactly where it touches. Squeeze needs Apple Pencil Pro, double-tap Apple Pencil (2nd generation) or later. Collapse Control Strip also brings back a hidden one.")
+                Text("Apple Pencil clicks exactly where it touches. Hover Moves Pointer needs Apple Pencil (2nd generation) on a supported iPad or Apple Pencil Pro. Squeeze needs Apple Pencil Pro, double-tap Apple Pencil (2nd generation) or later. Collapse Control Strip also brings back a hidden one.")
             }
             #endif
             #endif
@@ -435,6 +438,7 @@ struct ConnectionSettings: View {
     @AppStorage(LocalDiscovery.enabledKey) private var localNetwork = false
     @AppStorage(ScreenSessionModel.backgroundGraceKey) private var backgroundGrace = ScreenSessionModel.standardBackgroundGrace
     #if os(iOS)
+    @AppStorage(ScreenSessionModel.pictureInPictureKey) private var pictureInPicture = true
     @AppStorage(ClipboardOffer.settingKey) private var offersClipboard = true
     #endif
 
@@ -505,6 +509,15 @@ struct ConnectionSettings: View {
                     set: { backgroundGrace = $0 ? ScreenSessionModel.standardBackgroundGrace : 0 }))
                     .accessibilityIdentifier("settings.backgroundGrace")
                     .settingsAnchor("Stay Connected After Leaving")
+                if PictureInPictureController.deviceSupportsPiP {
+                    Toggle("Picture in Picture", isOn: $pictureInPicture)
+                        .accessibilityIdentifier("settings.pictureInPicture")
+                        .settingsAnchor("Picture in Picture")
+                }
+            } footer: {
+                if PictureInPictureController.deviceSupportsPiP {
+                    Text("Keeps a live window of the computer on screen when you leave Casement. Turn it off to pause the session in the background instead.")
+                }
             }
 
             Section {
@@ -965,7 +978,7 @@ extension HelpScreen {
     #else
     private static let leavingEntries = [
         FAQEntry("Does the session end when I switch apps?",
-                 "Not straight away. Casement keeps the connection for about 25 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Anything you were holding down is let go and dictation stops. After that, Casement disconnects and reconnects when you return. Change it in Settings → Connection → Stay Connected After Leaving."),
+                 "Not straight away. With Picture in Picture on, Casement keeps a live window of the computer on screen (you can also start it from the session panel) until you close it, disconnect, or App Lock locks Casement. Otherwise, Casement keeps the connection for about 25 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Either way, anything you were holding down is let go and dictation stops. Change these in Settings → Connection."),
     ]
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or a widget?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, add the Connect to Mac action to a Shortcut or the Action button, put the Connect widget on your Home Screen, or add the Connect to Mac control to Control Center (it opens the Mac you used last). If Casement is locked with Face ID, the connection waits until you unlock.")
@@ -1032,6 +1045,8 @@ extension HelpScreen {
                          "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, the microphone, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
                 FAQEntry("Can I dictate to the Mac?",
                          "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Dictation (handy for a PC, which has no engine of its own). The microphone button on the dictation panel mutes and unmutes without losing your words, the language button picks what you're speaking (remembered on this device), and Undo, right after Send, takes the text back off the computer and back into the panel to fix. Choose the Mac or this device with Transcribe in Settings → Dictation. Audio is only used for that one transcript and isn't kept."),
+                FAQEntry("Can I use this device's microphone live in apps on my Mac?",
+                         "Yes. In a desktop Mac session, open the session panel (⋯) and tap Live Mic. Your microphone streams live into Casement Microphone on the Mac without changing the Mac's default input or output device—install it once in Casement Host Settings → Dictation. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
                 dictationHistoryEntry,
     ]
     #endif

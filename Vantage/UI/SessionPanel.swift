@@ -174,6 +174,24 @@ struct SessionPanel: View {
                 if !on { close() } // the dictation panel takes its place
             }
 
+            if !model.isInputOnly && !model.isWindowSession && model.session.hostOffersLiveMic {
+                let liveMic = model.liveMic
+                PanelToggle(title: "Live Mic",
+                            symbol: liveMic.isActive ? (liveMic.isMuted ? "mic.slash.fill" : "waveform.circle.fill") : "waveform.circle",
+                            isOn: liveMic.isActive,
+                            unavailableReason: liveMic.isActive ? nil : liveMic.unavailableReason,
+                            identifier: "session.panel.liveMic") {
+                    let wasActive = liveMic.isActive
+                    if wasActive {
+                        liveMic.stop()
+                    } else {
+                        liveMic.start()
+                        if liveMic.isActive { close() }
+                    }
+                    switched = ModifierTap(count: switched.count + 1, latched: !wasActive && liveMic.isActive)
+                }
+            }
+
             if !model.isInputOnly {
                 PanelToggle(title: model.touchMode.label, symbol: model.touchMode.symbol,
                             isOn: model.touchMode == .direct, unavailableReason: nil, showsState: false,
@@ -209,8 +227,17 @@ struct SessionPanel: View {
             }
         }
 
+        if model.canOfferPictureInPicture {
+            PanelToggle(title: "Picture in Picture", symbol: "pip.enter",
+                        isOn: model.pictureInPicture.isActiveOrStarting, unavailableReason: nil,
+                        showsState: false,
+                        identifier: "session.panel.pip") {
+                closeThen { model.startPictureInPicture() }
+            }
+        }
+
         PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
-                    glyphColor: .red,
+                    isDestructive: true,
                     identifier: "session.panel.disconnect") {
             close()
             model.disconnect()
@@ -443,7 +470,9 @@ struct SessionPanel: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 12)
+                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect)
+                .hoverEffect(.highlight)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
@@ -473,7 +502,9 @@ struct SessionPanel: View {
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 12)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(.rect)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -485,7 +516,9 @@ struct SessionPanel: View {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)
+                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect)
+                .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .disabled(disabledReason != nil)
@@ -564,7 +597,9 @@ private struct SessionPanelStatusLine: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(.rect)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .disabled(model.isInputOnly)
@@ -608,6 +643,7 @@ private struct PanelToggle: View {
     /// False for a choice between two modes (Touch), whose name says which, and for an action
     /// (Disconnect), which VoiceOver read as a switch that was Off.
     var showsState = true
+    var isDestructive = false
     var glyphColor: Color = .primary
     let identifier: String
     let action: () -> Void
@@ -636,14 +672,21 @@ private struct PanelToggle: View {
     }
 
     private var fill: AnyShapeStyle {
-        lit ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09))
+        if lit { return AnyShapeStyle(Color.accentColor) }
+        if isDestructive { return AnyShapeStyle(Color.red.opacity(0.14)) }
+        return AnyShapeStyle(Color.primary.opacity(0.09))
     }
 
     private var glyph: some View {
         Image(systemName: symbol)
             .font(.title3.weight(.medium))
             .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(lit ? Color.white : glyphColor)
+            .foregroundStyle(lit ? Color.white : (isDestructive ? Color.red : glyphColor))
+    }
+
+    private var labelColor: Color {
+        if lit { return .white }
+        return isDestructive ? .red : .primary
     }
 
     private var tile: some View {
@@ -651,7 +694,7 @@ private struct PanelToggle: View {
             glyph
             Text(title)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(lit ? Color.white : Color.primary)
+                .foregroundStyle(labelColor)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -662,6 +705,9 @@ private struct PanelToggle: View {
         .background(Self.tileShape.fill(fill))
         .contentShape(.hoverEffect, Self.tileShape)
         .contentShape(Self.tileShape)
+        #if os(iOS)
+        .hoverEffect(.highlight)
+        #endif
     }
 
     private var row: some View {
@@ -671,13 +717,17 @@ private struct PanelToggle: View {
                 .background(Circle().fill(fill))
             Text(title)
                 .font(.body)
-                .foregroundStyle(.primary)
+                .foregroundStyle(labelColor)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
+        #if os(iOS)
+        .hoverEffect(.highlight)
+        #endif
     }
 }
 
@@ -720,7 +770,9 @@ private struct DisplaySizeOption: View {
                 if isRow { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(.rect)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(PanelPressStyle())
         .accessibilityLabel(size.label)

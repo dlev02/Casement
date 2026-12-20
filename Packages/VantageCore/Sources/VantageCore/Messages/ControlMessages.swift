@@ -282,13 +282,22 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     public var touch: Bool?
     /// This session accepts only a window from its own picker as a picture source.
     public var windowSharing: Bool?
+    /// The host reports visible window traffic-light button bounds (`windowButtons`) and accepts
+    /// verified `AXPress` actions (`windowButtonAction`) in desktop sessions. Nil from older hosts,
+    /// the Windows host, and non-desktop sessions.
+    public var windowButtons: Bool?
+    /// The host accepts live microphone passthrough (`liveMicControl`, `liveMicAudio`) and sends
+    /// `liveMicStatus` in desktop sessions. Nil from older hosts, the Windows host, and
+    /// non-desktop sessions.
+    public var liveMic: Bool?
 
     public init(codecs: [VideoCodec], canManageVirtualDisplay: Bool, clipboard: Bool, maxFPS: Int, dictationEngines: [DictationEngineID]? = nil,
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
-                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil) {
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil,
+                windowButtons: Bool? = nil, liveMic: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -314,6 +323,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.stillFrame = stillFrame
         self.touch = touch
         self.windowSharing = windowSharing
+        self.windowButtons = windowButtons
+        self.liveMic = liveMic
     }
 }
 

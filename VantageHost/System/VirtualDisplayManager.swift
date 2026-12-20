@@ -77,15 +77,31 @@ actor VirtualDisplayManager {
     private var helper: Helper?
     /// The main display before Casement's became main, made main again when it goes.
     private var previousMain: CGDirectDisplayID?
-    private var users: Set<ObjectIdentifier> = []
+    private var ownership = VirtualDisplayOwnership()
     /// A BetterDisplay screen was turned on for a session (the fallback), so it goes with the
     /// native display when the last session is done.
     private var betterDisplayInUse = false
     private var releaseTask: Task<Void, Never>?
     private var watchingReconfiguration = false
+    private var stateObserver: (@Sendable (Bool) -> Void)?
     /// The last display change queued: changes run one at a time, each after the one before, so
     /// two requests can't start two helpers between their awaits.
     private var tail: Task<Void, Never>?
+
+    /// Whether Casement still owns a virtual display (native `CGVirtualDisplay` or BetterDisplay
+    /// fallback) with no active session holding it.
+    var hasLingeringVirtualDisplay: Bool {
+        ownership.isEmpty && (helper != nil || betterDisplayInUse || Self.ownedDisplayID != nil)
+    }
+
+    func setStateObserver(_ observer: @escaping @Sendable (Bool) -> Void) {
+        stateObserver = observer
+        observer(hasLingeringVirtualDisplay)
+    }
+
+    private func notifyStateChange() {
+        stateObserver?(hasLingeringVirtualDisplay)
+    }
 
     private func serially<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = tail
@@ -107,7 +123,8 @@ actor VirtualDisplayManager {
     func provision(_ points: VirtualDisplayGeometry.Size, refreshHz: Int, for holder: ObjectIdentifier) async throws -> CGDirectDisplayID {
         releaseTask?.cancel()
         releaseTask = nil
-        users.insert(holder)
+        ownership.acquire(holder)
+        notifyStateChange()
         return try await serially { try await self.provisionNow(points, refreshHz: refreshHz, for: holder) }
     }
 
@@ -116,18 +133,21 @@ actor VirtualDisplayManager {
     func retain(_ holder: ObjectIdentifier) {
         releaseTask?.cancel()
         releaseTask = nil
-        users.insert(holder)
+        ownership.acquire(holder)
+        notifyStateChange()
     }
 
     private func provisionNow(_ points: VirtualDisplayGeometry.Size, refreshHz: Int, for holder: ObjectIdentifier) async throws -> CGDirectDisplayID {
-        guard users.contains(holder) else { throw CancellationError() }
+        guard ownership.contains(holder) else { throw CancellationError() }
         let started = ContinuousClock.now
         if NativeVirtualDisplay.isSupported {
             do {
                 let id = try await provisionNative(points, refreshHz: refreshHz)
+                notifyStateChange()
                 log.info("virtual display \(id) at \(points.description, privacy: .public) ready in \(ContinuousClock.now - started, privacy: .public)")
                 return id
             } catch {
+                notifyStateChange()
                 log.error("native virtual display at \(points.description, privacy: .public) failed after \(ContinuousClock.now - started, privacy: .public): \(error)")
                 throw error
             }
@@ -135,7 +155,10 @@ actor VirtualDisplayManager {
         log.info("no native virtual display on this macOS (\(NativeVirtualDisplay.missing ?? "?", privacy: .public)); using BetterDisplay")
         guard Self.hasBetterDisplay else { throw VirtualDisplayError.unavailable }
         betterDisplayInUse = true
-        return try await provisionBetterDisplay(points)
+        notifyStateChange()
+        let id = try await provisionBetterDisplay(points)
+        notifyStateChange()
+        return id
     }
 
     /// The session no longer streams the virtual display (it ended, or chose another display).
@@ -144,36 +167,66 @@ actor VirtualDisplayManager {
     /// keeps it for `releaseGrace` so a quick reconnect doesn't rebuild it.
     func release(_ holder: ObjectIdentifier, immediate: Bool = false) async {
         // Not only when a helper is up: a display still being made (or BetterDisplay's) has none yet.
-        guard users.remove(holder) != nil, users.isEmpty else { return }
-        releaseTask?.cancel()
-        releaseTask = nil
-        if immediate {
-            log.info("session disconnected; removing the virtual display")
-            _ = try? await serially { await self.removeIfUnused() }
+        let outcome = ownership.release(holder, immediate: immediate)
+        switch outcome {
+        case .ignored, .stillHeld:
             return
-        }
-        releaseTask = Task { [weak self] in
-            do { try await Task.sleep(for: Self.releaseGrace) } catch { return }
-            await self?.releaseAfterGrace()
+        case .releaseNow(let generation):
+            releaseTask?.cancel()
+            releaseTask = nil
+            notifyStateChange()
+            log.info("session disconnected; removing the virtual display")
+            _ = try? await serially { await self.removeIfUnused(forGeneration: generation) }
+        case .scheduleGrace(let generation):
+            releaseTask?.cancel()
+            notifyStateChange()
+            releaseTask = Task { [weak self] in
+                do { try await Task.sleep(for: Self.releaseGrace) } catch { return }
+                await self?.releaseAfterGrace(forGeneration: generation)
+            }
         }
     }
 
-    private func releaseAfterGrace() async {
-        guard users.isEmpty, !Task.isCancelled else { return }
+    private func releaseAfterGrace(forGeneration generation: UInt64) async {
+        guard ownership.shouldRemove(forGeneration: generation), !Task.isCancelled else { return }
         log.info("no session has used the virtual display for \(Self.releaseGrace, privacy: .public); removing it")
-        _ = try? await serially { await self.removeIfUnused() }
+        _ = try? await serially { await self.removeIfUnused(forGeneration: generation) }
+    }
+
+    /// Safely tears down a lingering virtual display when no active session holds it.
+    /// Never force-clears active holders.
+    func restoreDisplayIfUnused() async {
+        guard ownership.canRestoreNow else {
+            log.info("keeping the virtual display: \(self.ownership.count) session(s) still use it")
+            return
+        }
+        releaseTask?.cancel()
+        releaseTask = nil
+        let generation = ownership.generation
+        if helper != nil || betterDisplayInUse || Self.ownedDisplayID != nil {
+            _ = try? await serially { await self.removeIfUnused(forGeneration: generation) }
+        } else if Self.hasBetterDisplay {
+            await disconnectBetterDisplay()
+        }
+        notifyStateChange()
     }
 
     /// A device turned Virtual Display off (`restoreDisplays`): the display goes now unless another
     /// session still streams it.
     func disconnect() async {
+        guard ownership.canRestoreNow else {
+            log.info("keeping the virtual display: \(self.ownership.count) session(s) still use it")
+            return
+        }
         releaseTask?.cancel()
         releaseTask = nil
+        let generation = ownership.generation
         if helper != nil || betterDisplayInUse {
-            _ = try? await serially { await self.removeIfUnused() }
+            _ = try? await serially { await self.removeIfUnused(forGeneration: generation) }
         } else if Self.hasBetterDisplay {
             await disconnectBetterDisplay()
         }
+        notifyStateChange()
     }
 
     /// Turns Casement's BetterDisplay screens off.
@@ -181,18 +234,20 @@ actor VirtualDisplayManager {
         betterDisplayInUse = false
         _ = try? await Self.runCLI(["set", "-type=VirtualScreen", "-nameLike=\(Self.betterDisplayName)", "-connected=off"])
         log.info("BetterDisplay's Casement screens turned off")
+        notifyStateChange()
     }
 
     // MARK: Native
 
     /// Removes the display unless a session has started using it again meanwhile.
-    private func removeIfUnused() async {
-        guard users.isEmpty else {
-            log.info("keeping the virtual display: \(self.users.count) session(s) still use it")
+    private func removeIfUnused(forGeneration generation: UInt64) async {
+        guard ownership.shouldRemove(forGeneration: generation) else {
+            log.info("keeping the virtual display: \(self.ownership.count) session(s) still use it (generation \(self.ownership.generation))")
             return
         }
         await removeNative()
         if betterDisplayInUse { await disconnectBetterDisplay() }
+        notifyStateChange()
     }
 
     /// How many points a live virtual display may differ from a new viewport request and still be
@@ -335,8 +390,7 @@ actor VirtualDisplayManager {
     }
 
     private func removeNative() async {
-        guard let current = helper else { return }
-        users.removeAll()
+        guard ownership.isEmpty, let current = helper else { return }
         await tearDownHelper(current)
         restorePreviousMain()
     }

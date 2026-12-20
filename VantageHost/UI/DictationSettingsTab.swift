@@ -8,6 +8,21 @@ struct DictationSettingsTab: View {
     /// An engine's raw value, or empty for Automatic (`HostTranscriber.preferredEngineKey`).
     @AppStorage(HostTranscriber.preferredEngineKey) private var preferred = ""
     @State private var engines: [DictationEngineID]?
+    @State private var driverStatus: VirtualMicManager.DriverStatus?
+    @State private var driverBusy = false
+    @State private var driverError: String?
+    @State private var confirmingDriverAction: DriverDialog?
+
+    private enum DriverDialog: Identifiable {
+        case install(isUpdate: Bool)
+        case uninstall
+        var id: String {
+            switch self {
+            case .install(let isUpdate): isUpdate ? "update" : "install"
+            case .uninstall: "uninstall"
+            }
+        }
+    }
 
     private static let choices: [(DictationEngineID, String)] = [(.macWhisper, "MacWhisper"), (.parakeet, "Parakeet"), (.apple, "Apple Speech")]
 
@@ -46,9 +61,146 @@ struct DictationSettingsTab: View {
             } footer: {
                 Footer("Parakeet v3 runs on this Mac's Neural Engine. Nothing is downloaded while it's off.")
             }
+
+            liveMicrophoneSection
         }
         .formStyle(.grouped)
         .task(id: parakeet.state) { engines = await HostTranscriber.availableEngines() }
+        .task { driverStatus = await Task.detached { VirtualMicManager.inspect() }.value }
+        .confirmationDialog(dialogTitle, isPresented: Binding(
+            get: { confirmingDriverAction != nil },
+            set: { if !$0 { confirmingDriverAction = nil } }
+        ), titleVisibility: .visible, presenting: confirmingDriverAction) { action in
+            switch action {
+            case .install(let isUpdate):
+                Button(isUpdate ? "Update & Restart Audio" : "Install & Restart Audio") {
+                    runDriverAction(.install, restartAudio: true)
+                }
+                Button(isUpdate ? "Update Without Restarting" : "Install Without Restarting") {
+                    runDriverAction(.install, restartAudio: false)
+                }
+                Button("Cancel", role: .cancel) {}
+            case .uninstall:
+                Button("Uninstall & Restart Audio", role: .destructive) {
+                    runDriverAction(.uninstall, restartAudio: true)
+                }
+                Button("Uninstall Without Restarting", role: .destructive) {
+                    runDriverAction(.uninstall, restartAudio: false)
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: { action in
+            switch action {
+            case .install:
+                Text("Installing the audio driver asks for an administrator password. Restarting Core Audio briefly interrupts audio in apps that are playing or recording.")
+            case .uninstall:
+                Text("Removing the audio driver asks for an administrator password. Restarting Core Audio briefly interrupts audio in apps that are playing or recording.")
+            }
+        }
+    }
+
+    private var dialogTitle: String {
+        switch confirmingDriverAction {
+        case .install(let isUpdate)?: isUpdate ? "Update Casement Microphone?" : "Install Casement Microphone?"
+        case .uninstall?: "Uninstall Casement Microphone?"
+        case nil: ""
+        }
+    }
+
+    private enum DriverOperation {
+        case install
+        case uninstall
+    }
+
+    @ViewBuilder private var liveMicrophoneSection: some View {
+        Section {
+            LabeledContent {
+                liveMicStatusBadge
+            } label: {
+                Text("Casement Microphone")
+                Text("Routes your device's mic into apps on this Mac")
+            }
+
+            HStack {
+                Spacer()
+                if driverBusy {
+                    ProgressView().controlSize(.small)
+                }
+                if case .outdated = driverStatus {
+                    Button("Update…") { confirmingDriverAction = .install(isUpdate: true) }
+                        .disabled(driverBusy)
+                } else if case .notInstalled = driverStatus {
+                    Button("Install…") { confirmingDriverAction = .install(isUpdate: false) }
+                        .disabled(driverBusy)
+                } else if case .invalidInstall = driverStatus {
+                    Button("Reinstall…") { confirmingDriverAction = .install(isUpdate: true) }
+                        .disabled(driverBusy)
+                } else if case .needsAudioRestart = driverStatus {
+                    Button("Install & Restart Audio…") { confirmingDriverAction = .install(isUpdate: true) }
+                        .disabled(driverBusy)
+                }
+                if let driverStatus, driverStatus != .notInstalled {
+                    Button("Uninstall…", role: .destructive) { confirmingDriverAction = .uninstall }
+                        .disabled(driverBusy)
+                }
+            }
+
+            if let driverError {
+                Label(driverError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Live Microphone (Casement Microphone)")
+        } footer: {
+            Footer("Casement Host never changes this Mac's default input or output device. Select Casement Microphone in any app you want to use it with.")
+        }
+    }
+
+    @ViewBuilder private var liveMicStatusBadge: some View {
+        switch driverStatus {
+        case .ready?:
+            Label("Ready", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .labelStyle(.titleAndIcon)
+        case .notInstalled?:
+            Text("Not Installed").foregroundStyle(.secondary)
+        case .outdated?:
+            Label("Update Available", systemImage: "arrow.down.circle.fill")
+                .foregroundStyle(.orange)
+                .labelStyle(.titleAndIcon)
+        case .needsAudioRestart?:
+            Label("Restart Core Audio to Activate", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .labelStyle(.titleAndIcon)
+        case .invalidInstall?:
+            Label("Needs Reinstall", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .labelStyle(.titleAndIcon)
+        case nil:
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func runDriverAction(_ operation: DriverOperation, restartAudio: Bool) {
+        driverBusy = true
+        driverError = nil
+        Task {
+            defer { driverBusy = false }
+            do {
+                switch operation {
+                case .install:
+                    try await VirtualMicManager.installOrUpdate(restartCoreAudio: restartAudio)
+                case .uninstall:
+                    try await VirtualMicManager.uninstall(restartCoreAudio: restartAudio)
+                }
+            } catch VirtualMicManager.ActionError.cancelled {
+                // User cancelled the administrator password prompt.
+            } catch {
+                driverError = error.localizedDescription
+            }
+            driverStatus = await Task.detached { VirtualMicManager.inspect() }.value
+        }
     }
 
     private var preferredEngine: DictationEngineID? {

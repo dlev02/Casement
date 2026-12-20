@@ -266,6 +266,14 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   three ways (no `displayUUID`, the main display's UUID as a string, as a CFUUID), logging
   `created`/`refused` and every screen's `NSScreen.touchCapabilities` before and after; it never
   sends a report. Results in [docs/research/virtual-hid.md](../research/virtual-hid.md).
+- **Casement Microphone driver** (`CasementMic/`, embedded at
+  `Casement Host.app/Contents/Resources/CasementMic.driver`): standalone CoreAudio HAL loopback
+  plug-in built as a macOS-only `CasementMic` target with zero entitlements (`CODE_SIGN_ENTITLEMENTS
+  = ""`, Developer ID + hardened runtime in `scripts/make-mac-release.sh` and
+  `scripts/sign-host-with-profile.sh`, never installed during builds). Settings → Dictation → Live
+  Microphone (Casement Microphone) reports `Ready`, `Not Installed`, `Update Available`, or
+  `Restart Core Audio to Activate`, and lets the owner choose whether to restart Core Audio (with a
+  warning that active audio apps briefly interrupt) during Install/Update or Uninstall.
 - **Host updates** (`VantageHost/Updates`; Sparkle 2, linked into the host target only, never the client):
   the Windows host's rules on Sparkle's machinery. `UpdatePolicy` (pure, `HostUpdateTests`): first check 2 min
   after launch, then every 24 h, an hour after a failure, none at all while Install Updates Automatically
