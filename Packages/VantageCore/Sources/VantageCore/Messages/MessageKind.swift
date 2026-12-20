@@ -65,6 +65,10 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     /// Only in an authenticated window session, after the host advertised window sharing.
     case windowRequest = 85
     case windowList = 86
+    /// Only sent to a client that asked for it in `windowOptions.reportWindowButtons`.
+    case windowButtons = 87
+    /// Capability-gated: only sent to hosts whose capabilities say `windowButtons`.
+    case windowButtonAction = 88
 
     // MARK: Hot path (binary)
     case videoFrame = 100

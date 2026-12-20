@@ -196,11 +196,16 @@ nonisolated protocol HostApps: Sendable {
     func perform(_ action: AppAction, pid: Int32, bundleID: String?) async
 }
 
-/// Fill Windows and the front app's text focus, for the sessions that asked.
+/// Fill Windows, the front app's text focus, and visible traffic-light buttons, for the sessions that asked.
 nonisolated protocol HostWindowAssist: Sendable {
     /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
     /// it asked for that (and the current state when it starts asking).
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async
+    /// Enables/disables visible traffic-light button reporting for a desktop session's captured display.
+    func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                          onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async
+    /// Performs a verified `AXPress` on a window button referenced by an opaque session token.
+    func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) async
     /// The session pressed a button at `point`, in global display coordinates (the same as
     /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
     /// after counts only if the press landed on that field.
@@ -215,6 +220,9 @@ nonisolated protocol HostWindowAssist: Sendable {
 
 extension HostWindowAssist {
     nonisolated func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {}
+    nonisolated func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
+                                      onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async {}
+    nonisolated func performWindowButtonAction(_ action: WindowButtonAction, for holder: ObjectIdentifier) async {}
 }
 
 /// Agents using this computer, as a session sees them: input from the device pauses them, the

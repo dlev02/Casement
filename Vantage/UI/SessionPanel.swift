@@ -452,7 +452,9 @@ struct SessionPanel: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 12)
+                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect)
+                .hoverEffect(.highlight)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
@@ -482,7 +484,9 @@ struct SessionPanel: View {
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 12)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(.rect)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -494,7 +498,9 @@ struct SessionPanel: View {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)
+                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect)
+                .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .disabled(disabledReason != nil)
@@ -573,7 +579,9 @@ private struct SessionPanelStatusLine: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(.rect)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .disabled(model.isInputOnly)
@@ -691,13 +699,17 @@ private struct PanelToggle: View {
                 .background(Circle().fill(fill))
             Text(title)
                 .font(.body)
-                .foregroundStyle(.primary)
+                .foregroundStyle(labelColor)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
+        #if os(iOS)
+        .hoverEffect(.highlight)
+        #endif
     }
 }
 

@@ -2090,15 +2090,31 @@ final class ScreenSessionModel {
 
     var wantsPointerVisible: Bool { !hidesPointer || isPencilHovering }
 
-    /// What this session asks of the computer's windows: Fill Windows, and focus reports for
-    /// the keyboard (iPhone and iPad, where there is a software keyboard to show), and whether a
-    /// Mac draws its pointer into the picture.
+    /// Latest visible traffic-light button clusters reported by a Mac host in Direct Touch.
+    private(set) var windowButtonsSnapshot: WindowButtonsSnapshot?
+    /// Active enlarged Liquid Glass traffic-lights bubble in Direct Touch.
+    var trafficLightsBubble: TrafficLightsBubbleState?
+    /// Whether this session asks the host for visible traffic-light button rects.
+    var wantsWindowButtons: Bool {
+        #if os(iOS)
+        session.capabilities?.windowButtons == true && touchMode == .direct && !isInputOnly && !isWindowSession
+        #else
+        false
+        #endif
+    }
+
+    /// What this session asks of the computer's windows: Fill Windows, focus reports for
+    /// the keyboard (iPhone and iPad, where there is a software keyboard to show), whether a
+    /// Mac draws its pointer into the picture, and traffic-light buttons in Direct Touch.
     var windowOptions: WindowOptions {
         let showsCursor = session.capabilities?.cursorVisibility == true ? wantsPointerVisible : nil
+        let reportButtons = session.capabilities?.windowButtons == true ? wantsWindowButtons : nil
         #if os(iOS)
-        return WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly, showsCursor: showsCursor)
+        return WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly,
+                             showsCursor: showsCursor, reportWindowButtons: reportButtons)
         #else
-        return WindowOptions(fillWindows: false, reportTextFocus: false, showsCursor: showsCursor)
+        return WindowOptions(fillWindows: false, reportTextFocus: false, showsCursor: showsCursor,
+                             reportWindowButtons: reportButtons)
         #endif
     }
 
@@ -2112,10 +2128,29 @@ final class ScreenSessionModel {
         session.send(.windowOptions(options))
     }
 
-    /// What every host does before it hears from a device: no Fill Windows, no focus reports, and
-    /// the pointer in the picture.
+    /// What every host does before it hears from a device: no Fill Windows, no focus reports,
+    /// the pointer in the picture, and no traffic-light button reports.
     private static func asksNothing(_ options: WindowOptions) -> Bool {
         options.fillWindows != true && options.reportTextFocus != true && options.showsCursor != false
+            && options.reportWindowButtons != true
+    }
+
+    func dismissTrafficLightsBubble() {
+        guard trafficLightsBubble != nil else { return }
+        trafficLightsBubble = nil
+    }
+
+    func performWindowButtonAction(_ action: WindowButtonAction) {
+        dismissTrafficLightsBubble()
+        guard isConnected, wantsWindowButtons, !isSelectingText,
+              session.capabilities?.windowButtons == true else { return }
+        session.send(.windowButtonAction(action))
+    }
+
+    func performWindowButtonAction(_ cluster: WindowButtonCluster, button: WindowButtonKind) {
+        guard let snapshot = windowButtonsSnapshot else { return }
+        performWindowButtonAction(WindowButtonAction(token: cluster.token, revision: snapshot.revision,
+                                                     displayID: snapshot.displayID, button: button))
     }
 
     /// The layout says whether the software keyboard is up.
@@ -2141,6 +2176,28 @@ final class ScreenSessionModel {
     }
 
     private func appsMessage(_ message: Message) {
+        if case .windowButtons(let snapshot) = message {
+            guard wantsWindowButtons, !isAppLockedProvider() else {
+                windowButtonsSnapshot = nil
+                trafficLightsBubble = nil
+                return
+            }
+            if let activeID = session.activeConfig?.display.id, snapshot.displayID != activeID { return }
+            windowButtonsSnapshot = snapshot
+            if let open = trafficLightsBubble {
+                if open.displayID != snapshot.displayID {
+                    trafficLightsBubble = nil
+                } else if let updated = snapshot.windows.first(where: { $0.token == open.cluster.token }) {
+                    if !open.isTrackingSlide {
+                        trafficLightsBubble?.cluster = updated
+                        trafficLightsBubble?.revision = snapshot.revision
+                    }
+                } else if !open.isTrackingSlide {
+                    trafficLightsBubble = nil
+                }
+            }
+            return
+        }
         guard case .textFocus(let focus) = message else {
             apps.handle(message)
             return
@@ -2564,6 +2621,8 @@ final class ScreenSessionModel {
             }
             #endif
         } else {
+            windowButtonsSnapshot = nil
+            trafficLightsBubble = nil
             cancelPendingClipboardSend(flushHeldInput: false)
             cancelPasswordEntry()
             announce(state)

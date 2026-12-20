@@ -74,6 +74,8 @@ public enum MessageKind : byte
     // Only on Mac window sessions.
     WindowRequest = 85,
     WindowList = 86,
+    WindowButtons = 87,
+    WindowButtonAction = 88,
 
     // Hot path (binary)
     VideoFrame = 100,

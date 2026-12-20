@@ -163,6 +163,10 @@ public struct Challenge: Codable, Sendable {
     public var hostKeyShare: Data?
     /// Echoed for a window handshake so an older host gets no pairing proof or signature.
     public var windowSharing: Bool?
+    /// The host reports visible window traffic-light button bounds (`windowButtons`) and accepts
+    /// verified `AXPress` actions (`windowButtonAction`) in desktop sessions. Nil from older hosts,
+    /// the Windows host, and non-desktop sessions.
+    public var windowButtons: Bool?
 
     public init(hostName: String, hostVersion: String, hostPublicKey: Data, nonce: Data, isPaired: Bool, peerTailnetName: String? = nil,
                 hostPlatform: HostPlatform? = nil, hostSignature: Data? = nil, hostKeyShare: Data? = nil, windowSharing: Bool? = nil) {
@@ -176,6 +180,7 @@ public struct Challenge: Codable, Sendable {
         self.hostSignature = hostSignature
         self.hostKeyShare = hostKeyShare
         self.windowSharing = windowSharing
+        self.windowButtons = windowButtons
     }
 }
 
@@ -288,7 +293,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
-                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil) {
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil,
+                windowButtons: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard

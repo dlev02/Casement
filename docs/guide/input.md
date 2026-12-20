@@ -191,12 +191,42 @@ the grant and target after any Accessibility call that can block.
   **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
   `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
   (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).
+  **Two-finger tap right-click in Direct Touch**: when `pointsAbsolutely` applies,
+  `handleTwoFingerTap` moves the pointer to the tap location and guards mapping failure so an
+  unmapped tap never right-clicks at a stale pointer position. With **Mac Touchscreen** enabled,
+  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 150 ms
+  for the second finger, 14 pt max excursion from each initial touch point, 300 ms total tap
+  duration): a clean two-finger tap drops the buffered raw contacts and emits one right-click at
+  the midpoint (guarding mapping failure), while movement past slop, a third finger, a timeout, or
+  a single-finger lift replays the buffered sequence in original order into `FingerTouches`, and OS
+  cancellations drop unemitted contacts without right-clicking.
   **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
   (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
   and asks a Mac host advertising `HostCapabilities.cursorVisibility` for `WindowOptions.showsCursor = false`
   (applied live via `SCStream.updateConfiguration` without restarting capture). Switching to Trackpad,
   connecting a mouse/trackpad, or hovering an Apple Pencil (with a 1 s linger so strokes don't blink)
   shows the pointer again.
+  **Enlarged traffic lights bubble in Direct Touch** (iPhone and iPad, desktop sessions only): when a
+  Mac host advertises `HostCapabilities.windowButtons` and the session is in Direct Touch (`touchMode == .direct`,
+  never `fingersTouchBesidePointer` in Trackpad mode, never input-only or individual-window sessions),
+  the client asks for `WindowOptions.reportWindowButtons = true`. On the host, `WindowAssist` scans up
+  to 12 visible layer-0 windows on the captured display on `axQueue` (excluding Curtain windows and
+  Casement Host itself), drops buttons occluded by higher-stacked windows, normalizes rects against the
+  captured display's global CoreGraphics bounds (handling negative origins, Retina scales, and virtual
+  display replacement), and emits opaque session-scoped tokens in `windowButtons` (87) with a 750 ms
+  reconciliation loop only while at least one session subscribes. On the client, `RemoteInteractionView`
+  claims single-finger touches landing within 14 pt of a cluster's bounding box before gesture
+  recognizers, `TwoFingerTapArbiter`, or `FingerTouches` (so zero raw contacts or clicks reach macOS),
+  opening a Liquid Glass capsule (`TrafficLightsBubble`) offset away from the fingertip with 44×44 pt
+  Close, Minimize, and Zoom/Exit Full Screen buttons. A stationary tap leaves the bubble open for a
+  second tap; sliding onto a target and releasing performs `windowButtonAction` (88) and dismisses;
+  sliding off or tapping outside dismisses cleanly. The host verifies Accessibility permission, window
+  identity, display bounds, non-occlusion, and button enablement on `axQueue` before running `AXPress`,
+  never falling back to coordinate clicks.
+  Settings → Controls → Apple Pencil → **Hover Moves Pointer**
+  (`vantage.pencilHoverMovesPointer`, default on) disables Pencil hover tracking (clearing active
+  hover and sending stylus leave when flipped off) without affecting Pencil contact, pressure, tilt,
+  Squeeze, Double-Tap, or mouse/trackpad hover.
   **Scrolling Speed** (`vantage.scrollSpeed`, ½× to 2× on a log slider, 1× in the
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;

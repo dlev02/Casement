@@ -214,10 +214,12 @@ final class ClientSession {
     var hostOffersAgents: Bool { capabilities?.agents == true }
     /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
     var hostOffersApps: Bool { capabilities?.apps == true }
-    /// The host fills windows and reports text focus; never send `windowOptions` otherwise.
+    /// The host fills windows, reports text focus, or reports traffic-light button rects.
     var hostOffersWindowOptions: Bool {
-        capabilities?.windowFill == true || capabilities?.textFocus == true || capabilities?.cursorVisibility == true
+        capabilities?.windowFill == true || capabilities?.textFocus == true || capabilities?.cursorVisibility == true || capabilities?.windowButtons == true
     }
+    /// The host reports visible macOS window traffic-light buttons and executes verified `AXPress` actions.
+    var hostOffersWindowButtons: Bool { capabilities?.windowButtons == true }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
@@ -1299,7 +1301,7 @@ final class ClientSession {
             }
         case .curtainStatus(let status):
             curtainStatus = status
-        case .appList, .appIcon, .textFocus:
+        case .appList, .appIcon, .textFocus, .windowButtons:
             onApps?(message)
         case .agentState(let state):
             onAgents?(state)

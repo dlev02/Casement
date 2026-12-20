@@ -298,13 +298,16 @@ public enum SessionAdmission {
         /// Makes a touchscreen for the streamed display (`touch`; Casement Host for Mac on macOS 27
         /// with the virtual HID entitlement, and not for a device on this same Mac).
         public var touch: Bool
+        /// Reports visible window traffic-light rects and performs verified `AXPress` actions
+        /// (`windowButtons`; Mac desktop sessions only).
+        public var windowButtons: Bool
         /// `AuthResult.hostModel`, sent with every `ok`; nil sends none.
         public var model: String?
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
                     streamPause: Bool = false, appsAndWindows: Bool = false, siri: Bool = false, agents: Bool = false,
-                    cursorVisibility: Bool = false, stillFrame: Bool = false, touch: Bool = false, model: String? = nil) {
+                    cursorVisibility: Bool = false, stillFrame: Bool = false, touch: Bool = false, windowButtons: Bool = false, model: String? = nil) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
             self.accessibilityGranted = accessibilityGranted
@@ -319,6 +322,7 @@ public enum SessionAdmission {
             self.cursorVisibility = cursorVisibility
             self.stillFrame = stillFrame
             self.touch = touch
+            self.windowButtons = windowButtons
             self.model = model
         }
     }
@@ -582,7 +586,8 @@ public enum SessionAdmission {
                                     apps: host.appsAndWindows ? true : nil, windowFill: host.appsAndWindows ? true : nil,
                                     textFocus: host.appsAndWindows ? true : nil, siri: host.siri ? true : nil,
                                     agents: host.agents ? true : nil, cursorVisibility: host.cursorVisibility ? true : nil,
-                                    stillFrame: host.stillFrame ? true : nil, touch: host.touch ? true : nil)
+                                    stillFrame: host.stillFrame ? true : nil, touch: host.touch ? true : nil,
+                                    windowButtons: host.windowButtons ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,

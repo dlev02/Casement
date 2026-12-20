@@ -153,6 +153,7 @@ struct ControlSettings: View {
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
     @AppStorage("vantage.pencilSqueeze") private var pencilSqueeze = PencilAction.collapseControls
     @AppStorage("vantage.pencilDoubleTap") private var pencilDoubleTap = PencilAction.rightClick
+    @AppStorage("vantage.pencilHoverMovesPointer") private var pencilHoverMovesPointer = true
     @AppStorage(MouseButtonAction.defaultsKey(for: .middle)) private var middleButton = MouseButtonAction.click
     @AppStorage(MouseButtonAction.defaultsKey(for: .back)) private var backButton = MouseButtonAction.click
     @AppStorage(MouseButtonAction.defaultsKey(for: .forward)) private var forwardButton = MouseButtonAction.click
@@ -279,6 +280,8 @@ struct ControlSettings: View {
             mouseSection
 
             Section {
+                Toggle("Hover Moves Pointer", isOn: $pencilHoverMovesPointer)
+                    .settingsAnchor("Hover Moves Pointer")
                 Picker("Squeeze", selection: $pencilSqueeze) {
                     ForEach(PencilAction.allCases) { action in
                         Label(action.label, systemImage: action.symbol).tag(action)
@@ -294,7 +297,7 @@ struct ControlSettings: View {
             } header: {
                 Text("Apple Pencil")
             } footer: {
-                Text("Apple Pencil clicks exactly where it touches. Squeeze needs Apple Pencil Pro, double-tap Apple Pencil (2nd generation) or later. Collapse Control Strip also brings back a hidden one.")
+                Text("Apple Pencil clicks exactly where it touches. Hover Moves Pointer needs Apple Pencil (2nd generation) on a supported iPad or Apple Pencil Pro. Squeeze needs Apple Pencil Pro, double-tap Apple Pencil (2nd generation) or later. Collapse Control Strip also brings back a hidden one.")
             }
             #endif
             #endif

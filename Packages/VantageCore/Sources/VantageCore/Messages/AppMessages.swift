@@ -114,11 +114,15 @@ public struct WindowOptions: Codable, Sendable, Equatable {
     /// Draw the pointer into the picture (false: Direct Touch, where the finger is the pointer).
     /// Only for a host that offers `HostCapabilities.cursorVisibility`; nil leaves it as it is.
     public var showsCursor: Bool?
+    /// Send `windowButtons` snapshots of visible window traffic-light rects on the captured display.
+    /// Only for a host that offers `HostCapabilities.windowButtons`; nil leaves it as it is.
+    public var reportWindowButtons: Bool?
 
-    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil, showsCursor: Bool? = nil) {
+    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil, showsCursor: Bool? = nil, reportWindowButtons: Bool? = nil) {
         self.fillWindows = fillWindows
         self.reportTextFocus = reportTextFocus
         self.showsCursor = showsCursor
+        self.reportWindowButtons = reportWindowButtons
     }
 }
 
@@ -129,5 +133,80 @@ public struct TextFocus: Codable, Sendable, Equatable {
 
     public init(isTextField: Bool) {
         self.isTextField = isTextField
+    }
+}
+
+// MARK: - Window traffic-light buttons (enlarged Direct Touch bubble)
+
+/// Standard macOS window control button.
+public enum WindowButtonKind: String, Codable, Sendable, CaseIterable, Equatable {
+    case close
+    case minimize
+    case zoom
+}
+
+/// One window control button in normalized `[0, 1]` coordinates relative to the captured display's
+/// global CoreGraphics bounds.
+public struct WindowButton: Codable, Sendable, Equatable {
+    public var kind: WindowButtonKind
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var enabled: Bool
+    /// Optional; true when the green button acts as exit-full-screen rather than zoom/enter.
+    public var isFullScreen: Bool?
+
+    public init(kind: WindowButtonKind, x: Double, y: Double, width: Double, height: Double, enabled: Bool, isFullScreen: Bool? = nil) {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.enabled = enabled
+        self.isFullScreen = isFullScreen
+    }
+}
+
+/// One visible window's traffic-light button cluster, addressed by an opaque session-scoped token
+/// (never window titles or raw PIDs).
+public struct WindowButtonCluster: Codable, Sendable, Equatable, Identifiable {
+    public var token: String
+    public var buttons: [WindowButton]
+
+    public var id: String { token }
+
+    public init(token: String, buttons: [WindowButton]) {
+        self.token = token
+        self.buttons = buttons
+    }
+}
+
+/// Host → device (87): front-to-back visible traffic-light clusters on the captured display.
+public struct WindowButtonsSnapshot: Codable, Sendable, Equatable {
+    public var displayID: UInt32
+    public var revision: UInt64
+    public var windows: [WindowButtonCluster]
+
+    public init(displayID: UInt32, revision: UInt64, windows: [WindowButtonCluster]) {
+        self.displayID = displayID
+        self.revision = revision
+        self.windows = windows
+    }
+}
+
+/// Device → host (88): asks the host to perform `AXPress` on a specific window button from a
+/// recent `WindowButtonsSnapshot`.
+public struct WindowButtonAction: Codable, Sendable, Equatable {
+    public var token: String
+    public var revision: UInt64
+    public var displayID: UInt32
+    public var button: WindowButtonKind
+
+    public init(token: String, revision: UInt64, displayID: UInt32, button: WindowButtonKind) {
+        self.token = token
+        self.revision = revision
+        self.displayID = displayID
+        self.button = button
     }
 }

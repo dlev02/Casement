@@ -303,6 +303,7 @@ extension SettingsSearchItem {
             .init("Middle Button", .controls, section: "Mouse", keywords: "mouse buttons wheel click"),
             .init("Back Button", .controls, section: "Mouse", keywords: "mouse side buttons"),
             .init("Forward Button", .controls, section: "Mouse", keywords: "mouse side buttons"),
+            .init("Hover Moves Pointer", .controls, section: "Apple Pencil", keywords: "pencil hover pointer cursor"),
             .init("Squeeze", .controls, section: "Apple Pencil", keywords: "pencil pro"),
             .init("Double-Tap", .controls, section: "Apple Pencil", keywords: "pencil double tap"),
         ]
