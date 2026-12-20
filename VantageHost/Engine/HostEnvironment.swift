@@ -82,6 +82,9 @@ nonisolated protocol HostScreen: Sendable {
     /// A frame source for that display at that rate. `excludingClientOnThisComputer` leaves the
     /// device's own app out of the picture (a client connected to the Mac it runs on).
     func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool) -> any FrameSource
+    /// Same as `makeCapture(for:fps:excludingClientOnThisComputer:)`, scoped to the calling session
+    /// so a real Mac host can reuse that session's resolved `SCShareableContent` snapshot once.
+    func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool, holder: ObjectIdentifier) -> any FrameSource
     /// Whether a display chosen by id can be asked for again after a capture restart: real
     /// displays persist; a synthetic display is made to each request's viewport.
     var canRestartByDisplayID: Bool { get }
@@ -95,7 +98,11 @@ nonisolated protocol HostScreen: Sendable {
     func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async
 }
 
-extension HostScreen {
+nonisolated extension HostScreen {
+    func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool, holder: ObjectIdentifier) -> any FrameSource {
+        makeCapture(for: display, fps: fps, excludingClientOnThisComputer: excludingClientOnThisComputer)
+    }
+
     func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async {
         await sessionEnded(holder)
     }

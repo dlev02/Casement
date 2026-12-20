@@ -179,6 +179,9 @@ final class ClientSession {
     var reconnectDelay: (Int) -> Duration = { attempt in .seconds(min(pow(1.6, Double(attempt)), 15)) }
     private var connectionTask: Task<Void, Never>?
     private var connectionID = UUID()
+    /// The `connectionID` whose handshake succeeded, even before `state` flips to `.connected`
+    /// (while sending `selectDisplay`, audio, and curtain requests) or while paused/held.
+    private var authenticatedConnectionID: UUID?
     private var viewport = Viewport(widthPoints: 1210, heightPoints: 834, scale: 2)
 
     /// Called with each decoded video message (config/frame) so the renderer can consume it.
@@ -476,10 +479,18 @@ final class ClientSession {
     }
 
     /// Lets go of the connection. `endingSession`: the screen is closing for good, so the host
-    /// hears `disconnect` first and puts a fitted PC display back at once, instead of holding it
-    /// for a reconnect (a dropped connection, or the app going to the background).
+    /// hears `disconnect` first and puts a fitted PC display back (or removes a Mac's virtual
+    /// display) at once, instead of holding it for a reconnect (a dropped connection, or the app
+    /// going to the background).
     func disconnect(endingSession: Bool = false) {
-        let saysGoodbye = endingSession && state == .connected
+        let oldChannel = channel
+        let saysGoodbye = endingSession && authenticatedConnectionID == connectionID && oldChannel != nil
+        if saysGoodbye {
+            // Claim graceful shutdown synchronously before cancelling `connectionTask` so no
+            // task-cancellation cleanup path can race in and cancel the socket early.
+            _ = oldChannel?.beginGracefulClose()
+        }
+        authenticatedConnectionID = nil
         connectionID = UUID()
         connectionTask?.cancel()
         connectionTask = nil
@@ -495,7 +506,6 @@ final class ClientSession {
         resumedPictureCheck?.cancel()
         resumedPictureCheck = nil
         fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a Mac that allows it
-        let oldChannel = channel
         channel = nil
         oldChannel?.setFastPathHandler(nil)
         state = .idle
@@ -506,8 +516,11 @@ final class ClientSession {
         route = nil
         path = nil
         Task {
-            if saysGoodbye { try? await oldChannel?.send(.disconnect(DisconnectMessage(reason: "closed"))) }
-            await oldChannel?.close()
+            if saysGoodbye {
+                await oldChannel?.sendAndClose(.disconnect(DisconnectMessage(reason: "closed")))
+            } else {
+                await oldChannel?.close()
+            }
         }
     }
 
@@ -801,6 +814,7 @@ final class ClientSession {
         guard let device else { return }
         while !Task.isCancelled, connectionID == id {
             var connectedAt: ContinuousClock.Instant?
+            authenticatedConnectionID = nil
             progress = ConnectProgress(started: .now)
             state = reconnectAttempts == 0 ? .connecting : .reconnecting
             clearWindow()
@@ -877,6 +891,7 @@ final class ClientSession {
                     self.channel = nil
                     return // Leave the pairing prompt visible until the user submits a code.
                 }
+                authenticatedConnectionID = id
                 curtainStatus = nil
                 installFastPath(on: channel, connectionID: id)
                 if isWindowSession {
@@ -942,6 +957,7 @@ final class ClientSession {
                         channel.setFastPathHandler(nil)
                         await channel.close()
                         self.channel = nil
+                        authenticatedConnectionID = nil
                         isHeldInBackground = false
                         fileLink.screenDidEnd(ObjectIdentifier(self)) // files keep moving on a computer that allows it
                         if let handoff = SessionHandoff(goodbye) {
@@ -970,6 +986,7 @@ final class ClientSession {
                 guard connectionID == id, !Task.isCancelled else { return }
                 log.notice("the screen moved to another device while signing in; not reconnecting")
                 self.channel = nil
+                authenticatedConnectionID = nil
                 fileLink.screenDidEnd(ObjectIdentifier(self))
                 state = .handedOff(handedOff.handoff)
                 return
@@ -981,6 +998,7 @@ final class ClientSession {
                 // The words name the computer ("Studio Mac's identity has changed…"); the code says which refusal.
                 log.error("refused (\(error.code, privacy: .public)): \(error.message, privacy: .private)")
                 self.channel = nil
+                authenticatedConnectionID = nil
                 fileLink.screenDidEnd(ObjectIdentifier(self))
                 refusal = Self.refusal(of: error)
                 state = .failed(error.message)
@@ -997,6 +1015,7 @@ final class ClientSession {
             await channel?.close()
             guard connectionID == id, !Task.isCancelled else { return }
             self.channel = nil
+            authenticatedConnectionID = nil
             route = nil
             path = nil
             remoteAddress = nil

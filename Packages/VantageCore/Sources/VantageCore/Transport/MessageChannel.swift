@@ -40,6 +40,12 @@ public actor MessageChannel {
     /// Whether frames in both directions are sealed records now.
     public var isEncrypted: Bool { receiver.inbound.withLock { $0.isEncrypted } }
 
+    /// Returns true when a `.disconnect` frame from the peer is already decoded and waiting in
+    /// the receive queue (without waiting for the network).
+    public nonisolated func hasPendingDisconnect() -> Bool {
+        receiver.inbound.withLock { $0.pending.containsDisconnect() }
+    }
+
     public nonisolated var remoteEndpoint: NWEndpoint? { connection.currentPath?.remoteEndpoint }
     /// The address this side of the connection is bound to, once it has started (for an inbound
     /// connection on a host, which of its addresses the peer reached).
@@ -152,14 +158,14 @@ public actor MessageChannel {
 
     /// Sends a message and waits until the network stack has accepted it.
     public func send(_ message: Message) async throws {
-        guard !isClosed else { throw ChannelError.closed }
+        guard receiver.inbound.withLock({ $0.canSend }) else { throw ChannelError.closed }
         let frame = try message.encodedFrame()
         let connection = self.connection
         let sendState = self.sendState
         let pump = self.receiver
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
             sendQueue.async {
-                if pump.inbound.withLock({ $0.isClosed }) {
+                if !pump.inbound.withLock({ $0.canSend }) {
                     cont.resume(throwing: ChannelError.closed)
                     return
                 }
@@ -196,7 +202,7 @@ public actor MessageChannel {
     /// already sealed; on the send queue the unsealed send and sealer install happen atomically
     /// in a single turn so no concurrent `sendDetached` can slip out unsealed after `message`.
     public func send(_ message: Message, thenEncryptWith keys: SessionKeys) async throws {
-        guard !isClosed else { throw ChannelError.closed }
+        guard receiver.inbound.withLock({ $0.canSend }) else { throw ChannelError.closed }
         installOpener(keys)
         let frame = try message.encodedFrame()
         let connection = self.connection
@@ -204,7 +210,7 @@ public actor MessageChannel {
         let pump = self.receiver
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
             sendQueue.async {
-                if pump.inbound.withLock({ $0.isClosed }) {
+                if !pump.inbound.withLock({ $0.canSend }) {
                     cont.resume(throwing: ChannelError.closed)
                     return
                 }
@@ -273,6 +279,13 @@ public actor MessageChannel {
         }
     }
 
+    /// Tests only: delivers a raw receive callback directly into the pump.
+    func injectReceiveForTesting(content: Data?, isComplete: Bool, error: NWError?) {
+        queue.async { [receiver] in
+            receiver.handleReceiveForTesting(content: content, isComplete: isComplete, error: error)
+        }
+    }
+
     /// Hands a message to the connection now, in call order, and reports when the network stack
     /// has taken it (`.contentProcessed`) or failed. Lets a bulk sender keep a few messages in
     /// flight while still pacing to the link.
@@ -281,7 +294,7 @@ public actor MessageChannel {
         let sendState = self.sendState
         let pump = self.receiver
         sendQueue.async {
-            if pump.inbound.withLock({ $0.isClosed }) {
+            if !pump.inbound.withLock({ $0.canSend }) {
                 completion(ChannelError.closed)
                 return
             }
@@ -306,7 +319,7 @@ public actor MessageChannel {
         let sendState = self.sendState
         let pump = self.receiver
         sendQueue.async {
-            if pump.inbound.withLock({ $0.isClosed }) { return }
+            if !pump.inbound.withLock({ $0.canSend }) { return }
             guard let frame = try? message.encodedFrame() else { return }
             let content: Data
             if sendState.sealer != nil {
@@ -319,8 +332,95 @@ public actor MessageChannel {
         }
     }
 
+    /// Claims exclusive ownership of graceful shutdown synchronously, before any task
+    /// cancellation runs. Once claimed, subsequent sends fail with `ChannelError.closed` and
+    /// ordinary `close()` calls will not cancel the connection while the final frame flushes.
+    @discardableResult
+    public nonisolated func beginGracefulClose() -> Bool {
+        receiver.inbound.withLock { state in
+            guard !state.isClosed, !state.isGracefullyClosing else { return false }
+            state.isGracefullyClosing = true
+            return true
+        }
+    }
+
+    /// Sends `message` (sealed if encrypted) through the serial send queue with
+    /// `contentContext: .finalMessage` and `isComplete: true` so TCP sends a real FIN, waits for
+    /// `.contentProcessed` and a brief peer close/drain bounded by `timeout`, then cancels the
+    /// connection. Ordinary `close()` calls cannot preempt an in-progress graceful close.
+    @discardableResult
+    public func sendAndClose(_ message: Message, timeout: Duration = .milliseconds(250)) async -> Bool {
+        let pump = receiver
+        let claimed = pump.inbound.withLock { state -> Bool in
+            guard !state.isClosed else { return false }
+            if !state.isGracefullyClosing {
+                state.isGracefullyClosing = true
+            }
+            return true
+        }
+        guard claimed else { return false }
+        let alreadyClosing = pump.inbound.withLock { state -> Bool in
+            guard !state.gracefulSendStarted else { return true }
+            state.gracefulSendStarted = true
+            return false
+        }
+        guard !alreadyClosing else { return false }
+
+        let frame: Data
+        do {
+            frame = try message.encodedFrame()
+        } catch {
+            pump.finish(error: nil, force: true)
+            return false
+        }
+
+        let deadline = ContinuousClock.now + timeout
+        let connection = self.connection
+        let sendState = self.sendState
+        let sentOK = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            let once = BoolResumeOnce(cont)
+            let timer = Task.detached {
+                do { try await Task.sleep(for: timeout) } catch { return }
+                once.resume(false)
+            }
+            sendQueue.async {
+                if pump.inbound.withLock({ $0.isClosed }) {
+                    timer.cancel()
+                    once.resume(false)
+                    return
+                }
+                let content: Data
+                if sendState.sealer != nil {
+                    do {
+                        content = try sendState.sealer!.seal(frame)
+                    } catch {
+                        timer.cancel()
+                        once.resume(false)
+                        return
+                    }
+                } else {
+                    content = frame
+                }
+                connection.send(content: content, contentContext: .finalMessage, isComplete: true,
+                                completion: .contentProcessed { error in
+                    timer.cancel()
+                    once.resume(error == nil)
+                })
+            }
+        }
+
+        if sentOK {
+            let remaining = deadline - ContinuousClock.now
+            if remaining > .zero {
+                await pump.waitForClose(timeout: remaining)
+            }
+        }
+        pump.finish(error: nil, force: true)
+        return sentOK
+    }
+
     public func close() {
-        receiver.finish(error: nil)
+        receiver.finish(error: nil, force: false)
     }
 
     /// Cancels the connection from any isolation, now, for a caller that may not get to await
@@ -347,6 +447,9 @@ private struct InboundState: ~Copyable {
     var waiter: CheckedContinuation<Message?, any Error>?
     var terminalError: (any Error)?
     var isClosed = false
+    var isGracefullyClosing = false
+    var gracefulSendStarted = false
+    var gracefulCloseWaiter: (@Sendable () -> Void)?
     let maxBufferedMessages: Int?
     var pausedForBackpressure = false
     var pausedAtEncryptionBoundary = false
@@ -354,6 +457,8 @@ private struct InboundState: ~Copyable {
     var installedOpener: RecordOpener?
     var waitingForKeys = false
     var frameLimit: UInt32?
+
+    var canSend: Bool { !isClosed && !isGracefullyClosing }
 
     init(maxBufferedMessages: Int?, frameLimit: UInt32?) {
         self.maxBufferedMessages = maxBufferedMessages
@@ -397,6 +502,17 @@ struct MessageRingBuffer: Sendable {
             head = 0
         }
         return message
+    }
+
+    func containsDisconnect() -> Bool {
+        guard count > 0, !storage.isEmpty else { return false }
+        let mask = storage.count - 1
+        for offset in 0 ..< count {
+            if case .disconnect = storage[(head + offset) & mask] {
+                return true
+            }
+        }
+        return false
     }
 
     private mutating func grow() {
@@ -444,6 +560,7 @@ private final class ReceivePump: @unchecked Sendable {
     private var limitLifted = false
     private var receiveInFlight = false
     private var sawEOF = false
+    private var deferredError: (any Error)?
 
     init(connection: NWConnection, queue: DispatchQueue, maxBufferedMessages: Int?, frameLimit: UInt32?, log: Log) {
         self.connection = connection
@@ -471,9 +588,12 @@ private final class ReceivePump: @unchecked Sendable {
     }
 
     /// Safe to call from any thread/actor.
-    func finish(error: (any Error)?, dropPending: Bool = false) {
-        let (didClose, waiter): (Bool, CheckedContinuation<Message?, any Error>?) = inbound.withLock { state in
-            guard !state.isClosed else { return (false, nil) }
+    /// When `force` is false (ordinary `close()`), an in-progress graceful close keeps ownership
+    /// until `sendAndClose` finishes flushing or times out.
+    func finish(error: (any Error)?, dropPending: Bool = false, force: Bool = true) {
+        let (didClose, waiter, closeWaiter): (Bool, CheckedContinuation<Message?, any Error>?, (@Sendable () -> Void)?) = inbound.withLock { state in
+            guard !state.isClosed else { return (false, nil, nil) }
+            if !force && state.isGracefullyClosing { return (false, nil, nil) }
             state.isClosed = true
             state.terminalError = error
             if dropPending { state.pending = MessageRingBuffer() }
@@ -482,16 +602,51 @@ private final class ReceivePump: @unchecked Sendable {
             state.waitingForKeys = false
             let waiter = state.waiter
             state.waiter = nil
-            return (true, waiter)
+            let closeWaiter = state.gracefulCloseWaiter
+            state.gracefulCloseWaiter = nil
+            return (true, waiter, closeWaiter)
         }
         guard didClose else { return }
         if let waiter {
             if let error { waiter.resume(throwing: error) } else { waiter.resume(returning: nil) }
         }
+        closeWaiter?()
         connection.cancel()
         queue.async { [weak self] in
             self?.buffer = Data()
             self?.readOffset = 0
+            self?.deferredError = nil
+            self?.sawEOF = false
+        }
+    }
+
+    func waitForClose(timeout: Duration) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let once = VoidResumeOnce(cont)
+            let timer = Mutex<Task<Void, Never>?>(nil)
+            let alreadyClosed = inbound.withLock { state -> Bool in
+                if state.isClosed { return true }
+                state.gracefulCloseWaiter = {
+                    timer.withLock { $0?.cancel() }
+                    once.resume()
+                }
+                return false
+            }
+            if alreadyClosed {
+                once.resume()
+                return
+            }
+            let sleepTask = Task.detached { [weak self] in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                self?.inbound.withLock { $0.gracefulCloseWaiter = nil }
+                once.resume()
+            }
+            timer.withLock { $0 = sleepTask }
+            // In case `finish` ran right between releasing `inbound` and storing `sleepTask`.
+            if inbound.withLock({ $0.isClosed }) {
+                sleepTask.cancel()
+                once.resume()
+            }
         }
     }
 
@@ -499,8 +654,13 @@ private final class ReceivePump: @unchecked Sendable {
         guard !receiveInFlight else { return }
         let shouldStop = inbound.withLock { $0.isClosed || $0.pausedForBackpressure || $0.waitingForKeys || $0.pausedAtEncryptionBoundary }
         guard !shouldStop else { return }
+        if let error = deferredError {
+            deferredError = nil
+            finish(error: error, force: true)
+            return
+        }
         if sawEOF {
-            finish(error: nil)
+            finish(error: nil, force: true)
             return
         }
         receiveInFlight = true
@@ -514,13 +674,24 @@ private final class ReceivePump: @unchecked Sendable {
         }
     }
 
+    func handleReceiveForTesting(content: Data?, isComplete: Bool, error: NWError?) {
+        handleReceive(content: content, isComplete: isComplete, error: error)
+    }
+
     private func handleReceive(content: Data?, isComplete: Bool, error: NWError?) {
         if let error {
             let channelError = ChannelError.connectionFailed(error.localizedDescription)
             if !inbound.withLock({ $0.isClosed }) {
                 log.debug("receive loop ended: \(channelError.localizedDescription)")
             }
-            finish(error: channelError)
+            if let content, !content.isEmpty {
+                appendToBuffer(content)
+                deferredError = channelError
+                if isComplete { sawEOF = true }
+                drainBufferAndContinue()
+                return
+            }
+            finish(error: channelError, force: true)
             return
         }
         if let content, !content.isEmpty {
@@ -530,7 +701,7 @@ private final class ReceivePump: @unchecked Sendable {
             }
             drainBufferAndContinue()
         } else {
-            finish(error: nil)
+            finish(error: nil, force: true)
         }
     }
 
@@ -776,5 +947,39 @@ private final class ResumeOnce: @unchecked Sendable {
         continuation = nil
         lock.unlock()
         cont?.resume(with: result)
+    }
+}
+
+private final class BoolResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Bool) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
+    }
+}
+
+private final class VoidResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume()
     }
 }

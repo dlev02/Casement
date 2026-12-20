@@ -252,7 +252,8 @@ actor HostSession {
             log.error("session error: \(error)")
         }
         log.notice("session ended (\(String(describing: self.state), privacy: .public))")
-        await teardown(immediateDisplayRelease: endedDeliberately)
+        let immediate = endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
+        await teardown(immediateDisplayRelease: immediate)
     }
 
     /// How long a connection has from its `hello` to a successful `authResult`.
@@ -801,7 +802,8 @@ actor HostSession {
         guard state == .streaming else {
             // Ended while displays were listed: the teardown's release ran before this session
             // took the virtual display, so let it go here, or it outlives every session.
-            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: endedDeliberately)
+            let immediate = endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
+            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediate)
             throw SessionError.closed
         }
 
@@ -845,7 +847,8 @@ actor HostSession {
                 if injector == nil { injector = makeInputSink(frame, isLoopbackPeer) }
                 injector?.updateDisplay(id: chosen.id, frame: frame)
             }
-            capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer)
+            capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer,
+                                             holder: ObjectIdentifier(self))
         }
 
         let captureID = ObjectIdentifier(capture)
@@ -1642,6 +1645,7 @@ actor HostSession {
     }
 
     private func teardown(immediateDisplayRelease: Bool = false) async {
+        let immediate = immediateDisplayRelease || endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
         guard state != .closed else { return }
         let wasFilesOnly = state == .filesOnly
         state = .closed
@@ -1669,7 +1673,7 @@ actor HostSession {
             dictationClips.removeAll()
             async let audioStopped: Void = stopAudio()
             await stopStreaming()
-            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediateDisplayRelease)
+            await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediate)
             await audioStopped
         }
         await handoff?.release(self)
@@ -2499,6 +2503,8 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
         var windowStillVisible: (@Sendable () -> Bool)?
         /// Slow-path messages decoded on `vantage.channel` that `HostSession` has not finished yet.
         var pendingSlow = 0
+        /// Latched when the peer sends `.disconnect`, even while the host is awaiting capture startup.
+        var sawDisconnect = false
     }
 
     private let channel: MessageChannel
@@ -2530,6 +2536,8 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
     func setDisplayAsleep(_ value: Bool) { state.withLock { $0.displayAsleep = value } }
     func setInjector(_ injector: (any InputSink)?) { state.withLock { $0.injector = injector } }
     func setWindowStillVisible(_ check: (@Sendable () -> Bool)?) { state.withLock { $0.windowStillVisible = check } }
+
+    var sawPeerDisconnect: Bool { state.withLock { $0.sawDisconnect } }
 
     func finishSlowMessage() {
         state.withLock { s in
@@ -2573,6 +2581,13 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
             }
             target.injector.handle(event)
             return true
+
+        case .disconnect:
+            state.withLock { s in
+                s.sawDisconnect = true
+                s.pendingSlow += 1
+            }
+            return false
 
         default:
             state.withLock { $0.pendingSlow += 1 }

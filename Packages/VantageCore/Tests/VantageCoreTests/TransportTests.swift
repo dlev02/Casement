@@ -179,3 +179,98 @@ private func loopbackChannelPair() async throws -> (client: MessageChannel, serv
     #expect(drained == Array(8 ..< 40))
     #expect(ring.isEmpty)
 }
+
+@Test func sendAndCloseDeliversDisconnectWithFINAndIgnoresPreemptingClose() async throws {
+    let (client, server, listener) = try await loopbackChannelPair()
+    defer { listener.cancel() }
+
+    // Calling close() after beginGracefulClose() must not preempt the pending graceful send.
+    #expect(client.beginGracefulClose())
+    await client.close()
+    #expect(!(await client.isClosed))
+
+    let flushed = await client.sendAndClose(.disconnect(DisconnectMessage(reason: "closed")), timeout: .milliseconds(500))
+    #expect(flushed)
+
+    // Subsequent sends are rejected once graceful shutdown began.
+    do {
+        try await client.send(.ping(Ping(sentAtNanos: 1)))
+        Issue.record("expected send after sendAndClose to fail")
+    } catch {
+        #expect(error as? ChannelError == .closed)
+    }
+
+    guard case .disconnect(let goodbye)? = try await server.receive() else {
+        Issue.record("expected disconnect frame before EOF")
+        return
+    }
+    #expect(goodbye.reason == "closed")
+    let eof = try await server.receive()
+    #expect(eof == nil)
+    await server.close()
+}
+
+@Test func sendAndCloseSealsDisconnectWhenEncrypted() async throws {
+    let (client, server, listener) = try await loopbackChannelPair()
+    defer { listener.cancel() }
+
+    let c2h = SymmetricKey(size: .bits256)
+    let h2c = SymmetricKey(size: .bits256)
+    let fileSecret = SymmetricKey(size: .bits256)
+    let clientKeys = SessionKeys(role: .client, clientToHost: c2h, hostToClient: h2c, fileSecret: fileSecret)
+    let serverKeys = SessionKeys(role: .host, clientToHost: c2h, hostToClient: h2c, fileSecret: fileSecret)
+    await client.encrypt(with: clientKeys)
+    await server.encrypt(with: serverKeys)
+
+    let flushed = await client.sendAndClose(.disconnect(DisconnectMessage(reason: "encrypted-close")), timeout: .milliseconds(500))
+    #expect(flushed)
+
+    guard case .disconnect(let goodbye)? = try await server.receive() else {
+        Issue.record("expected sealed disconnect frame before EOF")
+        return
+    }
+    #expect(goodbye.reason == "encrypted-close")
+    let eof = try await server.receive()
+    #expect(eof == nil)
+    await server.close()
+}
+
+@Test func receiveWithErrorStillDrainsBufferedDisconnectBeforeError() async throws {
+    let connection = NWConnection(host: .ipv4(.loopback), port: 9, using: VantageNetwork.tcpParameters())
+    let channel = MessageChannel(connection: connection, label: "test.deferred-error", maxBufferedMessages: 1)
+
+    let pingFrame = try Message.ping(Ping(sentAtNanos: 42)).encodedFrame()
+    let disconnectFrame = try Message.disconnect(DisconnectMessage(reason: "closed")).encodedFrame()
+    var combined = Data()
+    combined.append(pingFrame)
+    combined.append(disconnectFrame)
+
+    // Backpressure pauses draining after the first frame; the deferred error must stay queued
+    // until both the first frame and the second `.disconnect` frame have been consumed.
+    await channel.injectReceiveForTesting(content: combined, isComplete: false, error: .posix(.ECONNRESET))
+
+    guard case .ping(let ping)? = try await channel.receive() else {
+        Issue.record("expected ping before disconnect")
+        return
+    }
+    #expect(ping.sentAtNanos == 42)
+    let stillOpen = !(await channel.isClosed)
+    #expect(channel.hasPendingDisconnect() || stillOpen)
+
+    guard case .disconnect(let goodbye)? = try await channel.receive() else {
+        Issue.record("expected disconnect frame to survive accompanying receive error")
+        return
+    }
+    #expect(goodbye.reason == "closed")
+
+    do {
+        _ = try await channel.receive()
+        Issue.record("expected deferred connectionFailed error after draining frames")
+    } catch let error as ChannelError {
+        if case .connectionFailed = error {
+            // expected
+        } else {
+            Issue.record("expected connectionFailed, got \(error)")
+        }
+    }
+}

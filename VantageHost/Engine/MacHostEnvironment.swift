@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
+import Synchronization
 import VantageCore
 import os
 
@@ -77,8 +78,19 @@ nonisolated enum MacHostEnvironment {
 }
 
 /// ScreenCaptureKit's displays, with a virtual display fitted to the viewport when asked for.
-nonisolated struct MacScreen: HostScreen {
+nonisolated final class MacScreen: HostScreen, Sendable {
     private static let log = Log(.session)
+
+    private struct ResolvedSnapshot: @unchecked Sendable {
+        let displayID: CGDirectDisplayID
+        let content: SCShareableContent
+        let curtainWindowIDs: [CGWindowID]
+    }
+
+    /// One-shot `SCShareableContent` snapshots passed from `resolve(_:for:)` to the immediately
+    /// following `makeCapture(..., holder:)` for the same session and display. Never cached across
+    /// time or shared between sessions.
+    private let pendingSnapshots = Mutex<[ObjectIdentifier: ResolvedSnapshot]>([:])
 
     var canRestartByDisplayID: Bool { true }
     var canManageVirtualDisplay: Bool { VirtualDisplayManager.isAvailable }
@@ -87,8 +99,25 @@ nonisolated struct MacScreen: HostScreen {
         try await DisplayEnumerator.shareableDisplays().map(\.info)
     }
 
+    private func recordSnapshot(_ content: SCShareableContent, displayID: CGDirectDisplayID, curtainWindowIDs: [CGWindowID], for holder: ObjectIdentifier) {
+        pendingSnapshots.withLock {
+            $0[holder] = ResolvedSnapshot(displayID: displayID, content: content, curtainWindowIDs: curtainWindowIDs)
+        }
+    }
+
+    private func takeSnapshot(for holder: ObjectIdentifier, displayID: CGDirectDisplayID) -> ScreenCapture.InitialContent? {
+        guard let snapshot = pendingSnapshots.withLock({ $0.removeValue(forKey: holder) }),
+              snapshot.displayID == displayID else {
+            return nil
+        }
+        return ScreenCapture.InitialContent(content: snapshot.content, curtainWindowIDs: snapshot.curtainWindowIDs)
+    }
+
     func resolve(_ select: SelectDisplay, for holder: ObjectIdentifier) async throws -> DisplayInfo {
-        var all = try await DisplayEnumerator.shareableDisplays()
+        pendingSnapshots.withLock { _ = $0.removeValue(forKey: holder) }
+        var snapshot = try await DisplayEnumerator.shareableSnapshot()
+        var curtainAtSnapshot = CurtainWindows.current
+        var all = snapshot.displays
         var mainID = CGMainDisplayID()
         if all.isEmpty { Self.log.error("ScreenCaptureKit lists no displays (main \(mainID), asleep \(DisplayPower.isAsleep()))") }
         let manager = VirtualDisplayManager.shared
@@ -104,6 +133,7 @@ nonisolated struct MacScreen: HostScreen {
             } else {
                 await manager.release(holder)
             }
+            recordSnapshot(snapshot.content, displayID: match.info.id, curtainWindowIDs: curtainAtSnapshot, for: holder)
             return match.info
         case .fitViewport(let viewport):
             // Only provision a virtual display when the client asked for one. The default path
@@ -118,6 +148,7 @@ nonisolated struct MacScreen: HostScreen {
                     && $0.info.pointWidth == wanted.width && $0.info.pointHeight == wanted.height }) {
                     Self.log.info("using existing display \(existing.info.id) that already matches the viewport")
                     await manager.release(holder)
+                    recordSnapshot(snapshot.content, displayID: existing.info.id, curtainWindowIDs: curtainAtSnapshot, for: holder)
                     return existing.info
                 }
                 if VirtualDisplayManager.isAvailable {
@@ -126,9 +157,14 @@ nonisolated struct MacScreen: HostScreen {
                     let virtualID = try? await manager.provision(wanted, refreshHz: refresh, for: holder)
                     // Provisioning can change the display list even when it fails (tearing down a
                     // broken helper, restoring the main display), so re-read before picking one.
-                    all = (try? await DisplayEnumerator.shareableDisplays()) ?? all
+                    if let refreshed = try? await DisplayEnumerator.shareableSnapshot() {
+                        snapshot = refreshed
+                        curtainAtSnapshot = CurtainWindows.current
+                        all = refreshed.displays
+                    }
                     mainID = CGMainDisplayID()
                     if let virtualID, let match = all.first(where: { $0.info.id == virtualID }) {
+                        recordSnapshot(snapshot.content, displayID: match.info.id, curtainWindowIDs: curtainAtSnapshot, for: holder)
                         return match.info
                     }
                     Self.log.error("virtual display unavailable after \((MonotonicClock.nanos() - started) / 1_000_000) ms; using the main display")
@@ -141,6 +177,7 @@ nonisolated struct MacScreen: HostScreen {
             let candidates = all.filter { !VirtualDisplayManager.owns($0.info.id) }
             if let match = candidates.first(where: { $0.info.id == mainID }) ?? candidates.first(where: { $0.info.isBuiltIn }) ?? candidates.first {
                 await manager.release(holder)
+                recordSnapshot(snapshot.content, displayID: match.info.id, curtainWindowIDs: curtainAtSnapshot, for: holder)
                 return match.info
             }
             if let match = all.first {
@@ -149,6 +186,7 @@ nonisolated struct MacScreen: HostScreen {
                 } else {
                     await manager.release(holder)
                 }
+                recordSnapshot(snapshot.content, displayID: match.info.id, curtainWindowIDs: curtainAtSnapshot, for: holder)
                 return match.info
             }
             await manager.release(holder)
@@ -157,6 +195,16 @@ nonisolated struct MacScreen: HostScreen {
     }
 
     func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool) -> any FrameSource {
+        makeCapture(for: display, fps: fps, excludingClientOnThisComputer: excludingClientOnThisComputer, initialContent: nil)
+    }
+
+    func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool, holder: ObjectIdentifier) -> any FrameSource {
+        let initial = takeSnapshot(for: holder, displayID: display.id)
+        return makeCapture(for: display, fps: fps, excludingClientOnThisComputer: excludingClientOnThisComputer, initialContent: initial)
+    }
+
+    private func makeCapture(for display: DisplayInfo, fps: Int, excludingClientOnThisComputer: Bool,
+                             initialContent: ScreenCapture.InitialContent?) -> any FrameSource {
         // A client on this same Mac (loopback, DEBUG builds only) is left out of the picture, or
         // its window would show itself showing itself.
         var excluded: [String] = []
@@ -164,7 +212,7 @@ nonisolated struct MacScreen: HostScreen {
         if excludingClientOnThisComputer { excluded = AudioCapture.clientBundleIDs }
         #endif
         return ScreenCapture(displayID: display.id, pixelWidth: display.pixelWidth, pixelHeight: display.pixelHeight, fps: fps,
-                             excludingBundleIDs: excluded)
+                             excludingBundleIDs: excluded, initialContent: initialContent)
     }
 
     func restoreDisplays() async {
@@ -172,10 +220,12 @@ nonisolated struct MacScreen: HostScreen {
     }
 
     func sessionEnded(_ holder: ObjectIdentifier) async {
+        pendingSnapshots.withLock { _ = $0.removeValue(forKey: holder) }
         await VirtualDisplayManager.shared.release(holder, immediate: false)
     }
 
     func sessionEnded(_ holder: ObjectIdentifier, immediate: Bool) async {
+        pendingSnapshots.withLock { _ = $0.removeValue(forKey: holder) }
         await VirtualDisplayManager.shared.release(holder, immediate: immediate)
     }
 }

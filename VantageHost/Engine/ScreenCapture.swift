@@ -11,13 +11,24 @@ import os
 nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Frame = CapturedFrame
 
+    /// One-shot shareable content snapshot reused from `MacScreen.resolve` for the same connect
+    /// attempt. Cleared as soon as `start` runs so restarts always enumerate freshly.
+    struct InitialContent: @unchecked Sendable {
+        let content: SCShareableContent
+        let curtainWindowIDs: [CGWindowID]
+    }
+
     private let log = Log(.capture)
     private let sampleQueue = DispatchQueue(label: "vantage.capture", qos: .userInteractive)
     private var stream: SCStream?
+    /// Currently authorized `SCStream` instance for delegate/sample callbacks so a delayed error
+    /// or frame from a discarded cached-snapshot attempt can never affect the retry stream.
+    private var activeStreamToken: SCStream?
     private let displayID: CGDirectDisplayID
     /// Fixed at construction. A window stream never constructs a display filter, including
     /// during Curtain changes or when taking a still.
     private let window: SCWindow?
+    private var initialContent: InitialContent?
     let pixelWidth: Int
     let pixelHeight: Int
     /// What a stream configuration carries that can change while it runs.
@@ -42,11 +53,12 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     private var lastDisplayNanos: UInt64 = 0
 
     init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true,
-         excludingBundleIDs: [String] = [], window: SCWindow? = nil) {
+         excludingBundleIDs: [String] = [], window: SCWindow? = nil, initialContent: InitialContent? = nil) {
         self.displayID = displayID
         self.window = window
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.initialContent = initialContent
         applied = Settings(fps: fps, showsCursor: showsCursor)
         wanted = applied
         self.excludedBundleIDs = excludingBundleIDs
@@ -56,14 +68,29 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     @discardableResult static func requestPermission() -> Bool { CGRequestScreenCaptureAccess() }
 
     func start(onFrame: @escaping @Sendable (Frame) -> Void, onStop: @escaping @Sendable ((any Error)?) -> Void) async throws {
-        configLock.withLock {
+        let passedSnapshot = configLock.withLock { () -> InitialContent? in
             self.onFrame = onFrame
             self.onStop = onStop
+            let snap = self.initialContent
+            self.initialContent = nil
+            return snap
         }
         let curtainAtStart = CurtainWindows.current
+        var activeCurtain = curtainAtStart
+        // Whatever was asked before the start (the pointer's visibility) is in the first frame.
+        let settings = configLock.withLock {
+            applied = wanted
+            return wanted
+        }
         let filter: SCContentFilter
+        let usedSnapshot: Bool
         if let window {
             filter = SCContentFilter(desktopIndependentWindow: window)
+            usedSnapshot = false
+        } else if let reusable = usableInitialContent(passedSnapshot, curtain: curtainAtStart),
+                  let display = reusable.displays.first(where: { $0.displayID == displayID }) {
+            filter = makeFilter(display: display, content: reusable, curtain: curtainAtStart)
+            usedSnapshot = true
         } else {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
@@ -71,25 +98,68 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
                 throw CaptureError.displayNotFound
             }
             filter = makeFilter(display: display, content: content, curtain: curtainAtStart)
-        }
-        // Whatever was asked before the start (the pointer's visibility) is in the first frame.
-        let settings = configLock.withLock {
-            applied = wanted
-            return wanted
+            usedSnapshot = false
         }
         lastDisplayNanos = 0
-        let stream = SCStream(filter: filter, configuration: makeConfiguration(settings), delegate: self)
+        var activeFilter = filter
+        var stream = SCStream(filter: activeFilter, configuration: makeConfiguration(settings), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
-        try await stream.startCapture()
+        configLock.withLock { self.activeStreamToken = stream }
+        do {
+            try await stream.startCapture()
+        } catch {
+            configLock.withLock {
+                if self.activeStreamToken === stream { self.activeStreamToken = nil }
+            }
+            guard usedSnapshot else { throw error }
+            log.info("capture start with reused snapshot failed for display \(self.displayID): \(error.localizedDescription, privacy: .public); retrying with fresh enumeration")
+            try? stream.removeStreamOutput(self, type: .screen)
+            let freshCurtain = CurtainWindows.current
+            activeCurtain = freshCurtain
+            let freshContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard let display = freshContent.displays.first(where: { $0.displayID == displayID }) else {
+                log.error("display \(self.displayID) isn't shareable (listed: \(freshContent.displays.map(\.displayID), privacy: .public))")
+                throw CaptureError.displayNotFound
+            }
+            activeFilter = makeFilter(display: display, content: freshContent, curtain: freshCurtain)
+            stream = SCStream(filter: activeFilter, configuration: makeConfiguration(settings), delegate: self)
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+            configLock.withLock { self.activeStreamToken = stream }
+            do {
+                try await stream.startCapture()
+            } catch {
+                configLock.withLock {
+                    if self.activeStreamToken === stream { self.activeStreamToken = nil }
+                }
+                throw error
+            }
+        }
         configLock.withLock {
             self.stream = stream
-            self.filter = filter
+            self.activeStreamToken = stream
+            self.filter = activeFilter
         }
-        log.info("capture started for display \(self.displayID) at \(self.pixelWidth)x\(self.pixelHeight)@\(settings.fps)\(settings.showsCursor ? "" : ", no pointer", privacy: .public)")
+        log.info("capture started for display \(self.displayID) at \(self.pixelWidth)x\(self.pixelHeight)@\(settings.fps)\(settings.showsCursor ? "" : ", no pointer", privacy: .public)\(usedSnapshot ? " (reused snapshot)" : "", privacy: .public)")
         // If curtain windows changed while the stream was starting, apply the new exclusion now.
-        if CurtainWindows.current != curtainAtStart { await refreshFilter() }
+        if CurtainWindows.current != activeCurtain { await refreshFilter() }
         // A change asked while the stream was starting.
         applyWantedSoon()
+    }
+
+    private func usableInitialContent(_ snapshot: InitialContent?, curtain: [CGWindowID]) -> SCShareableContent? {
+        guard let snapshot, snapshot.curtainWindowIDs == curtain else { return nil }
+        let content = snapshot.content
+        guard content.displays.contains(where: { $0.displayID == displayID }) else { return nil }
+        if !curtain.isEmpty {
+            if excludedBundleIDs.isEmpty {
+                let listedWindows = Set(content.windows.map(\.windowID))
+                guard curtain.allSatisfy({ listedWindows.contains($0) }) else { return nil }
+            } else {
+                let hostPID = getpid()
+                guard content.applications.contains(where: { $0.processID == hostPID }) else { return nil }
+            }
+        }
+        return content
     }
 
     private func makeFilter(display: SCDisplay, content: SCShareableContent, curtain: [CGWindowID]) -> SCContentFilter {
@@ -215,6 +285,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         let stream: SCStream? = configLock.withLock {
             defer {
                 self.stream = nil
+                self.activeStreamToken = nil
                 filter = nil
                 onFrame = nil
                 onStop = nil
@@ -307,6 +378,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+        guard let callback = configLock.withLock({ self.activeStreamToken === stream ? onFrame : nil }) else { return }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let attachment = attachments.first,
               let rawStatus = attachment[.status] as? Int,
@@ -316,8 +388,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
 
         let displayNanos = nextDisplayNanos(attachment: attachment, sampleBuffer: sampleBuffer)
         let dirtyRatio = Self.dirtyRatio(attachment, pixelWidth: pixelWidth, pixelHeight: pixelHeight)
-        let callback = configLock.withLock { onFrame }
-        callback?(Frame(pixelBuffer: pixelBuffer, displayNanos: displayNanos, dirtyRatio: dirtyRatio))
+        callback(Frame(pixelBuffer: pixelBuffer, displayNanos: displayNanos, dirtyRatio: dirtyRatio))
     }
 
     /// Converts ScreenCaptureKit's frame timestamp into monotonic nanoseconds on the exact same
@@ -344,9 +415,16 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        let callback = configLock.withLock { () -> (@Sendable ((any Error)?) -> Void)? in
+            guard self.activeStreamToken === stream else { return nil }
+            return onStop
+        }
+        guard let callback else {
+            log.debug("ignoring delayed stop from superseded capture stream")
+            return
+        }
         log.error("stream stopped: \(error.localizedDescription)")
-        let callback = configLock.withLock { onStop }
-        callback?(error)
+        callback(error)
     }
 
     private static func dirtyRatio(_ attachment: [SCStreamFrameInfo: Any], pixelWidth: Int, pixelHeight: Int) -> Double {

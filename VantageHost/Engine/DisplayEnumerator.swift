@@ -8,11 +8,16 @@ import VantageCore
 /// `SyntheticHostEnvironment`.
 nonisolated enum DisplayEnumerator {
     static func shareableDisplays() async throws -> [(display: SCDisplay, info: DisplayInfo)] {
+        try await shareableSnapshot().displays
+    }
+
+    static func shareableSnapshot() async throws -> (content: SCShareableContent, displays: [(display: SCDisplay, info: DisplayInfo)]) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let mainID = CGMainDisplayID()
-        return content.displays.map { display in
+        let displays = content.displays.map { display in
             (display, info(for: display, mainID: mainID))
         }
+        return (content, displays)
     }
 
     static func info(for display: SCDisplay, mainID: CGDirectDisplayID) -> DisplayInfo {
