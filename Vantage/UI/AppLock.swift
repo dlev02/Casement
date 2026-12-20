@@ -63,6 +63,11 @@ final class AppLock {
         #endif
         // A session doesn't unlock its Mac by itself (a second Face ID) while this lock is still up.
         AutoUnlock.isAppLocked = { AppLock.shared.isLocked }
+        #if !os(macOS)
+        ScreenSessionModel.isAppLockEnabled = { AppLock.shared.isEnabled }
+        ScreenSessionModel.appLockDelay = { .seconds(AppLockDelay.current.rawValue) }
+        ScreenSessionModel.lockAppIfNeeded = { AppLock.shared.lockIfNeeded() }
+        #endif
     }
 
     /// Settings → Privacy & Security → Require Face ID / Touch ID.

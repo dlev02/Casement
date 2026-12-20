@@ -98,6 +98,7 @@ final class ScreenSessionModel {
     private let fileLink: FileLink?
     let session: ClientSession
     let video: VideoStreamController
+    let pictureInPicture: PictureInPictureController
     let input = InputController()
     let dictation = DictationController()
     let macAudio = MacAudioPlayer()
@@ -241,6 +242,7 @@ final class ScreenSessionModel {
 
     // Settings that apply to every session, read from the defaults and refreshed when they change.
     private(set) var keyboardForTextFields = true
+    private(set) var autoPiPEnabled = true
     private(set) var trackpadSensitivity = InputController.defaultTrackpadSensitivity
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
@@ -322,8 +324,23 @@ final class ScreenSessionModel {
     static let keyboardModeKey = "vantage.softwareKeyboardMode"
     static let dictationEngineKey = "vantage.dictationEngine"
     static let threeFingerSwipesKey = "vantage.threeFingerSwipes"
+    /// Settings → Connection → Picture in Picture (iPhone and iPad; on by default).
+    static let pictureInPictureKey = "vantage.pictureInPicture"
     /// Settings → Controls → Show Keyboard for Text Fields (iPhone and iPad; on by default).
     static let keyboardForTextFieldsKey = "vantage.keyboardForTextFields"
+    /// Background App Lock hooks, wired by `AppLock` on iOS/visionOS and injectable in tests.
+    static var isAppLockEnabled: @MainActor () -> Bool = { false }
+    static var appLockDelay: @MainActor () -> Duration = { .zero }
+    static var lockAppIfNeeded: @MainActor () -> Void = {}
+    /// Injectable policy hooks so tests avoid mutating global `UserDefaults` or `AppLock`.
+    var backgroundGraceProvider: @MainActor () -> Duration = { ScreenSessionModel.backgroundGrace }
+    var isAppLockedProvider: @MainActor () -> Bool = { AutoUnlock.isAppLocked() }
+    var isAppLockEnabledProvider: @MainActor () -> Bool = { ScreenSessionModel.isAppLockEnabled() }
+    var appLockDelayProvider: @MainActor () -> Duration = { ScreenSessionModel.appLockDelay() }
+    var lockAppProvider: @MainActor () -> Void = { ScreenSessionModel.lockAppIfNeeded() }
+    /// Grace window waiting for AVKit's `willStartPictureInPicture` after `.background`.
+    static let defaultPiPStartGrace: Duration = .milliseconds(500)
+    var pipStartGrace: Duration = ScreenSessionModel.defaultPiPStartGrace
 
     /// `fileLink`: the computer's shared link (`FileTransferCenter`), so files keep moving after
     /// the screen closes; nil keeps the session's own (tests).
@@ -344,7 +361,8 @@ final class ScreenSessionModel {
 
     init(device: SavedDevice, store: any ScreenSessionStore, fileLink: FileLink? = nil,
          session: ClientSession = ClientSession(), viewport: Viewport = Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
-         inputOnly: Bool = false, window: Bool = false) {
+         inputOnly: Bool = false, window: Bool = false,
+         pictureInPicture: PictureInPictureController = PictureInPictureController()) {
         isWindowSession = window
         #if os(macOS)
         // A remote app has its own toolbar. Leave the whole picture free for the app.
@@ -356,6 +374,7 @@ final class ScreenSessionModel {
         self.fileLink = fileLink
         self.session = session
         self.viewport = viewport
+        self.pictureInPicture = pictureInPicture
         video = VideoStreamController()
         readPreferences()
         wire()
@@ -492,6 +511,7 @@ final class ScreenSessionModel {
         }
         watchDefaults()
         startWatching()
+        updatePictureInPictureEligibility()
         connect(pairingCode: ClientOptions.pairingCode)
         startFeedbackLoop()
         startLastScreen()
@@ -523,10 +543,19 @@ final class ScreenSessionModel {
         dictation.cancel()
         feedbackTask?.cancel()
         feedbackTask = nil
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
         holdLimit?.cancel()
         holdLimit = nil
         endBackgroundTime?()
         endBackgroundTime = nil
+        activeBeginBackgroundTime = nil
+        activeBackgroundTimeRemaining = nil
+        backgroundedAt = nil
+        isPiPStreamPaused = false
+        pictureInPicture.invalidate()
         viewportDebounce?.cancel()
         cancelPasswordEntry()
         autoUnlockTask?.cancel()
@@ -613,16 +642,33 @@ final class ScreenSessionModel {
         return target
     }
 
-    /// The app left the screen (background, the Mac going to sleep): let go of the connection
-    /// and anything held, keeping the intent to come back.
-    func suspend() {
+    /// Cancels pending input, releases held keys/buttons on the computer, stops active dictation
+    /// for review, exits Select Text, clears sticky modifiers, and notes leaving. Runs every time
+    /// the app leaves the foreground, including when entering Picture in Picture.
+    private func cleanUpInputAndSecurityForBackground(releasingOnHost: Bool) {
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
         cancelPendingClipboardSend(flushHeldInput: false)
         input.cancelPendingMoves()
+        if releasingOnHost, session.state == .connected {
+            sendHostCommand(.releaseAllInput)
+        }
         if dictation.isListening { dictation.stop(then: .review) }
         stickyModifiers = []
         noteLeaving()
+    }
+
+    /// The app left the screen (background, the Mac going to sleep): let go of the connection
+    /// and anything held, keeping the intent to come back.
+    func suspend() {
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
+        holdLimit?.cancel()
+        holdLimit = nil
+        didEnterBackgroundFallback = true
+        cleanUpInputAndSecurityForBackground(releasingOnHost: false)
         session.suspendForBackground()
     }
 
@@ -635,42 +681,112 @@ final class ScreenSessionModel {
         return .seconds(max(0, seconds))
     }
 
+    private(set) var isInBackground = false
+    @ObservationIgnored private var isPiPStreamPaused = false
+    @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var didEnterBackgroundFallback = false
+    @ObservationIgnored private var pipStartGraceTask: Task<Void, Never>?
+    @ObservationIgnored private var appLockTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var activeBeginBackgroundTime: ((_ expired: @escaping @MainActor @Sendable () -> Void) -> (end: () -> Void, remaining: () -> Duration?)?)?
+    @ObservationIgnored private var activeBackgroundTimeRemaining: (() -> Duration?)?
     private var holdLimit: Task<Void, Never>?
     /// How long before the system's background deadline the held connection is let go.
     static let backgroundTimeMargin: Duration = .seconds(5)
     private static let clientLog = Log(.client)
     private var endBackgroundTime: (() -> Void)?
 
-    /// The iPhone or iPad app went to the background. With Stay Connected After Leaving on and a
-    /// live connection, the connection is kept for that long (`ClientSession.holdForBackground`):
-    /// anything held on the computer is let go, dictation stops and the sound pauses, exactly as
-    /// when suspending, but coming back in time needs no handshake. `beginBackgroundTime` asks the
-    /// system for time to run (UIKit's background task); it returns the call that ends it and calls
-    /// `expired` if the system takes the time back early. Otherwise, or once the time runs out, it
-    /// is `suspend()`.
+    /// The iPhone or iPad app went to the background. Input and security cleanup always run
+    /// immediately. When PiP is starting, active, or eligible to auto-start, the stream stays
+    /// live (or waits briefly for AVKit's `willStartPictureInPicture`) without calling
+    /// `holdForBackground()` or `streamPause(true)`. Otherwise — or once the grace window expires,
+    /// PiP fails to start, or PiP closes while still in background — this falls back to
+    /// `holdForBackground()` / `suspend()` exactly once.
     func leave(beginBackgroundTime: ((_ expired: @escaping @MainActor @Sendable () -> Void) -> (end: () -> Void, remaining: () -> Duration?)?)? = nil) {
-        let grace = Self.backgroundGrace
-        guard phase == .running, grace > .zero, session.state == .connected else {
+        isInBackground = true
+        backgroundedAt = ContinuousClock.now
+        didEnterBackgroundFallback = false
+        activeBeginBackgroundTime = beginBackgroundTime
+        cleanUpInputAndSecurityForBackground(releasingOnHost: true)
+
+        if isAppLockedProvider() {
+            didEnterBackgroundFallback = true
+            pictureInPicture.stop(reason: "app locked")
             suspend()
             return
         }
-        dictationReturnTask?.cancel()
-        dictationReturnTask = nil
-        cancelPendingClipboardSend(flushHeldInput: false)
-        input.cancelPendingMoves()
-        if dictation.isListening { dictation.stop(then: .review) }
-        stickyModifiers = []
-        noteLeaving()
+
+        updatePictureInPictureEligibility()
+
+        if pictureInPicture.isActiveOrStarting {
+            pipStartGraceTask?.cancel()
+            pipStartGraceTask = nil
+            endBackgroundTime?()
+            endBackgroundTime = nil
+            activeBackgroundTimeRemaining = nil
+            scheduleAppLockTimeoutIfNeeded()
+            return
+        }
+
+        if phase == .running, session.state == .connected, pictureInPicture.canStartAutomaticPiP {
+            beginBackgroundTimeIfNeeded()
+            let grace = pipStartGrace
+            pipStartGraceTask?.cancel()
+            pipStartGraceTask = Task { [weak self] in
+                do { try await Task.sleep(for: grace) } catch { return }
+                guard let self, self.isInBackground, !self.pictureInPicture.isActiveOrStarting,
+                      !self.didEnterBackgroundFallback else { return }
+                self.pipStartGraceTask = nil
+                self.enterBackgroundFallback(systemExpired: false)
+            }
+            return
+        }
+
+        enterBackgroundFallback(systemExpired: false)
+    }
+
+    private func beginBackgroundTimeIfNeeded() {
+        guard endBackgroundTime == nil,
+              let time = activeBeginBackgroundTime?({ [weak self] in self?.holdRanOut(systemExpired: true) }) else { return }
+        endBackgroundTime = time.end
+        activeBackgroundTimeRemaining = time.remaining
+    }
+
+    /// Enters ordinary background hold/suspend at most once per `leave(...)`.
+    private func enterBackgroundFallback(systemExpired: Bool) {
+        guard isInBackground, !didEnterBackgroundFallback else { return }
+        didEnterBackgroundFallback = true
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
+
+        if systemExpired {
+            holdRanOut(systemExpired: true)
+            return
+        }
+
+        let grace = backgroundGraceProvider()
+        guard phase == .running, grace > .zero, session.state == .connected else {
+            suspend()
+            if let end = endBackgroundTime {
+                endBackgroundTime = nil
+                activeBackgroundTimeRemaining = nil
+                end()
+            }
+            return
+        }
         guard session.holdForBackground() else {
             suspend()
+            if let end = endBackgroundTime {
+                endBackgroundTime = nil
+                activeBackgroundTimeRemaining = nil
+                end()
+            }
             return
         }
         macAudio.connectionLost() // starts again from the host's next audioConfig
-        var remaining: (() -> Duration?)?
-        if let time = beginBackgroundTime?({ [weak self] in self?.holdRanOut(systemExpired: true) }) {
-            endBackgroundTime = time.end
-            remaining = time.remaining
-        }
+        beginBackgroundTimeIfNeeded()
+        let remaining = activeBackgroundTimeRemaining
         holdLimit?.cancel()
         holdLimit = Task { [weak self] in
             // Once a second: the setting's time, or a little before the system's own deadline,
@@ -687,15 +803,60 @@ final class ScreenSessionModel {
         }
     }
 
+    private func scheduleAppLockTimeoutIfNeeded() {
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
+        guard isInBackground, isAppLockEnabledProvider() else { return }
+        let configuredDelay = appLockDelayProvider()
+        let remaining: Duration
+        if let backgroundedAt {
+            let elapsed = ContinuousClock.now - backgroundedAt
+            remaining = max(.zero, configuredDelay - elapsed)
+        } else {
+            remaining = configuredDelay
+        }
+        if remaining <= .zero {
+            appLockTimeoutFired()
+            return
+        }
+        appLockTimeoutTask = Task { [weak self] in
+            do { try await Task.sleep(for: remaining) } catch { return }
+            self?.appLockTimeoutFired()
+        }
+    }
+
+    private func appLockTimeoutFired() {
+        appLockTimeoutTask = nil
+        guard isInBackground, !didEnterBackgroundFallback else { return }
+        didEnterBackgroundFallback = true
+        Self.clientLog.info("away: App Lock timeout elapsed during PiP; stopping PiP and suspending")
+        lockAppProvider()
+        pictureInPicture.stop(reason: "app lock timeout")
+        suspend()
+        if let end = endBackgroundTime {
+            endBackgroundTime = nil
+            activeBackgroundTimeRemaining = nil
+            end()
+        }
+    }
+
     /// The time away ran out (or the system took it back): let go as `suspend()` always has. The
     /// socket is cancelled at once; the system's own expiry must hear back before it returns,
     /// while our own limit gives the goodbye a moment to leave.
     private func holdRanOut(systemExpired: Bool) {
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
         holdLimit?.cancel()
         holdLimit = nil
-        if session.isHeldInBackground { suspend() }
+        didEnterBackgroundFallback = true
+        if session.isHeldInBackground || (isInBackground && !pictureInPicture.isActiveOrStarting) {
+            suspend()
+        }
         guard let end = endBackgroundTime else { return }
         endBackgroundTime = nil
+        activeBackgroundTimeRemaining = nil
         if systemExpired {
             end()
         } else {
@@ -705,16 +866,33 @@ final class ScreenSessionModel {
 
     /// The app is back: the held connection picks up where it was, or the connection is made again.
     func resume() {
+        isInBackground = false
+        backgroundedAt = nil
+        didEnterBackgroundFallback = false
+        activeBeginBackgroundTime = nil
+        activeBackgroundTimeRemaining = nil
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
         holdLimit?.cancel()
         holdLimit = nil
         endBackgroundTime?()
         endBackgroundTime = nil
+        macAudio.setPlaybackPaused(false)
+        if isPiPStreamPaused {
+            isPiPStreamPaused = false
+            if session.state == .connected, !session.isHeldInBackground {
+                session.send(.streamPause(StreamPause(paused: false)))
+                session.send(.requestKeyframe)
+            }
+        }
         #if os(iOS)
         clipboardWatch.cameBack(at: .now)
         offerClipboardIfDue()
         #endif
         if session.resumeFromHold() { return }
-        session.retryNow()
+        if !pictureInPicture.isActiveOrStarting { session.retryNow() }
     }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
@@ -1564,6 +1742,105 @@ final class ScreenSessionModel {
     /// deck, with no picture of its own to freeze.
     var isPictureOnExternalDisplay = false
 
+    // MARK: Picture in Picture
+
+    /// Current PiP eligibility snapshot from live session, display, and App Lock state.
+    var pictureInPictureEligibility: PictureInPictureController.Eligibility {
+        PictureInPictureController.Eligibility(
+            isEnabled: autoPiPEnabled,
+            isConnected: isConnected,
+            isInputOnly: isInputOnly,
+            isWindowSession: isWindowSession,
+            isUsingExternalDisplay: isPictureOnExternalDisplay,
+            hasPicture: hasPicture,
+            isAppLocked: isAppLockedProvider()
+        )
+    }
+
+    /// True when the Session Panel should offer the manual Picture in Picture button.
+    var canOfferPictureInPicture: Bool {
+        pictureInPicture.isSupported && pictureInPictureEligibility.isEligibleForSession
+    }
+
+    /// Updates `pictureInPicture` with the latest eligibility snapshot.
+    func updatePictureInPictureEligibility() {
+        pictureInPicture.updateEligibility(pictureInPictureEligibility)
+    }
+
+    /// Starts Picture in Picture manually from the Session Panel.
+    func startPictureInPicture() {
+        updatePictureInPictureEligibility()
+        pictureInPicture.start()
+    }
+
+    private func pictureInPictureWillStart() {
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        if isInBackground, isAppLockedProvider() {
+            didEnterBackgroundFallback = true
+            pictureInPicture.stop(reason: "app locked")
+            suspend()
+            return
+        }
+        if isInBackground, isAppLockEnabledProvider() {
+            let configuredDelay = appLockDelayProvider()
+            let elapsed = backgroundedAt.map { ContinuousClock.now - $0 } ?? .zero
+            if configuredDelay - elapsed <= .zero {
+                didEnterBackgroundFallback = false
+                appLockTimeoutFired()
+                return
+            }
+        }
+        if isInBackground, didEnterBackgroundFallback {
+            guard phase == .running, session.state == .connected else {
+                pictureInPicture.stop(reason: "session unavailable after background fallback")
+                return
+            }
+            didEnterBackgroundFallback = false
+        }
+        if let end = endBackgroundTime {
+            endBackgroundTime = nil
+            activeBackgroundTimeRemaining = nil
+            end()
+        }
+        if session.isHeldInBackground {
+            holdLimit?.cancel()
+            holdLimit = nil
+            _ = session.resumeFromHold()
+        }
+        if isInBackground {
+            scheduleAppLockTimeoutIfNeeded()
+        }
+    }
+
+    private func pictureInPictureDidFailOrStop() {
+        appLockTimeoutTask?.cancel()
+        appLockTimeoutTask = nil
+        pipStartGraceTask?.cancel()
+        pipStartGraceTask = nil
+        macAudio.setPlaybackPaused(false)
+        if isPiPStreamPaused {
+            isPiPStreamPaused = false
+            if !isInBackground, session.state == .connected, !session.isHeldInBackground {
+                session.send(.streamPause(StreamPause(paused: false)))
+                session.send(.requestKeyframe)
+            }
+        }
+        if isInBackground, !didEnterBackgroundFallback {
+            enterBackgroundFallback(systemExpired: false)
+        }
+    }
+
+    private func pictureInPicturePlaybackPausedChanged(_ paused: Bool) {
+        isPiPStreamPaused = paused
+        macAudio.setPlaybackPaused(paused)
+        guard session.state == .connected, !session.isHeldInBackground else { return }
+        session.send(.streamPause(StreamPause(paused: paused)))
+        if !paused {
+            session.send(.requestKeyframe)
+        }
+    }
+
     /// This device runs Live Text (`ImageAnalyzer.isSupported`); never the native Mac app.
     static let supportsSelectText: Bool = {
         #if os(iOS) || os(visionOS)
@@ -2032,6 +2309,35 @@ final class ScreenSessionModel {
             self?.deliverDictation(text, pressReturn: pressReturn)
         }
         dictation.onMicrophoneActive = { [macAudio] active in macAudio.setMicrophoneActive(active) }
+            guard let self else { return false }
+            return await self.session.sendLiveMicAudio(message)
+        }
+            guard let dictation, dictation.isListening || dictation.isPaused || dictation.isPreparing else { return }
+            dictation.cancel()
+        }
+        #if os(iOS)
+        pictureInPicture.attach(displayLayer: video.displayLayer)
+        #endif
+        pictureInPicture.onNeedsKeyframe = { [weak self] in
+            guard let self, self.session.state == .connected else { return }
+            self.session.send(.requestKeyframe)
+        }
+        pictureInPicture.onPlaybackPausedChanged = { [weak self] paused in
+            self?.pictureInPicturePlaybackPausedChanged(paused)
+        }
+        pictureInPicture.onWillStart = { [weak self] in
+            self?.pictureInPictureWillStart()
+        }
+        pictureInPicture.onFailedToStart = { [weak self] in
+            self?.pictureInPictureDidFailOrStop()
+        }
+        pictureInPicture.onDidStop = { [weak self] in
+            self?.pictureInPictureDidFailOrStop()
+        }
+        pictureInPicture.onRestoreUI = { [weak self] in
+            guard let self else { return false }
+            return self.phase == .running && !self.isEnded && self.session.state == .connected
+        }
     }
 
     /// Reacts to what changes while the session runs, the way the screen's `onChange` used to.
@@ -2130,6 +2436,26 @@ final class ScreenSessionModel {
         watch({ $0.canSelectText }) { model, can in if !can { model.endSelectText(returningToSession: false) } }
         watch({ $0.session.activeConfig?.display.id }) { model, display in
             if model.isSelectingText, let frozen = model.selectTextDisplay, display != frozen { model.endSelectText(returningToSession: true) }
+            }
+        }
+        watch({ $0.wantsWindowButtons }) { model, wants in
+            if !wants {
+            }
+        }
+        watch({ $0.isShowingSessionPanel || $0.isShowingConnection || $0.isEditingControls || $0.isSelectingText || $0.isInBackground }) { model, covered in
+        }
+        watch({ $0.pictureInPictureEligibility }, initial: true) { model, eligibility in
+            model.pictureInPicture.updateEligibility(eligibility)
+        }
+        watch({ $0.isAppLockedProvider() }) { model, locked in
+            if locked {
+            }
+            if locked, model.isInBackground, !model.didEnterBackgroundFallback {
+                model.didEnterBackgroundFallback = true
+                model.pictureInPicture.stop(reason: "app locked")
+                model.suspend()
+            }
+            model.updatePictureInPictureEligibility()
         }
         watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
         watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
@@ -2361,6 +2687,7 @@ final class ScreenSessionModel {
         var dictationEngine: DictationEnginePreference?
         var threeFingerSwipes: Bool?
         var keyboardForTextFields: Bool?
+        var autoPiP: Bool?
         var mouseButtonActions: [PointerButton: MouseButtonAction]?
         var pointer: PointerPreferences?
         var defaultStripLayout: ControlStripLayout?
@@ -2384,6 +2711,12 @@ final class ScreenSessionModel {
         if textFieldKeyboard != readDefaults.keyboardForTextFields {
             readDefaults.keyboardForTextFields = textFieldKeyboard
             keyboardForTextFields = textFieldKeyboard
+        }
+        let autoPiP = defaults.object(forKey: Self.pictureInPictureKey) as? Bool ?? true
+        if autoPiP != readDefaults.autoPiP {
+            readDefaults.autoPiP = autoPiP
+            autoPiPEnabled = autoPiP
+            updatePictureInPictureEligibility()
         }
         let swipes = defaults.object(forKey: Self.threeFingerSwipesKey) as? Bool ?? true
         if swipes != readDefaults.threeFingerSwipes {

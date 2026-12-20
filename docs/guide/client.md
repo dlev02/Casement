@@ -180,6 +180,29 @@ before showing a picture. A browser link opens directly in a browser and needs n
   keyframe, no second handshake; after 40 s away it reconnected) and the Windows synthetic host
   (frames dropped, keyframe on return). Needs a device check: a real iPhone on cellular, App Lock
   set to Immediately, Low Power Mode.
+- **Picture in Picture** (2026-12-20; iPhone and iPad only: `PictureInPictureController` in
+  `Vantage/Video/PictureInPictureController.swift`, `AudioSessionCoordinator` in
+  `Vantage/Audio/AudioSessionCoordinator.swift`, `UIBackgroundModes` `audio` in `Vantage/Info.plist`):
+  desktop sessions with a live picture (never Trackpad & Keyboard, window sessions, or while the
+  picture is on a connected display) can stay live in a floating Picture in Picture window, either
+  automatically when leaving Casement (Settings → Connection → Picture in Picture,
+  `vantage.pictureInPicture`, on by default) or from **Picture in Picture** in the session panel.
+  `AVPictureInPictureController` wraps `VideoStreamController.displayLayer` with
+  `requiresLinearPlayback = true`, ignores `didTransitionToRenderSize` (never resizes the Mac's
+  virtual display), requests a keyframe on start/restore/resume so an idle desktop is never blank,
+  and never dismisses `SessionCover` (restore calls its completion handler once against the live
+  inline surface). `AudioSessionCoordinator` serializes `AVAudioSession` claims independently across
+  Mac audio playback, PiP, and the microphone so turning Mac audio off never deactivates PiP and
+  dictation restores `.playback` when it finishes. Leaving the foreground still runs input and
+  security cleanup immediately (releasing held keys/buttons, stopping dictation for review, exiting
+  Select Text, clearing sticky modifiers). While PiP is starting or active, `ScreenSessionModel`
+  keeps the stream live instead of calling `holdForBackground()` or suspending after 30 s; when
+  `.background` arrives before AVKit's `willStartPictureInPicture`, automatic PiP gets a 500 ms
+  grace window before falling back once to ordinary `holdForBackground()` / `suspend()` (which also
+  runs if PiP fails or closes in the background). App Lock stops PiP immediately when locked, on
+  `protectedDataWillBecomeUnavailableNotification`, or once a delayed App Lock timeout elapses in
+  the background. Needs a device check: real iPhone/iPad PiP controls, background audio mixing,
+  and App Lock timeout timing.
 - **The iPad app on a Mac** ("Designed for iPad", e.g. a TestFlight install; `MacHostedIPadApp`,
   `ProcessInfo.isiOSAppOnMac`): not the native Mac app, but people do run it. Its scene goes to
   the background whenever the window leaves the screen (another Space, a full-screen app), so

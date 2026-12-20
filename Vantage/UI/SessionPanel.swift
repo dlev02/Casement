@@ -209,8 +209,17 @@ struct SessionPanel: View {
             }
         }
 
+        if model.canOfferPictureInPicture {
+            PanelToggle(title: "Picture in Picture", symbol: "pip.enter",
+                        isOn: model.pictureInPicture.isActiveOrStarting, unavailableReason: nil,
+                        showsState: false,
+                        identifier: "session.panel.pip") {
+                closeThen { model.startPictureInPicture() }
+            }
+        }
+
         PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
-                    glyphColor: .red,
+                    isDestructive: true,
                     identifier: "session.panel.disconnect") {
             close()
             model.disconnect()

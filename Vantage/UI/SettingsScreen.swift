@@ -435,6 +435,7 @@ struct ConnectionSettings: View {
     @AppStorage(LocalDiscovery.enabledKey) private var localNetwork = false
     @AppStorage(ScreenSessionModel.backgroundGraceKey) private var backgroundGrace = ScreenSessionModel.standardBackgroundGrace
     #if os(iOS)
+    @AppStorage(ScreenSessionModel.pictureInPictureKey) private var pictureInPicture = true
     @AppStorage(ClipboardOffer.settingKey) private var offersClipboard = true
     #endif
 
@@ -505,6 +506,15 @@ struct ConnectionSettings: View {
                     set: { backgroundGrace = $0 ? ScreenSessionModel.standardBackgroundGrace : 0 }))
                     .accessibilityIdentifier("settings.backgroundGrace")
                     .settingsAnchor("Stay Connected After Leaving")
+                if PictureInPictureController.deviceSupportsPiP {
+                    Toggle("Picture in Picture", isOn: $pictureInPicture)
+                        .accessibilityIdentifier("settings.pictureInPicture")
+                        .settingsAnchor("Picture in Picture")
+                }
+            } footer: {
+                if PictureInPictureController.deviceSupportsPiP {
+                    Text("Keeps a live window of the computer on screen when you leave Casement. Turn it off to pause the session in the background instead.")
+                }
             }
 
             Section {
@@ -965,7 +975,7 @@ extension HelpScreen {
     #else
     private static let leavingEntries = [
         FAQEntry("Does the session end when I switch apps?",
-                 "Not straight away. Casement keeps the connection for about 25 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Anything you were holding down is let go and dictation stops. After that, Casement disconnects and reconnects when you return. Change it in Settings → Connection → Stay Connected After Leaving."),
+                 "Not straight away. With Picture in Picture on, Casement keeps a live window of the computer on screen (you can also start it from the session panel) until you close it, disconnect, or App Lock locks Casement. Otherwise, Casement keeps the connection for about 25 seconds after you leave (iOS decides exactly how long), with nothing sent from the computer's screen meanwhile, so coming back picks up where you were. Either way, anything you were holding down is let go and dictation stops. Change these in Settings → Connection."),
     ]
     private static let siriEntry = FAQEntry("Can I connect from Siri, Shortcuts, or a widget?",
                                            "Yes. Say \"Connect to Studio Mac in Casement\" to Siri, search the Mac's name in Spotlight, add the Connect to Mac action to a Shortcut or the Action button, put the Connect widget on your Home Screen, or add the Connect to Mac control to Control Center (it opens the Mac you used last). If Casement is locked with Face ID, the connection waits until you unlock.")

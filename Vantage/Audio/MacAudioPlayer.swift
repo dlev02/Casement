@@ -8,12 +8,11 @@ import os
 /// Plays the Mac's audio: Opus packets from the session are decoded on a queue of their own into
 /// `AudioJitterBuffer`, and an `AVAudioEngine` source node pulls from it on the render thread.
 ///
-/// Audio session: `.playback` with `.mixWithOthers` while only playing (the user's music keeps
-/// going; the silent switch doesn't mute an explicit Mac Audio toggle). Dictation owns the session
-/// while it listens: `DictationController` reports the microphone opening before it switches the
-/// category to `.playAndRecord`, output stops (the iPad's speaker would otherwise feed the Mac's
-/// sound into the transcript), and once the microphone has let the session go this takes it back.
-/// No background audio mode: playback ends with the session when the app leaves the foreground.
+/// Audio session: coordinated through `AudioSessionCoordinator` (`.playback` with `.mixWithOthers`
+/// while playing, shared with Picture in Picture so stopping Mac audio never deactivates PiP).
+/// Dictation owns `.playAndRecord` while it listens: `DictationController` reports the microphone
+/// opening before it switches categories, output stops (the iPad's speaker would otherwise feed the
+/// Mac's sound into the transcript), and once the microphone releases its claim this takes it back.
 ///
 /// macOS has no audio session: the engine plays straight to the output device, and an output
 /// device change arrives as `AVAudioEngineConfigurationChange` (the engine stops; this restarts
@@ -60,6 +59,7 @@ final class MacAudioPlayer {
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private let wantedMirror = Atomic<Bool>(false)
     @ObservationIgnored private var microphoneActive = false
+    @ObservationIgnored private var pipPaused = false
     @ObservationIgnored private var interrupted = false
 
     var stats: AudioJitterBuffer.Stats { pipeline.buffer.stats }
@@ -79,6 +79,7 @@ final class MacAudioPlayer {
             observeSession()
             startStatsLog()
         } else {
+            pipPaused = false
             stopOutput()
             pipeline.stop()
             stopObserving()
@@ -107,10 +108,29 @@ final class MacAudioPlayer {
                 status = .paused
             }
             setup.finishPending() // nothing of ours may change the session once the microphone has it
-        } else if status == .paused {
+        } else if status == .paused && !pipPaused {
             startOutput()
         }
     }
+
+    /// Pauses or resumes audio output for Picture in Picture playback controls without
+    /// deactivating the shared audio session claim.
+    func setPlaybackPaused(_ paused: Bool) {
+        guard paused != pipPaused else { return }
+        pipPaused = paused
+        if paused {
+            if isOutputRunning || isStartingOutput {
+                stopOutput(releaseSession: false)
+                if wanted { status = .paused }
+            }
+        } else if wanted, !microphoneActive, !interrupted, !isOutputRunning, !isStartingOutput, pipeline.isConfigured {
+            startOutput()
+        }
+    }
+
+    /// Coordinates with Live Mic duplex `.playAndRecord` (`.voiceChat`) mode. Unlike dictation,
+    /// Mac audio can remain playing alongside Live Mic; we wait for any in-flight output setup
+    /// before Live Mic reconfigures the session so the two never race or leave the session wedged.
 
     /// Thread-safe fast-path entry point invoked directly on the transport receive queue.
     /// Steady-state `.audioPacket` messages decode straight on `MacAudioPipeline` with zero
@@ -187,7 +207,7 @@ final class MacAudioPlayer {
     /// the session's picture froze meanwhile. Packets that arrive before the engine runs are
     /// decoded but not buffered, so buffering starts with audio arriving as it plays.
     private func startOutput() {
-        guard wanted, !microphoneActive, !interrupted, !isOutputRunning, !isStartingOutput, pipeline.isConfigured else { return }
+        guard wanted, !microphoneActive, !pipPaused, !interrupted, !isOutputRunning, !isStartingOutput, pipeline.isConfigured else { return }
         isStartingOutput = true
         outputAttempt += 1
         let attempt = outputAttempt
@@ -238,10 +258,13 @@ final class MacAudioPlayer {
             setup.finishPending()
             if case .running(let started, _)? = setup.take() { running = started }
         }
-        guard let running else { return }
+        guard let running else {
+            if releaseSession { setup.deactivateSession() }
+            return
+        }
         running.stop()
         pipeline.buffer.reset()
-        if releaseSession, !microphoneActive { setup.deactivateSession() }
+        if releaseSession { setup.deactivateSession() }
     }
 
     // MARK: Session events
@@ -368,11 +391,12 @@ nonisolated final class AudioOutputSetup: @unchecked Sendable {
         queue.sync {}
     }
 
-    /// Lets other apps' audio resume, after anything already queued. Nothing to do on the Mac.
+    /// Releases the playback audio-session claim through `AudioSessionCoordinator` after anything
+    /// already queued. Nothing to do on the Mac.
     func deactivateSession() {
         #if !os(macOS)
         queue.async {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            AudioSessionCoordinator.shared.setClaim(.macAudioPlayback, active: false)
         }
         #endif
     }
@@ -395,9 +419,7 @@ nonisolated final class AudioOutputSetup: @unchecked Sendable {
         do {
             #if !os(macOS)
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try? session.setPreferredIOBufferDuration(0.005)
-            try session.setActive(true)
+            try AudioSessionCoordinator.shared.setClaimSync(.macAudioPlayback, active: true, forceActivate: true)
             #endif
             step = "engine"
             let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!

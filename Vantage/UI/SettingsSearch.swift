@@ -332,6 +332,7 @@ extension SettingsSearchItem {
         #if os(iOS)
         items += [
             .init("Stay Connected After Leaving", .connection, keywords: "background switch apps keep session"),
+            .init("Picture in Picture", .connection, keywords: "pip floating window background multitasking video"),
             .init("Offer to Send What I Copy", .connection, section: "Clipboard", keywords: "clipboard copy paste send"),
             .init("Paste from Other Apps", .connection, section: "Clipboard", keywords: "clipboard paste permission allow"),
         ]

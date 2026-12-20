@@ -86,11 +86,9 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
     func start() throws {
         try lifecycleQueue.sync {
             #if !os(macOS) // macOS has no audio session; the engine talks to the device directly
-            let session = AVAudioSession.sharedInstance()
             // playAndRecord (not record) so a later Mac-audio stream can share the session; other
             // apps' audio ducks while the mic is live.
-            try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .defaultToSpeaker, .allowBluetoothHFP])
-            try session.setActive(true)
+            try AudioSessionCoordinator.shared.setClaimSync(.microphone, active: true, forceActivate: true)
             #endif
 
             do {
@@ -102,7 +100,7 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
                 tearDownEngineAndObservers()
                 lock.withLock { isRunning = false }
                 #if !os(macOS)
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                AudioSessionCoordinator.shared.setClaim(.microphone, active: false)
                 #endif
                 throw error
             }
@@ -130,9 +128,8 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
             uplinkResampler = nil
         }
         #if !os(macOS)
-        let session = AVAudioSession.sharedInstance()
-        if resetPreferredInput { try? session.setPreferredInput(nil) }
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if resetPreferredInput { AudioSessionCoordinator.shared.clearPreferredInput() }
+        AudioSessionCoordinator.shared.setClaim(.microphone, active: false)
         #endif
     }
 
@@ -388,9 +385,8 @@ nonisolated final class MicrophoneCapture: @unchecked Sendable {
         }
         #if !os(macOS)
         if wasRunning {
-            let session = AVAudioSession.sharedInstance()
-            if resetPreferredInput { try? session.setPreferredInput(nil) }
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            if resetPreferredInput { AudioSessionCoordinator.shared.clearPreferredInput() }
+            AudioSessionCoordinator.shared.setClaim(.microphone, active: false)
         }
         #endif
         guard wasRunning else { return }

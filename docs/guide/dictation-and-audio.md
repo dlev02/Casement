@@ -234,13 +234,17 @@ no host dictation engines and exposes no saved-password action.
   10 s clean; a host pause (timeline jump) isn't counted; one-frame stretch/squeeze outside target
   ±15 ms; bursts > target+90 ms cut back with a crossfade (a skip); a backlog that size found
   before playback starts begins at the target instead (`startTrims`); fades on dry-out). `.playback` +
-  `.mixWithOthers`; `DictationController.onMicrophoneActive` pauses output before the mic takes
-  `.playAndRecord` and resumes after it lets go. `AudioOutputSetup` activates (and deactivates) the
-  session and starts the engine on its own queue; never move that back onto the main actor: every packet
-  reaches the player through it, so the 100–200 ms start queued the Mac's first audio into a
-  burst that landed just after playback began and was cut back with an audible skip. A stop
-  during a start, and the mic taking over, wait for that queue, so the session never changes
-  under the mic. A Windows host (1.3+) sends the same kinds; the client names the toggle after the
+  `.mixWithOthers`, coordinated with Picture in Picture and dictation through
+  `AudioSessionCoordinator` (`Vantage/Audio/AudioSessionCoordinator.swift`) on one serial queue:
+  turning Mac audio off never deactivates the session while PiP is eligible or active, and
+  releasing dictation restores `.playback` when playback or PiP still holds a claim (deactivating
+  with `.notifyOthersOnDeactivation` only once every claim is false). `DictationController.onMicrophoneActive`
+  pauses output before the mic takes `.playAndRecord` and resumes after it lets go.
+  `AudioOutputSetup` runs session claim acquisition and engine startup on its own queue; never move
+  that back onto the main actor: every packet reaches the player through it, so the 100–200 ms start
+  queued the Mac's first audio into a burst that landed just after playback began and was cut back
+  with an audible skip. A stop during a start, and the mic taking over, wait for that queue, so the
+  session never changes under the mic. A Windows host (1.3+) sends the same kinds; the client names the toggle after the
   host ("PC Audio") and gates it on `HostCapabilities.audio` only. Per Mac or PC: `SavedDevice.playMacAudio`
   (`DeviceStore.setPlayMacAudio`); strip item `macAudio` + session-menu toggle; a failure shows
   `MacAudioNotice` and the toggle retries. `ControlStripLayout.upgradeSavedLayouts` moves layouts
