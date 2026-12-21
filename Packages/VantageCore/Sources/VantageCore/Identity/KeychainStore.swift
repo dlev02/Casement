@@ -164,7 +164,7 @@ public struct KeychainStore: Sendable {
         case errSecItemNotFound:
             #if os(macOS)
             if !synchronizable, Self.supportsDataProtectionKeychain, Self.devServiceSuffix.isEmpty {
-                return migrateLegacyItemIfReadable(account: account)
+                return try migrateLegacyItemIfReadable(account: account)
             }
             #endif
             return nil
@@ -230,17 +230,27 @@ public struct KeychainStore: Sendable {
     }
 
     #if os(macOS)
-    private func migrateLegacyItemIfReadable(account: String) -> Data? {
+    private func migrateLegacyItemIfReadable(account: String) throws -> Data? {
         var legacy = legacyBaseQuery(account: account)
         legacy[kSecReturnData as String] = true
         legacy[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(legacy as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        // Copy into the Data Protection Keychain first; only delete the legacy
-        // login.keychain-db copy once the write succeeds.
-        try? set(data, for: account)
-        return data
+        switch status {
+        case errSecSuccess:
+            guard let data = item as? Data else { return nil }
+            // Copy into the Data Protection Keychain first; only delete the legacy
+            // login.keychain-db copy once the write succeeds.
+            try? set(data, for: account)
+            return data
+        case errSecItemNotFound:
+            return nil
+        default:
+            // Preserve fail-closed behavior (e.g. locked login keychain or
+            // unauthorized legacy ACL) instead of reporting the item missing
+            // and letting callers replace device identity, trust, or lockout state.
+            throw KeychainError.unexpectedStatus(status)
+        }
     }
     #endif
 
