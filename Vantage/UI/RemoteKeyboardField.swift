@@ -12,11 +12,14 @@ struct RemoteKeyboardField: UIViewRepresentable {
     /// The row above an iPhone's keyboard (esc, the modifiers, the app keys); nil keeps a plain
     /// Done bar.
     var accessory: AnyView?
+    /// Enables native QuickPath swipe typing, autocorrection, spell checking, and inline predictions.
+    var allowsAutocorrection = false
 
     func makeUIView(context: Context) -> RemoteKeyboardView { RemoteKeyboardView() }
 
     func updateUIView(_ view: RemoteKeyboardView, context: Context) {
         view.setAccessoryContent(accessory)
+        view.allowsAutocorrection = allowsAutocorrection
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
@@ -78,6 +81,17 @@ final class RemoteKeyboardView: UIView, UITextInput {
     // MARK: UITextInputTraits
 
     var hasText: Bool { buffer.hasText }
+    var allowsAutocorrection = false {
+        didSet {
+            guard allowsAutocorrection != oldValue else { return }
+            autocorrectionType = allowsAutocorrection ? .default : .no
+            spellCheckingType = allowsAutocorrection ? .default : .no
+            inlinePredictionType = allowsAutocorrection ? .default : .no
+            if isFirstResponder {
+                reloadInputViews()
+            }
+        }
+    }
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var spellCheckingType: UITextSpellCheckingType = .no

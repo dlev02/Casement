@@ -74,6 +74,7 @@ struct RemoteSessionLayout: View {
     /// An iPhone Duo set up like a laptop: the picture above the fold, keyboard and trackpad below.
     @State private var foldedLikeALaptop: TabletopLayout?
     @AppStorage(TabletopDeckMode.enabledKey) private var tabletopEnabled = true
+    @AppStorage(TabletopKeyboardStyle.defaultsKey) private var tabletopKeyboardStyle = TabletopKeyboardStyle.macKeys
     private var tabletop: TabletopLayout? { tabletopEnabled && externalScreen == nil ? foldedLikeALaptop : nil }
     #if os(iOS)
     /// A display connected by cable or AirPlay: the picture moves there, fitted to its shape, and
@@ -1336,20 +1337,23 @@ struct RemoteSessionLayout: View {
     /// Tabletop: the strip, keyboard and trackpad on the half on the desk, and dictation's panel
     /// over the bottom of the picture, where it can be read.
     private func tabletopDeck(_ layout: TabletopLayout) -> some View {
-        ZStack(alignment: .topLeading) {
+        let keyboardInset = showKeyboard && screenInsets.bottom > 60 ? screenInsets.bottom : 0
+        let deckHeight = max(80, layout.deck.height - keyboardInset)
+        return ZStack(alignment: .topLeading) {
             dictationPanel
                 .frame(maxWidth: 520)
                 .frame(width: layout.picture.width, height: layout.picture.height, alignment: .bottom)
                 .padding(.bottom, 12)
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform,
+                         showSystemKeyboard: $showKeyboard,
                          onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) {
                 deckStrip
             }
-            // The container already stops above the home indicator.
-            .padding(EdgeInsets(top: 0, leading: max(16, screenInsets.leading), bottom: 12,
+            // The container already stops above the home indicator; shrink the deck above the system keyboard.
+            .padding(EdgeInsets(top: 0, leading: max(16, screenInsets.leading), bottom: keyboardInset > 0 ? 8 : 12,
                                 trailing: max(16, screenInsets.trailing)))
-            .frame(width: layout.deck.width, height: layout.deck.height)
+            .frame(width: layout.deck.width, height: deckHeight)
             .offset(y: layout.deck.minY)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1389,11 +1393,14 @@ struct RemoteSessionLayout: View {
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform, takesHardwareKeyboard: true,
                          fillsScreen: true, modeKey: model.isInputOnly ? TabletopDeckMode.defaultsKey : ExternalDisplay.deckKey,
+                         showSystemKeyboard: $showKeyboard,
                          onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) {
                 deckStrip
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.top, showKeyboard ? 8 : 16)
+        .padding(.bottom, showKeyboard ? 20 : 16)
         .transition(.opacity)
     }
     #endif
@@ -1488,12 +1495,23 @@ struct RemoteSessionLayout: View {
 
     // MARK: Keyboard and Pencil
 
+    #if canImport(UIKit)
+    private var usesSystemKeyboardAutocorrection: Bool {
+        #if os(iOS)
+        (tabletop != nil || model.isInputOnly || externalScreen != nil) && tabletopKeyboardStyle == .system
+        #else
+        false
+        #endif
+    }
+    #endif
+
     @ViewBuilder
     private var hiddenKeyboardField: some View {
         #if canImport(UIKit)
         if showKeyboard {
             RemoteKeyboardField(isPresented: $showKeyboard, onText: { model.typeFromSoftwareKeyboard($0) },
-                                onKey: { model.tapKeyWithStickyModifiers($0) }, accessory: keyboardRow)
+                                onKey: { model.tapKeyWithStickyModifiers($0) }, accessory: keyboardRow,
+                                allowsAutocorrection: usesSystemKeyboardAutocorrection)
             .frame(width: 1, height: 1)
             .opacity(0.01)
         }

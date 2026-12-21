@@ -335,19 +335,29 @@ the grant and target after any Accessibility call that can block.
   with `--synthetic-text-focus`. Which Mac apps report focus: see Fill Windows and text focus in
   [mac-host.md](mac-host.md) (not Chromium or Electron apps). Needs a device check on a real iPhone
   with a real host.
-- **Trackpad & Keyboard** (input-only session; the Mac's menu in the list, iOS only, Macs only):
+- **Trackpad & Keyboard** (input-only session; a Mac or PC's menu and Info in the list, iOS only):
   `ClientFeatures.inputOnly` → `SessionAdmission.Kind.inputOnly` (signed as `.screen`, so an older
   host sees a screen session waiting for a display and the client hangs up when
-  `HostCapabilities.inputOnlySessions` is missing). The host needs only Accessibility: no display
+  `HostCapabilities.inputOnlySessions` is missing). The host needs only input permission (Accessibility on macOS): no display
   list, capture, video, audio or curtain (`selectDisplay`, `audioRequest`, `curtainRequest` are
   ignored), but input, text, dictation and the clipboard work, and input wakes a sleeping display.
-  Its injector `followPointer()`s: clicks and scrolls land where the Mac's pointer is, and
+  Its injector `followPointer()`s: clicks and scrolls land where the computer's pointer is, and
   `PointerAction.moveBy` (3) moves it by deltas across every display (`clampToScreens`; within a
   gesture it counts from its own last position, after a 100 ms pause from the system's). The client
-  shows `TabletopDeck` full screen (trackpad, on-screen Mac keyboard, or both; the strip on top), its
+  shows `TabletopDeck` full screen (trackpad, on-screen keyboard, or both; the strip on top), which
+  also works as an iPhone companion input device while watching the computer on an iPad. Its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
   with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
   pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
+- **System Keyboard in `TabletopDeck`** (`TabletopKeyboardStyle`, `vantage.tabletopKeyboardStyle`):
+  whenever keyboard or both is shown on the deck (iPhone Duo tabletop, Trackpad & Keyboard, or
+  external display) with no hardware keyboard attached, a capsule toggle switches between **Mac Keys**
+  (**PC Keys** on Windows — the custom five-row `TabletopKeyboard`) and **System** (the native iOS
+  keyboard backed by `RemoteKeyboardField` with `allowsAutocorrection = true` for QuickPath swipe
+  typing, autocorrect, spell checking, and inline predictions, keeping smart quotes/dashes off, and
+  with `KeyRowAccessory` above it on iPhone). Switching to `.system` in `.keyboard` or `.both` raises
+  the keyboard; dismissing it leaves a `"Show Keyboard"` button (`deck.showSystemKeyboard`) rather
+  than reopening automatically. Switching to `.trackpad` or `.macKeys`, or disappearing, dismisses it.
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a

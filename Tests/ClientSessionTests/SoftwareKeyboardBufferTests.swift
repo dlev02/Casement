@@ -90,6 +90,21 @@ struct SoftwareKeyboardBufferTests {
         #expect(buffer.text(in: NSRange(location: 1, length: 2)) == "きょ")
     }
 
+    @Test func autocorrectReplacementBeforeTrailingSpaceReconcilesFullSuffix() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.insertText("teh ") == [.text("teh ")])
+
+        // Replace "teh" (before trailing space) with "the": shares "t", deletes "eh ", types "he ".
+        let actions = buffer.replace(NSRange(location: 1, length: 3), withText: "the")
+        #expect(actions == [
+            .key(SoftwareKeyboardBuffer.backspaceKeyCode),
+            .key(SoftwareKeyboardBuffer.backspaceKeyCode),
+            .key(SoftwareKeyboardBuffer.backspaceKeyCode),
+            .text("he "),
+        ])
+        #expect(buffer.text(in: NSRange(location: 1, length: 4)) == "the ")
+    }
+
     @Test func clearingMarkedTextAndLongCommittedTailTrimming() {
         var buffer = SoftwareKeyboardBuffer()
         #expect(buffer.setMarkedText("き", selectedRange: NSRange(location: 1, length: 0)).isEmpty)
