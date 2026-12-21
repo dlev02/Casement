@@ -39,7 +39,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
     private readonly GraphicsCaptureSession _session;
     private readonly TexturePool _textures;
     private readonly SizeInt32 _size;
-    private readonly bool _includesCursor;
+    private bool _includesCursor;
     private readonly bool _hasMinUpdateInterval;
     private readonly FrameComparer? _comparer;
     private readonly List<PixelRect> _dirtyScratch = new(16);
@@ -141,6 +141,17 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
             if (_stopped || _disposed) return;
             try { _session.MinUpdateInterval = TimeSpan.FromTicks(ticks); }
             catch (Exception ex) { _log.LogDebug("MinUpdateInterval change failed: {Message}", ex.Message); }
+        }
+    }
+
+    public void SetCursorVisible(bool visible)
+    {
+        lock (_gate)
+        {
+            if (_stopped || _disposed || _includesCursor == visible) return;
+            _includesCursor = visible;
+            try { _session.IsCursorCaptureEnabled = visible; }
+            catch (Exception ex) { _log.LogDebug("IsCursorCaptureEnabled change failed: {Message}", ex.Message); }
         }
     }
 

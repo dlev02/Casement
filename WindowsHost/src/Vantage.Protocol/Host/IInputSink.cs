@@ -66,4 +66,10 @@ public interface IInputSink : IDisposable
 
     /// <summary>Releases every held button, then every held key, then every held modifier (<c>releaseAllInput</c>, disconnect, session end).</summary>
     void ReleaseAll();
+
+    /// <summary>
+    /// Raw multi-touch fingers on the streamed display (<c>touchEvent</c>, kind 126), injected as
+    /// real Windows touch input when <c>HostCapabilities.touch</c> is advertised.
+    /// </summary>
+    void Touch(TouchEvent touchEvent) { }
 }

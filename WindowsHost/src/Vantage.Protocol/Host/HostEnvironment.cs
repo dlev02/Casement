@@ -59,6 +59,12 @@ public sealed class HostEnvironment
     /// </summary>
     public required Func<IInputSink> CreateInputSink { get; init; }
 
+    /// <summary>
+    /// Whether this host injects raw multi-touch fingers (<c>HostCapabilities.touch</c>,
+    /// Windows <c>CreateSyntheticPointerDevice(PT_TOUCH)</c>).
+    /// </summary>
+    public bool SupportsTouch { get; init; }
+
     /// <summary>The clipboard.</summary>
     public required IClipboard Clipboard { get; init; }
 

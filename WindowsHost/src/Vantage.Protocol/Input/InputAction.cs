@@ -29,6 +29,22 @@ public interface IInputInjector
     void Send(ReadOnlySpan<InputAction> actions);
 }
 
+/// <summary>One finger contact in virtual-desktop pixels, ready for Windows synthetic touch injection.</summary>
+public readonly record struct TouchPoint(byte Id, Messages.TouchPhase Phase, int X, int Y);
+
+/// <summary>Injects multi-touch contacts as real Windows touch input (<c>PT_TOUCH</c>).</summary>
+public interface ITouchInjector : IDisposable
+{
+    /// <summary>Whether synthetic touch injection is available on this host.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>Injects one touch frame containing every active, lifting, or cancelling contact.</summary>
+    void SendTouch(ReadOnlySpan<TouchPoint> contacts);
+
+    /// <summary>Cancels any fingers still down (session end, disconnect, or <c>releaseAllInput</c>).</summary>
+    void CancelAll();
+}
+
 /// <summary>Kinds of <see cref="InputAction"/>.</summary>
 public enum InputActionType : byte
 {

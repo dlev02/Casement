@@ -300,6 +300,54 @@ public class InputTranslatorTests
     }
 
     [Fact]
+    public void TouchEventsMapToDisplayPixelsAndReleaseModifiersOnLiftOrReleaseAll()
+    {
+        var touches = new List<string>();
+        var cancelled = 0;
+        var touchInjector = new TouchRecorder(touches, () => cancelled++);
+        using var translator = new WindowsInputTranslator(new Recorder(_sent), NullLogger.Instance, touchInjector: touchInjector);
+        translator.SetDisplay(new DisplayInfo
+        {
+            Id = 2, Name = "Dell", PixelWidth = 3840, PixelHeight = 2160, PointWidth = 2560, PointHeight = 1440, Scale = 1.5,
+            OriginX = -3840, OriginY = 0, IsMain = false, IsBuiltIn = false, IsVirtual = false, RefreshRate = 60,
+        });
+
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(0, TouchPhase.Down, 1280, 720)],
+            Modifiers = KeyModifiers.Control,
+        });
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(0, TouchPhase.Up, 1280, 720)],
+            Modifiers = KeyModifiers.Control,
+        });
+        Assert.Equal(["0:Down@-1920,1080", "0:Up@-1920,1080"], touches);
+        Assert.Equal(["key 1D down", "key 1D up"], _sent);
+
+        _sent.Clear();
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(1, TouchPhase.Down, 0, 0)],
+            Modifiers = KeyModifiers.Shift,
+        });
+        translator.ReleaseAll();
+        Assert.Equal(1, cancelled);
+        Assert.Equal(["key 2A down", "key 2A up"], _sent);
+    }
+
+    private sealed class TouchRecorder(List<string> frames, Action onCancel) : ITouchInjector
+    {
+        public bool IsAvailable => true;
+        public void SendTouch(ReadOnlySpan<TouchPoint> contacts)
+        {
+            foreach (var c in contacts) frames.Add($"{c.Id}:{c.Phase}@{c.X},{c.Y}");
+        }
+        public void CancelAll() => onCancel();
+        public void Dispose() { }
+    }
+
+    [Fact]
     public void EveryKeyInTheSpecTableMaps()
     {
         ushort[] extended = [0x72, 0x73, 0x74, 0x75, 0x77, 0x79, 0x7B, 0x7C, 0x7D, 0x7E, 0x47, 0x4B, 0x4C, 0x6E, 0x4A, 0x48, 0x49, 0x3E, 0x3D, 0x37, 0x36];

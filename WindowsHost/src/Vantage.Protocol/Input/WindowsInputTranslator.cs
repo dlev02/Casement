@@ -36,6 +36,7 @@ public sealed class WindowsInputTranslator : IInputSink
     private readonly Dictionary<ushort, List<ushort>> _impliedForKey = [];
     private readonly HashSet<PointerButton> _heldButtons = [];
     private readonly Dictionary<PointerButton, List<ushort>> _impliedForButton = [];
+    private readonly List<ushort> _impliedForTouch = [];
     private readonly List<InputAction> _batch = [];
     private DisplayInfo? _display;
     private int _lastX;
@@ -47,9 +48,11 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <param name="injector">Where the batches go.</param>
     /// <param name="logger">The input log.</param>
     /// <param name="isSearchOpen">Whether Windows Search is the foreground window (null: never asked).</param>
-    public WindowsInputTranslator(IInputInjector injector, ILogger logger, Func<bool>? isSearchOpen = null)
+    /// <param name="touchInjector">Optional Windows synthetic touch injector for <c>touchEvent</c>.</param>
+    public WindowsInputTranslator(IInputInjector injector, ILogger logger, Func<bool>? isSearchOpen = null, ITouchInjector? touchInjector = null)
     {
         _injector = injector;
+        _touchInjector = touchInjector;
         _log = logger;
         _isSearchOpen = isSearchOpen;
     }
@@ -242,9 +245,48 @@ public sealed class WindowsInputTranslator : IInputSink
     }
 
     /// <inheritdoc />
+    public void Touch(TouchEvent touchEvent)
+    {
+        if (_display is null || _touchInjector is null || !_touchInjector.IsAvailable || touchEvent.Contacts.Count == 0) return;
+        var hasActive = false;
+        Span<TouchPoint> points = stackalloc TouchPoint[Math.Min(touchEvent.Contacts.Count, TouchEvent.MaxContacts)];
+        for (var i = 0; i < points.Length; i++)
+        {
+            var contact = touchEvent.Contacts[i];
+            var (px, py) = MapToPixels(_display, contact.X, contact.Y);
+            points[i] = new TouchPoint(contact.Id, contact.Phase, px, py);
+            if (contact.Phase is TouchPhase.Down or TouchPhase.Move) hasActive = true;
+        }
+        if (hasActive && touchEvent.Modifiers != 0 && _impliedForTouch.Count == 0)
+        {
+            _batch.Clear();
+            var implied = PressImplied(touchEvent.Modifiers);
+            if (implied.Count > 0)
+            {
+                _impliedForTouch.AddRange(implied);
+                Flush();
+            }
+        }
+        _touchInjector.SendTouch(points);
+        if (!hasActive && _impliedForTouch.Count > 0)
+        {
+            _batch.Clear();
+            ReleaseImplied(_impliedForTouch);
+            _impliedForTouch.Clear();
+            Flush();
+        }
+    }
+
+    /// <inheritdoc />
     public void ReleaseAll()
     {
+        _touchInjector?.CancelAll();
         _batch.Clear();
+        if (_impliedForTouch.Count > 0)
+        {
+            ReleaseImplied(_impliedForTouch);
+            _impliedForTouch.Clear();
+        }
         foreach (var button in _heldButtons.OrderBy(b => b))
             _batch.Add(InputAction.MouseButtonAt(Map(button), false, _lastX, _lastY));
         _heldButtons.Clear();

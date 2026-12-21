@@ -126,14 +126,17 @@ the grant and target after any Accessibility call that can block.
   the bottom stays in the app), so the cancel was checked with a throwaway hook that cancelled the
   pan 80 ms in: three swipes from the bottom edge, no click on the synthetic host; an uncancelled
   edge drag and a tap still arrived. Needs a device check on a real iPhone's home swipe.
-- **Mac Touchscreen: fingers as real touches on a Mac** (2026-11-30; Settings → Controls → Touch,
+- **Native Touch (Mac & Windows Touchscreen)**: fingers as real touches (`HostCapabilities.touch`; Settings → Controls → Native Touch,
   `vantage.macTouch`, on; iPhone and iPad only). A Mac host on macOS 27 that can make virtual HID
-  devices offers `HostCapabilities.touch`; then, in Direct Touch (or fingers beside a connected
+  devices, or a Windows host with `WindowsTouchInjector` (`CreateSyntheticPointerDevice(PT_TOUCH)` /
+  `InjectSyntheticPointerInput`), offers `HostCapabilities.touch`; then, in Direct Touch (or fingers beside a connected
   pointer), fingers skip every finger recognizer (`gestureRecognizer(_:shouldReceive:)` refuses
   `.direct` touches; the Pencil, a mouse and a trackpad keep their paths) and `RemoteInteractionView`
   sends them raw from `touchesBegan`/`Moved`/`Ended`/`Cancelled` as `touchEvent` (kind 126):
-  every finger the Mac has, each with id 0…9 (`FingerTouches`, lowest free id) and phase
-  down/move/up/cancel, in display points, plus the held modifiers. The host feeds them to a
+  every finger the host has, each with id 0…9 (`FingerTouches`, lowest free id) and phase
+  down/move/up/cancel, in display points, plus the held modifiers. On Windows, real `PT_TOUCH`
+  injection gives native Windows touch scrolling, inertia, pinch-to-zoom, touch selection handles,
+  press-and-hold right-click, and automatic cursor suppression (`CURSOR_SUPPRESSED`). On macOS, the host feeds them to a
   `VirtualTouchscreen` tied to the streamed display (`displayUUID`; made again only when the display
   id changes, with a generation so a late one is dropped; on `InputInjector`'s queue; its event
   service joins the senders the curtain lets through), so macOS's own touch handling applies:
@@ -202,8 +205,8 @@ the grant and target after any Accessibility call that can block.
   cancellations drop unemitted contacts without right-clicking.
   **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
   (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
-  and asks a Mac host advertising `HostCapabilities.cursorVisibility` for `WindowOptions.showsCursor = false`
-  (applied live via `SCStream.updateConfiguration` without restarting capture). Switching to Trackpad,
+  and asks a host advertising `HostCapabilities.cursorVisibility` (both Mac and Windows hosts) for `WindowOptions.showsCursor = false`
+  (applied live via `SCStream.updateConfiguration` on macOS or `GraphicsCaptureSession.IsCursorCaptureEnabled` / suppressed `CursorPosition` on Windows without restarting capture). Switching to Trackpad,
   connecting a mouse/trackpad, or hovering an Apple Pencil (with a 1 s linger so strokes don't blink)
   shows the pointer again.
   **Enlarged traffic lights bubble in Direct Touch** (iPhone and iPad, desktop sessions only): when a

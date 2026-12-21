@@ -56,6 +56,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         var storage = new DpapiProtectedStorage(Paths.SecretsDirectory);
         var inputLog = logging.CreateLogger("Vantage.Input");
         IInputInjector injector;
+        ITouchInjector? touchInjector = null;
         if (options.Synthetic)
         {
             injector = new LoggingInputInjector(inputLog);
@@ -64,6 +65,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         {
             Input = new SendInputInjector(inputLog, Helper);
             injector = Input;
+            touchInjector = Own(new WindowsTouchInjector(inputLog));
         }
 
         IHostStatusSource status;
@@ -114,7 +116,8 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             Cursor = new Cursor.WindowsCursorSource(logging),
             Audio = Audio,
             Encoders = encoders,
-            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog, options.Synthetic ? null : SearchWindow.IsInFront),
+            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog, options.Synthetic ? null : SearchWindow.IsInFront, touchInjector),
+            SupportsTouch = touchInjector?.IsAvailable == true,
             Clipboard = clipboard,
             Status = status,
             Power = power,

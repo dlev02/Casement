@@ -36,16 +36,16 @@ struct TouchSettingsSections: View {
             Toggle("One-Finger Scroll in Direct Touch", isOn: $directTouchOneFingerScroll)
                 .accessibilityIdentifier("settings.directTouchOneFingerScroll")
                 .settingsAnchor("One-Finger Scroll in Direct Touch")
-            Toggle("Mac Touchscreen", isOn: $macTouch)
+            Toggle("Native Touch", isOn: $macTouch)
                 .accessibilityIdentifier("settings.macTouch")
-                .settingsAnchor("Mac Touchscreen")
+                .settingsAnchor("Native Touch")
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
                 .settingsAnchor("Three-Finger Swipes")
         } header: {
             Text("Touch")
         } footer: {
-            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly. With Mac Touchscreen, a Mac on macOS 27 takes your fingers as real touches instead.")
+            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly. With Native Touch, a Mac on macOS 27 or a Windows PC takes your fingers as real multi-touch input instead.")
         }
 
         Section {

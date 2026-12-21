@@ -93,6 +93,8 @@ public sealed class HostSessionCore
     /// <summary>The clipboard as the session started has gone to the device (once; capture restarts don't resend it).</summary>
     private bool _sentInitialClipboard;
     private IDisposable? _cursorWatch;
+    private bool _showsCursor = true;
+    private CursorState? _lastCursorState;
     private IDisposable? _statusWatch;
     private IDisposable? _keepAwake;
     private HostStatus? _lastStatus;
@@ -392,6 +394,18 @@ public sealed class HostSessionCore
                 }
                 InjectScroll(scroll);
                 break;
+            case TouchEvent touch:
+                _video?.NoteInput();
+                if (_deferredInput.Count > 0)
+                {
+                    _deferredInput.Enqueue(touch);
+                    break;
+                }
+                InjectTouch(touch);
+                break;
+            case WindowOptions options:
+                HandleWindowOptions(options);
+                break;
             case KeyEvent key:
                 _video?.NoteInput();
                 if (_deferredInput.Count > 0)
@@ -499,6 +513,33 @@ public sealed class HostSessionCore
         if (AdmitsInput(false)) _input?.Scroll(scroll);
     }
 
+    private void InjectTouch(TouchEvent touch)
+    {
+        var lifting = touch.Contacts.All(c => c.Phase is TouchPhase.Up or TouchPhase.Cancel);
+        if (AdmitsInput(lifting)) _input?.Touch(touch);
+    }
+
+    private void HandleWindowOptions(WindowOptions options)
+    {
+        if (options.ShowsCursor is not { } shows || shows == _showsCursor) return;
+        _showsCursor = shows;
+        // When the client doesn't draw the cursor locally, toggle WGC cursor capture directly;
+        // when it does, mirror visibility through CursorPosition as well as the client's local gate.
+        if (_cursorWatch is null)
+        {
+            _capture?.SetCursorVisible(shows);
+        }
+        else if (!shows)
+        {
+            var last = _lastCursorState;
+            _connection.Post(new CursorPosition { X = last?.X ?? 0, Y = last?.Y ?? 0, IsVisible = false });
+        }
+        else if (_lastCursorState is { } restored)
+        {
+            _connection.Post(new CursorPosition { X = restored.X, Y = restored.Y, IsVisible = restored.IsVisible });
+        }
+    }
+
     private void ApplyClipboard(ClipboardPayload clipboard)
     {
         if (!clipboard.IsEmpty) _env.Clipboard.Apply(clipboard);
@@ -586,6 +627,9 @@ public sealed class HostSessionCore
                     break;
                 case ScrollEvent scroll:
                     InjectScroll(scroll);
+                    break;
+                case TouchEvent touch:
+                    InjectTouch(touch);
                     break;
                 case ClipboardPayload clipboard:
                     ApplyClipboard(clipboard);
@@ -697,7 +741,7 @@ public sealed class HostSessionCore
         // A client that draws the pointer itself gets it at its own frame rate, the way Remote
         // Desktop does; leaving it out of the video also stops a moving pointer from costing frames.
         var localCursor = hello.Features?.LocalCursor == true && _env.Cursor is not null;
-        var request = new CaptureRequest(chosen, fps, IncludesCursor: !localCursor);
+        var request = new CaptureRequest(chosen, fps, IncludesCursor: !localCursor && _showsCursor);
         var capture = await StartCaptureAsync(request).ConfigureAwait(false);
         while (_display.CaptureSizedForOldMode(capture.FrameWidth, capture.FrameHeight, chosen))
         {
@@ -823,8 +867,9 @@ public sealed class HostSessionCore
     private void SendCursor(CursorState state)
     {
         if (State != SessionState.Streaming || _cursorWatch is null) return;
+        _lastCursorState = state;
         if (state.Shape is { } shape) _connection.Post(shape);
-        _connection.Post(new CursorPosition { X = state.X, Y = state.Y, IsVisible = state.IsVisible });
+        _connection.Post(new CursorPosition { X = state.X, Y = state.Y, IsVisible = state.IsVisible && _showsCursor });
     }
 
     private void OnCapturedFrame(int generation, ICapturedFrame frame)

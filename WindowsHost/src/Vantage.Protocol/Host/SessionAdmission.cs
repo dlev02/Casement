@@ -194,6 +194,8 @@ internal sealed class SessionAdmission
                 FilesOnlySessions = ClientTakesFiles ? true : null,
                 Platform = _env.Platform,
                 CursorShapes = _env.Cursor is not null ? true : null,
+                CursorVisibility = true,
+                Touch = _env.SupportsTouch ? true : null,
                 // Like the Mac, offered to every client; only one that said macAudio is answered.
                 Audio = _env.Audio is { UnavailableReason: null } ? true : null,
                 Curtain = _env.Curtain is not null ? true : null,
