@@ -100,6 +100,7 @@ public struct KeychainStore: Sendable {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
+            kSecUseDataProtectionKeychain as String: false,
             kSecUseAuthenticationContext as String: Self.silentAuthContext(),
         ]
     }
@@ -116,15 +117,12 @@ public struct KeychainStore: Sendable {
 
     private var baseQuery: [String: Any] {
         #if os(macOS)
-        var query: [String: Any] = [
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: effectiveService,
             kSecAttrSynchronizable as String: synchronizable,
+            kSecUseDataProtectionKeychain as String: usesDataProtectionKeychain,
         ]
-        if usesDataProtectionKeychain {
-            query[kSecUseDataProtectionKeychain as String] = true
-        }
-        return query
         #else
         [
             kSecClass as String: kSecClassGenericPassword,
