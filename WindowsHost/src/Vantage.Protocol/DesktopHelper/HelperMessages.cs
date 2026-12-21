@@ -335,7 +335,7 @@ public static class HelperCodec
         var button = (MouseButton)reader.ReadByte();
         var flags = reader.ReadByte();
         reader.ReadByte();
-        if (type > InputActionType.Unicode || button > MouseButton.Forward) throw new InvalidDataException("Unknown input in a helper message.");
+        if (type > InputActionType.MouseButtonHere || button > MouseButton.Forward) throw new InvalidDataException("Unknown input in a helper message.");
         return new InputAction
         {
             Type = type,

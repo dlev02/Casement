@@ -606,6 +606,11 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
+**Trackpad & Keyboard & Live Mic on Windows**: the iOS client shows **Trackpad & Keyboard**
+in a PC's menu and Info sheet just as it does for a Mac, gated on
+`HostCapabilities.inputOnlySessions`. **Live Mic** in the session panel is capability-gated on
+`HostCapabilities.liveMic`; on Windows, a host streams incoming 48 kHz mono PCM into a virtual
+audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings.
 **Window sessions** use purpose byte 3. The Windows codec mirrors the optional negotiation
 fields, `windowRequest` (85), `windowList` (86), stream flags and pause state for wire parity.
 Windows admission refuses this hello before authentication. No Windows host advertises the

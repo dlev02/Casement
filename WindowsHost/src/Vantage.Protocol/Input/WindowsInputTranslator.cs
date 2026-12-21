@@ -37,10 +37,14 @@ public sealed class WindowsInputTranslator : IInputSink
     private readonly HashSet<PointerButton> _heldButtons = [];
     private readonly Dictionary<PointerButton, List<ushort>> _impliedForButton = [];
     private readonly List<ushort> _impliedForTouch = [];
+    private bool _hasActiveTouches;
     private readonly List<InputAction> _batch = [];
     private DisplayInfo? _display;
     private int _lastX;
     private int _lastY;
+    private bool _lastPointerWasRelative;
+    private double _moveRemainderX;
+    private double _moveRemainderY;
     private double _verticalRemainder;
     private double _horizontalRemainder;
 
@@ -84,8 +88,44 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <inheritdoc />
     public void Pointer(PointerEvent pointerEvent)
     {
-        if (_display is null) return;
+        if (pointerEvent.Action == PointerAction.MoveBy)
+        {
+            _moveRemainderX += pointerEvent.X;
+            _moveRemainderY += pointerEvent.Y;
+            var dx = (int)Math.Truncate(_moveRemainderX);
+            var dy = (int)Math.Truncate(_moveRemainderY);
+            _moveRemainderX -= dx;
+            _moveRemainderY -= dy;
+            if (dx == 0 && dy == 0) return;
+            _lastPointerWasRelative = true;
+            _batch.Clear();
+            _batch.Add(InputAction.MoveBy(dx, dy));
+            Flush();
+            return;
+        }
+        if (_display is null)
+        {
+            if (pointerEvent.Action is not (PointerAction.Down or PointerAction.Up)) return;
+            _lastPointerWasRelative = true;
+            _batch.Clear();
+            if (pointerEvent.Action == PointerAction.Down)
+            {
+                var implied = PressImplied(pointerEvent.Modifiers);
+                if (implied.Count > 0) _impliedForButton[pointerEvent.Button] = implied;
+                _batch.Add(InputAction.MouseButtonHere(Map(pointerEvent.Button), true));
+                _heldButtons.Add(pointerEvent.Button);
+            }
+            else
+            {
+                _batch.Add(InputAction.MouseButtonHere(Map(pointerEvent.Button), false));
+                _heldButtons.Remove(pointerEvent.Button);
+                if (_impliedForButton.Remove(pointerEvent.Button, out var release)) ReleaseImplied(release);
+            }
+            Flush();
+            return;
+        }
         (_lastX, _lastY) = MapToPixels(_display, pointerEvent.X, pointerEvent.Y);
+        _lastPointerWasRelative = false;
         _batch.Clear();
         switch (pointerEvent.Action)
         {
@@ -268,6 +308,7 @@ public sealed class WindowsInputTranslator : IInputSink
             }
         }
         _touchInjector.SendTouch(points);
+        _hasActiveTouches = hasActive;
         if (!hasActive && _impliedForTouch.Count > 0)
         {
             _batch.Clear();
@@ -280,7 +321,11 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <inheritdoc />
     public void ReleaseAll()
     {
-        _touchInjector?.CancelAll();
+        if (_hasActiveTouches)
+        {
+            _hasActiveTouches = false;
+            _touchInjector?.CancelAll();
+        }
         _batch.Clear();
         if (_impliedForTouch.Count > 0)
         {
@@ -288,9 +333,13 @@ public sealed class WindowsInputTranslator : IInputSink
             _impliedForTouch.Clear();
         }
         foreach (var button in _heldButtons.OrderBy(b => b))
-            _batch.Add(InputAction.MouseButtonAt(Map(button), false, _lastX, _lastY));
+            _batch.Add(_display is null || _lastPointerWasRelative
+                ? InputAction.MouseButtonHere(Map(button), false)
+                : InputAction.MouseButtonAt(Map(button), false, _lastX, _lastY));
         _heldButtons.Clear();
         _impliedForButton.Clear();
+        _moveRemainderX = 0;
+        _moveRemainderY = 0;
         foreach (var key in _heldKeys.OrderBy(k => k))
         {
             if (ScanCodes.For(key) is { } scan) _batch.Add(InputAction.KeyScan(scan.Code, scan.Extended, false));

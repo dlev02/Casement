@@ -46,7 +46,7 @@ nonisolated protocol LiveMicCapturing: AnyObject, Sendable {
     func stop()
 }
 
-/// Foreground-only Live Mic passthrough controller for desktop Mac sessions.
+/// Foreground-only Live Mic passthrough controller for desktop sessions.
 ///
 /// State transitions require the host to acknowledge `.liveMicStatus(.active, streamID:)` with
 /// the matching `streamID` before capturing or sending microphone audio. Mutually exclusive with
@@ -96,7 +96,7 @@ final class LiveMicController {
         case .ready, .active: return nil
         case .driverMissing: return hostStatus.message ?? "Install Casement Microphone in Casement Host Settings."
         case .driverOutdated: return hostStatus.message ?? "Update Casement Microphone in Casement Host Settings."
-        case .unavailable: return hostStatus.message ?? "Casement Microphone isn't available on the Mac right now."
+        case .unavailable: return hostStatus.message ?? "Casement Microphone isn't available right now."
         case .busy: return hostStatus.message ?? "Another device is using Casement Microphone right now."
         }
     }
@@ -407,7 +407,7 @@ final class LiveMicController {
         case .driverMissing: "Install Casement Microphone in Casement Host Settings."
         case .driverOutdated: "Update Casement Microphone in Casement Host Settings."
         case .busy: "Another device is using Casement Microphone right now."
-        case .unavailable: "Casement Microphone isn't available on the Mac right now."
+        case .unavailable: "Casement Microphone isn't available right now."
         case .ready, .active: ""
         }
     }

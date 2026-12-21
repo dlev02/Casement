@@ -252,7 +252,7 @@ final class DeviceActions {
     #if os(iOS)
     var showSendPhotos = false
     #endif
-    /// Trackpad & Keyboard: this device as the Mac's trackpad and keyboard, with no picture.
+    /// Trackpad & Keyboard: this device as the computer's trackpad and keyboard, with no picture.
     var inputOnlyDevice: SavedDevice?
     var windowDevice: SavedDevice?
 
@@ -454,10 +454,8 @@ struct DeviceMenu: View {
                 .accessibilityIdentifier("devices.openWindow")
             }
             #if os(iOS)
-            if device.platform == .macOS {
-                Button { actions.inputOnlyDevice = device } label: {
-                    Label("Trackpad & Keyboard", systemImage: "rectangle.and.hand.point.up.left")
-                }
+            Button { actions.inputOnlyDevice = device } label: {
+                Label("Trackpad & Keyboard", systemImage: "rectangle.and.hand.point.up.left")
             }
             #endif
             Button { actions.sendFiles(to: device) } label: { Label("Send Files…", systemImage: StripItem.sendFile.symbol) }

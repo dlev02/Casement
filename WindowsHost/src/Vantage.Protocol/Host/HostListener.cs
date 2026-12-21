@@ -67,9 +67,9 @@ public sealed class HostListener : IAsyncDisposable
     /// <summary>Where the listener is bound once started (the port is useful when 0 was asked for).</summary>
     public IPEndPoint? LocalEndPoint => _socket?.LocalEndPoint as IPEndPoint;
 
-    /// <summary>Screen and files-only sessions now connected (probes aren't listed).</summary>
+    /// <summary>Screen, input-only, and files-only sessions now connected (probes aren't listed).</summary>
     public IReadOnlyList<SessionSnapshot> Sessions =>
-        [.. _sessions.Values.Where(s => s.State is SessionState.Streaming or SessionState.FilesOnly).Select(s => s.Snapshot())];
+        [.. _sessions.Values.Where(s => s.State is SessionState.Streaming or SessionState.FilesOnly or SessionState.InputOnly).Select(s => s.Snapshot())];
 
     /// <summary>Attached file channels, including ones whose session has ended.</summary>
     public IReadOnlyList<FileChannelSnapshot> FileChannels =>
@@ -434,7 +434,10 @@ public sealed class HostListener : IAsyncDisposable
                 var session = new HostSessionCore(this, connection);
                 if (hello.IsReadinessProbe != true) _sessions[session.Id] = session;
                 _log.LogInformation("session from {Peer} ({Kind})", peer,
-                                    hello.IsReadinessProbe == true ? "probe" : hello.Features?.FilesOnly == true ? "files only" : "screen");
+                                    hello.IsReadinessProbe == true ? "probe"
+                                    : hello.Features?.FilesOnly == true ? "files only"
+                                    : hello.Features?.InputOnly == true ? "input only"
+                                    : "screen");
                 await session.RunAsync(hello, deadline.Token).ConfigureAwait(false);
                 break;
             case AttachMedia attach:
@@ -585,8 +588,9 @@ public enum HostListenerState
 /// <param name="IsFilesOnly">A files-only session (no screen).</param>
 /// <param name="ConnectedAt">When it authenticated.</param>
 /// <param name="Display">The display being streamed, once a stream started.</param>
+/// <param name="IsInputOnly">An input-only companion session (trackpad &amp; keyboard, no screen).</param>
 public sealed record SessionSnapshot(Guid Id, string ClientName, string Fingerprint, IPAddress Peer, bool IsFilesOnly,
-                                     DateTimeOffset ConnectedAt, DisplayInfo? Display);
+                                     DateTimeOffset ConnectedAt, DisplayInfo? Display, bool IsInputOnly = false);
 
 /// <summary>A transfer the connection cut off, waiting for its device (<see cref="HostListener.FileTransferPaused"/>).</summary>
 /// <param name="FileChannelId">The channel it was on (closed by now).</param>

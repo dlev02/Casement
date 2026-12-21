@@ -18,6 +18,7 @@ internal static unsafe class Wasapi
     public static readonly Guid IID_IMMNotificationClient = new("7991eec9-7e89-4d85-8390-6c703cec60c0");
     public static readonly Guid IID_IAudioClient = new("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2");
     public static readonly Guid IID_IAudioCaptureClient = new("c8adbd64-e71e-48a0-a4de-185c395cd317");
+    public static readonly Guid IID_IAudioRenderClient = new("f294acfc-3146-4483-a7bf-addca7c260e2");
     public static readonly Guid IID_IActivateAudioInterfaceCompletionHandler = new("41d949ab-9862-444a-80f6-c261334da5eb");
     public static readonly Guid IID_IAgileObject = new("94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90");
     public static readonly Guid IID_IUnknown = new("00000000-0000-0000-c000-000000000046");
@@ -29,6 +30,7 @@ internal static unsafe class Wasapi
 
     public const int eRender = 0;
     public const int eConsole = 0;
+    public const uint DEVICE_STATE_ACTIVE = 0x0000_0001;
     public const uint CLSCTX_ALL = 0x17;
     public const int AUDCLNT_SHAREMODE_SHARED = 0;
     public const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x0002_0000;
@@ -102,12 +104,53 @@ internal static unsafe class Wasapi
         return result;
     }
 
+    /// <summary>Slot 3: active/unplugged endpoints for <paramref name="flow"/> matching <paramref name="stateMask"/>.</summary>
+    public static int EnumAudioEndpoints(nint enumerator, int flow, uint stateMask, out nint collection)
+    {
+        var fn = (delegate* unmanaged[Stdcall]<nint, int, uint, nint*, int>)Vtbl(enumerator)[3];
+        nint result = 0;
+        var hr = fn(enumerator, flow, stateMask, &result);
+        collection = result;
+        return hr;
+    }
+
     /// <summary>Slot 4. E_NOTFOUND when the PC has no output device.</summary>
     public static int GetDefaultAudioEndpoint(nint enumerator, int flow, int role, out nint device)
     {
         var fn = (delegate* unmanaged[Stdcall]<nint, int, int, nint*, int>)Vtbl(enumerator)[4];
         nint result = 0;
         var hr = fn(enumerator, flow, role, &result);
+        device = result;
+        return hr;
+    }
+
+    /// <summary>Slot 5: opens an endpoint by its <c>IMMDevice::GetId</c> string. E_NOTFOUND when missing.</summary>
+    public static int GetDevice(nint enumerator, string id, out nint device)
+    {
+        var fn = (delegate* unmanaged[Stdcall]<nint, char*, nint*, int>)Vtbl(enumerator)[5];
+        nint result = 0;
+        int hr;
+        fixed (char* idPtr = id) hr = fn(enumerator, idPtr, &result);
+        device = result;
+        return hr;
+    }
+
+    // IMMDeviceCollection
+
+    /// <summary>Slot 3.</summary>
+    public static int GetDeviceCount(nint collection, out uint count)
+    {
+        uint result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, uint*, int>)Vtbl(collection)[3])(collection, &result);
+        count = result;
+        return hr;
+    }
+
+    /// <summary>Slot 4.</summary>
+    public static int GetDeviceItem(nint collection, uint index, out nint device)
+    {
+        nint result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)Vtbl(collection)[4])(collection, index, &result);
         device = result;
         return hr;
     }
@@ -160,12 +203,45 @@ internal static unsafe class Wasapi
         }
     }
 
+    /// <summary>The device's endpoint id (<c>IMMDevice::GetId</c>, slot 5), or null.</summary>
+    public static string? DeviceId(nint device)
+    {
+        nint idPtr = 0;
+        if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)Vtbl(device)[5])(device, &idPtr) < 0 || idPtr == 0) return null;
+        try
+        {
+            return Marshal.PtrToStringUni(idPtr);
+        }
+        finally
+        {
+            CoTaskMemFree(idPtr);
+        }
+    }
+
     // IAudioClient
 
     /// <summary>Slot 3.</summary>
     public static int Initialize(nint client, uint streamFlags, long bufferDuration, WaveFormatExtensible* format) =>
         ((delegate* unmanaged[Stdcall]<nint, int, uint, long, long, WaveFormatExtensible*, Guid*, int>)Vtbl(client)[3])(
             client, AUDCLNT_SHAREMODE_SHARED, streamFlags, bufferDuration, 0, format, null);
+
+    /// <summary>Slot 4: total frames in the endpoint buffer.</summary>
+    public static int GetBufferSize(nint client, out uint frames)
+    {
+        uint result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, uint*, int>)Vtbl(client)[4])(client, &result);
+        frames = result;
+        return hr;
+    }
+
+    /// <summary>Slot 6: frames currently queued in the endpoint buffer.</summary>
+    public static int GetCurrentPadding(nint client, out uint frames)
+    {
+        uint result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, uint*, int>)Vtbl(client)[6])(client, &result);
+        frames = result;
+        return hr;
+    }
 
     /// <summary>Slot 8: the engine's mix format, freed with CoTaskMemFree. E_NOTIMPL on a process-loopback client.</summary>
     public static int GetMixFormat(nint client, out WaveFormatExtensible* format)
@@ -195,6 +271,31 @@ internal static unsafe class Wasapi
         capture = result;
         return hr;
     }
+
+    /// <summary>Slot 14, for the <c>IAudioRenderClient</c>.</summary>
+    public static int GetRenderClient(nint client, out nint render)
+    {
+        var iid = IID_IAudioRenderClient;
+        nint result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Vtbl(client)[14])(client, &iid, &result);
+        render = result;
+        return hr;
+    }
+
+    // IAudioRenderClient
+
+    /// <summary>Slot 3: reserves <paramref name="frames"/> for writing.</summary>
+    public static int RenderGetBuffer(nint render, uint frames, out byte* data)
+    {
+        byte* d = null;
+        var hr = ((delegate* unmanaged[Stdcall]<nint, uint, byte**, int>)Vtbl(render)[3])(render, frames, &d);
+        data = d;
+        return hr;
+    }
+
+    /// <summary>Slot 4: commits <paramref name="frames"/> written to the buffer.</summary>
+    public static int RenderReleaseBuffer(nint render, uint frames, uint flags) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Vtbl(render)[4])(render, frames, flags);
 
     // IAudioCaptureClient
 

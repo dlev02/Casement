@@ -23,7 +23,7 @@ internal sealed class TestHost : IAsyncDisposable
     public TestHost(string? pairingCode = "246810", bool displayAsleep = false, string? clipboardText = null, TimeSpan? captureFailsFor = null,
                     IPeerDirectory? peers = null, TimeSpan? pasteRestoreDelay = null, bool captureUnsupported = false,
                     IVideoEncoderFactory? encoders = null, IAudioSource? audio = null, IDisplayFitter? displayFitter = null,
-                    IHostStatusSource? status = null, IClipboard? clipboard = null)
+                    IHostStatusSource? status = null, IClipboard? clipboard = null, ILiveMicOutput? liveMic = null)
     {
         Files = new RecordingFileStore(Directory.CreateDirectory(Path.Combine(Root, "received")).FullName);
         Display = new FakeDisplay(displayAsleep, displayAsleep, NullLogger.Instance);
@@ -37,6 +37,7 @@ internal sealed class TestHost : IAsyncDisposable
             Screen = screen,
             Encoders = encoders ?? new ClipEncoderFactory(new Clip(VideoTests.ClipPath())),
             Audio = audio,
+            LiveMic = liveMic,
             DisplayFitter = displayFitter,
             CreateInputSink = () => Input,
             Clipboard = clipboard ?? Clipboard,
@@ -150,7 +151,7 @@ internal sealed class TestClient
 
     public async Task<(FramedConnection Connection, Challenge Challenge, AuthResult Result)> ConnectAsync(
         int port, string? code = null, bool probe = false, bool filesOnly = false, bool files = true, ushort version = 2, string host = "127.0.0.1",
-        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null)
+        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null, bool liveMic = false, bool inputOnly = false)
     {
         var connection = await FramedConnection.ConnectAsync(host, port);
         var clientNonce = legacyTranscript ? null : AuthTranscript.RandomNonce();
@@ -161,12 +162,19 @@ internal sealed class TestClient
             DeviceModel = "iPad16,1",
             AppVersion = "1.0",
             ClientPublicKey = PublicKey,
-            SupportedCodecs = probe || filesOnly ? [] : [VideoCodec.Hevc, VideoCodec.H264],
-            MaxDecodeWidth = probe || filesOnly ? 0 : 4096,
-            MaxDecodeHeight = probe || filesOnly ? 0 : 2304,
-            Viewport = probe || filesOnly ? null : new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 },
+            SupportedCodecs = probe || filesOnly || inputOnly ? [] : [VideoCodec.Hevc, VideoCodec.H264],
+            MaxDecodeWidth = probe || filesOnly || inputOnly ? 0 : 4096,
+            MaxDecodeHeight = probe || filesOnly || inputOnly ? 0 : 2304,
+            Viewport = probe || filesOnly || inputOnly ? null : new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 },
             IsReadinessProbe = probe ? true : null,
-            Features = new ClientFeatures { FileTransfer = files, FilesOnly = filesOnly ? true : null, MacAudio = macAudio ? true : null },
+            Features = new ClientFeatures
+            {
+                FileTransfer = files,
+                FilesOnly = filesOnly ? true : null,
+                InputOnly = inputOnly ? true : null,
+                MacAudio = macAudio ? true : null,
+                LiveMic = liveMic ? true : null,
+            },
             ClientNonce = clientNonce,
         });
         var first = await connection.ReceiveAsync();

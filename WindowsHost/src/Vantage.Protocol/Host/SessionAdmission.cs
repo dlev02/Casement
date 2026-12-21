@@ -11,6 +11,8 @@ internal enum SessionKind
     AvailabilityCheck,
     /// <summary>A files-only session: keeps its attach token alive, moves no screen.</summary>
     FilesOnly,
+    /// <summary>An input-only companion session: keyboard, trackpad and clipboard with no screen capture.</summary>
+    InputOnly,
     /// <summary>A screen session.</summary>
     Screen,
 }
@@ -75,6 +77,9 @@ internal sealed class SessionAdmission
 
     /// <summary>The device knows the curtain (<c>features.curtain</c>).</summary>
     public bool ClientKnowsCurtain => _hello.Features?.Curtain == true;
+
+    /// <summary>The device understands <c>liveMicStatus</c> and can stream live microphone audio (<c>features.liveMic</c>).</summary>
+    public bool ClientTakesLiveMic => _hello.Features?.LiveMic == true;
 
     private string HostNoun => _env.Platform == HostPlatforms.Windows ? "PC" : "Mac";
 
@@ -145,6 +150,7 @@ internal sealed class SessionAdmission
                 ? Admit(SessionKind.FilesOnly, pairedNow)
                 : new AdmissionVerdict(null, new AuthResult { Status = AuthStatus.Denied, Message = "Nothing to do on this connection." }, false, pairedNow);
         }
+        if (_hello.Features?.InputOnly == true) return Admit(SessionKind.InputOnly, pairedNow);
         return _env.Screen.IsCaptureSupported
             ? Admit(SessionKind.Screen, pairedNow)
             : new AdmissionVerdict(null, new AuthResult { Status = AuthStatus.Denied, Message = _env.Screen.CaptureUnsupportedMessage }, false, pairedNow);
@@ -178,6 +184,20 @@ internal sealed class SessionAdmission
                 Platform = _env.Platform,
             },
         },
+        SessionKind.InputOnly => new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [],
+                CanManageVirtualDisplay = false,
+                Clipboard = true,
+                MaxFPS = 0,
+                InputOnlySessions = true,
+                Platform = _env.Platform,
+                CanControlAdminApps = _env.ControlsAdminApps?.Invoke(),
+            },
+        },
         _ => new AuthResult
         {
             Status = AuthStatus.Ok,
@@ -195,9 +215,11 @@ internal sealed class SessionAdmission
                 Platform = _env.Platform,
                 CursorShapes = _env.Cursor is not null ? true : null,
                 CursorVisibility = true,
+                InputOnlySessions = true,
                 Touch = _env.SupportsTouch ? true : null,
                 // Like the Mac, offered to every client; only one that said macAudio is answered.
                 Audio = _env.Audio is { UnavailableReason: null } ? true : null,
+                LiveMic = _env.LiveMic is not null ? true : null,
                 Curtain = _env.Curtain is not null ? true : null,
                 CanControlAdminApps = _env.ControlsAdminApps?.Invoke(),
             },

@@ -270,7 +270,7 @@ struct SessionHintNotice: View {
 }
 
 /// Unmistakable floating indicator shown at the top of the session while Live Mic is starting or
-/// streaming this device's microphone into Casement Microphone on the Mac.
+/// streaming this device's microphone into Casement Microphone on the computer.
 struct LiveMicPill: View {
     @Bindable var liveMic: LiveMicController
 

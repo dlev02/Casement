@@ -18,6 +18,8 @@ public enum SessionState
     Handshaking,
     /// <summary>A screen session (authenticated; streaming once <c>selectDisplay</c> arrives).</summary>
     Streaming,
+    /// <summary>An input-only companion session (trackpad, keyboard, clipboard; no video).</summary>
+    InputOnly,
     /// <summary>A files-only session: answers pings and holds the file channel's token.</summary>
     FilesOnly,
     /// <summary>Over.</summary>
@@ -107,6 +109,11 @@ public sealed class HostSessionCore
     private AudioStreamEncoder? _audioEncoder;
     private long _audioDropped;
 
+    // Live microphone passthrough (screen sessions only; queue-owned state).
+    private bool _clientTakesLiveMic;
+    private bool _liveMicSubscribed;
+    private Guid? _activeLiveMicStreamId;
+
     internal HostSessionCore(HostListener listener, FramedConnection connection)
     {
         _listener = listener;
@@ -150,7 +157,7 @@ public sealed class HostSessionCore
     public bool IsProbe => _hello?.IsReadinessProbe == true;
 
     internal SessionSnapshot Snapshot() =>
-        new(Id, ClientName, Fingerprint, Peer, State == SessionState.FilesOnly, ConnectedAt, Display);
+        new(Id, ClientName, Fingerprint, Peer, State == SessionState.FilesOnly, ConnectedAt, Display, State == SessionState.InputOnly);
 
     private string HostNoun => _env.Platform == HostPlatforms.Windows ? "PC" : "Mac";
 
@@ -253,6 +260,16 @@ public sealed class HostSessionCore
                 await _connection.SendAsync(admission.Accept(SessionKind.FilesOnly, token, null)).ConfigureAwait(false);
                 _log.LogInformation("files-only session for {Client}", hello.ClientName);
                 return true;
+            case SessionKind.InputOnly:
+                State = SessionState.InputOnly;
+                ConnectedAt = _env.Time.GetUtcNow();
+                _input = new MomentumInputSink(_env.CreateInputSink(), _env.Time, work => _queue.Post(work));
+                await _connection.SendAsync(admission.Accept(SessionKind.InputOnly, null, null)).ConfigureAwait(false);
+                StartMonitoring();
+                StartClipboardWatch();
+                SendStatus(force: true);
+                _log.LogInformation("input-only session for {Client}", hello.ClientName);
+                return true;
             default:
                 // One screen at a time: another device's screen session hands over to this one and
                 // finishes tearing down first, so a display it fitted is back before this one looks.
@@ -262,6 +279,7 @@ public sealed class HostSessionCore
                 var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
                 _clientTakesFiles = admission.ClientTakesFiles;
                 _clientTakesAudio = admission.ClientTakesAudio;
+                _clientTakesLiveMic = admission.ClientTakesLiveMic && _env.LiveMic is not null;
                 var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
                 State = SessionState.Streaming;
                 ConnectedAt = _env.Time.GetUtcNow();
@@ -270,6 +288,17 @@ public sealed class HostSessionCore
                 // A curtain left up by a session that ended: this one takes it on and can lower it.
                 if (admission.ClientKnowsCurtain && _env.Curtain?.Adopt(Id, _connection.Post) == true)
                     _connection.Post(new CurtainStatus { IsUp = true });
+                if (_clientTakesLiveMic && _env.LiveMic is { } liveMic)
+                {
+                    liveMic.Subscribe(Id, status => _queue.Post(() =>
+                    {
+                        if (State != SessionState.Streaming) return;
+                        if (status.State != LiveMicState.Active) _activeLiveMicStreamId = null;
+                        _connection.Post(status);
+                    }));
+                    _liveMicSubscribed = true;
+                    _connection.Post(liveMic.Status(Id));
+                }
                 return true;
         }
     }
@@ -370,6 +399,11 @@ public sealed class HostSessionCore
     private async Task HandleAsync(IMessage message)
     {
         FlushPendingPointerMove();
+        if (State == SessionState.InputOnly && message is SelectDisplay or AudioRequest or CurtainRequest
+            or LiveMicControl or LiveMicAudio or QualityFeedback or RequestKeyframe or ViewportChanged or WindowOptions)
+        {
+            return;
+        }
         switch (message)
         {
             case SelectDisplay select:
@@ -469,6 +503,12 @@ public sealed class HostSessionCore
             case CurtainRequest request:
                 HandleCurtain(request.Enabled);
                 break;
+            case LiveMicControl control:
+                HandleLiveMicControl(control);
+                break;
+            case LiveMicAudio micAudio:
+                HandleLiveMicAudio(micAudio);
+                break;
             default:
                 break; // dictation, modifierState, …: never advertised, ignored
         }
@@ -476,7 +516,7 @@ public sealed class HostSessionCore
 
     private void InjectPointerMove(PointerEvent pointer)
     {
-        if (State == SessionState.Streaming)
+        if (State is SessionState.Streaming or SessionState.InputOnly)
         {
             _video?.NoteInput();
             if (_deferredHasPointerButton)
@@ -493,7 +533,7 @@ public sealed class HostSessionCore
         PointerEvent? pending;
         lock (_pointerLock)
             pending = generation is { } expected ? _moveCoalescer.TakeIfGeneration(expected) : _moveCoalescer.Take();
-        if (pending is null || State != SessionState.Streaming) return;
+        if (pending is null || State is not (SessionState.Streaming or SessionState.InputOnly)) return;
         _video?.NoteInput();
         if (_deferredHasPointerButton)
         {
@@ -584,7 +624,7 @@ public sealed class HostSessionCore
     private void FlushDeferredInput()
     {
         _settleArmed = false;
-        if (State != SessionState.Streaming)
+        if (State is not (SessionState.Streaming or SessionState.InputOnly))
         {
             _deferredInput.Clear();
             _deferredHasPointerButton = false;
@@ -798,20 +838,7 @@ public sealed class HostSessionCore
         _input ??= new MomentumInputSink(_env.CreateInputSink(), _env.Time, work => _queue.Post(work));
         _input.SetDisplay(chosen);
 
-        if (_clipboardWatch is null)
-        {
-            _clipboardWatch = _env.Clipboard.Watch(payload => _queue.Post(() =>
-            {
-                if (State == SessionState.Streaming && !payload.IsEmpty) SendClipboard(payload);
-            }));
-        }
-        // Once per session, not per capture restart: every resend overwrote what the person had
-        // copied on the device since.
-        if (!_sentInitialClipboard)
-        {
-            _sentInitialClipboard = true;
-            if (_env.Clipboard.Read() is { IsEmpty: false } initial) SendClipboard(initial);
-        }
+        StartClipboardWatch();
 
         _cursorWatch?.Dispose();
         _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
@@ -862,6 +889,24 @@ public sealed class HostSessionCore
             _log.LogInformation("clipboard too large for one message; left out {Trimmed} (1 image, 2 rich text, 4 text)", (int)trimmed);
         if (fitted.IsEmpty) return;
         _connection.PostBulk(fitted);
+    }
+
+    private void StartClipboardWatch()
+    {
+        if (_clipboardWatch is null)
+        {
+            _clipboardWatch = _env.Clipboard.Watch(payload => _queue.Post(() =>
+            {
+                if (State is SessionState.Streaming or SessionState.InputOnly && !payload.IsEmpty) SendClipboard(payload);
+            }));
+        }
+        // Once per session, not per capture restart: every resend overwrote what the person had
+        // copied on the device since.
+        if (!_sentInitialClipboard)
+        {
+            _sentInitialClipboard = true;
+            if (_env.Clipboard.Read() is { IsEmpty: false } initial) SendClipboard(initial);
+        }
     }
 
     private void SendCursor(CursorState state)
@@ -984,11 +1029,21 @@ public sealed class HostSessionCore
 
     private async Task HostStatusChangedAsync()
     {
+        if (State == SessionState.InputOnly)
+        {
+            SendStatus(force: false);
+            return;
+        }
         if (State != SessionState.Streaming) return;
         var now = _env.Status.Current;
+        var wasLocked = _lastStatus?.IsScreenLocked == true;
+        if (now.IsScreenLocked && _activeLiveMicStreamId is not null)
+            StopLiveMic(notify: true, LiveMicState.Unavailable, "The PC locked, so Live Mic stopped.");
+        else if (wasLocked && !now.IsScreenLocked && _clientTakesLiveMic && _env.LiveMic is { } liveMic && _activeLiveMicStreamId is null)
+            _connection.Post(liveMic.Status(Id));
         var desktopChanged = now.DesktopRevision != _desktopRevision ||
             (_lastStatus is { IsSecureInputActive: true } && !now.IsSecureDesktop && !now.IsScreenLocked) ||
-            (_lastStatus is { IsScreenLocked: true } && !now.IsScreenLocked);
+            (wasLocked && !now.IsScreenLocked);
         await ApplyAsync(_supervisor.StatusChanged(now.IsDisplayAsleep, desktopChanged)).ConfigureAwait(false);
     }
 
@@ -1120,6 +1175,63 @@ public sealed class HostSessionCore
         return engine;
     }
 
+    // MARK: Live microphone passthrough
+
+    private void HandleLiveMicControl(LiveMicControl control)
+    {
+        if (State != SessionState.Streaming || !_clientTakesLiveMic || _env.LiveMic is not { } liveMic) return;
+        switch (control.Action)
+        {
+            case LiveMicAction.Start:
+                if (_env.Status.Current.IsScreenLocked)
+                {
+                    _connection.Post(new LiveMicStatus
+                    {
+                        State = LiveMicState.Unavailable,
+                        StreamId = control.StreamId,
+                        Message = "Unlock the PC to use Live Mic.",
+                    });
+                    return;
+                }
+                var started = liveMic.Start(control.StreamId, Id);
+                _activeLiveMicStreamId = started.State == LiveMicState.Active ? started.StreamId : null;
+                _connection.Post(started);
+                break;
+            case LiveMicAction.Stop:
+                liveMic.Stop(control.StreamId, Id);
+                if (_activeLiveMicStreamId == control.StreamId) _activeLiveMicStreamId = null;
+                _connection.Post(liveMic.Status(Id));
+                break;
+        }
+    }
+
+    private void HandleLiveMicAudio(LiveMicAudio audio)
+    {
+        if (State != SessionState.Streaming || !_clientTakesLiveMic || _activeLiveMicStreamId is null || _env.LiveMic is not { } liveMic) return;
+        if (_env.Status.Current.IsScreenLocked)
+        {
+            StopLiveMic(notify: true, LiveMicState.Unavailable, "Unlock the PC to use Live Mic.");
+            return;
+        }
+        liveMic.Write(audio, Id);
+    }
+
+    private void StopLiveMic(bool notify, LiveMicState state = LiveMicState.Ready, string? message = null)
+    {
+        var previousId = _activeLiveMicStreamId;
+        _activeLiveMicStreamId = null;
+        _env.LiveMic?.Stop(null, Id);
+        if (notify && previousId is not null && _clientTakesLiveMic)
+        {
+            _connection.Post(new LiveMicStatus
+            {
+                State = state,
+                StreamId = previousId,
+                Message = message,
+            });
+        }
+    }
+
     // MARK: Audio
 
     /// <summary>
@@ -1196,6 +1308,7 @@ public sealed class HostSessionCore
         {
             if (State == SessionState.Closed) return;
             var wasStreaming = State == SessionState.Streaming;
+            var wasInputOnly = State == SessionState.InputOnly;
             State = SessionState.Closed;
             _listener.AttachTokens.Revoke(this);
             StopTicker();
@@ -1205,6 +1318,13 @@ public sealed class HostSessionCore
             _settleTimer.Dispose();
             if (wasStreaming)
             {
+                if (_liveMicSubscribed)
+                {
+                    _liveMicSubscribed = false;
+                    _activeLiveMicStreamId = null;
+                    _env.LiveMic?.Unsubscribe(Id);
+                    _env.LiveMic?.SessionEnded(Id);
+                }
                 _env.Curtain?.SessionEnded(Id);
                 if (_audioQueue is { } audio)
                 {
@@ -1213,6 +1333,9 @@ public sealed class HostSessionCore
                 }
                 await StopCaptureAsync().ConfigureAwait(false);
                 _display.RestoreAtEnd(_saidGoodbye);
+            }
+            if (wasStreaming || wasInputOnly)
+            {
                 if (_input is not null)
                 {
                     try

@@ -19,7 +19,9 @@ public sealed class HelperPipeTests
             new HelperBringToConsole(),
             new HelperInput([
                 InputAction.MoveTo(-1920, 1079),
+                InputAction.MoveBy(-12, 7),
                 InputAction.MouseButtonAt(MouseButton.Forward, true, 5, 6),
+                InputAction.MouseButtonHere(MouseButton.Left, true),
                 InputAction.VerticalWheel(-120),
                 InputAction.KeyScan(0x1D, extended: true, isDown: false),
                 InputAction.UnicodeUnit('é', isDown: true),

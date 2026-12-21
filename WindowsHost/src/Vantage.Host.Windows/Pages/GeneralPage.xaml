@@ -91,6 +91,30 @@
 
             <InfoBar x:Name="AdminFeedback" IsOpen="False" Visibility="Collapsed" IsClosable="True" />
 
+            <tk:SettingsCard
+                x:Name="LiveMicCard"
+                Description="Virtual audio output for your device's microphone."
+                Header="Live microphone">
+                <tk:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE720;" />
+                </tk:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox
+                        x:Name="LiveMicCombo"
+                        MinWidth="200"
+                        MaxWidth="320"
+                        AutomationProperties.Name="Live microphone output device"
+                        SelectionChanged="OnLiveMicSelectionChanged" />
+                    <Button
+                        x:Name="RefreshLiveMicButton"
+                        AutomationProperties.Name="Refresh audio output devices"
+                        Click="OnRefreshLiveMic"
+                        ToolTipService.ToolTip="Refresh audio devices">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                    </Button>
+                </StackPanel>
+            </tk:SettingsCard>
+
             <StackPanel x:Name="UpdatesSection" Spacing="4" Visibility="Collapsed">
                 <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Updates" />
                 <tk:SettingsCard x:Name="UpdateCard">

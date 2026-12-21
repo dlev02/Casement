@@ -31,6 +31,12 @@ public sealed class HostEnvironment
     /// </summary>
     public IAudioSource? Audio { get; init; }
 
+    /// <summary>
+    /// Live microphone output into a virtual audio cable (<c>HostCapabilities.liveMic</c>);
+    /// null when the platform has none (no <c>liveMic</c> capability is advertised).
+    /// </summary>
+    public ILiveMicOutput? LiveMic { get; init; }
+
     /// <summary>The curtain; null when the platform has none (no <c>curtain</c> capability is advertised).</summary>
     public IScreenCurtain? Curtain { get; init; }
 

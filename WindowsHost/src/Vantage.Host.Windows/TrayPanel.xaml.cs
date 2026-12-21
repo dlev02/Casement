@@ -290,7 +290,10 @@ public sealed partial class TrayPanel : Window
     }
 
     private static string SessionDetail(Vantage.Protocol.Host.SessionSnapshot session) =>
-        session.IsFilesOnly ? "Moving files" : session.Display is { } display ? $"Viewing {display.Name}" : "Connected";
+        session.IsFilesOnly ? "Moving files"
+        : session.IsInputOnly ? "Trackpad & keyboard"
+        : session.Display is { } display ? $"Viewing {display.Name}"
+        : "Connected";
 
     /// <summary>The newest files (the Files page lists them all); the section hides when there are none.</summary>
     private void UpdateTransfers()

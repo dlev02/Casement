@@ -67,8 +67,8 @@ listener.Changed += () =>
     try
     {
         foreach (var session in listener.Sessions)
-            log.LogInformation("session {Id}: {Name} from {Peer}{FilesOnly}{Display}", session.Id, session.ClientName, session.Peer,
-                               session.IsFilesOnly ? " (files only)" : "",
+            log.LogInformation("session {Id}: {Name} from {Peer}{Kind}{Display}", session.Id, session.ClientName, session.Peer,
+                               session.IsFilesOnly ? " (files only)" : session.IsInputOnly ? " (input only)" : "",
                                session.Display is { } display ? $" streaming {display.Name} {display.PixelWidth}×{display.PixelHeight}" : "");
         if (listener.Sessions.Count == 0) log.LogInformation("no sessions");
     }

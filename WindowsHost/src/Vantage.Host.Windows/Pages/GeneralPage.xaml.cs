@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Vantage.Host.Windows.Audio;
 using Vantage.Host.Windows.Startup;
 using Vantage.Host.Windows.Tray;
 using Vantage.Host.Windows.Updates;
@@ -13,6 +14,11 @@ public sealed partial class GeneralPage : Page
     private AppController? _controller;
     private bool _updating;
     private bool _adminBusy;
+    private bool _liveMicLoaded;
+    private sealed record LiveMicOption(string? Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
 
     /// <summary>Creates the page.</summary>
     public GeneralPage()
@@ -21,6 +27,7 @@ public sealed partial class GeneralPage : Page
         Loaded += (_, _) =>
         {
             if (_controller is not null) _controller.StateChanged += Update;
+            PopulateLiveMicEndpoints();
             Update();
         };
         Unloaded += (_, _) =>
@@ -87,8 +94,50 @@ public sealed partial class GeneralPage : Page
                 : AppController.IsElevated
                     ? "This copy was started as administrator. Quit Casement Host and reopen it normally to stop administrator access."
                     : "Lets paired devices answer administrator prompts, unlock this PC at its lock screen, and use apps such as Task Manager. Windows asks once, to install Casement Host Service.";
+        UpdateLiveMicSelection();
         UpdateUpdates();
         _updating = false;
+    }
+
+    private void PopulateLiveMicEndpoints()
+    {
+        _liveMicLoaded = true;
+        var wasUpdating = _updating;
+        _updating = true;
+        var saved = _controller?.LiveMicDeviceId;
+        var options = new List<LiveMicOption> { new(null, "Off") };
+        foreach (var endpoint in WasapiLiveMicOutput.ListRenderEndpoints())
+            options.Add(new LiveMicOption(endpoint.Id, endpoint.LooksVirtual ? $"{endpoint.Name} (Virtual)" : endpoint.Name));
+        if (!string.IsNullOrWhiteSpace(saved) && options.All(o => !string.Equals(o.Id, saved, StringComparison.OrdinalIgnoreCase)))
+            options.Add(new LiveMicOption(saved, "Unavailable device"));
+        LiveMicCombo.ItemsSource = options;
+        var enabled = _controller?.Runtime is { Options.Synthetic: false };
+        LiveMicCombo.IsEnabled = enabled;
+        RefreshLiveMicButton.IsEnabled = enabled;
+        LiveMicCombo.SelectedItem = options.FirstOrDefault(o => string.Equals(o.Id, saved, StringComparison.OrdinalIgnoreCase)) ?? options[0];
+        _updating = wasUpdating;
+    }
+
+    private void UpdateLiveMicSelection()
+    {
+        if (!_liveMicLoaded) return;
+        var enabled = _controller?.Runtime is { Options.Synthetic: false };
+        LiveMicCombo.IsEnabled = enabled;
+        RefreshLiveMicButton.IsEnabled = enabled;
+        if (LiveMicCombo.ItemsSource is IReadOnlyList<LiveMicOption> options)
+        {
+            var saved = _controller?.LiveMicDeviceId;
+            var match = options.FirstOrDefault(o => string.Equals(o.Id, saved, StringComparison.OrdinalIgnoreCase)) ?? options[0];
+            if (!Equals(LiveMicCombo.SelectedItem, match)) LiveMicCombo.SelectedItem = match;
+        }
+    }
+
+    private void OnRefreshLiveMic(object sender, RoutedEventArgs e) => PopulateLiveMicEndpoints();
+
+    private void OnLiveMicSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updating || LiveMicCombo.SelectedItem is not LiveMicOption option) return;
+        _controller?.SetLiveMicDeviceId(option.Id);
     }
 
     private void UpdateUpdates()
