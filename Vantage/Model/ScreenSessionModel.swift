@@ -1391,7 +1391,9 @@ final class ScreenSessionModel {
         case .type:
             activeTarget = nil
             input.typeCharacters(password)
-            input.tapChord(keyCode: 0x24, modifiers: [])
+            if TypePasswordSettings.pressesReturn {
+                input.tapChord(keyCode: 0x24, modifiers: [])
+            }
         case .lockScreen: typeAtLockScreen(password, target: target)
         default: cancelPasswordEntry()
         }
@@ -1533,9 +1535,11 @@ final class ScreenSessionModel {
     private func typeThroughScreenSharing(at target: PasswordTarget) {
         stickyModifiers = []
         screenSharingTyping = .typing
+        let atLockScreen = target.focus == .lockScreen
+        let pressReturn = atLockScreen || TypePasswordSettings.pressesReturn
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device, atLockScreen: target.focus == .lockScreen) { [weak self] in
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn) { [weak self] in
                     await self?.canContinueTyping(at: target) == true
                 }
                 guard let self, !Task.isCancelled else { return }

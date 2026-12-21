@@ -400,8 +400,12 @@ the grant and target after any Accessibility call that can block.
   [pc-on-the-client.md](pc-on-the-client.md).
   `DeviceSecrets` keeps one Mac password (and optional account name) per computer in the
   Keychain (when-unlocked class; see iCloud sync in [client.md](client.md) for the names it's kept
-  under); the key button types it plus Return through the host
-  (`TypePasswordDecision` picks the route; `ScreenSessionModel.typePassword` acts on it). Before a
+  under); the key button types it through the host (`TypePasswordDecision` picks the route;
+  `ScreenSessionModel.typePassword` acts on it), followed by Return when Settings → Privacy &
+  Security → Press Return After Typing Passwords (`TypePasswordSettings.pressReturnKey` =
+  `vantage.passwordPressReturn`, default on) is enabled — turning it off lets you choose buttons
+  such as Always Allow on macOS Keychain prompts while lock screens and Log In still submit
+  automatically. Before a
   saved password is typed anywhere (the key button, the banner's Unlock / Approve, Log In from the
   list, showing it in Edit Computer) `PasswordConfirmation` asks for Face ID, Touch ID or Optic ID with
   the passcode as fallback (`.deviceOwnerAuthentication`; Settings → Privacy & Security → Require

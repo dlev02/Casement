@@ -62,6 +62,14 @@ nonisolated enum TypePasswordDecision: Equatable, Sendable {
     }
 }
 
+/// Settings for Type Password (`vantage.passwordPressReturn`, default on): when off, typing a
+/// password into a password field or authentication/Keychain dialog skips pressing Return so you
+/// can pick a button such as Always Allow. Lock screens and Log In still press Return.
+nonisolated enum TypePasswordSettings {
+    static let pressReturnKey = "vantage.passwordPressReturn"
+    static var pressesReturn: Bool { UserDefaults.standard.object(forKey: pressReturnKey) as? Bool ?? true }
+}
+
 /// Progress of a password typed through the Mac's Screen Sharing server.
 nonisolated enum ScreenSharingTypingState: Equatable, Sendable {
     case typing, sent

@@ -350,6 +350,8 @@ extension SettingsSearchItem {
         items += [
             .init("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", .privacy,
                   keywords: "type password confirm"),
+            .init("Press Return After Typing Passwords", .privacy,
+                  keywords: "type password return enter submit keychain always allow"),
             .init("Unlock Computers Automatically", .privacy, keywords: "unlock locked lock screen password automatic connect"),
             .init("Show Last Screen", .privacy, keywords: "last screen pictures thumbnails previews list"),
             .init("Sync with iCloud", .privacy, section: "iCloud", keywords: "icloud sync keychain devices"),

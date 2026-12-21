@@ -570,6 +570,7 @@ struct SecuritySettings: View {
     @AppStorage("vantage.requireBiometrics") private var requireBiometrics = false
     @AppStorage(AppLockDelay.settingKey) private var lockDelay = AppLockDelay.standard.rawValue
     @AppStorage(PasswordConfirmation.settingKey) private var confirmPasswords = true
+    @AppStorage(TypePasswordSettings.pressReturnKey) private var pressReturnAfterPassword = true
     @AppStorage(AutoUnlock.settingKey) private var unlocksAutomatically = true
     @Environment(DeviceStore.self) private var store
     private let previews = LastScreenStore.shared
@@ -608,9 +609,14 @@ struct SecuritySettings: View {
                 Toggle("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", isOn: $confirmPasswords)
                     .accessibilityIdentifier("settings.confirmPasswords")
                     .settingsAnchor("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords")
+                Toggle("Press Return After Typing Passwords", isOn: $pressReturnAfterPassword)
+                    .accessibilityIdentifier("settings.passwordPressReturn")
+                    .settingsAnchor("Press Return After Typing Passwords")
                 Toggle("Unlock Computers Automatically", isOn: $unlocksAutomatically)
                     .accessibilityIdentifier("settings.unlockAutomatically")
                     .settingsAnchor("Unlock Computers Automatically")
+            } footer: {
+                Text("Turn off Press Return to choose a button such as Always Allow in Keychain prompts. Lock screens still submit automatically.")
             }
 
             Section {
@@ -1034,7 +1040,7 @@ extension HelpScreen {
                 FAQEntry("Why can't I type into a password box?",
                          "macOS turns on Secure Event Input whenever a password field has focus, at the lock screen, or when Terminal's Secure Keyboard Entry is on. While it's on, macOS drops keystrokes from apps, and Casement shows a banner. Your saved password still gets through: tap Type Password and Casement types it using the Mac's own Screen Sharing, which macOS allows. Anything else you type waits until the field loses focus."),
                 FAQEntry("How does Type Password type into password fields?",
-                         "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password and Return, then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
+                         "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password (and Return, unless you turn off Press Return After Typing Passwords in Settings → Privacy & Security), then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
                          "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
                 FAQEntry("Can I make my own keyboard shortcuts?",
