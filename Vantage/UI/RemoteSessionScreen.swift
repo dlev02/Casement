@@ -1381,10 +1381,13 @@ struct RemoteSessionLayout: View {
 
     /// The strip on a deck, with the App Keys row under it while it's open: the deck has no
     /// floating stack by the strip, and the row used to have nowhere to show. Always omits
-    /// Keyboard (the deck has its own mode picker); while a keyboard is showing, also omits the
-    /// modifiers, Escape, and Tab that the keyboard or key row already provides.
+    /// Keyboard (the deck has its own mode picker); while a keyboard that supplies its own
+    /// modifiers and Escape/Tab is showing (`Mac/PC Keys`, or `System Keyboard` with iPhone's
+    /// accessory bar), omits those duplicates from the strip too.
     private func deckStrip(keyboardShown: Bool) -> some View {
-        let excluded: Set<StripItem> = keyboardShown
+        let style = TabletopKeyboardStyle.resolve(stored: tabletopKeyboardStyle, isPortraitCompact: isPortraitCompactDeck)
+        let keyboardProvidesModifiers = keyboardShown && (style == .macKeys || usesCompactKeyboardBar)
+        let excluded: Set<StripItem> = keyboardProvidesModifiers
             ? Self.deckKeyboardProvidedItems.union([.keyboard])
             : [.keyboard]
         let entries = model.stripEntries.filter { entry in
