@@ -279,18 +279,27 @@ no host dictation engines and exposes no saved-password action.
   → Dictation. **HAL loopback trust boundary**: CoreAudio does not enforce per-app ACLs on
   `AudioServerPlugIn` devices, so hiding the feed UID keeps it out of UI pickers rather than acting
   as authentication against local processes running as the same user; `CasementMicDriver.c` enforces
-  at most one active `StartIO` feed writer client (`feedIOClientID`) and rejects concurrent second
-  writers and non-owner `StopIO` calls with `kAudioHardwareIllegalOperationError`. `VirtualMicOutput`
+  single-writer isolation per client in `ProcessOutput` via `activeFeedClientID` (plus Hog Mode in
+  the host), while `StartIO`/`StopIO` handle device-level transitions without rejecting by client ID.
+  `VirtualMicManager.inspect()` checks that both the hidden feed UID and public input UID are
+  exposed by `coreaudiod` before reporting `.ready`. `VirtualMicOutput`
   enforces a single writer lease per host (`.busy` for a second session, pushing refreshed
   `.liveMicStatus` to subscribed desktop sessions when the lease is released without auto-resuming),
-  with a strict SPSC lock-free ring buffer and immediate silence on underrun, stop, timeout
-  (> 500 ms), screen lock, disconnect, or teardown. On the client, `LiveMicController` waits for
-  `.liveMicStatus(.active, streamID:)` matching its active `streamID`, uses a 6-packet drop-oldest
-  uplink queue drained by a single serial completion-driven pump (`ClientSession.sendLiveMicAudio`
-  awaiting `.contentProcessed`), enables iOS voice processing (`setVoiceProcessingEnabled(true)`) in
-  duplex `.playAndRecord` + `.voiceChat` mode via `AudioSessionCoordinator`, allows retrying from
-  the Session Panel after temporary failures (`.busy`, `.unavailable`, `.driverMissing`), is
-  strictly mutually exclusive with active `DictationController` recording (without clearing unsent
-  `.review` text), and stops immediately on backgrounding, PiP entry, App Lock, or disconnect
-  without auto-resuming. Live `coreaudiod` installation and end-to-end audio loopback still need a
-  hardware check on a Mac with the driver installed.
+  with a strict SPSC lock-free ring buffer (refreshing `lastWriteNanos` only when frames actually
+  fit) and immediate silence on underrun, stop, timeout (> 500 ms), screen lock, disconnect, or
+  teardown. Non-RT counters (`packetsReceived`, `framesWritten`, `droppedFrames`, `peakLevel`,
+  `ioCallbacks`, `underruns`) log once on the first received packet and as a summary on stop with
+  zero RT logging. On the client, `LiveMicController` waits for `.liveMicStatus(.active, streamID:)`
+  matching its active `streamID` with a 5 s start timeout, stops immediately if the host reports
+  `.ready` for the in-flight `streamID` while starting, uses a 6-packet drop-oldest uplink queue
+  drained by a single serial completion-driven pump (`ClientSession.sendLiveMicAudio` awaiting
+  `.contentProcessed`, failing cleanly after 5 consecutive send failures), tracks session and input
+  sample rates separately, re-asserts `.liveMic` audio session activation after interruptions, runs
+  a 2 s startup tap watchdog (restarting once before failing if no buffers arrive), enables iOS
+  voice processing (`setVoiceProcessingEnabled(true)`) in duplex `.playAndRecord` + `.voiceChat`
+  mode via `AudioSessionCoordinator`, logs aggregate chunk/drop counts (first chunk and stop),
+  allows retrying from the Session Panel after temporary failures (`.busy`, `.unavailable`,
+  `.driverMissing`), is strictly mutually exclusive with active `DictationController` recording
+  (without clearing unsent `.review` text), and stops immediately on backgrounding, PiP entry, App
+  Lock, or disconnect without auto-resuming. Live `coreaudiod` installation and end-to-end audio
+  loopback still need a hardware check on a Mac with the driver installed.

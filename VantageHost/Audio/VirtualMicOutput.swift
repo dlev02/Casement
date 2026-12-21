@@ -41,6 +41,10 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
     private var hasPrevSample16k = false
     /// Scratch buffer for PCM16 → Float32 conversion (confined to `leaseLock`).
     private var scratch: [Float] = []
+    /// Non-RT diagnostic counters (confined to `leaseLock`).
+    private var packetsReceived: UInt64 = 0
+    private var peakLevel: Float = 0
+    private var loggedFirstPacket = false
 
     /// Pre-allocated lock-free SPSC ring buffer read by the CoreAudio IOProc.
     private let ringBuffer: LiveMicRingBuffer
@@ -90,6 +94,9 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             ringBuffer.reset()
             prevSample16k = 0
             hasPrevSample16k = false
+            packetsReceived = 0
+            peakLevel = 0
+            loggedFirstPacket = false
 
             if !acquireHogMode(feedID) {
                 log.error("CasementMic feed device is hogged by another process")
@@ -138,6 +145,17 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             }
             convertTo48kFloat(audio.pcm16, sampleRate: audio.sampleRate)
             guard !scratch.isEmpty else { return }
+            packetsReceived += 1
+            var packetPeak: Float = 0
+            for sample in scratch {
+                let magnitude = abs(sample)
+                if magnitude > packetPeak { packetPeak = magnitude }
+            }
+            if packetPeak > peakLevel { peakLevel = packetPeak }
+            if !loggedFirstPacket {
+                loggedFirstPacket = true
+                log.info("CasementMic first packet received (rate \(audio.sampleRate, privacy: .public) Hz, frames \(self.scratch.count, privacy: .public), peak \(String(format: "%.3f", packetPeak), privacy: .public))")
+            }
             ringBuffer.push(scratch)
         }
     }
@@ -198,6 +216,13 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
         if dev != kAudioObjectUnknown {
             releaseHogModeIfOwned(dev)
         }
+        if started || packetsReceived > 0 {
+            let stats = ringBuffer.snapshotStats()
+            log.info("CasementMic summary: packets=\(self.packetsReceived, privacy: .public) framesWritten=\(stats.framesWritten, privacy: .public) droppedFrames=\(stats.droppedFrames, privacy: .public) peak=\(String(format: "%.3f", self.peakLevel), privacy: .public) ioCallbacks=\(stats.ioCallbacks, privacy: .public) underruns=\(stats.underruns, privacy: .public)")
+        }
+        packetsReceived = 0
+        peakLevel = 0
+        loggedFirstPacket = false
         ringBuffer.reset()
     }
 
@@ -323,10 +348,21 @@ private nonisolated final class LiveMicRingBuffer: @unchecked Sendable {
     private let maxBufferedFrames: Int
     private let staleTimeoutNanos: UInt64
     private let storage: UnsafeMutablePointer<Float>
+    struct Stats: Sendable {
+        var framesWritten: UInt64
+        var droppedFrames: UInt64
+        var ioCallbacks: UInt64
+        var underruns: UInt64
+    }
+
     private let readIndex = Atomic<Int>(0)
     private let writeIndex = Atomic<Int>(0)
     private let active = Atomic<Bool>(false)
     private let lastWriteNanos = Atomic<UInt64>(0)
+    private let framesWritten = Atomic<UInt64>(0)
+    private let droppedFrames = Atomic<UInt64>(0)
+    private let ioCallbacks = Atomic<UInt64>(0)
+    private let underruns = Atomic<UInt64>(0)
 
     init(capacity: Int, maxBufferedFrames: Int, staleTimeoutNanos: UInt64) {
         self.capacity = capacity
@@ -350,6 +386,17 @@ private nonisolated final class LiveMicRingBuffer: @unchecked Sendable {
         writeIndex.store(0, ordering: .releasing)
         readIndex.store(0, ordering: .releasing)
         lastWriteNanos.store(0, ordering: .releasing)
+        framesWritten.store(0, ordering: .releasing)
+        droppedFrames.store(0, ordering: .releasing)
+        ioCallbacks.store(0, ordering: .releasing)
+        underruns.store(0, ordering: .releasing)
+    }
+
+    func snapshotStats() -> Stats {
+        Stats(framesWritten: framesWritten.load(ordering: .relaxed),
+              droppedFrames: droppedFrames.load(ordering: .relaxed),
+              ioCallbacks: ioCallbacks.load(ordering: .relaxed),
+              underruns: underruns.load(ordering: .relaxed))
     }
 
     func push(_ samples: [Float]) {
@@ -364,14 +411,21 @@ private nonisolated final class LiveMicRingBuffer: @unchecked Sendable {
                 storage[(w + i) % capacity] = samples[i]
             }
             writeIndex.store(w + count, ordering: .releasing)
+            framesWritten.wrappingAdd(UInt64(count), ordering: .relaxed)
+            // Only refresh freshness when samples actually entered the ring, so a stalled
+            // consumer cannot keep stale audio artificially fresh.
+            lastWriteNanos.store(MonotonicClock.nanos(), ordering: .releasing)
         }
-        lastWriteNanos.store(MonotonicClock.nanos(), ordering: .releasing)
+        if count < samples.count {
+            droppedFrames.wrappingAdd(UInt64(samples.count - count), ordering: .relaxed)
+        }
     }
 
     /// Real-time audio thread pull. Fills with silence on inactive, stale (> 500 ms), or underrun.
     /// Drops oldest samples from the consumer side if buffered latency exceeds `maxBufferedFrames`.
     func render(into output: UnsafeMutablePointer<Float>, frames: Int, channels: Int) {
         guard frames > 0, channels > 0 else { return }
+        ioCallbacks.wrappingAdd(1, ordering: .relaxed)
         let total = frames * channels
         guard active.load(ordering: .acquiring) else {
             output.initialize(repeating: 0, count: total)
@@ -392,6 +446,9 @@ private nonisolated final class LiveMicRingBuffer: @unchecked Sendable {
             available = maxBufferedFrames
         }
         let toCopy = min(frames, available)
+        if toCopy < frames {
+            underruns.wrappingAdd(1, ordering: .relaxed)
+        }
 
         if channels == 1 {
             for i in 0..<toCopy {

@@ -286,4 +286,62 @@ import VantageCore
         #expect(dictation.phase == .review)
         #expect(dictation.text == savedText)
     }
+
+    private func waitUntil(_ condition: () -> Bool, timeout: Duration = .seconds(2)) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test func startTimeoutAndReadyPreemptionStopCleanly() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.startTimeout = .milliseconds(80)
+
+        controller.start()
+        #expect(controller.state == .starting)
+        await waitUntil { controller.state != .starting }
+        #expect(controller.state == .failed("Casement Host didn't respond to Live Mic. Try again in a moment."))
+        #expect(controller.currentStreamID == nil)
+
+        // Matching .ready status while starting stops instead of streaming into a dead lease.
+        controller.startTimeout = .seconds(5)
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .ready, streamID: streamID))
+        #expect(controller.state == .idle)
+        #expect(controller.currentStreamID == nil)
+    }
+
+    @Test func stopsAndFailsAfterFiveConsecutiveSendFailures() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        var attempts = 0
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.sendAsync = { _ in
+            attempts += 1
+            return false
+        }
+
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        await waitUntil { controller.state == .live }
+        #expect(controller.state == .live)
+
+        let chunk = Data(repeating: 0, count: LiveMicController.chunkBytes)
+        for _ in 0..<5 {
+            stub.onChunk?(chunk)
+        }
+        await waitUntil { controller.state != .live }
+        #expect(attempts == 5)
+        #expect(controller.state == .failed("Live Mic couldn't send audio to the computer."))
+        #expect(stub.stopCount == 1)
+    }
 }

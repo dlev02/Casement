@@ -100,7 +100,7 @@ nonisolated enum VirtualMicManager {
         if let embeddedVersion, let installedVersion, installedVersion != embeddedVersion {
             return .outdated(installedVersion: installedVersion.display, bundledVersion: embeddedVersion.display)
         }
-        if feedDeviceID() != kAudioObjectUnknown {
+        if feedDeviceID() != kAudioObjectUnknown && inputDeviceID() != kAudioObjectUnknown {
             return .ready(version: installedVersion?.display)
         }
         return .needsAudioRestart(version: installedVersion?.display)
