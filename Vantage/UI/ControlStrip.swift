@@ -628,9 +628,9 @@ struct ControlStrip: View {
     // MARK: Buttons
 
     /// Hold to talk (release stops), or tap to start and tap again to stop. A drag gesture
-    /// rather than a Button so the press and the release are both visible.
+    /// rather than a Button so push-to-talk and cancellation are both visible.
     private var dictationButton: some View {
-        DictationStripButton(isActive: isDictating, onPress: onDictation)
+        DictationStripButton(isActive: isDictating, tapGuard: tapGuard, onPress: onDictation)
     }
 
     private var keyboardButton: some View {
@@ -1134,33 +1134,59 @@ struct ModifierTap: Equatable {
 
 private struct DictationStripButton: View {
     let isActive: Bool
+    let tapGuard: StripTapGuard?
     let onPress: (DictationPress) -> Void
-    @State private var pressedAt: Date?
-    @State private var cancelled = false
+    @State private var tracker = DictationPressTracker()
+    @State private var holdTask: Task<Void, Never>?
+    @GestureState private var isGestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(systemName: isActive ? "mic.fill" : "mic")
             .contentTransition(.symbolEffect(.replace))
             .symbolEffect(.pulse, isActive: isActive && !reduceMotion) // the fill and tint still say it's on
-            .modifier(StripGlyph(isActive: isActive, isPressed: pressedAt != nil))
-            .gesture(DragGesture(minimumDistance: 0)
+            .modifier(StripGlyph(isActive: isActive, isPressed: tracker.showsPressed))
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isGestureActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
-                    if pressedAt == nil {
-                        pressedAt = .now
-                        cancelled = false
-                        onPress(.began)
-                    } else if !cancelled, hypot(value.translation.width, value.translation.height) > 12 {
-                        // The strip moves with the finger, so the finger never leaves this button.
-                        cancelled = true
-                        onPress(.cancelled)
+                    let wasPressed = tracker.isPressed
+                    let tapAllowed = tapGuard?.allowsTap ?? true
+                    let events = tracker.changed(location: value.location, translation: value.translation,
+                                                 at: .now, tapAllowed: tapAllowed)
+                    if !events.isEmpty || tracker.cancelled {
+                        holdTask?.cancel()
+                        holdTask = nil
+                        events.forEach(onPress)
+                    } else if !wasPressed, tracker.isPressed {
+                        scheduleHoldTimer()
                     }
                 }
-                .onEnded { _ in
-                    let held = pressedAt.map { Date.now.timeIntervalSince($0) >= 0.3 } ?? false
-                    pressedAt = nil
-                    if !cancelled { onPress(.ended(held: held)) }
+                .onEnded { value in
+                    holdTask?.cancel()
+                    holdTask = nil
+                    let tapAllowed = tapGuard?.allowsTap ?? true
+                    let events = tracker.ended(location: value.location, translation: value.translation,
+                                               at: .now, tapAllowed: tapAllowed)
+                    events.forEach(onPress)
                 })
+            .onChange(of: isGestureActive) { _, active in
+                guard !active else { return }
+                // Defer by one turn so a normal `onEnded` always commits and resets before
+                // interruption cleanup runs.
+                Task { @MainActor in
+                    guard !isGestureActive, tracker.isPressed else { return }
+                    holdTask?.cancel()
+                    holdTask = nil
+                    tracker.interrupted().forEach(onPress)
+                }
+            }
+            .onDisappear {
+                holdTask?.cancel()
+                holdTask = nil
+                tracker.interrupted().forEach(onPress)
+            }
             .help(isActive ? "Stop Dictation" : "Dictate")
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
@@ -1168,6 +1194,20 @@ private struct DictationStripButton: View {
             .accessibilityHint("Hold to talk, or \(LocalDevice.tap) to start and \(LocalDevice.tap) again to stop.")
             .accessibilityAction { onPress(.toggle) }
             .accessibilityIdentifier("session.toolbar.dictate")
+    }
+
+    private func scheduleHoldTimer() {
+        holdTask?.cancel()
+        holdTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: DictationPressTracker.holdDuration)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let tapAllowed = tapGuard?.allowsTap ?? true
+            tracker.holdTimerFired(at: .now, tapAllowed: tapAllowed).forEach(onPress)
+        }
     }
 }
 

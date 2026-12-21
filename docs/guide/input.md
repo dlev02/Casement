@@ -402,6 +402,12 @@ the grant and target after any Accessibility call that can block.
   longer text (pasted), both through `tapChord`, so neither is remapped. Possible only while
   nothing else has reached the computer since (`inputSent` clears it on a click, key, typing or
   stylus touch) and never after Return. Details in [dictation-and-audio.md](dictation-and-audio.md).
+- **Dictate button press handling** (`DictationPressTracker` in `Model/StripActions.swift`,
+  `DictationStripButton` in `UI/ControlStrip.swift`): uses global coordinates and respects
+  `StripTapGuard`, checks drift from initial touch and translation >= 12 pt on every callback
+  including the first, and delays push-to-talk `.began` until the finger has held still for
+  300 ms. Short stationary taps emit `.toggle`; swipes, strip drags, and pre-hold interruptions
+  emit nothing (never opening the dictation panel or interrupting Live Mic).
 - **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
   picker did (`vantage.touchMode`), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`
