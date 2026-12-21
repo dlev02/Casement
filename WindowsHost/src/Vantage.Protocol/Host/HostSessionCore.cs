@@ -267,6 +267,7 @@ public sealed class HostSessionCore
                 await _connection.SendAsync(admission.Accept(SessionKind.InputOnly, null, null)).ConfigureAwait(false);
                 StartMonitoring();
                 StartClipboardWatch();
+                _ = _supervisor.StatusChanged(_env.Status.Current.IsDisplayAsleep);
                 SendStatus(force: true);
                 _log.LogInformation("input-only session for {Client}", hello.ClientName);
                 return true;
@@ -1031,7 +1032,7 @@ public sealed class HostSessionCore
     {
         if (State == SessionState.InputOnly)
         {
-            SendStatus(force: false);
+            await ApplyAsync(_supervisor.StatusChanged(_env.Status.Current.IsDisplayAsleep)).ConfigureAwait(false);
             return;
         }
         if (State != SessionState.Streaming) return;

@@ -113,6 +113,17 @@ public sealed class LiveMicAndInputOnlyTests
             foreach (var cb in callbacks) cb();
         }
 
+        public void SetDisplayAsleep(bool asleep)
+        {
+            List<Action> callbacks;
+            lock (_lock)
+            {
+                _current = _current with { IsDisplayAsleep = asleep };
+                callbacks = [.. _watchers];
+            }
+            foreach (var cb in callbacks) cb();
+        }
+
         public IDisposable Watch(Action onChanged)
         {
             lock (_lock) _watchers.Add(onChanged);
@@ -308,6 +319,46 @@ public sealed class LiveMicAndInputOnlyTests
             inputOnlyTranslator.Pointer(new PointerEvent { Action = PointerAction.MoveBy, X = 2, Y = 3 });
         }
         Assert.Equal(0, sharedTouch.CancelCalls);
+    }
+
+    [Fact]
+    public async Task InputOnlyWakesSleepingDisplayWithoutInjectingIntoUnseenDesktop()
+    {
+        await using var host = new TestHost(displayAsleep: true);
+        var client = new TestClient();
+
+        var (conn, _, result) = await client.ConnectAsync(host.Port, "246810", inputOnly: true);
+        Assert.Equal(AuthStatus.Ok, result.Status);
+        var initialStatus = await Loopback.Next<HostStatus>(conn);
+        Assert.True(initialStatus.IsDisplayAsleep);
+
+        // First companion input wakes the sleeping display without injecting into the unseen desktop.
+        await conn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
+        HostStatus awakeStatus;
+        do awakeStatus = await Loopback.Next<HostStatus>(conn); while (awakeStatus.IsDisplayAsleep != false);
+        lock (host.Input.Events) Assert.Empty(host.Input.Events);
+
+        // Once awake, companion input goes through.
+        await conn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
+        await conn.SendAsync(new Ping { SentAtNanos = 8 });
+        while ((await Loopback.Next<Pong>(conn)).EchoNanos != 8) { }
+        lock (host.Input.Events) Assert.Contains(host.Input.Events, e => e is KeyEvent { KeyCode: 0x31, IsDown: true });
+
+        // Display sleeping again mid-session also gates companion input until it wakes.
+        host.Display.SleepDisplay();
+        HostStatus asleepAgain;
+        do asleepAgain = await Loopback.Next<HostStatus>(conn); while (asleepAgain.IsDisplayAsleep != true);
+        lock (host.Input.Events) host.Input.Events.Clear();
+
+        await conn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
+        await conn.SendAsync(new Ping { SentAtNanos = 9 });
+        while ((await Loopback.Next<Pong>(conn)).EchoNanos != 9) { }
+        lock (host.Input.Events) Assert.Empty(host.Input.Events);
+
+        await conn.SendAsync(new HostCommandMessage { Command = HostCommand.WakeDisplay });
+        do awakeStatus = await Loopback.Next<HostStatus>(conn); while (awakeStatus.IsDisplayAsleep != false);
+
+        conn.Close();
     }
 
     private sealed class CountingTouchInjector : ITouchInjector

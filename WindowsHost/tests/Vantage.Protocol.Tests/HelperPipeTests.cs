@@ -47,6 +47,15 @@ public sealed class HelperPipeTests
         Assert.Throws<InvalidDataException>(() => HelperCodec.Decode((HelperMessageKind)77, []));
         var cut = HelperCodec.Encode(new HelperCaptureStopped("gone"));
         await Assert.ThrowsAsync<InvalidDataException>(() => HelperCodec.ReadAsync(new MemoryStream(cut[..^1]), CancellationToken.None));
+
+        // Legacy v2 helpers downgrade relative/cursor-less mouse actions using cursor coordinates,
+        // and return null when cursor coordinates aren't available so older pipes aren't broken.
+        InputAction[] v3Batch = [InputAction.MoveBy(5, -3), InputAction.MouseButtonHere(MouseButton.Left, true)];
+        var downgraded = HelperPipe.PrepareInputForVersion(v3Batch, agreedVersion: 2, cursorPos: (100, 200));
+        Assert.NotNull(downgraded);
+        Assert.Equal([InputAction.MoveTo(105, 197), InputAction.MouseButtonAt(MouseButton.Left, true, 105, 197)], downgraded);
+        Assert.Null(HelperPipe.PrepareInputForVersion(v3Batch, agreedVersion: 2, cursorPos: null));
+        Assert.Equal(v3Batch, HelperPipe.PrepareInputForVersion(v3Batch, agreedVersion: 3, cursorPos: null));
     }
 
     [Fact]

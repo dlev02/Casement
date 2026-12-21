@@ -79,8 +79,18 @@ public sealed class HelperClient : IDisposable
     public bool SendInput(ReadOnlySpan<InputAction> actions)
     {
         Channel<HelperMessage>? outgoing;
-        lock (_lock) outgoing = _connected ? _outgoing : null;
-        return outgoing is not null && outgoing.Writer.TryWrite(new HelperInput(actions.ToArray()));
+        uint version;
+        lock (_lock)
+        {
+            outgoing = _connected ? _outgoing : null;
+            version = _version;
+        }
+        if (outgoing is null) return false;
+        (int X, int Y)? cursorPos = null;
+        if (version < HelperPipe.RelativeInputVersion && PInvoke.GetCursorPos(out var pt))
+            cursorPos = (pt.X, pt.Y);
+        var prepared = HelperPipe.PrepareInputForVersion(actions, version, cursorPos);
+        return prepared is not null && outgoing.Writer.TryWrite(new HelperInput(prepared));
     }
 
     /// <summary>
@@ -175,8 +185,9 @@ public sealed class HelperClient : IDisposable
             }
             if (welcome.Version < _helloVersion)
             {
-                // An older helper answers and hangs up on a newer hello: say its version next time.
-                _log.LogInformation("the desktop helper ({Build}) is an older one (version {Theirs}): it can't bring the session back after Remote Desktop until Control administrator prompts and apps is turned off and on",
+                // Older helpers (version 1) hang up on a newer hello, and negotiating down keeps
+                // our agreed version exact on the next connection attempt.
+                _log.LogInformation("the desktop helper ({Build}) is an older one (version {Theirs}): turn Control administrator prompts and apps off and on to update it",
                                     welcome.Build, welcome.Version);
                 _helloVersion = welcome.Version;
                 _retryNow = true;
