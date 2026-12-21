@@ -602,6 +602,14 @@ import os
         checkFocus(after: .milliseconds(150))
     }
 
+    /// The press turned into a drag, scroll or multi-touch gesture: drop the pending click so a
+    /// swipe over an already-focused text field never re-emits `textFocus(true)`.
+    func cancelClick() {
+        lastClick = nil
+        focusSettle?.cancel()
+        focusSettle = nil
+    }
+
     /// A device pressed a key that may move focus (a modified chord, Escape or Return). Clears
     /// any earlier click's hit-rect filter so a shortcut right after a click isn't rejected for
     /// landing outside the new field, and re-reads focus once the app handles the key without
@@ -1195,6 +1203,10 @@ nonisolated struct MacWindowAssist: HostWindowAssist {
         guard let point else { return }
         let instant = ContinuousClock.now
         Task { @MainActor in WindowAssist.shared.clicked(at: point, when: instant) }
+    }
+
+    func cancelClick(_ holder: ObjectIdentifier) {
+        Task { @MainActor in WindowAssist.shared.cancelClick() }
     }
 
     func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {

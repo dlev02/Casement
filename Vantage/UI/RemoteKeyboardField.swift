@@ -12,16 +12,23 @@ struct RemoteKeyboardField: UIViewRepresentable {
     /// The row above an iPhone's keyboard (esc, the modifiers, the app keys); nil keeps a plain
     /// Done bar.
     var accessory: AnyView?
+    /// Enables native QuickPath swipe typing, autocorrection, spell checking, and inline predictions.
+    var allowsAutocorrection = false
+    /// Uses dark keyboard chrome to match the session canvas.
+    var darkAppearance = false
 
     func makeUIView(context: Context) -> RemoteKeyboardView { RemoteKeyboardView() }
 
     func updateUIView(_ view: RemoteKeyboardView, context: Context) {
         view.setAccessoryContent(accessory)
+        view.allowsAutocorrection = allowsAutocorrection
+        view.darkAppearance = darkAppearance
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
         view.wantsKeyboard = isPresented
-        if isPresented, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
+        if !isPresented { view.hasPendingDismiss = false }
+        if isPresented, !view.hasPendingDismiss, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
         else if !isPresented, view.isFirstResponder { view.resignFirstResponder() }
     }
 
@@ -35,6 +42,9 @@ final class RemoteKeyboardView: UIView, UITextInput {
     var onKey: ((UInt16) -> Void)?
     var onDismiss: (() -> Void)?
     var wantsKeyboard = false
+    /// Held while an async `onDismiss` syncs a user-initiated hide (iPadOS hide-keyboard key or
+    /// swipe down) back into SwiftUI's `isPresented`, so an intervening update can't re-raise it.
+    var hasPendingDismiss = false
     private var buffer = SoftwareKeyboardBuffer()
 
     override var canBecomeFirstResponder: Bool { true }
@@ -51,20 +61,50 @@ final class RemoteKeyboardView: UIView, UITextInput {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
-            if SessionKeyboardGate.isInFront(self) { emit(buffer.unmarkText()) }
+            let inFront = SessionKeyboardGate.isInFront(self)
+            if inFront { emit(buffer.unmarkText()) }
             buffer.reset()
+            if inFront, wantsKeyboard, !hasPendingDismiss {
+                hasPendingDismiss = true
+                let dismiss = onDismiss
+                DispatchQueue.main.async { [weak self] in
+                    self?.hasPendingDismiss = false
+                    dismiss?()
+                }
+            }
         }
         return resigned
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, wantsKeyboard { becomeFirstResponder() }
+        if window != nil, wantsKeyboard, !hasPendingDismiss { becomeFirstResponder() }
     }
 
     // MARK: UITextInputTraits
 
     var hasText: Bool { buffer.hasText }
+    var allowsAutocorrection = false {
+        didSet {
+            guard allowsAutocorrection != oldValue else { return }
+            autocorrectionType = allowsAutocorrection ? .default : .no
+            spellCheckingType = allowsAutocorrection ? .default : .no
+            inlinePredictionType = allowsAutocorrection ? .default : .no
+            if isFirstResponder {
+                reloadInputViews()
+            }
+        }
+    }
+    var darkAppearance = false {
+        didSet {
+            guard darkAppearance != oldValue else { return }
+            keyboardAppearance = darkAppearance ? .dark : .default
+            if isFirstResponder {
+                reloadInputViews()
+            }
+        }
+    }
+    var keyboardAppearance: UIKeyboardAppearance = .default
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var spellCheckingType: UITextSpellCheckingType = .no

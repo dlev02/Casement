@@ -31,6 +31,12 @@ public sealed class HostEnvironment
     /// </summary>
     public IAudioSource? Audio { get; init; }
 
+    /// <summary>
+    /// Live microphone output into a virtual audio cable (<c>HostCapabilities.liveMic</c>);
+    /// null when the platform has none (no <c>liveMic</c> capability is advertised).
+    /// </summary>
+    public ILiveMicOutput? LiveMic { get; init; }
+
     /// <summary>The curtain; null when the platform has none (no <c>curtain</c> capability is advertised).</summary>
     public IScreenCurtain? Curtain { get; init; }
 
@@ -58,6 +64,12 @@ public sealed class HostEnvironment
     /// calls <see cref="IInputSink.ReleaseAll"/> and disposes it when it ends.
     /// </summary>
     public required Func<IInputSink> CreateInputSink { get; init; }
+
+    /// <summary>
+    /// Whether this host injects raw multi-touch fingers (<c>HostCapabilities.touch</c>,
+    /// Windows <c>CreateSyntheticPointerDevice(PT_TOUCH)</c>).
+    /// </summary>
+    public bool SupportsTouch { get; init; }
 
     /// <summary>The clipboard.</summary>
     public required IClipboard Clipboard { get; init; }

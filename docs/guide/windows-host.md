@@ -135,10 +135,18 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   that holds chosen encodes, fake clock: a lost answer, a late answer, a timeout queued behind an
   answer, the idle pass), with `HevcSessionTests`, `HostListenerTests.StreamStartsWithStatusConfigThenAnIdr…`
   and `DisplayFittingTests.AQualityChangeAloneDoesNotRestartTheStream` over loopback.
-- **Scroll signs** (`WindowsInputTranslator.Scroll`): the Mac host's. Lines: WHEEL = +deltaY,
-  HWHEEL = −deltaX; continuous deltas arrive negated, so WHEEL = −deltaY, HWHEEL = +deltaX. Until
-  2026-11-22 continuous deltas took the line signs and trackpad scrolling ran backwards from every
+- **Scroll signs and scale** (`WindowsInputTranslator.Scroll`): the Mac host's signs. Lines: WHEEL = +deltaY,
+  HWHEEL = −deltaX; continuous deltas arrive negated, so WHEEL = −deltaY, HWHEEL = +deltaX, scaled
+  at `PointsPerNotch = 96` (120 / 96 = 1.25 wheel units per point, so one wheel notch ≈ 96–100 CSS px
+  matches macOS's 1:1 point-to-pixel continuous scroll). Until 2026-11-22 continuous deltas took the line signs and trackpad scrolling ran backwards from every
   client (`MacTrackpadAndWheelScrollTheSameWay`).
+- **Native Windows touch & cursor visibility**: `WindowsTouchInjector` (`Platform/Input/TouchInjector.cs`)
+  creates a `PT_TOUCH` synthetic pointer device (`CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput`,
+  up to 10 contacts) and `SessionAdmission` advertises `HostCapabilities.Touch = true` when available,
+  giving native Windows multi-touch scrolling, pinch-to-zoom, touch hold right-click, and automatic
+  cursor suppression (`CURSOR_SUPPRESSED`). `SessionAdmission` also advertises `CursorVisibility = true`,
+  applying `WindowOptions.ShowsCursor` live to `WgcCaptureStream.SetCursorVisible` and suppressed
+  `CursorPosition` updates. Needs verification on a real Windows PC.
 - **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `HostSessionCore` wraps the input
   sink in `MomentumInputSink`, which plays `ScrollMomentum` (the Mac's numbers: 1/60 s frames,
   0.998 per ms, ≥ 60 pt/s to start, ends under 10 pt/s or at 3 s) as momentum scrolls through the
@@ -598,6 +606,11 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
+**Trackpad & Keyboard & Live Mic on Windows**: the iOS client shows **Trackpad & Keyboard**
+in a PC's menu and Info sheet just as it does for a Mac, gated on
+`HostCapabilities.inputOnlySessions`. **Live Mic** in the session panel is capability-gated on
+`HostCapabilities.liveMic`; on Windows, a host streams incoming 48 kHz mono PCM into a virtual
+audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings.
 **Window sessions** use purpose byte 3. The Windows codec mirrors the optional negotiation
 fields, `windowRequest` (85), `windowList` (86), stream flags and pause state for wire parity.
 Windows admission refuses this hello before authentication. No Windows host advertises the
@@ -605,7 +618,7 @@ capability, exposes its task list, or offers the browser share.
 
 **Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 86 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches on a Mac) is decoded here only: this host never advertises `HostCapabilities.Touch`, so a device never sends it. Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

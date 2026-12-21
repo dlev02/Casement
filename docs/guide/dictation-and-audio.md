@@ -265,10 +265,11 @@ no host dictation engines and exposes no saved-password action.
   `Casement Microphone` CoreAudio HAL loopback driver (`me.drewlevinson.casement.mic.driver`, hidden
   feed UID `me.drewlevinson.casement.mic.feed`, public input UID `me.drewlevinson.casement.mic.input`).
   Wire kinds stay on `VantageProtocol.version = 2`: `liveMicControl` (89, JSON), `liveMicStatus`
-  (90, JSON), and `liveMicAudio` (127, binary fast-path, max 16,384-byte payload), gated strictly to
-  Mac desktop `.screen` sessions where both `ClientFeatures.liveMic` and `HostCapabilities.liveMic`
-  are true (omitted for Windows, legacy peers, probes, guest, files-only, input-only, and window
-  sessions). `VirtualMicManager` inspects `/Library/Audio/Plug-Ins/HAL/CasementMic.driver` against
+  (90, JSON), and `liveMicAudio` (127, binary fast-path, max 16,384-byte payload), capability-gated on
+  both `ClientFeatures.liveMic` and `HostCapabilities.liveMic` for desktop `.screen` sessions
+  (omitted for legacy peers, probes, guest, files-only, input-only, and window sessions). On a Windows
+  PC advertising `HostCapabilities.liveMic`, Casement Host routes incoming audio to a virtual audio
+  cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings. `VirtualMicManager` inspects `/Library/Audio/Plug-Ins/HAL/CasementMic.driver` against
   the embedded bundle in `Casement Host.app/Contents/Resources/CasementMic.driver`, refuses symlinks
   and mismatched bundle IDs, installs via a root-owned `mktemp -d` staging directory with symlink
   rejection, `codesign --verify --deep --strict` against bundle ID

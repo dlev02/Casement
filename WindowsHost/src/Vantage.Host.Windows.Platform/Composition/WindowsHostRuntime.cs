@@ -56,6 +56,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         var storage = new DpapiProtectedStorage(Paths.SecretsDirectory);
         var inputLog = logging.CreateLogger("Vantage.Input");
         IInputInjector injector;
+        ITouchInjector? touchInjector = null;
         if (options.Synthetic)
         {
             injector = new LoggingInputInjector(inputLog);
@@ -64,6 +65,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         {
             Input = new SendInputInjector(inputLog, Helper);
             injector = Input;
+            touchInjector = Own(new WindowsTouchInjector(inputLog));
         }
 
         IHostStatusSource status;
@@ -88,6 +90,7 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         Audio = options.Synthetic ? new SyntheticAudioSource()
               : options.Audio == AudioLoopback.Off ? null
               : new WasapiAudioSource(logging, options.Audio);
+        LiveMic = options.Synthetic ? null : Own(new WasapiLiveMicOutput(() => Settings.Current.LiveMicDeviceId, logging));
 
         // Synthetic runs share the PC with a real host and never touch its display modes. With the
         // virtual display driver installed a device gets a display of its own pixels; without it,
@@ -113,8 +116,10 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             Curtain = options.Synthetic ? new PretendCurtain() : Curtain,
             Cursor = new Cursor.WindowsCursorSource(logging),
             Audio = Audio,
+            LiveMic = LiveMic,
             Encoders = encoders,
-            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog, options.Synthetic ? null : SearchWindow.IsInFront),
+            CreateInputSink = () => new WindowsInputTranslator(injector, inputLog, options.Synthetic ? null : SearchWindow.IsInFront, touchInjector),
+            SupportsTouch = touchInjector?.IsAvailable == true,
             Clipboard = clipboard,
             Status = status,
             Power = power,
@@ -142,7 +147,16 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         {
             var guard = Own(new RestartGuard(Window, Settings.Current.AskBeforeRestart, logging));
             RestartGuard = guard;
-            Settings.Changed += settings => guard.Enabled = settings.AskBeforeRestart;
+            var liveMicDeviceId = Settings.Current.LiveMicDeviceId;
+            Settings.Changed += settings =>
+            {
+                guard.Enabled = settings.AskBeforeRestart;
+                if (!string.Equals(liveMicDeviceId, settings.LiveMicDeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    liveMicDeviceId = settings.LiveMicDeviceId;
+                    LiveMic?.NotifyConfigurationChanged();
+                }
+            };
             Listener.Changed += () => guard.Update(ConnectedDeviceNames());
             guard.EndingSession += EndEverySessionAsync;
         }
@@ -157,6 +171,9 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
 
     /// <summary>The PC's sound (WASAPI loopback; a chime when synthetic); null with <c>--audio off</c>.</summary>
     public IAudioSource? Audio { get; }
+
+    /// <summary>Live microphone output into a virtual audio cable (null for synthetic runs).</summary>
+    public WasapiLiveMicOutput? LiveMic { get; }
 
     /// <summary>The flags this runtime was built from.</summary>
     public HostCommandLine Options { get; }

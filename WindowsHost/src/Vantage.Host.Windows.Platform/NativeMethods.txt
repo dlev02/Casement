@@ -54,6 +54,13 @@ GetSystemMetrics
 // Input
 SendInput
 GetMessageExtraInfo
+CreateSyntheticPointerDevice
+InjectSyntheticPointerInput
+DestroySyntheticPointerDevice
+POINTER_TYPE_INFO
+POINTER_TOUCH_INFO
+POINTER_FLAGS
+POINTER_FEEDBACK_MODE
 
 // Elevated windows (UIPI drops input sent to them)
 WindowFromPoint

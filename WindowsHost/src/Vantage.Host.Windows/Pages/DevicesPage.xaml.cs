@@ -85,7 +85,10 @@ public sealed partial class DevicesPage : Page
     }
 
     private static string Detail(SessionSnapshot session) =>
-        session.IsFilesOnly ? "Moving files" : session.Display is { } display ? $"Viewing {display.Name}" : "Connected";
+        session.IsFilesOnly ? "Moving files"
+        : session.IsInputOnly ? "Trackpad & keyboard"
+        : session.Display is { } display ? $"Viewing {display.Name}"
+        : "Connected";
 
     private SettingsCard ConnectedRow(SessionSnapshot session, FileChannelSnapshot? channel)
     {

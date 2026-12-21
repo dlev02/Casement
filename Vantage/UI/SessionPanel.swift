@@ -14,12 +14,17 @@ struct SessionPanel: View {
     @Binding var dock: ToolbarDock
     let isKeyboardShown: Bool
     let isControlsCollapsed: Bool
+    /// Whether the session is showing `TabletopDeck` (Trackpad & Keyboard, tabletop, or external display).
+    var isOnDeck = false
     let onToggleKeyboard: () -> Void
     let onToggleControlsCollapsed: () -> Void
 
     @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
+    @AppStorage(TabletopKeyboardStyle.defaultsKey) private var storedKeyboardStyle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var expanded: Set<MoreGroup> = []
     /// For the toggles' haptics: which way the last one went, and a count so two the same way both play.
     @State private var switched = ModifierTap()
@@ -80,8 +85,30 @@ struct SessionPanel: View {
     private var belowHeader: some View {
         VStack(alignment: .leading, spacing: 18) {
             toggles
+            if isOnDeck { keyboardStyleSection }
             if !model.isInputOnly { display }
             more
+        }
+    }
+
+    private var effectiveKeyboardStyle: TabletopKeyboardStyle {
+        TabletopKeyboardStyle.resolve(stored: storedKeyboardStyle,
+                                      isPortraitCompact: horizontalSizeClass == .compact && verticalSizeClass == .regular)
+    }
+
+    private var keyboardStyleSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Keyboard")
+            Picker("Keyboard Style", selection: Binding(
+                get: { effectiveKeyboardStyle },
+                set: { storedKeyboardStyle = $0.rawValue }
+            )) {
+                ForEach([TabletopKeyboardStyle.system, .macKeys]) { style in
+                    Text(style.label(for: model.hostPlatform)).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("session.panel.keyboardStyle")
         }
     }
 

@@ -57,6 +57,30 @@ enum TabletopDeckMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Whether the deck shows the custom drawn computer keyboard or the native iOS system keyboard
+/// (QuickPath swipe typing, autocorrect, third-party keyboards) with Casement's modifier row.
+enum TabletopKeyboardStyle: String, CaseIterable, Identifiable {
+    case macKeys, system
+    static let defaultsKey = "vantage.tabletopKeyboardStyle"
+
+    var id: String { rawValue }
+    func label(for host: HostPlatform) -> String {
+        switch self {
+        case .macKeys: host == .windows ? "PC Keys" : "Mac Keys"
+        case .system: "System Keyboard"
+        }
+    }
+
+    /// Resolves the stored preference (`""` or unknown = smart default: System Keyboard on a
+    /// portrait compact screen, Mac/PC Keys on wider decks).
+    static func resolve(stored: String, isPortraitCompact: Bool) -> TabletopKeyboardStyle {
+        if let explicit = TabletopKeyboardStyle(rawValue: stored) {
+            return explicit
+        }
+        return isPortraitCompact ? .system : .macKeys
+    }
+}
+
 #if os(iOS)
 /// The lower half in tabletop: the control strip, with a switch beside it, over a big trackpad,
 /// a full-width Mac keyboard, or both side by side like a Magic Keyboard and Magic Trackpad (the
@@ -73,9 +97,11 @@ struct TabletopDeck<Strip: View>: View {
     /// keyboard keeps the on-screen keys away, an upright phone stacks the keys under the trackpad,
     /// and a phone on its side switches between the two rather than squeezing both in.
     var fillsScreen = false
+    @Binding var showSystemKeyboard: Bool
     let onKey: (UInt16, KeyModifiers) -> Void
-    @ViewBuilder let strip: () -> Strip
+    @ViewBuilder let strip: (_ keyboardShown: Bool) -> Strip
     @AppStorage private var mode: TabletopDeckMode
+    @AppStorage(TabletopKeyboardStyle.defaultsKey) private var storedKeyboardStyle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -84,12 +110,14 @@ struct TabletopDeck<Strip: View>: View {
     /// `modeKey`: where the choice is kept (the fold's, or `ExternalDisplay.deckKey`).
     init(input: InputController, stickyModifiers: Binding<KeyModifiers>, host: HostPlatform, takesHardwareKeyboard: Bool = false,
          fillsScreen: Bool = false, modeKey: String = TabletopDeckMode.defaultsKey,
-         onKey: @escaping (UInt16, KeyModifiers) -> Void, @ViewBuilder strip: @escaping () -> Strip) {
+         showSystemKeyboard: Binding<Bool> = .constant(false),
+         onKey: @escaping (UInt16, KeyModifiers) -> Void, @ViewBuilder strip: @escaping (_ keyboardShown: Bool) -> Strip) {
         self.input = input
         _stickyModifiers = stickyModifiers
         self.host = host
         self.takesHardwareKeyboard = takesHardwareKeyboard
         self.fillsScreen = fillsScreen
+        _showSystemKeyboard = showSystemKeyboard
         self.onKey = onKey
         self.strip = strip
         _mode = AppStorage(wrappedValue: .trackpad, modeKey)
@@ -106,55 +134,123 @@ struct TabletopDeck<Strip: View>: View {
         if mode == .both && switchesInsteadOfBoth { return .trackpad }
         return mode
     }
+    private var isKeyboardShown: Bool { !keysAway && shown != .trackpad }
+    private var effectiveKeyboardStyle: TabletopKeyboardStyle {
+        TabletopKeyboardStyle.resolve(stored: storedKeyboardStyle, isPortraitCompact: switchOnTrackpad)
+    }
+    private var usesSystemKeyboard: Bool { isKeyboardShown && effectiveKeyboardStyle == .system }
 
-    /// A narrow deck (an upright phone) gives the strip the whole width, so it lays out in the
-    /// same two rows as in a session rather than three ragged ones beside the switch, and the
-    /// switch floats in the top corner of the trackpad (or the keys) instead.
+    /// A narrow deck (an upright phone) gives the strip the whole width in Trackpad mode, so the
+    /// switch floats in the top corner of the trackpad; when a keyboard is showing, the strip
+    /// trims duplicate keys and shares one compact top row with the horizontal mode picker.
     private var switchOnTrackpad: Bool { horizontalSizeClass == .compact && verticalSizeClass == .regular }
+    private var showsInlineModePicker: Bool { !keysAway && (isKeyboardShown || !switchOnTrackpad) }
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                strip()
-                    .frame(maxWidth: .infinity)
-                if !keysAway && !switchOnTrackpad { modePicker(axis: .vertical) }
-            }
-            GeometryReader { geometry in
-                if shown == .both && geometry.size.height > geometry.size.width {
-                    // Held upright: the trackpad on top, the keys in the bottom third.
-                    VStack(spacing: 12) {
-                        trackpad
-                        TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
-                            .frame(height: geometry.size.height / 3)
-                    }
-                    .transition(.opacity)
+        VStack(spacing: usesSystemKeyboard ? 8 : 10) {
+            HStack(alignment: .center, spacing: 8) {
+                if showsInlineModePicker {
+                    strip(isKeyboardShown)
+                    Spacer(minLength: 0)
+                    modePicker(axis: isKeyboardShown ? .horizontal : .vertical)
                 } else {
-                    HStack(alignment: .bottom, spacing: 12) {
-                        if shown != .trackpad {
-                            // Keys a laptop's height at most: a whole iPad screen (Trackpad & Keyboard)
-                            // would otherwise stretch them several times too tall.
-                            TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
-                                .frame(maxHeight: 440)
-                                .transition(.opacity)
-                        }
-                        if shown != .keyboard {
-                            trackpad
-                                .frame(width: shown == .both ? min(geometry.size.width * 0.3, 300) : nil)
-                                .transition(.opacity)
-                        }
-                    }
-                    // Keys shorter than the space sit at its foot, clear of the switch above them.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    strip(isKeyboardShown)
+                        .frame(maxWidth: .infinity)
                 }
             }
-            // Over the top corner of whatever is below the strip (the trackpad, or the keys).
-            .overlay(alignment: .topTrailing) {
-                if !keysAway && switchOnTrackpad {
-                    modePicker(axis: .horizontal).padding(8)
+            Group {
+                if usesSystemKeyboard {
+                    systemKeyboardSurface
+                } else {
+                    GeometryReader { geometry in
+                        if shown == .both && geometry.size.height > geometry.size.width {
+                            // Held upright: the trackpad on top, the keys in the bottom third.
+                            VStack(spacing: 12) {
+                                trackpad
+                                TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
+                                    .frame(height: geometry.size.height / 3)
+                            }
+                            .transition(.opacity)
+                        } else {
+                            HStack(alignment: .bottom, spacing: 12) {
+                                if shown != .trackpad {
+                                    // Keys a laptop's height at most: a whole iPad screen (Trackpad & Keyboard)
+                                    // would otherwise stretch them several times too tall.
+                                    TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
+                                        .frame(maxHeight: 440)
+                                        .transition(.opacity)
+                                }
+                                if shown != .keyboard {
+                                    trackpad
+                                        .frame(width: shown == .both ? min(geometry.size.width * 0.3, 300) : nil)
+                                        .transition(.opacity)
+                                }
+                            }
+                            // Keys shorter than the space sit at its foot, clear of the switch above them.
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        }
+                    }
+                    // Over the top corner of the trackpad in Trackpad mode on a narrow deck.
+                    .overlay(alignment: .topTrailing) {
+                        if !keysAway && switchOnTrackpad && !isKeyboardShown {
+                            modePicker(axis: .horizontal).padding(8)
+                        }
+                    }
                 }
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: shown)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: effectiveKeyboardStyle)
+        .onAppear {
+            if usesSystemKeyboard { showSystemKeyboard = true }
+        }
+        .onChange(of: usesSystemKeyboard) { _, uses in
+            showSystemKeyboard = uses
+        }
+        .onDisappear {
+            if effectiveKeyboardStyle == .system { showSystemKeyboard = false }
+        }
+    }
+
+    @ViewBuilder
+    private var systemKeyboardSurface: some View {
+        if shown == .both {
+            VStack(spacing: 8) {
+                trackpad
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !showSystemKeyboard {
+                    showKeyboardButton
+                        .transition(.opacity)
+                }
+            }
+            .transition(.opacity)
+        } else {
+            ZStack {
+                Color.clear
+                if !showSystemKeyboard {
+                    showKeyboardButton
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
+        }
+    }
+
+    private var showKeyboardButton: some View {
+        Button {
+            showSystemKeyboard = true
+        } label: {
+            Label("Show Keyboard", systemImage: "keyboard")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.accentColor, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("deck.showSystemKeyboard")
     }
 
     private var trackpad: some View {
@@ -167,31 +263,91 @@ struct TabletopDeck<Strip: View>: View {
             }
     }
 
-    /// Three small buttons stacked beside the strip, the height of its two rows; on a narrow
-    /// deck, side by side in the trackpad's corner.
+    /// Three small buttons in a compact glass capsule. When Keyboard or Both is already selected,
+    /// its button becomes a menu to switch between System Keyboard and Mac/PC Keys without adding
+    /// an extra bar; long-pressing a non-selected keyboard/both button does the same directly.
     private func modePicker(axis: Axis) -> some View {
-        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        let spacing: CGFloat = axis == .vertical ? 4 : 2
+        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
         return layout {
             ForEach(switchesInsteadOfBoth ? [.trackpad, .keyboard] : TabletopDeckMode.allCases) { option in
-                Button {
-                    mode = option
-                } label: {
-                    Image(systemName: option == .both && stacksBoth ? "rectangle.split.1x2" : option.symbol)
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 40, height: 28)
-                        .foregroundStyle(shown == option ? .white : .primary)
-                        .background(shown == option ? Color.accentColor : .clear, in: .capsule)
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.label)
-                .accessibilityAddTraits(shown == option ? .isSelected : [])
+                modeButton(for: option, axis: axis)
             }
         }
         .padding(axis == .vertical ? 6 : 4)
         .glassEffect(.regular, in: .rect(cornerRadius: axis == .vertical ? 20 : 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Lower Half")
+    }
+
+    private func optionSymbol(_ option: TabletopDeckMode) -> String {
+        option == .both && stacksBoth ? "rectangle.split.1x2" : option.symbol
+    }
+
+    @ViewBuilder
+    private func modeButton(for option: TabletopDeckMode, axis: Axis) -> some View {
+        let isSelected = shown == option
+        let isKeyboardOption = option != .trackpad
+        if isKeyboardOption && isSelected {
+            Menu {
+                keyboardStyleMenuItems()
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: optionSymbol(option))
+                        .font(.system(size: 15, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .frame(width: axis == .horizontal ? 42 : 40, height: 28)
+                .foregroundStyle(.white)
+                .background(Color.accentColor, in: .capsule)
+                .contentShape(.capsule)
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel("\(option.label), \(effectiveKeyboardStyle.label(for: host))")
+            .accessibilityHint("Choose between \(TabletopKeyboardStyle.system.label(for: host)) and \(TabletopKeyboardStyle.macKeys.label(for: host)).")
+            .accessibilityAddTraits(.isSelected)
+            .accessibilityIdentifier("deck.keyboardStyle")
+        } else {
+            let button = Button {
+                mode = option
+            } label: {
+                Image(systemName: optionSymbol(option))
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: axis == .horizontal ? 36 : 40, height: 28)
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .background(isSelected ? Color.accentColor : .clear, in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(option.label)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            if isKeyboardOption {
+                button.contextMenu {
+                    keyboardStyleMenuItems(selectingMode: option)
+                }
+            } else {
+                button
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func keyboardStyleMenuItems(selectingMode target: TabletopDeckMode? = nil) -> some View {
+        Section("Keyboard Style") {
+            ForEach([TabletopKeyboardStyle.system, .macKeys]) { style in
+                Button {
+                    storedKeyboardStyle = style.rawValue
+                    if let target { mode = target }
+                } label: {
+                    if effectiveKeyboardStyle == style {
+                        Label(style.label(for: host), systemImage: "checkmark")
+                    } else {
+                        Text(style.label(for: host))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -258,8 +414,19 @@ struct TabletopKeyboard: View {
         }
         .buttonStyle(KeyCapStyle(latched: latched))
         .frame(height: height)
-        .accessibilityLabel(key.name)
+        .accessibilityLabel(keyAccessibilityName(key))
         .accessibilityAddTraits(latched ? .isSelected : [])
+    }
+
+    private func keyAccessibilityName(_ key: KeyCap) -> String {
+        guard host == .windows, let modifier = key.modifier else { return key.name }
+        switch (modifier, key.code) {
+        case (.option, 0x3D): return "Right Alt"
+        case (.option, _): return "Alt"
+        case (.command, 0x36): return "Right Windows"
+        case (.command, _): return "Windows"
+        default: return key.name
+        }
     }
 
     @ViewBuilder

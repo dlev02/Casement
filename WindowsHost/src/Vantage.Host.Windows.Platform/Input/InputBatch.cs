@@ -29,7 +29,7 @@ internal static class InputBatch
         var needsCoords = false;
         for (var i = 0; i < actions.Length; i++)
         {
-            if (actions[i].Type is InputActionType.MouseMove or InputActionType.MouseButton)
+            if (actions[i].HasCoordinates)
             {
                 needsCoords = true;
                 break;
@@ -77,11 +77,33 @@ internal static class InputBatch
                 input.mi = Absolute(action.X, action.Y, left, top, width, height, 0);
                 break;
 
+            case InputActionType.MouseMoveRelative:
+                input.type = INPUT_TYPE.INPUT_MOUSE;
+                input.mi = new MOUSEINPUT
+                {
+                    dx = action.X,
+                    dy = action.Y,
+                    dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE,
+                    dwExtraInfo = SendInputInjector.ExtraInfoTag,
+                };
+                break;
+
             case InputActionType.MouseButton:
                 input.type = INPUT_TYPE.INPUT_MOUSE;
                 var (flag, data) = ButtonFlags(action.Button, action.IsDown);
                 input.mi = Absolute(action.X, action.Y, left, top, width, height, flag);
                 input.mi.mouseData = data;
+                break;
+
+            case InputActionType.MouseButtonHere:
+                input.type = INPUT_TYPE.INPUT_MOUSE;
+                var (hereFlag, hereData) = ButtonFlags(action.Button, action.IsDown);
+                input.mi = new MOUSEINPUT
+                {
+                    mouseData = hereData,
+                    dwFlags = hereFlag,
+                    dwExtraInfo = SendInputInjector.ExtraInfoTag,
+                };
                 break;
 
             case InputActionType.Wheel:

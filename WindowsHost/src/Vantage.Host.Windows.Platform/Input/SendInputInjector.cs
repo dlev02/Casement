@@ -82,6 +82,8 @@ public sealed class SendInputInjector(ILogger logger, HelperClient? helper = nul
         {
             if (!action.IsDown) continue;
             if (action.Type == InputActionType.MouseButton) target = ElevatedWindows.At(action.X, action.Y);
+            else if (action.Type == InputActionType.MouseButtonHere)
+                target = PInvoke.GetCursorPos(out var pt) ? ElevatedWindows.At(pt.X, pt.Y) : ElevatedWindows.Foreground();
             else if (action.Type is InputActionType.Key or InputActionType.Unicode) target = ElevatedWindows.Foreground();
             else continue;
             pressed = true;

@@ -87,6 +87,9 @@ public interface ICaptureStream : IAsyncDisposable
     /// <c>MinUpdateInterval</c> where available, else throttle delivery.
     /// </summary>
     void SetFrameRate(int fps);
+
+    /// <summary>Shows or hides the cursor drawn into captured frames (when not using local cursor).</summary>
+    void SetCursorVisible(bool visible) { }
 }
 
 /// <summary>

@@ -210,10 +210,12 @@ nonisolated struct SoftwareKeyboardBuffer {
         }
 
         let removed = (text as NSString).substring(with: target)
-        let atEnd = target.upperBound == utf16Length
+        let trailing = target.upperBound < utf16Length
+            ? (text as NSString).substring(from: target.upperBound)
+            : ""
         text = (text as NSString).replacingCharacters(in: target, with: replacement)
         selectedRange = NSRange(location: target.location + newLen, length: 0)
-        let actions = atEnd ? diffActions(replacing: removed, with: replacement) : emitCommitted(replacement)
+        let actions = diffActions(replacing: removed + trailing, with: replacement + trailing)
         if replacement.contains("\n") || replacement.contains("\r") { reset() }
         else { trimCommittedTail() }
         return actions

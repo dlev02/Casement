@@ -55,6 +55,9 @@ struct AddDeviceSheet: View {
     @State private var forgetsIdentity = false
     /// Kept here and saved with the rest, so Cancel also discards a controls change.
     @State private var controlStrip: ControlStripLayout?
+    /// Per-computer Tracking Speed & Scrolling Speed overrides (nil = use Controls default).
+    @State private var trackpadSensitivity: Double?
+    @State private var scrollSpeed: Double?
     @State private var validationError: String?
     /// This device's Connect When Casement Opens choice (never synced), applied on save.
     @State private var connectsAtLaunch = false
@@ -383,6 +386,16 @@ struct AddDeviceSheet: View {
                 #if !os(macOS) // a Mac's own mouse and trackpad already scroll the way it's set up
                 Toggle("Natural Scrolling", isOn: $naturalScroll)
                 #endif
+                #if os(iOS)
+                NavigationLink {
+                    ComputerSpeedSettings(name: controlStripName,
+                                          trackpadSensitivity: $trackpadSensitivity,
+                                          scrollSpeed: $scrollSpeed)
+                } label: {
+                    LabeledContent("Speeds", value: trackpadSensitivity == nil && scrollSpeed == nil ? "Default" : "Custom")
+                }
+                .accessibilityIdentifier("editComputer.speeds")
+                #endif
                 if isPC {
                     Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
                 }
@@ -577,6 +590,8 @@ struct AddDeviceSheet: View {
         if !isPC { device.fillWindows = fillWindows ? true : nil }
         #endif
         device.controlStrip = controlStrip
+        device.trackpadSensitivity = trackpadSensitivity
+        device.scrollSpeed = scrollSpeed
         if isPC { device.commandSendsControl = commandSendsControl }
     }
 
@@ -648,6 +663,8 @@ struct AddDeviceSheet: View {
         follow(&homeAddress) { $0.homeAddress ?? "" }
         follow(&privateAddress) { $0.privateAddress ?? "" }
         follow(&controlStrip) { $0.controlStrip }
+        follow(&trackpadSensitivity) { $0.trackpadSensitivity }
+        follow(&scrollSpeed) { $0.scrollSpeed }
         follow(&commandSendsControl) { $0.commandSendsControl ?? true }
         filledFrom = fresh
     }
@@ -674,6 +691,8 @@ struct AddDeviceSheet: View {
         homeAddress = existing.homeAddress ?? ""
         privateAddress = existing.privateAddress ?? ""
         controlStrip = existing.controlStrip
+        trackpadSensitivity = existing.trackpadSensitivity
+        scrollSpeed = existing.scrollSpeed
         commandSendsControl = existing.commandSendsControl ?? true
     }
 

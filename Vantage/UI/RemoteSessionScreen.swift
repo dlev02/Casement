@@ -74,6 +74,7 @@ struct RemoteSessionLayout: View {
     /// An iPhone Duo set up like a laptop: the picture above the fold, keyboard and trackpad below.
     @State private var foldedLikeALaptop: TabletopLayout?
     @AppStorage(TabletopDeckMode.enabledKey) private var tabletopEnabled = true
+    @AppStorage(TabletopKeyboardStyle.defaultsKey) private var tabletopKeyboardStyle = ""
     private var tabletop: TabletopLayout? { tabletopEnabled && externalScreen == nil ? foldedLikeALaptop : nil }
     #if os(iOS)
     /// A display connected by cable or AirPlay: the picture moves there, fitted to its shape, and
@@ -518,6 +519,9 @@ struct RemoteSessionLayout: View {
         #endif
         #if os(iOS)
         .modifier(SessionOnExternalDisplay(model: model, isExternal: externalScreen != nil))
+        .onChange(of: usesSystemKeyboardAutocorrection) { _, uses in
+            if !uses { keyboardDownForPanel = false }
+        }
         #endif
         // A fold, rotation, display scale change, or resize: the model asks the host once it has settled.
         .onChange(of: measuredViewport) { _, viewport in
@@ -700,6 +704,10 @@ struct RemoteSessionLayout: View {
     // MARK: Control strip
 
     private var controlStrip: some View {
+        controlStrip(entries: model.stripEntries)
+    }
+
+    private func controlStrip(entries: [StripEntry], showsCollapseButton: Bool = true) -> some View {
         ControlStrip(
             isCollapsed: $toolbarCollapsed,
             dock: $toolbarDock,
@@ -717,7 +725,7 @@ struct RemoteSessionLayout: View {
             onDictation: { model.dictationPressed($0) },
             onShowDictationHistory: savesDictationHistory ? { model.showDictationHistory() } : nil,
             tapGuard: stripTapGuard,
-            entries: model.stripEntries,
+            entries: entries,
             shortcuts: model.shortcutLibrary.shortcuts,
             appKeys: model.appKeysAction,
             onCustomize: { model.isEditingControls = true },
@@ -734,7 +742,8 @@ struct RemoteSessionLayout: View {
             isShowingSessionPanel: model.isShowingSessionPanel,
             onSelectText: selectTextAction,
             host: model.hostPlatform,
-            isWindowSession: model.isWindowSession
+            isWindowSession: model.isWindowSession,
+            showsCollapseButton: showsCollapseButton
         )
     }
 
@@ -1198,6 +1207,7 @@ struct RemoteSessionLayout: View {
     private func sessionPanel(floats: Bool) -> some View {
         SessionPanel(model: model, floats: floats, dock: $toolbarDock, isKeyboardShown: showKeyboard || keyboardDownForPanel,
                      isControlsCollapsed: toolbarCollapsed,
+                     isOnDeck: isOnDeck,
                      onToggleKeyboard: {
                          // Lowered for the panel: turning Keyboard off keeps it down when the panel closes.
                          if keyboardDownForPanel { keyboardDownForPanel = false } else { showKeyboard.toggle() }
@@ -1333,37 +1343,61 @@ struct RemoteSessionLayout: View {
     }
 
     #if os(iOS)
+    private var isOnDeck: Bool { tabletop != nil || model.isInputOnly || externalScreen != nil }
+    private var isPortraitCompactDeck: Bool {
+        horizontalSizeClass == .compact && verticalSizeClass == .regular
+    }
+
+    private static let deckKeyboardProvidedItems: Set<StripItem> = [
+        .control, .option, .command, .shift, .escape, .tab,
+    ]
+
     /// Tabletop: the strip, keyboard and trackpad on the half on the desk, and dictation's panel
     /// over the bottom of the picture, where it can be read.
     private func tabletopDeck(_ layout: TabletopLayout) -> some View {
-        ZStack(alignment: .topLeading) {
+        let keyboardInset = showKeyboard && screenInsets.bottom > 60 ? screenInsets.bottom : 0
+        let deckHeight = max(80, layout.deck.height - keyboardInset)
+        return ZStack(alignment: .topLeading) {
             dictationPanel
                 .frame(maxWidth: 520)
                 .frame(width: layout.picture.width, height: layout.picture.height, alignment: .bottom)
                 .padding(.bottom, 12)
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform,
-                         onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) {
-                deckStrip
+                         showSystemKeyboard: $showKeyboard,
+                         onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) { keyboardShown in
+                deckStrip(keyboardShown: keyboardShown)
             }
-            // The container already stops above the home indicator.
-            .padding(EdgeInsets(top: 0, leading: max(16, screenInsets.leading), bottom: 12,
+            // The container already stops above the home indicator; shrink the deck above the system keyboard.
+            .padding(EdgeInsets(top: 0, leading: max(16, screenInsets.leading), bottom: keyboardInset > 0 ? 8 : 12,
                                 trailing: max(16, screenInsets.trailing)))
-            .frame(width: layout.deck.width, height: layout.deck.height)
+            .frame(width: layout.deck.width, height: deckHeight)
             .offset(y: layout.deck.minY)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
         .transition(.opacity)
     }
-    #endif
 
-    #if os(iOS)
     /// The strip on a deck, with the App Keys row under it while it's open: the deck has no
-    /// floating stack by the strip, and the row used to have nowhere to show.
-    private var deckStrip: some View {
-        VStack(spacing: 8) {
-            if !model.areControlsHidden { controlStrip }
+    /// floating stack by the strip, and the row used to have nowhere to show. Always omits
+    /// Keyboard (the deck has its own mode picker); while a keyboard that supplies its own
+    /// modifiers and Escape/Tab is showing (`Mac/PC Keys`, or `System Keyboard` with iPhone's
+    /// accessory bar), omits those duplicates from the strip too.
+    private func deckStrip(keyboardShown: Bool) -> some View {
+        let style = TabletopKeyboardStyle.resolve(stored: tabletopKeyboardStyle, isPortraitCompact: isPortraitCompactDeck)
+        let keyboardProvidesModifiers = keyboardShown && (style == .macKeys || usesCompactKeyboardBar)
+        let excluded: Set<StripItem> = keyboardProvidesModifiers
+            ? Self.deckKeyboardProvidedItems.union([.keyboard])
+            : [.keyboard]
+        let entries = model.stripEntries.filter { entry in
+            guard let item = entry.item else { return true }
+            return !excluded.contains(item)
+        }
+        return VStack(spacing: 8) {
+            if !model.areControlsHidden {
+                controlStrip(entries: entries, showsCollapseButton: !keyboardShown || toolbarCollapsed)
+            }
             if model.isShowingAppKeys && model.isConnected {
                 AppKeysRow(model: model)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
@@ -1389,11 +1423,14 @@ struct RemoteSessionLayout: View {
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform, takesHardwareKeyboard: true,
                          fillsScreen: true, modeKey: model.isInputOnly ? TabletopDeckMode.defaultsKey : ExternalDisplay.deckKey,
-                         onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) {
-                deckStrip
+                         showSystemKeyboard: $showKeyboard,
+                         onKey: { keyCode, modifiers in model.tapChord(keyCode: keyCode, modifiers: modifiers) }) { keyboardShown in
+                deckStrip(keyboardShown: keyboardShown)
             }
         }
-        .padding(16)
+        .padding(.horizontal, isPortraitCompactDeck ? 12 : 16)
+        .padding(.top, showKeyboard ? 8 : 16)
+        .padding(.bottom, showKeyboard ? 20 : 16)
         .transition(.opacity)
     }
     #endif
@@ -1488,12 +1525,25 @@ struct RemoteSessionLayout: View {
 
     // MARK: Keyboard and Pencil
 
+    #if canImport(UIKit)
+    private var usesSystemKeyboardAutocorrection: Bool {
+        #if os(iOS)
+        isOnDeck
+            && TabletopKeyboardStyle.resolve(stored: tabletopKeyboardStyle, isPortraitCompact: isPortraitCompactDeck) == .system
+        #else
+        false
+        #endif
+    }
+    #endif
+
     @ViewBuilder
     private var hiddenKeyboardField: some View {
         #if canImport(UIKit)
         if showKeyboard {
             RemoteKeyboardField(isPresented: $showKeyboard, onText: { model.typeFromSoftwareKeyboard($0) },
-                                onKey: { model.tapKeyWithStickyModifiers($0) }, accessory: keyboardRow)
+                                onKey: { model.tapKeyWithStickyModifiers($0) }, accessory: keyboardRow,
+                                allowsAutocorrection: usesSystemKeyboardAutocorrection,
+                                darkAppearance: true)
             .frame(width: 1, height: 1)
             .opacity(0.01)
         }

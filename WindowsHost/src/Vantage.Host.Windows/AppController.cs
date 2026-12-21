@@ -536,6 +536,17 @@ public sealed class AppController
         Runtime.Settings.Update(s => s with { AskBeforeRestart = on });
     }
 
+    /// <summary>Selected Live Microphone virtual audio cable endpoint ID, or null when off.</summary>
+    public string? LiveMicDeviceId => Runtime?.Settings.Current.LiveMicDeviceId;
+
+    /// <summary>Saves the selected Live Microphone endpoint ID (null turns it off).</summary>
+    public void SetLiveMicDeviceId(string? deviceId)
+    {
+        if (Runtime is null) return;
+        Runtime.Settings.Update(s => s with { LiveMicDeviceId = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId });
+        Refresh();
+    }
+
     /// <summary>Whether this copy runs as administrator (so it can control administrator apps).</summary>
     public static bool IsElevated => ElevatedWindows.ThisProcessIsElevated;
 

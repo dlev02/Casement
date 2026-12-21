@@ -269,11 +269,9 @@ struct DeviceInfoSheet: View {
             })
         }
         #if os(iOS)
-        if device.platform == .macOS {
-            items.append(ActionItem(id: "trackpad", title: "Trackpad & Keyboard", symbol: "rectangle.and.hand.point.up.left") {
-                actions.closeInfo { actions.inputOnlyDevice = device }
-            })
-        }
+        items.append(ActionItem(id: "trackpad", title: "Trackpad & Keyboard", symbol: "rectangle.and.hand.point.up.left") {
+            actions.closeInfo { actions.inputOnlyDevice = device }
+        })
         #endif
         items.append(ActionItem(id: "sendFiles", title: "Send Files", symbol: StripItem.sendFile.symbol) {
             actions.closeInfo { actions.sendFiles(to: device) }

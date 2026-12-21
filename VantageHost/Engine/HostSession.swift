@@ -163,6 +163,11 @@ actor HostSession {
     private var appsSubscribed = false
     /// The device asked for Fill Windows, text focus, or window traffic-light buttons (`windowOptions`).
     private var usesWindowAssist = false
+    /// Where the active single-finger touch or button press began (display points), so a drag,
+    /// scroll or multi-touch gesture cancels `WindowAssist`'s click-focus check instead of popping
+    /// up the device's keyboard mid-scroll.
+    private var activePressOrigin: (touchID: UInt8?, point: CGPoint)?
+    private static let tapSlop: Double = 14
     /// The device asked for visible traffic-light button rects (`windowOptions.reportWindowButtons`).
     private var wantsWindowButtons = false
     /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
@@ -484,15 +489,33 @@ actor HostSession {
                 videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: event.action == .up) { injector?.handle(event) }
-                if event.action == .down, usesWindowAssist {
-                    // Where the injector presses: the display's origin plus the event's display points.
-                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(event.x), y: $0.display.originY + Double(event.y)) }
-                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                if usesWindowAssist {
+                    switch event.action {
+                    case .down:
+                        activePressOrigin = (nil, CGPoint(x: Double(event.x), y: Double(event.y)))
+                        // Where the injector presses: the display's origin plus the event's display points.
+                        let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(event.x), y: $0.display.originY + Double(event.y)) }
+                        env.windows?.clicked(ObjectIdentifier(self), at: point)
+                    case .move:
+                        if let origin = activePressOrigin, origin.touchID == nil,
+                           hypot(Double(event.x) - origin.point.x, Double(event.y) - origin.point.y) > Self.tapSlop {
+                            activePressOrigin = nil
+                            env.windows?.cancelClick(ObjectIdentifier(self))
+                        }
+                    case .up:
+                        if activePressOrigin?.touchID == nil { activePressOrigin = nil }
+                    case .moveBy:
+                        break
+                    }
                 }
             case .scrollEvent(let event):
                 videoPipeline.noteInput()
                 env.agents?.humanInput()
                 if admitsInput(isRelease: false) { injector?.handle(event) }
+                if usesWindowAssist {
+                    activePressOrigin = nil
+                    env.windows?.cancelClick(ObjectIdentifier(self))
+                }
             case .keyEvent(let event):
                 videoPipeline.noteInput()
                 env.agents?.humanInput()
@@ -525,10 +548,31 @@ actor HostSession {
                 env.agents?.humanInput()
                 let lifting = event.contacts.allSatisfy { $0.phase == .up || $0.phase == .cancel }
                 if admitsInput(isRelease: lifting) { injector?.handle(event) }
-                if usesWindowAssist, let landed = event.contacts.first(where: { $0.phase == .down }) {
-                    // A finger landing is a press for the text-field keyboard and window assist.
-                    let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(landed.x), y: $0.display.originY + Double(landed.y)) }
-                    env.windows?.clicked(ObjectIdentifier(self), at: point)
+                if usesWindowAssist {
+                    if event.contacts.count > 1 {
+                        // Multi-finger gesture (scroll, pinch): never a single-finger tap into a field.
+                        activePressOrigin = nil
+                        env.windows?.cancelClick(ObjectIdentifier(self))
+                    } else if let contact = event.contacts.first {
+                        switch contact.phase {
+                        case .down:
+                            activePressOrigin = (contact.id, CGPoint(x: Double(contact.x), y: Double(contact.y)))
+                            // A finger landing is a press for the text-field keyboard and window assist.
+                            let point = streamFacts.map { CGPoint(x: $0.display.originX + Double(contact.x), y: $0.display.originY + Double(contact.y)) }
+                            env.windows?.clicked(ObjectIdentifier(self), at: point)
+                        case .move:
+                            if let origin = activePressOrigin, origin.touchID == contact.id,
+                               hypot(Double(contact.x) - origin.point.x, Double(contact.y) - origin.point.y) > Self.tapSlop {
+                                activePressOrigin = nil
+                                env.windows?.cancelClick(ObjectIdentifier(self))
+                            }
+                        case .up:
+                            if activePressOrigin?.touchID == contact.id { activePressOrigin = nil }
+                        case .cancel:
+                            activePressOrigin = nil
+                            env.windows?.cancelClick(ObjectIdentifier(self))
+                        }
+                    }
                 }
                 #if DEBUG
                 // A synthetic host has no touchscreen: say what arrived, so a test can check it.

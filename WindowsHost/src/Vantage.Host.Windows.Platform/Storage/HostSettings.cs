@@ -64,6 +64,9 @@ public sealed record HostSettings
 
     /// <summary>When a check last got an answer.</summary>
     public DateTimeOffset? LastUpdateCheck { get; init; }
+
+    /// <summary>Selected WASAPI render endpoint ID for Live Microphone passthrough, or null for off.</summary>
+    public string? LiveMicDeviceId { get; init; }
 }
 
 /// <summary>Loads and saves <see cref="HostSettings"/>; thread-safe.</summary>

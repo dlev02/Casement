@@ -36,14 +36,61 @@ namespace Vantage.Protocol.DesktopHelper;
 /// </remarks>
 public static class HelperPipe
 {
-    /// <summary>The newest version this build speaks. 2 added <see cref="HelperBringToConsole"/>.</summary>
-    public const uint Version = 2;
+    /// <summary>The newest version this build speaks. 2 added <see cref="HelperBringToConsole"/>; 3 added relative/cursor-less mouse actions.</summary>
+    public const uint Version = 3;
 
     /// <summary>The oldest version this build still speaks (Host 1.8's helper).</summary>
     public const uint MinVersion = 1;
 
     /// <summary>The first version whose helper takes <see cref="HelperBringToConsole"/>.</summary>
     public const uint ConsoleReturnVersion = 2;
+
+    /// <summary>The first version whose helper takes <see cref="InputActionType.MouseMoveRelative"/> and <see cref="InputActionType.MouseButtonHere"/>.</summary>
+    public const uint RelativeInputVersion = 3;
+
+    /// <summary>
+    /// Downgrades <see cref="InputActionType.MouseMoveRelative"/> and <see cref="InputActionType.MouseButtonHere"/>
+    /// to absolute <c>MouseMove</c>/<c>MouseButton</c> actions for a v1/v2 helper using <paramref name="cursorPos"/>.
+    /// Returns null when the batch contains v3-only actions and <paramref name="cursorPos"/> is unavailable
+    /// (for example on the secure desktop, so the older helper pipe is never broken by unknown action types).
+    /// </summary>
+    public static InputAction[]? PrepareInputForVersion(ReadOnlySpan<InputAction> actions, uint agreedVersion, (int X, int Y)? cursorPos)
+    {
+        if (agreedVersion >= RelativeInputVersion) return actions.ToArray();
+        var needsDowngrade = false;
+        for (var i = 0; i < actions.Length; i++)
+        {
+            if (actions[i].Type is InputActionType.MouseMoveRelative or InputActionType.MouseButtonHere)
+            {
+                needsDowngrade = true;
+                break;
+            }
+        }
+        if (!needsDowngrade) return actions.ToArray();
+        if (cursorPos is not { } pos) return null;
+        var (cx, cy) = pos;
+        var converted = new InputAction[actions.Length];
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var action = actions[i];
+            switch (action.Type)
+            {
+                case InputActionType.MouseMoveRelative:
+                    cx += action.X;
+                    cy += action.Y;
+                    converted[i] = InputAction.MoveTo(cx, cy);
+                    break;
+                case InputActionType.MouseButtonHere:
+                    converted[i] = InputAction.MouseButtonAt(action.Button, action.IsDown, cx, cy);
+                    break;
+                default:
+                    if (action.HasCoordinates) (cx, cy) = (action.X, action.Y);
+                    converted[i] = action;
+                    break;
+            }
+        }
+        return converted;
+    }
 
     /// <summary>The version a helper speaks with a host that said <paramref name="hostVersion"/>.</summary>
     public static uint Agreed(uint hostVersion) => Math.Min(hostVersion, Version);
@@ -335,7 +382,7 @@ public static class HelperCodec
         var button = (MouseButton)reader.ReadByte();
         var flags = reader.ReadByte();
         reader.ReadByte();
-        if (type > InputActionType.Unicode || button > MouseButton.Forward) throw new InvalidDataException("Unknown input in a helper message.");
+        if (type > InputActionType.MouseButtonHere || button > MouseButton.Forward) throw new InvalidDataException("Unknown input in a helper message.");
         return new InputAction
         {
             Type = type,

@@ -36,16 +36,16 @@ struct TouchSettingsSections: View {
             Toggle("One-Finger Scroll in Direct Touch", isOn: $directTouchOneFingerScroll)
                 .accessibilityIdentifier("settings.directTouchOneFingerScroll")
                 .settingsAnchor("One-Finger Scroll in Direct Touch")
-            Toggle("Mac Touchscreen", isOn: $macTouch)
+            Toggle("Native Touch", isOn: $macTouch)
                 .accessibilityIdentifier("settings.macTouch")
-                .settingsAnchor("Mac Touchscreen")
+                .settingsAnchor("Native Touch")
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
                 .settingsAnchor("Three-Finger Swipes")
         } header: {
             Text("Touch")
         } footer: {
-            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly. With Mac Touchscreen, a Mac on macOS 27 takes your fingers as real touches instead.")
+            Text("In Direct Touch, swiping with one finger scrolls and Touch and Hold drags. While a mouse or trackpad is connected, it points and your fingers touch the computer directly. With Native Touch, a Mac on macOS 27 or a Windows PC takes your fingers as real multi-touch input instead.")
         }
 
         Section {
@@ -118,6 +118,48 @@ struct NaturalScrollingSettings: View {
             }
         }
         .navigationTitle("Natural Scrolling")
+    }
+}
+
+/// Per-computer Tracking Speed and Scrolling Speed overrides (Edit Computer → Controls → Speeds).
+/// Nil values follow the global sliders in Settings → Controls → Trackpad.
+struct ComputerSpeedSettings: View {
+    let name: String
+    @Binding var trackpadSensitivity: Double?
+    @Binding var scrollSpeed: Double?
+    @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var defaultSensitivity = InputController.defaultTrackpadSensitivity
+    @AppStorage(ScrollSpeed.defaultsKey) private var defaultScrollSpeed = ScrollSpeed.standard
+
+    private var effectiveSensitivity: Double { trackpadSensitivity ?? defaultSensitivity }
+    private var effectiveScrollSpeed: Double { scrollSpeed ?? defaultScrollSpeed }
+    private var usesDefaults: Bool { trackpadSensitivity == nil && scrollSpeed == nil }
+
+    var body: some View {
+        Form {
+            Section {
+                SpeedSlider(title: "Tracking Speed",
+                            value: Binding(get: { effectiveSensitivity },
+                                           set: { trackpadSensitivity = ($0 * 10).rounded() / 10 }),
+                            range: 0.5...3,
+                            spokenValue: "\(effectiveSensitivity.formatted(.number.precision(.fractionLength(1)))) times")
+                    .accessibilityIdentifier("editComputer.trackingSpeed")
+                SpeedSlider(title: "Scrolling Speed",
+                            value: Binding(get: { ScrollSpeed.sliderValue(for: effectiveScrollSpeed) },
+                                           set: { scrollSpeed = ScrollSpeed.speed(forSliderValue: $0) }),
+                            range: ScrollSpeed.sliderRange,
+                            spokenValue: "\(effectiveScrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+                    .accessibilityIdentifier("editComputer.scrollingSpeed")
+                Button("Use Default Speeds") {
+                    trackpadSensitivity = nil
+                    scrollSpeed = nil
+                }
+                .disabled(usesDefaults)
+                .accessibilityIdentifier("editComputer.resetSpeeds")
+            } footer: {
+                Text("Overrides Tracking Speed and Scrolling Speed in Settings → Controls for \(name) only.")
+            }
+        }
+        .navigationTitle("Speeds")
     }
 }
 

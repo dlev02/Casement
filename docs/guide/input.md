@@ -126,14 +126,17 @@ the grant and target after any Accessibility call that can block.
   the bottom stays in the app), so the cancel was checked with a throwaway hook that cancelled the
   pan 80 ms in: three swipes from the bottom edge, no click on the synthetic host; an uncancelled
   edge drag and a tap still arrived. Needs a device check on a real iPhone's home swipe.
-- **Mac Touchscreen: fingers as real touches on a Mac** (2026-11-30; Settings → Controls → Touch,
+- **Native Touch (Mac & Windows Touchscreen)**: fingers as real touches (`HostCapabilities.touch`; Settings → Controls → Native Touch,
   `vantage.macTouch`, on; iPhone and iPad only). A Mac host on macOS 27 that can make virtual HID
-  devices offers `HostCapabilities.touch`; then, in Direct Touch (or fingers beside a connected
+  devices, or a Windows host with `WindowsTouchInjector` (`CreateSyntheticPointerDevice(PT_TOUCH)` /
+  `InjectSyntheticPointerInput`), offers `HostCapabilities.touch`; then, in Direct Touch (or fingers beside a connected
   pointer), fingers skip every finger recognizer (`gestureRecognizer(_:shouldReceive:)` refuses
   `.direct` touches; the Pencil, a mouse and a trackpad keep their paths) and `RemoteInteractionView`
   sends them raw from `touchesBegan`/`Moved`/`Ended`/`Cancelled` as `touchEvent` (kind 126):
-  every finger the Mac has, each with id 0…9 (`FingerTouches`, lowest free id) and phase
-  down/move/up/cancel, in display points, plus the held modifiers. The host feeds them to a
+  every finger the host has, each with id 0…9 (`FingerTouches`, lowest free id) and phase
+  down/move/up/cancel, in display points, plus the held modifiers. On Windows, real `PT_TOUCH`
+  injection gives native Windows touch scrolling, inertia, pinch-to-zoom, touch selection handles,
+  press-and-hold right-click, and automatic cursor suppression (`CURSOR_SUPPRESSED`). On macOS, the host feeds them to a
   `VirtualTouchscreen` tied to the streamed display (`displayUUID`; made again only when the display
   id changes, with a generation so a late one is dropped; on `InputInjector`'s queue; its event
   service joins the senders the curtain lets through), so macOS's own touch handling applies:
@@ -202,8 +205,8 @@ the grant and target after any Accessibility call that can block.
   cancellations drop unemitted contacts without right-clicking.
   **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
   (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
-  and asks a Mac host advertising `HostCapabilities.cursorVisibility` for `WindowOptions.showsCursor = false`
-  (applied live via `SCStream.updateConfiguration` without restarting capture). Switching to Trackpad,
+  and asks a host advertising `HostCapabilities.cursorVisibility` (both Mac and Windows hosts) for `WindowOptions.showsCursor = false`
+  (applied live via `SCStream.updateConfiguration` on macOS or `GraphicsCaptureSession.IsCursorCaptureEnabled` / suppressed `CursorPosition` on Windows without restarting capture). Switching to Trackpad,
   connecting a mouse/trackpad, or hovering an Apple Pencil (with a 1 s linger so strokes don't blink)
   shows the pointer again.
   **Enlarged traffic lights bubble in Direct Touch** (iPhone and iPad, desktop sessions only): when a
@@ -231,7 +234,9 @@ the grant and target after any Accessibility call that can block.
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
   away from 1× whole lines and pixels carry their fraction to the next event, because the host
-  rounds each scroll (`MouseInputTests`). All four are read with the other pointer settings
+  rounds each scroll (`MouseInputTests`). Each saved computer can also override Tracking Speed and
+  Scrolling Speed in Edit Computer → Controls → Speeds (`SavedDevice.trackpadSensitivity` /
+  `SavedDevice.scrollSpeed`, nil = follow Settings → Controls). All four are read with the other pointer settings
   (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
 - **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
   first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with
@@ -296,7 +301,10 @@ the grant and target after any Accessibility call that can block.
   on the picture (a `pointerEvent` or `touchEvent` down passing through `InputController.send`),
   a shortcut/app key (`noteShortcut`), or a modified chord / Escape / Return, never with a
   hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
-  closes only a keyboard it opened when focus leaves after the next press or key. Launchers that
+  closes only a keyboard it opened when focus leaves after the next press or key. Swipes, drags
+  past 14 pt tap slop, multi-finger touches, and scrolls cancel the pending press on both client
+  (`ScreenSessionModel.inputSent`) and host (`HostWindowAssist.cancelClick`) so scrolling over a
+  focused text field never reopens a closed keyboard. Launchers that
   immediately expect typing (`HostShortcut.expectsTextInput`: Spotlight/Raycast, PC Search, Windows
   Start) open the keyboard at once through `noteShortcut` without waiting for an Accessibility
   report (and ignore a `textFocus(false)` for that same launcher press, so launching Raycast from an
@@ -327,19 +335,37 @@ the grant and target after any Accessibility call that can block.
   with `--synthetic-text-focus`. Which Mac apps report focus: see Fill Windows and text focus in
   [mac-host.md](mac-host.md) (not Chromium or Electron apps). Needs a device check on a real iPhone
   with a real host.
-- **Trackpad & Keyboard** (input-only session; the Mac's menu in the list, iOS only, Macs only):
+- **Trackpad & Keyboard** (input-only session; a Mac or PC's menu and Info in the list, iOS only):
   `ClientFeatures.inputOnly` → `SessionAdmission.Kind.inputOnly` (signed as `.screen`, so an older
   host sees a screen session waiting for a display and the client hangs up when
-  `HostCapabilities.inputOnlySessions` is missing). The host needs only Accessibility: no display
+  `HostCapabilities.inputOnlySessions` is missing). The host needs only input permission (Accessibility on macOS): no display
   list, capture, video, audio or curtain (`selectDisplay`, `audioRequest`, `curtainRequest` are
   ignored), but input, text, dictation and the clipboard work, and input wakes a sleeping display.
-  Its injector `followPointer()`s: clicks and scrolls land where the Mac's pointer is, and
+  Its injector `followPointer()`s: clicks and scrolls land where the computer's pointer is, and
   `PointerAction.moveBy` (3) moves it by deltas across every display (`clampToScreens`; within a
   gesture it counts from its own last position, after a 100 ms pause from the system's). The client
-  shows `TabletopDeck` full screen (trackpad, on-screen Mac keyboard, or both; the strip on top), its
+  shows `TabletopDeck` full screen (trackpad, on-screen keyboard, or both; the strip on top), which
+  also works as an iPhone companion input device while watching the computer on an iPad. Its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
   with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
   pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
+- **System Keyboard in `TabletopDeck`** (`TabletopKeyboardStyle`, `vantage.tabletopKeyboardStyle`):
+  defaults to **System Keyboard** on a portrait compact screen (portrait iPhone) and **Mac Keys**
+  (**PC Keys** on Windows — the custom five-row `TabletopKeyboard`) on wider decks (landscape iPhone,
+  iPhone Duo tabletop, iPad); an empty/unset default keeps the smart default, while an explicit choice
+  persists `"system"` or `"macKeys"`. Whenever keyboard or both is shown on the deck with no hardware
+  keyboard attached, the control strip drops Keyboard, modifiers, Escape, Tab, and Collapse (when
+  expanded) to share one compact top row with the horizontal mode picker; tapping the already-selected
+  Keyboard or Both button opens a native `Menu` (`deck.keyboardStyle`) to switch between **System
+  Keyboard** and **Mac Keys** / **PC Keys** (with checkmarks), long-pressing a non-selected Keyboard or
+  Both button opens the same menu, and the session panel (`•••`) shows a segmented **Keyboard Style**
+  picker (`session.panel.keyboardStyle`) whenever on a deck. **System Keyboard** uses
+  `RemoteKeyboardField` with `allowsAutocorrection = true` (QuickPath swipe typing, autocorrect,
+  spell checking, and inline predictions; smart quotes/dashes off) and `darkAppearance = true` to
+  match the black session canvas, with `KeyRowAccessory` above it on iPhone. Switching to `.system`
+  in `.keyboard` or `.both` raises the keyboard; dismissing it leaves a `"Show Keyboard"` button
+  (`deck.showSystemKeyboard`) rather than reopening automatically. Switching to `.trackpad` or
+  `.macKeys`, or disappearing, dismisses it.
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a
@@ -397,8 +423,12 @@ the grant and target after any Accessibility call that can block.
   [pc-on-the-client.md](pc-on-the-client.md).
   `DeviceSecrets` keeps one Mac password (and optional account name) per computer in the
   Keychain (when-unlocked class; see iCloud sync in [client.md](client.md) for the names it's kept
-  under); the key button types it plus Return through the host
-  (`TypePasswordDecision` picks the route; `ScreenSessionModel.typePassword` acts on it). Before a
+  under); the key button types it through the host (`TypePasswordDecision` picks the route;
+  `ScreenSessionModel.typePassword` acts on it), followed by Return when Settings → Privacy &
+  Security → Press Return After Typing Passwords (`TypePasswordSettings.pressReturnKey` =
+  `vantage.passwordPressReturn`, default on) is enabled — turning it off lets you choose buttons
+  such as Always Allow on macOS Keychain prompts while lock screens and Log In still submit
+  automatically. Before a
   saved password is typed anywhere (the key button, the banner's Unlock / Approve, Log In from the
   list, showing it in Edit Computer) `PasswordConfirmation` asks for Face ID, Touch ID or Optic ID with
   the passcode as fallback (`.deviceOwnerAuthentication`; Settings → Privacy & Security → Require

@@ -261,17 +261,17 @@ public class InputTranslatorTests
     public void ScrollingScalesAndCarriesTheRemainder()
     {
         _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.None, IsContinuous = false, DeltaX = 0, DeltaY = 1, X = 0, Y = 0 });
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = 0, DeltaY = -10, X = 0, Y = 0 });
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -10, X = 0, Y = 0 });
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = -4, DeltaY = 0, X = 0, Y = 0, Modifiers = KeyModifiers.Control });
-        // Continuous deltas arrive negated (the Mac host's convention): −10 pt = 25 units up twice;
-        // −4 pt horizontally = −10 units (left), with Ctrl around it.
-        Assert.Equal(["wheel 120", "wheel 25", "wheel 25", "key 1D down", "hwheel -10", "key 1D up"], _sent);
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = 0, DeltaY = -16, X = 0, Y = 0 });
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -16, X = 0, Y = 0 });
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = -8, DeltaY = 0, X = 0, Y = 0, Modifiers = KeyModifiers.Control });
+        // Continuous deltas arrive negated (the Mac host's convention): −16 pt = 20 units up twice;
+        // −8 pt horizontally = −10 units (left), with Ctrl around it.
+        Assert.Equal(["wheel 120", "wheel 20", "wheel 20", "key 1D down", "hwheel -10", "key 1D up"], _sent);
         _sent.Clear();
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.19f, X = 0, Y = 0 });
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.19f, X = 0, Y = 0 });
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.38f, X = 0, Y = 0 });
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.38f, X = 0, Y = 0 });
         Assert.Empty(_sent); // 0.475 + 0.475 units: nothing yet
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.19f, X = 0, Y = 0 });
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Changed, IsContinuous = true, DeltaX = 0, DeltaY = -0.38f, X = 0, Y = 0 });
         Assert.Equal(["wheel 1"], _sent);
     }
 
@@ -280,11 +280,11 @@ public class InputTranslatorTests
     [Fact]
     public void MacTrackpadAndWheelScrollTheSameWay()
     {
-        // The Mac delivered scrollingDeltaY +48 (reveal what's above) from a trackpad, then +1 line from a wheel.
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = 0, DeltaY = -48, X = 0, Y = 0 });
+        // The Mac delivered scrollingDeltaY +96 (reveal what's above) from a trackpad, then +1 line from a wheel.
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = 0, DeltaY = -96, X = 0, Y = 0 });
         _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.None, IsContinuous = false, DeltaX = 0, DeltaY = 1, X = 0, Y = 0 });
-        // And scrollingDeltaX +48 (reveal what's to the left), both ways.
-        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = -48, DeltaY = 0, X = 0, Y = 0 });
+        // And scrollingDeltaX +96 (reveal what's to the left), both ways.
+        _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.Began, IsContinuous = true, DeltaX = -96, DeltaY = 0, X = 0, Y = 0 });
         _translator.Scroll(new ScrollEvent { Phase = ScrollPhase.None, IsContinuous = false, DeltaX = 1, DeltaY = 0, X = 0, Y = 0 });
         Assert.Equal(["wheel 120", "wheel 120", "hwheel -120", "hwheel -120"], _sent);
     }
@@ -297,6 +297,54 @@ public class InputTranslatorTests
             "unicode U+0061 down", "unicode U+0061 up", "key 1C down", "key 1C up", "key 0F down", "key 0F up",
             "unicode U+D83D down", "unicode U+D83D up", "unicode U+DE00 down", "unicode U+DE00 up",
         ], _sent);
+    }
+
+    [Fact]
+    public void TouchEventsMapToDisplayPixelsAndReleaseModifiersOnLiftOrReleaseAll()
+    {
+        var touches = new List<string>();
+        var cancelled = 0;
+        var touchInjector = new TouchRecorder(touches, () => cancelled++);
+        using var translator = new WindowsInputTranslator(new Recorder(_sent), NullLogger.Instance, touchInjector: touchInjector);
+        translator.SetDisplay(new DisplayInfo
+        {
+            Id = 2, Name = "Dell", PixelWidth = 3840, PixelHeight = 2160, PointWidth = 2560, PointHeight = 1440, Scale = 1.5,
+            OriginX = -3840, OriginY = 0, IsMain = false, IsBuiltIn = false, IsVirtual = false, RefreshRate = 60,
+        });
+
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(0, TouchPhase.Down, 1280, 720)],
+            Modifiers = KeyModifiers.Control,
+        });
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(0, TouchPhase.Up, 1280, 720)],
+            Modifiers = KeyModifiers.Control,
+        });
+        Assert.Equal(["0:Down@-1920,1080", "0:Up@-1920,1080"], touches);
+        Assert.Equal(["key 1D down", "key 1D up"], _sent);
+
+        _sent.Clear();
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(1, TouchPhase.Down, 0, 0)],
+            Modifiers = KeyModifiers.Shift,
+        });
+        translator.ReleaseAll();
+        Assert.Equal(1, cancelled);
+        Assert.Equal(["key 2A down", "key 2A up"], _sent);
+    }
+
+    private sealed class TouchRecorder(List<string> frames, Action onCancel) : ITouchInjector
+    {
+        public bool IsAvailable => true;
+        public void SendTouch(ReadOnlySpan<TouchPoint> contacts)
+        {
+            foreach (var c in contacts) frames.Add($"{c.Id}:{c.Phase}@{c.X},{c.Y}");
+        }
+        public void CancelAll() => onCancel();
+        public void Dispose() { }
     }
 
     [Fact]

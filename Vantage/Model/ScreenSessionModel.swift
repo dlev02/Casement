@@ -237,6 +237,11 @@ final class ScreenSessionModel {
     /// text field just after a tap (`TextFocusKeyboard`); the layout applies each new one.
     private(set) var keyboardRequest: KeyboardRequest?
     @ObservationIgnored private var textFocusKeyboard = TextFocusKeyboard()
+    /// Where the active single-finger touch or button press began (display points), so a swipe,
+    /// drag or multi-touch gesture cancels `textFocusKeyboard`'s tap window instead of popping up
+    /// the software keyboard mid-scroll.
+    @ObservationIgnored private var activePressOrigin: (touchID: UInt8?, point: CGPoint)?
+    private static let tapSlop: Double = 14
     @ObservationIgnored private var isKeyboardShown = false
     /// What this connection last told the computer (`sendWindowOptions`).
     @ObservationIgnored private var sentWindowOptions: WindowOptions?
@@ -245,6 +250,7 @@ final class ScreenSessionModel {
     private(set) var keyboardForTextFields = true
     private(set) var autoPiPEnabled = true
     private(set) var trackpadSensitivity = InputController.defaultTrackpadSensitivity
+    private(set) var globalPointerPreferences = PointerPreferences()
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
     private(set) var defaultStripLayout = ControlStripLayout.platformStandard
@@ -397,6 +403,14 @@ final class ScreenSessionModel {
     var keyRemap: KeyRemap { KeyRemap.forHost(hostPlatform, commandSendsControl: savedDevice.commandSendsControl) }
     /// This computer's saved Natural Scrolling (an edit mid-session applies).
     var naturalScroll: Bool { savedDevice.naturalScroll }
+    /// Effective Tracking Speed: this computer's override, else the global Controls setting.
+    var effectiveTrackpadSensitivity: Double { savedDevice.trackpadSensitivity ?? trackpadSensitivity }
+    /// Effective pointer preferences, substituting this computer's Scrolling Speed override when set.
+    var effectivePointerPreferences: PointerPreferences {
+        var prefs = globalPointerPreferences
+        if let speed = savedDevice.scrollSpeed { prefs.scrollSpeed = ScrollSpeed.clamped(speed) }
+        return prefs
+    }
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
@@ -500,7 +514,8 @@ final class ScreenSessionModel {
         applySavedChoices()
         input.mode = touchMode
         input.naturalScroll = naturalScroll
-        input.trackpadSensitivity = trackpadSensitivity
+        input.trackpadSensitivity = effectiveTrackpadSensitivity
+        input.preferences = effectivePointerPreferences
         input.keyRemap = keyRemap
         input.moveCoalescingInterval = .milliseconds(8)
         refreshSavedSignIn()
@@ -1386,7 +1401,9 @@ final class ScreenSessionModel {
         case .type:
             activeTarget = nil
             input.typeCharacters(password)
-            input.tapChord(keyCode: 0x24, modifiers: [])
+            if TypePasswordSettings.pressesReturn {
+                input.tapChord(keyCode: 0x24, modifiers: [])
+            }
         case .lockScreen: typeAtLockScreen(password, target: target)
         default: cancelPasswordEntry()
         }
@@ -1528,9 +1545,11 @@ final class ScreenSessionModel {
     private func typeThroughScreenSharing(at target: PasswordTarget) {
         stickyModifiers = []
         screenSharingTyping = .typing
+        let atLockScreen = target.focus == .lockScreen
+        let pressReturn = atLockScreen || TypePasswordSettings.pressesReturn
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device, atLockScreen: target.focus == .lockScreen) { [weak self] in
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn) { [weak self] in
                     await self?.canContinueTyping(at: target) == true
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -2271,19 +2290,58 @@ final class ScreenSessionModel {
     /// taken back any more, and the offers for the moment just past go away.
     private func inputSent(_ message: Message) {
         switch message {
-        case .pointerEvent(let event) where event.action == .down:
-            textFocusKeyboard.notePress(at: .now)
-        case .touchEvent(let event) where event.contacts.contains(where: { $0.phase == .down }):
-            textFocusKeyboard.notePress(at: .now) // a finger landing is a press, as a click is
+        case .scrollEvent:
+            activePressOrigin = nil
+            textFocusKeyboard.clearPress()
+            return
+        case .pointerEvent(let event):
+            switch event.action {
+            case .down:
+                activePressOrigin = (nil, CGPoint(x: Double(event.x), y: Double(event.y)))
+                textFocusKeyboard.notePress(at: .now)
+            case .move:
+                if let origin = activePressOrigin, origin.touchID == nil,
+                   hypot(Double(event.x) - origin.point.x, Double(event.y) - origin.point.y) > Self.tapSlop {
+                    activePressOrigin = nil
+                    textFocusKeyboard.clearPress()
+                }
+                return
+            case .up:
+                if activePressOrigin?.touchID == nil { activePressOrigin = nil }
+                return
+            case .moveBy:
+                return
+            }
+        case .touchEvent(let event):
+            if event.contacts.count > 1 {
+                activePressOrigin = nil
+                textFocusKeyboard.clearPress()
+            } else if let contact = event.contacts.first {
+                switch contact.phase {
+                case .down:
+                    activePressOrigin = (contact.id, CGPoint(x: Double(contact.x), y: Double(contact.y)))
+                    textFocusKeyboard.notePress(at: .now)
+                case .move:
+                    if let origin = activePressOrigin, origin.touchID == contact.id,
+                       hypot(Double(contact.x) - origin.point.x, Double(contact.y) - origin.point.y) > Self.tapSlop {
+                        activePressOrigin = nil
+                        textFocusKeyboard.clearPress()
+                    }
+                case .up:
+                    if activePressOrigin?.touchID == contact.id { activePressOrigin = nil }
+                case .cancel:
+                    activePressOrigin = nil
+                    textFocusKeyboard.clearPress()
+                }
+            }
+            guard event.contacts.contains(where: { $0.phase == .down }) else { return }
         case .keyEvent(let event) where event.mayMoveFocus:
             textFocusKeyboard.notePress(at: .now) // a chord, Escape or Return can move focus in or out of a field
-        case .keyEvent, .textInput, .stylusEvent, .pointerEvent, .touchEvent:
+        case .keyEvent, .textInput, .stylusEvent:
             break
         default:
             return
         }
-        if case .pointerEvent(let event) = message, event.action != .down { return }
-        if case .touchEvent(let event) = message, !event.contacts.contains(where: { $0.phase == .down }) { return }
         if !sendingPasswordStroke, activeTarget != nil {
             switch message {
             case .pointerEvent, .touchEvent: cancelPasswordEntry()
@@ -2485,6 +2543,8 @@ final class ScreenSessionModel {
         }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
+        watch({ $0.effectiveTrackpadSensitivity }) { model, speed in model.input.trackpadSensitivity = speed }
+        watch({ $0.effectivePointerPreferences }) { model, prefs in model.input.preferences = prefs }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
         watch({ $0.displaySize }) { model, _ in
@@ -2793,7 +2853,7 @@ final class ScreenSessionModel {
         if sensitivity != readDefaults.trackpadSensitivity {
             readDefaults.trackpadSensitivity = sensitivity
             trackpadSensitivity = sensitivity
-            input.trackpadSensitivity = sensitivity
+            input.trackpadSensitivity = effectiveTrackpadSensitivity
         }
         let textFieldKeyboard = defaults.object(forKey: Self.keyboardForTextFieldsKey) as? Bool ?? true
         if textFieldKeyboard != readDefaults.keyboardForTextFields {
@@ -2822,7 +2882,8 @@ final class ScreenSessionModel {
         let pointer = PointerPreferences.read(from: defaults)
         if pointer != readDefaults.pointer {
             readDefaults.pointer = pointer
-            input.preferences = pointer
+            globalPointerPreferences = pointer
+            input.preferences = effectivePointerPreferences
         }
         let keyboard = defaults.string(forKey: Self.keyboardModeKey).flatMap(SoftwareKeyboardMode.init(rawValue:)) ?? .unicode
         if keyboard != readDefaults.keyboardMode {

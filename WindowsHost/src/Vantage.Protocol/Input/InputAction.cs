@@ -16,9 +16,11 @@ public interface IInputInjector
     /// <item><see cref="InputActionType.MouseMove"/>: <c>MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK</c>,
     /// <c>dx = round((X − vx) × 65535 / (vw − 1))</c> with the virtual screen's left/width (and the same for y).
     /// The process must be per-monitor-v2 DPI aware so X/Y are physical pixels.</item>
+    /// <item><see cref="InputActionType.MouseMoveRelative"/>: <c>MOUSEEVENTF_MOVE</c> with relative pixel deltas X/Y.</item>
     /// <item><see cref="InputActionType.MouseButton"/>: <c>MOUSEEVENTF_{LEFT,RIGHT,MIDDLE}{DOWN,UP}</c>;
     /// Back/Forward are <c>XDOWN/XUP</c> with <c>XBUTTON1/XBUTTON2</c>. X/Y repeat the pointer position
     /// (send an absolute move first if the cursor may have moved).</item>
+    /// <item><see cref="InputActionType.MouseButtonHere"/>: same button flags without moving the cursor.</item>
     /// <item><see cref="InputActionType.Wheel"/> / <see cref="InputActionType.HorizontalWheel"/>:
     /// <c>MOUSEEVENTF_WHEEL</c> / <c>HWHEEL</c> with <c>mouseData = WheelDelta</c>.</item>
     /// <item><see cref="InputActionType.Key"/>: <c>KEYEVENTF_SCANCODE</c> with <c>wScan = ScanCode</c>,
@@ -27,6 +29,22 @@ public interface IInputInjector
     /// </list>
     /// </remarks>
     void Send(ReadOnlySpan<InputAction> actions);
+}
+
+/// <summary>One finger contact in virtual-desktop pixels, ready for Windows synthetic touch injection.</summary>
+public readonly record struct TouchPoint(byte Id, Messages.TouchPhase Phase, int X, int Y);
+
+/// <summary>Injects multi-touch contacts as real Windows touch input (<c>PT_TOUCH</c>).</summary>
+public interface ITouchInjector : IDisposable
+{
+    /// <summary>Whether synthetic touch injection is available on this host.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>Injects one touch frame containing every active, lifting, or cancelling contact.</summary>
+    void SendTouch(ReadOnlySpan<TouchPoint> contacts);
+
+    /// <summary>Cancels any fingers still down (session end, disconnect, or <c>releaseAllInput</c>).</summary>
+    void CancelAll();
 }
 
 /// <summary>Kinds of <see cref="InputAction"/>.</summary>
@@ -38,6 +56,8 @@ public enum InputActionType : byte
     HorizontalWheel,
     Key,
     Unicode,
+    MouseMoveRelative,
+    MouseButtonHere,
 }
 
 /// <summary>Mouse buttons as Windows knows them.</summary>
@@ -71,10 +91,15 @@ public readonly record struct InputAction
     public bool IsExtended { get; init; }
     /// <summary>One UTF-16 code unit.</summary>
     public char Unicode { get; init; }
+    /// <summary>True when <see cref="X"/> and <see cref="Y"/> are absolute virtual-desktop coordinates.</summary>
+    public bool HasCoordinates => Type is InputActionType.MouseMove or InputActionType.MouseButton;
 
     public static InputAction MoveTo(int x, int y) => new() { Type = InputActionType.MouseMove, X = x, Y = y };
+    public static InputAction MoveBy(int dx, int dy) => new() { Type = InputActionType.MouseMoveRelative, X = dx, Y = dy };
     public static InputAction MouseButtonAt(MouseButton button, bool isDown, int x, int y) =>
         new() { Type = InputActionType.MouseButton, Button = button, IsDown = isDown, X = x, Y = y };
+    public static InputAction MouseButtonHere(MouseButton button, bool isDown) =>
+        new() { Type = InputActionType.MouseButtonHere, Button = button, IsDown = isDown };
     public static InputAction VerticalWheel(int delta) => new() { Type = InputActionType.Wheel, WheelDelta = delta };
     public static InputAction HorizontalWheelBy(int delta) => new() { Type = InputActionType.HorizontalWheel, WheelDelta = delta };
     public static InputAction KeyScan(ushort scanCode, bool extended, bool isDown) =>
@@ -84,7 +109,9 @@ public readonly record struct InputAction
     public override string ToString() => Type switch
     {
         InputActionType.MouseMove => $"move {X},{Y}",
+        InputActionType.MouseMoveRelative => $"moveBy {X},{Y}",
         InputActionType.MouseButton => $"{Button} {(IsDown ? "down" : "up")} {X},{Y}",
+        InputActionType.MouseButtonHere => $"{Button} {(IsDown ? "down" : "up")} here",
         InputActionType.Wheel => $"wheel {WheelDelta}",
         InputActionType.HorizontalWheel => $"hwheel {WheelDelta}",
         InputActionType.Key => $"key {(IsExtended ? "E0 " : "")}{ScanCode:X2} {(IsDown ? "down" : "up")}",

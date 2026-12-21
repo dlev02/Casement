@@ -570,6 +570,7 @@ struct SecuritySettings: View {
     @AppStorage("vantage.requireBiometrics") private var requireBiometrics = false
     @AppStorage(AppLockDelay.settingKey) private var lockDelay = AppLockDelay.standard.rawValue
     @AppStorage(PasswordConfirmation.settingKey) private var confirmPasswords = true
+    @AppStorage(TypePasswordSettings.pressReturnKey) private var pressReturnAfterPassword = true
     @AppStorage(AutoUnlock.settingKey) private var unlocksAutomatically = true
     @Environment(DeviceStore.self) private var store
     private let previews = LastScreenStore.shared
@@ -608,9 +609,14 @@ struct SecuritySettings: View {
                 Toggle("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords", isOn: $confirmPasswords)
                     .accessibilityIdentifier("settings.confirmPasswords")
                     .settingsAnchor("Require \(PasswordConfirmation.biometryName ?? "Passcode") to Type Passwords")
+                Toggle("Press Return After Typing Passwords", isOn: $pressReturnAfterPassword)
+                    .accessibilityIdentifier("settings.passwordPressReturn")
+                    .settingsAnchor("Press Return After Typing Passwords")
                 Toggle("Unlock Computers Automatically", isOn: $unlocksAutomatically)
                     .accessibilityIdentifier("settings.unlockAutomatically")
                     .settingsAnchor("Unlock Computers Automatically")
+            } footer: {
+                Text("Turn off Press Return to choose a button such as Always Allow in Keychain prompts. Lock screens still submit automatically.")
             }
 
             Section {
@@ -985,7 +991,7 @@ extension HelpScreen {
     private static let logInGesture = "long-press the Mac in the list"
     private static let listMenuAction = "long-press a computer in the list"
     private static let infoTitle = "Info"
-    private static let infoAnswer = "Long-press a computer in the list and choose Info for its live status, quick actions (Connect, Open a Window and Trackpad & Keyboard for a Mac, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when \(LocalDevice.this) paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
+    private static let infoAnswer = "Long-press a computer in the list and choose Info for its live status, quick actions (Connect, Open a Window for a Mac, Trackpad & Keyboard, Send Files, and Check Connection), and its details: how it connects and is encrypted, its addresses, how and when \(LocalDevice.this) paired, its identity, model, iCloud sync, and when you last connected. Check Connection tries every route at once — Local Network, Private Address, Tailscale, and Screen Sharing on a Mac — with round-trip times and a one-line summary."
     private static let openWindowPlace = "from its menu in the list or on its Info page"
     private static let openWindowResizeNote = "Tap Resize to Fit in the session panel to size the remote Mac window to \(LocalDevice.this) when that app allows resizing."
     private static let appAudioPlace = "the session panel"
@@ -1011,7 +1017,7 @@ extension HelpScreen {
                 FAQEntry("Trackpad or Direct Touch?",
                          "Trackpad moves the pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap; swipe with one finger to scroll, or touch and hold to drag (turn off One-Finger Scroll in Direct Touch to drag with a swipe instead). Switch with Touch in the session panel or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
                 FAQEntry("How do I right-click or middle-click?",
-                         "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control. On a Mac with macOS 27 and the newest Casement Host, Mac Touchscreen hands your fingers to the Mac itself: touch and hold for the menu, drag a window by its title bar, pinch to zoom."),
+                         "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control. On a Mac with macOS 27 or a Windows PC with the newest Casement Host, Native Touch hands your fingers to the computer itself: touch and hold for the menu, scroll natively, drag a window by its title bar, pinch to zoom."),
                 FAQEntry("How do I switch apps on the Mac?",
                          "Tap Apps in the control strip (the small stack of icons) to see every app open on the Mac, the one in front marked with a dot. Tap one to bring it forward, or touch and hold it to hide or quit it. If you've taken Apps off the strip, it's in the \(sessionPlace) too. To have each window you switch to fill the Mac's screen, turn on Fill Windows in the \(sessionPlace) or the Mac's settings in Casement; Casement Host puts the windows back when you turn it off or disconnect."),
                 FAQEntry("Why doesn't the keyboard come up when I tap a text field?",
@@ -1019,7 +1025,7 @@ extension HelpScreen {
                 FAQEntry("Can I use a monitor or TV?",
                          "Yes. During a session, plug this device into a display or choose a TV in Screen Mirroring: the computer fills the display at its own shape and size (with Virtual Display on for a Mac), and this device becomes its trackpad and keyboard. Unplug it and the picture comes back. A hardware keyboard types and hides the on-screen keys; on iPad a mouse moves the computer's pointer. Turn it off in Settings → External Display. An iPad that extends its desktop with Stage Manager doesn't need this: drag the session's window onto the display."),
                 FAQEntry("What does Trackpad & Keyboard do?",
-                         "It turns \(LocalDevice.this) into a Mac's trackpad and keyboard with no picture — handy when you can already see the Mac's display. Long-press a Mac in the list and choose Trackpad & Keyboard (it's on its Info page too) to show a trackpad, an on-screen Mac keyboard, or both. A hardware keyboard works through it, and on iPad a mouse does too. It doesn't take the screen away from another device."),
+                         "It turns \(LocalDevice.this) into a Mac or PC's trackpad and keyboard with no picture — handy when you can already see the computer's display, or while watching it on an iPad. Long-press a computer in the list and choose Trackpad & Keyboard (it's on its Info page too) to show a trackpad, a keyboard, or both. Portrait iPhone defaults to System Keyboard (with QuickPath swipe typing, autocorrect, and Casement's modifier and shortcut row above it), while wider screens default to Mac Keys (or PC Keys). Tap the selected keyboard or both button again, long-press it, or open the session panel to switch styles. A hardware keyboard works through it, and on iPad a mouse does too. It doesn't take the screen away from another device."),
                 FAQEntry("Can I use a mouse with my iPhone?",
                          "Yes, through AssistiveTouch. Settings → Controls → Mouse → Set Up a Mouse on iPhone walks through the four switches, and lists what each button does in a session."),
                 FAQEntry("What do three-finger swipes do?",
@@ -1034,7 +1040,7 @@ extension HelpScreen {
                 FAQEntry("Why can't I type into a password box?",
                          "macOS turns on Secure Event Input whenever a password field has focus, at the lock screen, or when Terminal's Secure Keyboard Entry is on. While it's on, macOS drops keystrokes from apps, and Casement shows a banner. Your saved password still gets through: tap Type Password and Casement types it using the Mac's own Screen Sharing, which macOS allows. Anything else you type waits until the field loses focus."),
                 FAQEntry("How does Type Password type into password fields?",
-                         "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password and Return, then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
+                         "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password (and Return, unless you turn off Press Return After Typing Passwords in Settings → Privacy & Security), then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
                          "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
                 FAQEntry("Can I make my own keyboard shortcuts?",
@@ -1045,8 +1051,8 @@ extension HelpScreen {
                          "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, the microphone, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
                 FAQEntry("Can I dictate to the Mac?",
                          "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Dictation (handy for a PC, which has no engine of its own). The microphone button on the dictation panel mutes and unmutes without losing your words, the language button picks what you're speaking (remembered on this device), and Undo, right after Send, takes the text back off the computer and back into the panel to fix. Choose the Mac or this device with Transcribe in Settings → Dictation. Audio is only used for that one transcript and isn't kept."),
-                FAQEntry("Can I use this device's microphone live in apps on my Mac?",
-                         "Yes. In a desktop Mac session, open the session panel (⋯) and tap Live Mic. Your microphone streams live into Casement Microphone on the Mac without changing the Mac's default input or output device—install it once in Casement Host Settings → Dictation. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
+                FAQEntry("Can I use this device's microphone live in apps on my Mac or PC?",
+                         "Yes. In a desktop session, open the session panel (⋯) and tap Live Mic. On a Mac, your microphone streams live into Casement Microphone without changing the Mac's default input or output device—install it once in Casement Host Settings → Dictation. On a Windows PC, pick a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) in Casement Host Settings to receive the audio. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
                 dictationHistoryEntry,
     ]
     #endif

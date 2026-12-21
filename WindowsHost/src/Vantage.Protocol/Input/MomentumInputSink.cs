@@ -88,6 +88,13 @@ public sealed class MomentumInputSink : IInputSink
     public void Key(KeyEvent keyEvent) => _inner.Key(keyEvent);
 
     /// <inheritdoc />
+    public void Touch(TouchEvent touchEvent)
+    {
+        if (touchEvent.Contacts.Any(c => c.Phase == TouchPhase.Down)) StopGlide();
+        _inner.Touch(touchEvent);
+    }
+
+    /// <inheritdoc />
     public void Text(string text) => _inner.Text(text);
 
     /// <inheritdoc />
