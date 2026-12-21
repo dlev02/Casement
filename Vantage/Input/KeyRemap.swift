@@ -7,16 +7,23 @@ import VantageCore
 /// the keys a keyboard sends: the iPad's hardware keyboard (`InputController.key(hidUsage:…)`)
 /// and the Mac client's `KeyTranslator`. Control-strip modifiers (labelled Ctrl, Alt and Win on
 /// a PC) and `HostShortcut`s are sent as written and never pass through it.
+///
+/// For a Mac, "⌥Tab and ⌥Space send ⌘Tab and ⌘Space" (`optionTabSendsCommand`, on unless
+/// turned off): iPadOS keeps ⌘Tab and ⌘Space for itself, so they never reach the Mac. The keys
+/// themselves are rewritten by `OptionTabCommand`, which `InputController` runs.
 nonisolated struct KeyRemap: Hashable, Sendable {
     var swapsCommandAndControl = false
+    var optionTabSendsCommand = false
 
     static let none = KeyRemap()
     static let commandAsControl = KeyRemap(swapsCommandAndControl: true)
 
-    /// A saved device's setting: on for a PC unless turned off, never for a Mac (whose own
-    /// "Swap ⌘ and ⌃" on the Mac client is a separate, global setting).
-    static func forHost(_ platform: HostPlatform?, commandSendsControl: Bool?) -> KeyRemap {
-        guard platform == .windows else { return .none }
+    /// A saved device's settings. "⌘ acts as Ctrl": on for a PC unless turned off, never for a
+    /// Mac (whose own "Swap ⌘ and ⌃" on the Mac client is a separate, global setting).
+    /// "⌥Tab sends ⌘Tab": a Mac's only, on unless turned off. Only the iPad's hardware keyboard
+    /// path (`InputController.key(hidUsage:…)`) applies it.
+    static func forHost(_ platform: HostPlatform?, commandSendsControl: Bool?, optionTabSendsCommand: Bool? = nil) -> KeyRemap {
+        guard platform == .windows else { return KeyRemap(optionTabSendsCommand: optionTabSendsCommand ?? true) }
         return (commandSendsControl ?? true) ? .commandAsControl : .none
     }
 

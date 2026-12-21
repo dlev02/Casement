@@ -51,6 +51,7 @@ struct AddDeviceSheet: View {
     /// Save tests a new private address first (`PrivateAddressTest`).
     @State private var addressTest: AddressTest = .idle
     @State private var commandSendsControl = true
+    @State private var optionTabSendsCommand = true
     /// Save clears the remembered host key.
     @State private var forgetsIdentity = false
     /// Kept here and saved with the rest, so Cancel also discards a controls change.
@@ -386,6 +387,11 @@ struct AddDeviceSheet: View {
                 if isPC {
                     Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
                 }
+                #if !os(macOS) // iPadOS keeps ⌘Tab and ⌘Space; a Mac client's keyboard isn't remapped
+                if !isPC {
+                    Toggle("⌥Tab and ⌥Space Send ⌘Tab and ⌘Space", isOn: $optionTabSendsCommand)
+                }
+                #endif
                 #if os(macOS)
                 LabeledContent("Control Strip") {
                     HStack(spacing: 10) {
@@ -405,6 +411,9 @@ struct AddDeviceSheet: View {
             } header: {
                 Text("Controls")
             } footer: {
+                if !isPC, optionTabSendsCommand {
+                    Text("Option with Tab or Space presses ⌘ on the Mac, for its app switcher and ⌘Space. Option with any other key is Option.")
+                }
                 if isPC {
                     Text(commandSendsControl
                          ? "⌘ presses Ctrl and Control presses the Windows key, so ⌘C and ⌘V work as on a Mac."
@@ -578,6 +587,9 @@ struct AddDeviceSheet: View {
         #endif
         device.controlStrip = controlStrip
         if isPC { device.commandSendsControl = commandSendsControl }
+        #if !os(macOS)
+        if !isPC { device.optionTabSendsCommand = optionTabSendsCommand ? nil : false }
+        #endif
     }
 
     /// The saved account and password, which only a Mac uses (through its Screen Sharing).
@@ -649,6 +661,7 @@ struct AddDeviceSheet: View {
         follow(&privateAddress) { $0.privateAddress ?? "" }
         follow(&controlStrip) { $0.controlStrip }
         follow(&commandSendsControl) { $0.commandSendsControl ?? true }
+        follow(&optionTabSendsCommand) { $0.optionTabSendsCommand != false }
         filledFrom = fresh
     }
 
@@ -675,6 +688,7 @@ struct AddDeviceSheet: View {
         privateAddress = existing.privateAddress ?? ""
         controlStrip = existing.controlStrip
         commandSendsControl = existing.commandSendsControl ?? true
+        optionTabSendsCommand = existing.optionTabSendsCommand != false
     }
 
     private func save(testingPrivateAddress: Bool = true) {

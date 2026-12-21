@@ -32,11 +32,11 @@ import VantageCore
         #expect(KeyRemap.forHost(.windows, commandSendsControl: nil) == .commandAsControl)
         #expect(KeyRemap.forHost(.windows, commandSendsControl: true) == .commandAsControl)
         #expect(KeyRemap.forHost(.windows, commandSendsControl: false) == .none)
-        #expect(KeyRemap.forHost(.macOS, commandSendsControl: true) == .none)
-        #expect(KeyRemap.forHost(nil, commandSendsControl: nil) == .none)
+        #expect(KeyRemap.forHost(.macOS, commandSendsControl: true).swapsCommandAndControl == false)
+        #expect(KeyRemap.forHost(nil, commandSendsControl: nil).swapsCommandAndControl == false)
         #expect(SavedDevice(name: "PC", host: "pc", os: "Windows").keyRemap == .commandAsControl)
         #expect(SavedDevice(name: "PC", host: "pc", os: "windows", commandSendsControl: false).keyRemap == .none)
-        #expect(SavedDevice(name: "Mac", host: "mac").keyRemap == .none)
+        #expect(SavedDevice(name: "Mac", host: "mac").keyRemap.swapsCommandAndControl == false)
     }
 
     /// The iPad's hardware keyboard: the key code is swapped, the modifiers go as the caller

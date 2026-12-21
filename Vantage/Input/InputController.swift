@@ -48,9 +48,14 @@ final class InputController {
     /// pointer is. Moves go as `moveBy` deltas (with acceleration, so a phone-sized pad still
     /// crosses a big display) and the host clicks wherever its pointer is.
     var relativeOnly = false
-    /// "⌘ acts as Ctrl" for a PC. Applies to the hardware keyboard only: callers pass modifiers
-    /// already remapped (`keyRemap.modifiers`) with the strip's sticky ones added as they are.
-    var keyRemap = KeyRemap.none
+    /// "⌘ acts as Ctrl" for a PC, "⌥Tab sends ⌘Tab" for a Mac. Applies to the hardware keyboard
+    /// only: callers pass modifiers already remapped (`keyboardModifiers`) with the strip's
+    /// sticky ones added as they are.
+    var keyRemap = KeyRemap.none {
+        didSet { if !keyRemap.optionTabSendsCommand { releaseRemappedKeys() } }
+    }
+    /// ⌥Tab and ⌥Space as ⌘Tab and ⌘Space, while `keyRemap` says so.
+    private var optionTab = OptionTabCommand()
     /// Three-finger swipes on the trackpad send the host's Spaces and Mission Control shortcuts
     /// (Settings → Controls).
     var threeFingerSwipes = true
@@ -528,13 +533,26 @@ final class InputController {
     func key(hidUsage: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
         guard let keyCode = HIDKeyMap.virtualKey(forHIDUsage: hidUsage) else { return }
         flushPendingMoves()
-        send?(.keyEvent(KeyEvent(keyCode: keyRemap.keyCode(keyCode), isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
+        let event = KeyEvent(keyCode: keyRemap.keyCode(keyCode), isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)
+        for event in keyRemap.optionTabSendsCommand ? optionTab.events(for: event) : [event] {
+            send?(.keyEvent(event))
+        }
     }
 
     /// A key by macOS virtual key code, the wire's own format (the Mac client's `NSEvent.keyCode`).
     func keyCode(_ keyCode: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
         flushPendingMoves()
         send?(.keyEvent(KeyEvent(keyCode: keyCode, isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
+    }
+
+    /// The keyboard's modifiers as the computer should see them (`keyRemap`).
+    func keyboardModifiers(_ modifiers: KeyModifiers) -> KeyModifiers {
+        optionTab.modifiers(keyRemap.modifiers(modifiers))
+    }
+
+    /// Lets go on the computer of any key the remap holds down of its own (⌘ held for ⌥Tab).
+    func releaseRemappedKeys() {
+        for event in optionTab.release() { send?(.keyEvent(event)) }
     }
 
     /// Sends a modifier key as a discrete press+release (for the on-screen modifier strip acting
