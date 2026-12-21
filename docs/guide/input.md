@@ -350,14 +350,22 @@ the grant and target after any Accessibility call that can block.
   with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
   pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
 - **System Keyboard in `TabletopDeck`** (`TabletopKeyboardStyle`, `vantage.tabletopKeyboardStyle`):
-  whenever keyboard or both is shown on the deck (iPhone Duo tabletop, Trackpad & Keyboard, or
-  external display) with no hardware keyboard attached, a capsule toggle switches between **Mac Keys**
-  (**PC Keys** on Windows — the custom five-row `TabletopKeyboard`) and **System** (the native iOS
-  keyboard backed by `RemoteKeyboardField` with `allowsAutocorrection = true` for QuickPath swipe
-  typing, autocorrect, spell checking, and inline predictions, keeping smart quotes/dashes off, and
-  with `KeyRowAccessory` above it on iPhone). Switching to `.system` in `.keyboard` or `.both` raises
-  the keyboard; dismissing it leaves a `"Show Keyboard"` button (`deck.showSystemKeyboard`) rather
-  than reopening automatically. Switching to `.trackpad` or `.macKeys`, or disappearing, dismisses it.
+  defaults to **System Keyboard** on a portrait compact screen (portrait iPhone) and **Mac Keys**
+  (**PC Keys** on Windows — the custom five-row `TabletopKeyboard`) on wider decks (landscape iPhone,
+  iPhone Duo tabletop, iPad); an empty/unset default keeps the smart default, while an explicit choice
+  persists `"system"` or `"macKeys"`. Whenever keyboard or both is shown on the deck with no hardware
+  keyboard attached, the control strip drops Keyboard, modifiers, Escape, Tab, and Collapse (when
+  expanded) to share one compact top row with the horizontal mode picker; tapping the already-selected
+  Keyboard or Both button opens a native `Menu` (`deck.keyboardStyle`) to switch between **System
+  Keyboard** and **Mac Keys** / **PC Keys** (with checkmarks), long-pressing a non-selected Keyboard or
+  Both button opens the same menu, and the session panel (`•••`) shows a segmented **Keyboard Style**
+  picker (`session.panel.keyboardStyle`) whenever on a deck. **System Keyboard** uses
+  `RemoteKeyboardField` with `allowsAutocorrection = true` (QuickPath swipe typing, autocorrect,
+  spell checking, and inline predictions; smart quotes/dashes off) and `darkAppearance = true` to
+  match the black session canvas, with `KeyRowAccessory` above it on iPhone. Switching to `.system`
+  in `.keyboard` or `.both` raises the keyboard; dismissing it leaves a `"Show Keyboard"` button
+  (`deck.showSystemKeyboard`) rather than reopening automatically. Switching to `.trackpad` or
+  `.macKeys`, or disappearing, dismisses it.
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a

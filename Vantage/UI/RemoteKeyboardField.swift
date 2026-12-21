@@ -14,12 +14,15 @@ struct RemoteKeyboardField: UIViewRepresentable {
     var accessory: AnyView?
     /// Enables native QuickPath swipe typing, autocorrection, spell checking, and inline predictions.
     var allowsAutocorrection = false
+    /// Uses dark keyboard chrome to match the session canvas.
+    var darkAppearance = false
 
     func makeUIView(context: Context) -> RemoteKeyboardView { RemoteKeyboardView() }
 
     func updateUIView(_ view: RemoteKeyboardView, context: Context) {
         view.setAccessoryContent(accessory)
         view.allowsAutocorrection = allowsAutocorrection
+        view.darkAppearance = darkAppearance
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
@@ -92,6 +95,16 @@ final class RemoteKeyboardView: UIView, UITextInput {
             }
         }
     }
+    var darkAppearance = false {
+        didSet {
+            guard darkAppearance != oldValue else { return }
+            keyboardAppearance = darkAppearance ? .dark : .default
+            if isFirstResponder {
+                reloadInputViews()
+            }
+        }
+    }
+    var keyboardAppearance: UIKeyboardAppearance = .default
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var spellCheckingType: UITextSpellCheckingType = .no

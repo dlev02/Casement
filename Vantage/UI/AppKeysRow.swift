@@ -62,12 +62,17 @@ struct AppKeysRow: View {
             .padding(2)
             .glassEffect(.regular.interactive(), in: .capsule)
 
-            ScrollView(.horizontal) { keyStrip.padding(2) }
-                .scrollIndicators(.hidden)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(rowLabel)
-                .accessibilityIdentifier("session.appKeys")
+            ViewThatFits(in: .horizontal) {
+                keyStrip.padding(2)
+                ScrollView(.horizontal) { keyStrip.padding(2) }
+                    .scrollIndicators(.hidden)
+            }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(rowLabel)
+            .accessibilityIdentifier("session.appKeys")
+
+            Spacer(minLength: 0)
 
             if model.input.viewport.visibleRange != nil {
                 ViewportMinimap(model: model, maxWidth: 56, maxHeight: 36)
@@ -197,7 +202,11 @@ struct AppKeysRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(AppKeyButtonStyle(isActive: isOn))
-        .accessibilityLabel(host == .windows && modifier == .command ? "Windows Key" : label)
+        .accessibilityLabel(
+            host == .windows
+                ? (modifier == .option ? "Alt" : modifier == .command ? "Windows" : label)
+                : label
+        )
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .haptic(trigger: isOn) { _, on in on ? .latch : .unlatch }

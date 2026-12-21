@@ -63,6 +63,9 @@ struct ControlStrip: View {
     /// shortcuts they send. Nil (the default layout's preview) shows the Mac's names.
     var host: HostPlatform?
     var isWindowSession = false
+    /// Whether the collapse/expand button sits at the trailing end of the strip (always on in
+    /// floating sessions; omitted on a deck while a keyboard is showing to keep one compact row).
+    var showsCollapseButton = true
     /// A picture of the strip for the controls editor: plain glass, and nothing for VoiceOver
     /// (the editor describes it instead).
     var isPreview = false
@@ -190,7 +193,7 @@ struct ControlStrip: View {
                 itemView(item)
             }
             sessionMenu
-            collapseButton
+            if showsCollapseButton { collapseButton }
         }
         .padding(4)
     }
@@ -218,7 +221,7 @@ struct ControlStrip: View {
             case .shortcut(let id): known[id].map(StripSlot.shortcut)
             }
         }
-        return places + [.menu, .collapse]
+        return showsCollapseButton ? places + [.menu, .collapse] : places + [.menu]
     }
 
     private static let pillSpacing: CGFloat = 8
