@@ -10,7 +10,7 @@ struct DisplaySizeTests {
         for phone in [Viewport(widthPoints: 402, heightPoints: 778, scale: 3), Viewport(widthPoints: 788, heightPoints: 371, scale: 3)] {
             var shorts: [Double] = []
             for size in DisplaySize.allCases {
-                let asked = size.applied(to: phone)
+                let asked = size.applied(to: phone, on: .macOS)
                 let short = min(asked.widthPoints, asked.heightPoints), long = max(asked.widthPoints, asked.heightPoints)
                 shorts.append(short)
                 // Even points at or above the floor and under the 2560-point cap: what the Mac's
@@ -28,9 +28,19 @@ struct DisplaySizeTests {
 
     @Test func largerScreensKeepTheirFactors() {
         let iPad = Viewport(widthPoints: 1210, heightPoints: 834, scale: 2)
-        #expect(DisplaySize.standard.applied(to: iPad) == iPad)
-        let larger = DisplaySize.larger.applied(to: iPad), more = DisplaySize.moreSpace.applied(to: iPad)
+        #expect(DisplaySize.standard.applied(to: iPad, on: .macOS) == iPad)
+        let larger = DisplaySize.larger.applied(to: iPad, on: .macOS), more = DisplaySize.moreSpace.applied(to: iPad, on: .macOS)
         #expect(larger.widthPoints == 968 && larger.heightPoints == 667 && abs(larger.scale - 2.5) < 1e-9)
         #expect(more.widthPoints == 1513 && more.heightPoints == 1043 && abs(more.scale - 1.6) < 1e-9)
+    }
+
+    /// An iPad Pro 13-inch in iPadOS More Space (1600 × 1200 points for a 2752 × 2064 panel):
+    /// Default asks a Mac for the panel's pixels at 2×, not 3200 × 2400; a PC keeps the points.
+    @Test func defaultAsksAMacForTheDevicesOwnPixels() {
+        let iPad = Viewport(widthPoints: 1600, heightPoints: 1200, scale: 1.72)
+        let asked = DisplaySize.standard.applied(to: iPad, on: .macOS)
+        #expect(asked == Viewport(widthPoints: 1376, heightPoints: 1032, scale: 2))
+        #expect(asked.pixelWidth == iPad.pixelWidth && asked.pixelHeight == iPad.pixelHeight)
+        #expect(DisplaySize.standard.applied(to: iPad, on: .windows) == iPad)
     }
 }

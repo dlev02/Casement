@@ -140,7 +140,10 @@ struct RemoteSessionLayout: View {
     private var viewportSize: CGSize? { externalScreen?.size ?? tabletop?.picture.size ?? phonePictureArea?.size ?? screenSize }
     private var measuredViewport: Viewport? {
         #if os(iOS)
-        let scale = externalScreen?.scale ?? displayScale
+        // The panel's own scale: in iPadOS More Space `displayScale` stays 2 while the panel is
+        // 1.72× (`nativeScale`), so 2 would overstate its pixels by 35%.
+        let panelScale = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.screen.nativeScale }.first
+        let scale = externalScreen?.scale ?? panelScale ?? displayScale
         #else
         let scale = displayScale
         #endif

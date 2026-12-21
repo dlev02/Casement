@@ -935,7 +935,7 @@ final class ScreenSessionModel {
     var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
 
     /// The viewport the computer is asked to fit: this device's, scaled by Display Size.
-    var requestedViewport: Viewport { isWindowSession ? viewport : displaySize.applied(to: viewport) }
+    var requestedViewport: Viewport { isWindowSession ? viewport : displaySize.applied(to: viewport, on: hostPlatform) }
 
     /// Display Size offers itself while the computer fits its display to this device.
     var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }

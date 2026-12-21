@@ -256,7 +256,8 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
     /// so the pixels stay the same. A phone (short side under `phoneFloor`) is scaled to
     /// `phoneShortSide` in its own shape instead, in even points, with the scale brought down to
     /// keep the pixels.
-    func applied(to viewport: Viewport) -> Viewport {
+    /// On a Mac, Default asks for the device's own pixels (`pixelExact`).
+    func applied(to viewport: Viewport, on host: HostPlatform?) -> Viewport {
         let short = min(viewport.widthPoints, viewport.heightPoints)
         if short > 0, short < Self.phoneFloor {
             let ratio = phoneShortSide / short
@@ -264,9 +265,20 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
             return Viewport(widthPoints: even(viewport.widthPoints * ratio), heightPoints: even(viewport.heightPoints * ratio),
                             scale: viewport.scale / ratio)
         }
-        guard self != .standard else { return viewport }
+        guard self != .standard else { return host == .macOS ? Self.pixelExact(viewport) : viewport }
         return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
                         scale: viewport.scale / factor)
+    }
+
+    /// The device's own pixels from a Mac. The Mac's virtual display is always 2×, so `viewport`
+    /// in points at another scale (an iPad in More Space is 1.72×) would come back as points times
+    /// 2: 3200 × 2400 for a 2752 × 2064 panel, 35% more pixels to encode, send and decode, then
+    /// shrunk to fit. Half the pixels in points at 2× fits exactly. A PC picks its own mode and
+    /// scale for the points it's given, so it keeps them.
+    static func pixelExact(_ viewport: Viewport) -> Viewport {
+        guard viewport.scale != 2, viewport.scale > 0 else { return viewport }
+        return Viewport(widthPoints: (Double(viewport.pixelWidth) / 2).rounded(), heightPoints: (Double(viewport.pixelHeight) / 2).rounded(),
+                        scale: 2)
     }
 }
 
