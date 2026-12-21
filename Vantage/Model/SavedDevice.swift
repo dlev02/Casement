@@ -142,6 +142,10 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// builds' entries decode; syncs with the entry, though a photo itself stays on the device
     /// that chose it (`ComputerCoverStore`).
     var cover: ComputerCover?
+    /// Per-computer Tracking Speed override (0.5…3.0). Nil uses Settings → Controls → Tracking Speed.
+    var trackpadSensitivity: Double?
+    /// Per-computer Scrolling Speed override (0.5…2.0). Nil uses Settings → Controls → Scrolling Speed.
+    var scrollSpeed: Double?
 
     /// The private address as host and port, nil when none is saved or it doesn't parse.
     var privateEndpoint: ConnectionAddress? {
@@ -184,7 +188,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil, trackpadSensitivity: Double? = nil, scrollSpeed: Double? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -205,6 +209,8 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.privateAddress = privateAddress
         self.model = model
         self.cover = cover
+        self.trackpadSensitivity = trackpadSensitivity
+        self.scrollSpeed = scrollSpeed
     }
 }
 

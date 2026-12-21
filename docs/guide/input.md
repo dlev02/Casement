@@ -231,7 +231,9 @@ the grant and target after any Accessibility call that can block.
   middle; `ScrollSpeed`): applied in `InputController.scroll`, the one path every client's scrolls
   take (iPhone, iPad, Vision Pro, the Mac's `ScrollTranslator`), to deltas and the flick's velocity;
   away from 1× whole lines and pixels carry their fraction to the next event, because the host
-  rounds each scroll (`MouseInputTests`). All four are read with the other pointer settings
+  rounds each scroll (`MouseInputTests`). Each saved computer can also override Tracking Speed and
+  Scrolling Speed in Edit Computer → Controls → Speeds (`SavedDevice.trackpadSensitivity` /
+  `SavedDevice.scrollSpeed`, nil = follow Settings → Controls). All four are read with the other pointer settings
   (`PointerPreferences`, `ScreenSessionModel.readPreferences`), so a change applies mid-session.
 - **First responder** (`RemoteInteractionView.canBecomeFirstResponder`, iOS): the picture takes
   first responder only while a hardware keyboard is connected (`GCKeyboard.coalesced`, and not with

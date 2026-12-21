@@ -250,6 +250,7 @@ final class ScreenSessionModel {
     private(set) var keyboardForTextFields = true
     private(set) var autoPiPEnabled = true
     private(set) var trackpadSensitivity = InputController.defaultTrackpadSensitivity
+    private(set) var globalPointerPreferences = PointerPreferences()
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
     private(set) var defaultStripLayout = ControlStripLayout.platformStandard
@@ -402,6 +403,14 @@ final class ScreenSessionModel {
     var keyRemap: KeyRemap { KeyRemap.forHost(hostPlatform, commandSendsControl: savedDevice.commandSendsControl) }
     /// This computer's saved Natural Scrolling (an edit mid-session applies).
     var naturalScroll: Bool { savedDevice.naturalScroll }
+    /// Effective Tracking Speed: this computer's override, else the global Controls setting.
+    var effectiveTrackpadSensitivity: Double { savedDevice.trackpadSensitivity ?? trackpadSensitivity }
+    /// Effective pointer preferences, substituting this computer's Scrolling Speed override when set.
+    var effectivePointerPreferences: PointerPreferences {
+        var prefs = globalPointerPreferences
+        if let speed = savedDevice.scrollSpeed { prefs.scrollSpeed = ScrollSpeed.clamped(speed) }
+        return prefs
+    }
     /// This computer's own control strip if it has one, else the default, less what this device
     /// or the host can't use. Edits made mid-session (or synced in) show up straight away.
     var stripItems: [StripItem] {
@@ -505,7 +514,8 @@ final class ScreenSessionModel {
         applySavedChoices()
         input.mode = touchMode
         input.naturalScroll = naturalScroll
-        input.trackpadSensitivity = trackpadSensitivity
+        input.trackpadSensitivity = effectiveTrackpadSensitivity
+        input.preferences = effectivePointerPreferences
         input.keyRemap = keyRemap
         input.moveCoalescingInterval = .milliseconds(8)
         refreshSavedSignIn()
@@ -2533,6 +2543,8 @@ final class ScreenSessionModel {
         }
         watch({ $0.hostPlatform }) { model, platform in model.input.hostPlatform = platform }
         watch({ $0.naturalScroll }) { model, natural in model.input.naturalScroll = natural }
+        watch({ $0.effectiveTrackpadSensitivity }) { model, speed in model.input.trackpadSensitivity = speed }
+        watch({ $0.effectivePointerPreferences }) { model, prefs in model.input.preferences = prefs }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
         watch({ $0.displaySize }) { model, _ in
@@ -2841,7 +2853,7 @@ final class ScreenSessionModel {
         if sensitivity != readDefaults.trackpadSensitivity {
             readDefaults.trackpadSensitivity = sensitivity
             trackpadSensitivity = sensitivity
-            input.trackpadSensitivity = sensitivity
+            input.trackpadSensitivity = effectiveTrackpadSensitivity
         }
         let textFieldKeyboard = defaults.object(forKey: Self.keyboardForTextFieldsKey) as? Bool ?? true
         if textFieldKeyboard != readDefaults.keyboardForTextFields {
@@ -2870,7 +2882,8 @@ final class ScreenSessionModel {
         let pointer = PointerPreferences.read(from: defaults)
         if pointer != readDefaults.pointer {
             readDefaults.pointer = pointer
-            input.preferences = pointer
+            globalPointerPreferences = pointer
+            input.preferences = effectivePointerPreferences
         }
         let keyboard = defaults.string(forKey: Self.keyboardModeKey).flatMap(SoftwareKeyboardMode.init(rawValue:)) ?? .unicode
         if keyboard != readDefaults.keyboardMode {

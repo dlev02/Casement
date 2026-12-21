@@ -17,11 +17,16 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <summary>Wheel units per discrete line (<c>WHEEL_DELTA</c>).</summary>
     public const int WheelDelta = 120;
 
-    /// <summary>Trackpad points per wheel notch: <c>deltaY × 120 / 48</c> wheel units per point.</summary>
-    public const double PointsPerNotch = 48;
+    /// <summary>
+    /// Trackpad points per wheel notch: <c>deltaY × 120 / 96</c> wheel units per point.
+    /// Windows turns one wheel notch into ~96–100 CSS px (3 lines), so 96 points per notch matches
+    /// macOS's 1:1 point-to-pixel continuous scroll rather than scrolling twice as fast.
+    /// </summary>
+    public const double PointsPerNotch = 96;
 
 
     private readonly IInputInjector _injector;
+    private readonly ITouchInjector? _touchInjector;
     private readonly ILogger _log;
     private readonly Func<bool>? _isSearchOpen;
     /// <summary>Keys whose press was sent as something else (Win S closing Search); their repeats and release are dropped.</summary>

@@ -177,8 +177,8 @@ public class ScrollMomentumTests
     }
 
     /// <summary>
-    /// The glide goes through the translator's continuous-scroll conversion (2.5 wheel units a point)
-    /// with the remainder carried, so a slow tail of single points still comes out as 2 then 3 units.
+    /// The glide goes through the translator's continuous-scroll conversion (1.25 wheel units a point)
+    /// with the remainder carried, so a slow tail of single points still comes out as 1 then 2 units.
     /// Continuous deltas go out negated (the Mac host's signs), so the units are negative here.
     /// </summary>
     [Fact]
@@ -186,15 +186,15 @@ public class ScrollMomentumTests
     {
         var sent = new List<InputAction>();
         var rig = new Rig(inner: new WindowsInputTranslator(new Recorder(sent), NullLogger.Instance));
-        rig.Sink.Scroll(Flick(0, 400) with { DeltaY = 0.2f }); // 0.5 units, carried into the glide
+        rig.Sink.Scroll(Flick(0, 400) with { DeltaY = 0.4f }); // 0.5 units, carried into the glide
         rig.Run(4);
         Assert.All(sent, a => Assert.Equal(InputActionType.Wheel, a.Type));
         Assert.All(sent, a => Assert.True(a.WheelDelta is < 0 and > -WindowsInputTranslator.WheelDelta, $"{a.WheelDelta}"));
-        var points = Glide(0, 400).Sum(f => f.DeltaY) + 0.2;
-        Assert.Equal(-(int)Math.Truncate(points * 120 / 48), sent.Sum(a => a.WheelDelta));
+        var points = Glide(0, 400).Sum(f => f.DeltaY) + 0.4;
+        Assert.Equal(-(int)Math.Truncate(points * WindowsInputTranslator.WheelDelta / WindowsInputTranslator.PointsPerNotch), sent.Sum(a => a.WheelDelta));
         var tail = sent.TakeLast(6).Select(a => a.WheelDelta).ToList();
+        Assert.Contains(-1, tail);
         Assert.Contains(-2, tail);
-        Assert.Contains(-3, tail);
     }
 
     [Fact]

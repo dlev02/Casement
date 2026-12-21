@@ -121,6 +121,48 @@ struct NaturalScrollingSettings: View {
     }
 }
 
+/// Per-computer Tracking Speed and Scrolling Speed overrides (Edit Computer → Controls → Speeds).
+/// Nil values follow the global sliders in Settings → Controls → Trackpad.
+struct ComputerSpeedSettings: View {
+    let name: String
+    @Binding var trackpadSensitivity: Double?
+    @Binding var scrollSpeed: Double?
+    @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var defaultSensitivity = InputController.defaultTrackpadSensitivity
+    @AppStorage(ScrollSpeed.defaultsKey) private var defaultScrollSpeed = ScrollSpeed.standard
+
+    private var effectiveSensitivity: Double { trackpadSensitivity ?? defaultSensitivity }
+    private var effectiveScrollSpeed: Double { scrollSpeed ?? defaultScrollSpeed }
+    private var usesDefaults: Bool { trackpadSensitivity == nil && scrollSpeed == nil }
+
+    var body: some View {
+        Form {
+            Section {
+                SpeedSlider(title: "Tracking Speed",
+                            value: Binding(get: { effectiveSensitivity },
+                                           set: { trackpadSensitivity = ($0 * 10).rounded() / 10 }),
+                            range: 0.5...3,
+                            spokenValue: "\(effectiveSensitivity.formatted(.number.precision(.fractionLength(1)))) times")
+                    .accessibilityIdentifier("editComputer.trackingSpeed")
+                SpeedSlider(title: "Scrolling Speed",
+                            value: Binding(get: { ScrollSpeed.sliderValue(for: effectiveScrollSpeed) },
+                                           set: { scrollSpeed = ScrollSpeed.speed(forSliderValue: $0) }),
+                            range: ScrollSpeed.sliderRange,
+                            spokenValue: "\(effectiveScrollSpeed.formatted(.number.precision(.fractionLength(0...2)))) times")
+                    .accessibilityIdentifier("editComputer.scrollingSpeed")
+                Button("Use Default Speeds") {
+                    trackpadSensitivity = nil
+                    scrollSpeed = nil
+                }
+                .disabled(usesDefaults)
+                .accessibilityIdentifier("editComputer.resetSpeeds")
+            } footer: {
+                Text("Overrides Tracking Speed and Scrolling Speed in Settings → Controls for \(name) only.")
+            }
+        }
+        .navigationTitle("Speeds")
+    }
+}
+
 /// Settings → External Display: a display connected by cable or AirPlay shows the computer at the
 /// display's own shape and size while this device becomes its trackpad and keyboard.
 struct ExternalDisplaySettings: View {
