@@ -237,6 +237,11 @@ final class ScreenSessionModel {
     /// text field just after a tap (`TextFocusKeyboard`); the layout applies each new one.
     private(set) var keyboardRequest: KeyboardRequest?
     @ObservationIgnored private var textFocusKeyboard = TextFocusKeyboard()
+    /// Where the active single-finger touch or button press began (display points), so a swipe,
+    /// drag or multi-touch gesture cancels `textFocusKeyboard`'s tap window instead of popping up
+    /// the software keyboard mid-scroll.
+    @ObservationIgnored private var activePressOrigin: (touchID: UInt8?, point: CGPoint)?
+    private static let tapSlop: Double = 14
     @ObservationIgnored private var isKeyboardShown = false
     /// What this connection last told the computer (`sendWindowOptions`).
     @ObservationIgnored private var sentWindowOptions: WindowOptions?
@@ -2271,19 +2276,58 @@ final class ScreenSessionModel {
     /// taken back any more, and the offers for the moment just past go away.
     private func inputSent(_ message: Message) {
         switch message {
-        case .pointerEvent(let event) where event.action == .down:
-            textFocusKeyboard.notePress(at: .now)
-        case .touchEvent(let event) where event.contacts.contains(where: { $0.phase == .down }):
-            textFocusKeyboard.notePress(at: .now) // a finger landing is a press, as a click is
+        case .scrollEvent:
+            activePressOrigin = nil
+            textFocusKeyboard.clearPress()
+            return
+        case .pointerEvent(let event):
+            switch event.action {
+            case .down:
+                activePressOrigin = (nil, CGPoint(x: Double(event.x), y: Double(event.y)))
+                textFocusKeyboard.notePress(at: .now)
+            case .move:
+                if let origin = activePressOrigin, origin.touchID == nil,
+                   hypot(Double(event.x) - origin.point.x, Double(event.y) - origin.point.y) > Self.tapSlop {
+                    activePressOrigin = nil
+                    textFocusKeyboard.clearPress()
+                }
+                return
+            case .up:
+                if activePressOrigin?.touchID == nil { activePressOrigin = nil }
+                return
+            case .moveBy:
+                return
+            }
+        case .touchEvent(let event):
+            if event.contacts.count > 1 {
+                activePressOrigin = nil
+                textFocusKeyboard.clearPress()
+            } else if let contact = event.contacts.first {
+                switch contact.phase {
+                case .down:
+                    activePressOrigin = (contact.id, CGPoint(x: Double(contact.x), y: Double(contact.y)))
+                    textFocusKeyboard.notePress(at: .now)
+                case .move:
+                    if let origin = activePressOrigin, origin.touchID == contact.id,
+                       hypot(Double(contact.x) - origin.point.x, Double(contact.y) - origin.point.y) > Self.tapSlop {
+                        activePressOrigin = nil
+                        textFocusKeyboard.clearPress()
+                    }
+                case .up:
+                    if activePressOrigin?.touchID == contact.id { activePressOrigin = nil }
+                case .cancel:
+                    activePressOrigin = nil
+                    textFocusKeyboard.clearPress()
+                }
+            }
+            guard event.contacts.contains(where: { $0.phase == .down }) else { return }
         case .keyEvent(let event) where event.mayMoveFocus:
             textFocusKeyboard.notePress(at: .now) // a chord, Escape or Return can move focus in or out of a field
-        case .keyEvent, .textInput, .stylusEvent, .pointerEvent, .touchEvent:
+        case .keyEvent, .textInput, .stylusEvent:
             break
         default:
             return
         }
-        if case .pointerEvent(let event) = message, event.action != .down { return }
-        if case .touchEvent(let event) = message, !event.contacts.contains(where: { $0.phase == .down }) { return }
         if !sendingPasswordStroke, activeTarget != nil {
             switch message {
             case .pointerEvent, .touchEvent: cancelPasswordEntry()

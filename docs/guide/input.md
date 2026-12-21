@@ -296,7 +296,10 @@ the grant and target after any Accessibility call that can block.
   on the picture (a `pointerEvent` or `touchEvent` down passing through `InputController.send`),
   a shortcut/app key (`noteShortcut`), or a modified chord / Escape / Return, never with a
   hardware keyboard (`GCKeyboard.coalesced`), opens the keyboard when focus enters a text field, and
-  closes only a keyboard it opened when focus leaves after the next press or key. Launchers that
+  closes only a keyboard it opened when focus leaves after the next press or key. Swipes, drags
+  past 14 pt tap slop, multi-finger touches, and scrolls cancel the pending press on both client
+  (`ScreenSessionModel.inputSent`) and host (`HostWindowAssist.cancelClick`) so scrolling over a
+  focused text field never reopens a closed keyboard. Launchers that
   immediately expect typing (`HostShortcut.expectsTextInput`: Spotlight/Raycast, PC Search, Windows
   Start) open the keyboard at once through `noteShortcut` without waiting for an Accessibility
   report (and ignore a `textFocus(false)` for that same launcher press, so launching Raycast from an

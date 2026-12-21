@@ -21,7 +21,8 @@ struct RemoteKeyboardField: UIViewRepresentable {
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
         view.wantsKeyboard = isPresented
-        if isPresented, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
+        if !isPresented { view.hasPendingDismiss = false }
+        if isPresented, !view.hasPendingDismiss, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
         else if !isPresented, view.isFirstResponder { view.resignFirstResponder() }
     }
 
@@ -35,6 +36,9 @@ final class RemoteKeyboardView: UIView, UITextInput {
     var onKey: ((UInt16) -> Void)?
     var onDismiss: (() -> Void)?
     var wantsKeyboard = false
+    /// Held while an async `onDismiss` syncs a user-initiated hide (iPadOS hide-keyboard key or
+    /// swipe down) back into SwiftUI's `isPresented`, so an intervening update can't re-raise it.
+    var hasPendingDismiss = false
     private var buffer = SoftwareKeyboardBuffer()
 
     override var canBecomeFirstResponder: Bool { true }
@@ -51,15 +55,24 @@ final class RemoteKeyboardView: UIView, UITextInput {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
-            if SessionKeyboardGate.isInFront(self) { emit(buffer.unmarkText()) }
+            let inFront = SessionKeyboardGate.isInFront(self)
+            if inFront { emit(buffer.unmarkText()) }
             buffer.reset()
+            if inFront, wantsKeyboard, !hasPendingDismiss {
+                hasPendingDismiss = true
+                let dismiss = onDismiss
+                DispatchQueue.main.async { [weak self] in
+                    self?.hasPendingDismiss = false
+                    dismiss?()
+                }
+            }
         }
         return resigned
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, wantsKeyboard { becomeFirstResponder() }
+        if window != nil, wantsKeyboard, !hasPendingDismiss { becomeFirstResponder() }
     }
 
     // MARK: UITextInputTraits

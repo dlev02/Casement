@@ -228,6 +228,9 @@ nonisolated protocol HostWindowAssist: Sendable {
     /// Accessibility's; nil before a display is streamed): focus that moves into a text field just
     /// after counts only if the press landed on that field.
     func clicked(_ holder: ObjectIdentifier, at point: CGPoint?)
+    /// The press turned into a drag, scroll or multi-touch gesture: cancel any pending click focus
+    /// check so swiping over a text field doesn't reopen a closed keyboard.
+    func cancelClick(_ holder: ObjectIdentifier)
     /// The session pressed a key. Clears any earlier click's hit-rect filter so a shortcut right
     /// after a click isn't rejected for landing outside the new field; when `checkFocus` is true
     /// (a modified chord, Escape or Return), re-reads focus once the app handles the key.
@@ -237,6 +240,7 @@ nonisolated protocol HostWindowAssist: Sendable {
 }
 
 extension HostWindowAssist {
+    nonisolated func cancelClick(_ holder: ObjectIdentifier) {}
     nonisolated func keyPressed(_ holder: ObjectIdentifier, checkFocus: Bool) {}
     nonisolated func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
                                       onSnapshot: @escaping @Sendable (WindowButtonsSnapshot) -> Void) async {}
