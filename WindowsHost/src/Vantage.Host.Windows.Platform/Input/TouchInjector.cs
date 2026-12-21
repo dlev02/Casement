@@ -66,7 +66,12 @@ public sealed class WindowsTouchInjector : ITouchInjector
         {
             if (_disposed || _device.IsNull) return;
             Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(contacts.Length, (int)MaxContacts)];
+            Span<(byte Id, int X, int Y, bool Active)> changes = stackalloc (byte, int, int, bool)[frame.Length];
+            var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
+            var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
             var count = 0;
+            var changeCount = 0;
+            var allFreshDown = true;
 
             for (var i = 0; i < frame.Length; i++)
             {
@@ -81,8 +86,9 @@ public sealed class WindowsTouchInjector : ITouchInjector
                         flags = wasActive
                             ? POINTER_FLAGS.POINTER_FLAG_UPDATE | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT
                             : POINTER_FLAGS.POINTER_FLAG_DOWN | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
+                        if (wasActive) allFreshDown = false;
                         pressure = DefaultPressure;
-                        _active[c.Id] = (c.X, c.Y);
+                        changes[changeCount++] = (c.Id, c.X, c.Y, true);
                         break;
                     case TouchPhase.Move:
                         if (!wasActive)
@@ -92,31 +98,52 @@ public sealed class WindowsTouchInjector : ITouchInjector
                         else
                         {
                             flags = POINTER_FLAGS.POINTER_FLAG_UPDATE | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
+                            allFreshDown = false;
                         }
                         pressure = DefaultPressure;
-                        _active[c.Id] = (c.X, c.Y);
+                        changes[changeCount++] = (c.Id, c.X, c.Y, true);
                         break;
                     case TouchPhase.Up:
                         if (!wasActive) continue;
+                        allFreshDown = false;
                         flags = POINTER_FLAGS.POINTER_FLAG_UP;
                         pressure = 0;
-                        _active.Remove(c.Id);
+                        changes[changeCount++] = (c.Id, c.X, c.Y, false);
                         break;
                     case TouchPhase.Cancel:
                         if (!wasActive) continue;
+                        allFreshDown = false;
                         flags = POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED;
                         pressure = 0;
-                        _active.Remove(c.Id);
+                        changes[changeCount++] = (c.Id, c.X, c.Y, false);
                         break;
                     default:
                         continue;
                 }
 
-                frame[count++] = MakeTouchInfo(c.Id, c.X, c.Y, flags, pressure);
+                frame[count++] = MakeTouchInfo(c.Id, c.X - originX, c.Y - originY, flags, pressure);
             }
 
             if (count == 0) return;
-            InjectLocked(frame[..count]);
+            var ok = InjectLocked(frame[..count]);
+            if (!ok)
+            {
+                // Retry once on transient failure; if still rejected, reset the synthetic device so
+                // stale pointer IDs never poison subsequent gestures.
+                ok = InjectLocked(frame[..count]);
+                if (!ok)
+                {
+                    ResetDeviceLocked();
+                    if (allFreshDown && !_device.IsNull) ok = InjectLocked(frame[..count]);
+                }
+            }
+            if (!ok) return;
+            for (var i = 0; i < changeCount; i++)
+            {
+                var ch = changes[i];
+                if (ch.Active) _active[ch.Id] = (ch.X, ch.Y);
+                else _active.Remove(ch.Id);
+            }
         }
     }
 
@@ -126,15 +153,17 @@ public sealed class WindowsTouchInjector : ITouchInjector
         lock (_lock)
         {
             if (_disposed || _device.IsNull || _active.Count == 0) return;
+            var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
+            var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
             Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(_active.Count, (int)MaxContacts)];
             var count = 0;
             foreach (var (id, pos) in _active)
             {
                 if (count >= frame.Length) break;
-                frame[count++] = MakeTouchInfo(id, pos.X, pos.Y, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
+                frame[count++] = MakeTouchInfo(id, pos.X - originX, pos.Y - originY, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
             }
+            if (count > 0 && !InjectLocked(frame[..count])) ResetDeviceLocked();
             _active.Clear();
-            if (count > 0) InjectLocked(frame[..count]);
         }
     }
 
@@ -148,12 +177,14 @@ public sealed class WindowsTouchInjector : ITouchInjector
             {
                 if (_active.Count > 0)
                 {
+                    var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
+                    var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
                     Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(_active.Count, (int)MaxContacts)];
                     var count = 0;
                     foreach (var (id, pos) in _active)
                     {
                         if (count >= frame.Length) break;
-                        frame[count++] = MakeTouchInfo(id, pos.X, pos.Y, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
+                        frame[count++] = MakeTouchInfo(id, pos.X - originX, pos.Y - originY, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
                     }
                     _active.Clear();
                     if (count > 0) InjectLocked(frame[..count]);
@@ -165,20 +196,35 @@ public sealed class WindowsTouchInjector : ITouchInjector
         }
     }
 
-    private unsafe void InjectLocked(ReadOnlySpan<POINTER_TYPE_INFO> frame)
+    private void ResetDeviceLocked()
+    {
+        _active.Clear();
+        if (!_device.IsNull)
+        {
+            PInvoke.DestroySyntheticPointerDevice(_device);
+            _device = default;
+        }
+        if (_disposed) return;
+        _device = PInvoke.CreateSyntheticPointerDevice(
+            POINTER_INPUT_TYPE.PT_TOUCH,
+            MaxContacts,
+            POINTER_FEEDBACK_MODE.POINTER_FEEDBACK_DEFAULT);
+    }
+
+    private unsafe bool InjectLocked(ReadOnlySpan<POINTER_TYPE_INFO> frame)
     {
         fixed (POINTER_TYPE_INFO* ptr = frame)
         {
-            if (!PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length))
+            if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length))
+                return true;
+            var now = Environment.TickCount64;
+            if (now - _lastErrorLog > 1000)
             {
-                var now = Environment.TickCount64;
-                if (now - _lastErrorLog > 1000)
-                {
-                    _lastErrorLog = now;
-                    _log.LogWarning("InjectSyntheticPointerInput failed (error {Error}) for {Count} contact(s)",
-                                    Marshal.GetLastPInvokeError(), frame.Length);
-                }
+                _lastErrorLog = now;
+                _log.LogWarning("InjectSyntheticPointerInput failed (error {Error}) for {Count} contact(s)",
+                                Marshal.GetLastPInvokeError(), frame.Length);
             }
+            return false;
         }
     }
 

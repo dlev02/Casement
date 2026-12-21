@@ -152,6 +152,8 @@ public sealed class WindowsScreenSource : IScreenSource
 
         public void SetFrameRate(int fps) => inner.SetFrameRate(fps);
 
+        public void SetCursorVisible(bool visible) => inner.SetCursorVisible(visible);
+
         public ValueTask DisposeAsync()
         {
             unwatch();
