@@ -40,7 +40,7 @@ let package = Package(
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),
         // Host keyboard sequencing and scroll momentum: the events the injector posts.
         .target(name: "VantageHostInput", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost/Input", exclude: ["WindowInputTarget.swift"], sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift"]),
+                path: "VantageHost/Input", exclude: ["WindowInputTarget.swift"], sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift", "TouchTimestampMapper.swift"]),
         .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/ClientSessionTests"),
         // The Mac host's session over loopback with synthetic adapters: handshake, stream start,

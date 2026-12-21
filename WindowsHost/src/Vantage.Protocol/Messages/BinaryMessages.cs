@@ -359,22 +359,28 @@ public enum TouchPhase : byte
 /// <summary>One finger in a <see cref="TouchEvent"/>, in display points (top-left origin).</summary>
 public readonly record struct TouchContact(byte Id, TouchPhase Phase, float X, float Y);
 
+/// <summary>Optional trailing sample timing on a <see cref="TouchEvent"/> (12 bytes).</summary>
+public readonly record struct TouchTiming(ulong SampleTimeMicros, uint SampleAgeMicros);
+
 /// <summary>
-/// Kind 126, 5 + 10 × count bytes: every finger down on the picture, each with its phase, then the
-/// modifiers. Only sent to hosts with <see cref="HostCapabilities.Touch"/>, which this one doesn't offer.
+/// Kind 126, 5 + 10 × count (+ 12 when timed) bytes: every finger down on the picture, each with
+/// its phase, the modifiers, and optional <c>sampleTimeMicros u64 | sampleAgeMicros u32</c>.
+/// Only sent to hosts with <see cref="HostCapabilities.Touch"/>, which this one doesn't offer.
 /// </summary>
 public sealed record TouchEvent : IBinaryMessage
 {
     /// <summary>More fingers than this in one event is refused as malformed.</summary>
     public const int MaxContacts = 10;
+    public const int TimingByteLength = 12;
 
     MessageKind IMessage.Kind => MessageKind.TouchEvent;
     public required IReadOnlyList<TouchContact> Contacts { get; init; }
     public KeyModifiers Modifiers { get; init; }
+    public TouchTiming? Timing { get; init; }
 
     private int Listed => Math.Min(Contacts.Count, MaxContacts);
 
-    public int EncodedLength => 5 + 10 * Listed;
+    public int EncodedLength => 5 + 10 * Listed + (Timing is null ? 0 : TimingByteLength);
 
     public void Encode(Span<byte> destination)
     {
@@ -389,6 +395,11 @@ public sealed record TouchEvent : IBinaryMessage
             writer.Write(contact.Y);
         }
         writer.Write((uint)Modifiers);
+        if (Timing is { } timing)
+        {
+            writer.Write(timing.SampleTimeMicros);
+            writer.Write(timing.SampleAgeMicros);
+        }
     }
 
     public static TouchEvent Decode(ReadOnlySpan<byte> payload)
@@ -399,7 +410,14 @@ public sealed record TouchEvent : IBinaryMessage
         var contacts = new TouchContact[count];
         for (var index = 0; index < count; index++)
             contacts[index] = new TouchContact(reader.ReadByte(), reader.ReadEnum<TouchPhase>(), reader.ReadSingle(), reader.ReadSingle());
-        return new TouchEvent { Contacts = contacts, Modifiers = (KeyModifiers)reader.ReadUInt32() };
+        var modifiers = (KeyModifiers)reader.ReadUInt32();
+        TouchTiming? timing = reader.Remaining switch
+        {
+            0 => null,
+            TimingByteLength => new TouchTiming(reader.ReadUInt64(), reader.ReadUInt32()),
+            _ => throw new WireFormatException($"TouchEvent has {reader.Remaining} trailing bytes; expected 0 or {TimingByteLength}."),
+        };
+        return new TouchEvent { Contacts = contacts, Modifiers = modifiers, Timing = timing };
     }
 }
 

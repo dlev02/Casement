@@ -280,6 +280,10 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// touchscreen it makes for the streamed display (Casement Host for Mac on macOS 27, where it
     /// can make one). Nil from older hosts, which would drop the session on that kind, and from PCs.
     public var touch: Bool?
+    /// The host accepts optional trailing sample timestamps (`sampleTimeMicros`, `sampleAgeMicros`)
+    /// on `touchEvent` payloads so buffered touch replays preserve real spacing and velocity. Nil
+    /// from older hosts, which expect the untimed payload.
+    public var touchTimestamps: Bool?
     /// This session accepts only a window from its own picker as a picture source.
     public var windowSharing: Bool?
     /// The host reports visible window traffic-light button bounds (`windowButtons`) and accepts
@@ -296,8 +300,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
-                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, windowSharing: Bool? = nil,
-                windowButtons: Bool? = nil, liveMic: Bool? = nil) {
+                cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, touchTimestamps: Bool? = nil,
+                windowSharing: Bool? = nil, windowButtons: Bool? = nil, liveMic: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -322,6 +326,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.cursorVisibility = cursorVisibility
         self.stillFrame = stillFrame
         self.touch = touch
+        self.touchTimestamps = touchTimestamps
         self.windowSharing = windowSharing
         self.windowButtons = windowButtons
         self.liveMic = liveMic

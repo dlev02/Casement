@@ -174,6 +174,7 @@ struct RemoteSessionLayout: View {
         #if os(iOS)
         picture.stylus = session.capabilities?.stylus == true
         picture.touch = session.capabilities?.touch == true
+        picture.touchTimestamps = session.capabilities?.touchTimestamps == true
         picture.windowButtonsSnapshot = model.windowButtonsSnapshot
         picture.activeDisplayID = session.activeConfig?.display.id
         picture.windowButtonsActive = model.wantsWindowButtons && model.windowButtonsSnapshot != nil && !model.isSelectingText

@@ -28,6 +28,8 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
     private let senderID: UInt64
     /// Fingers down, by the device's contact id, at their last point (display points).
     private var down: [UInt8: CGPoint] = [:]
+    private var timestampMapper = TouchTimestampMapper()
+    private let reportPlanner = TouchReportPlanner(maxContacts: VirtualTouchscreen.maxContacts)
 
     var hasContacts: Bool { !down.isEmpty }
 
@@ -92,45 +94,54 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
     /// Applies a device's touch event: fingers down or moving are listed touching, a lifted one
     /// is listed once with its tip clear (never just left out, or macOS keeps it down), and a
     /// cancelled one also with its confidence clear. A finger the event no longer mentions is
-    /// lifted the same way. Points are in display points of a display `size` big.
+    /// lifted the same way. Duplicate IDs are ignored, `.move` on unknown IDs is ignored, terminal
+    /// lifts are emitted first when splitting past `maxContacts`, and contact state is only
+    /// committed after the HID report succeeds. Points are in display points of a display `size` big.
     func apply(_ event: TouchEvent, size: CGSize) {
-        var listed: [Contact] = []
-        var mentioned: Set<UInt8> = []
-        for contact in event.contacts {
-            let id = contact.id & 0x0F
-            mentioned.insert(id)
-            let point = CGPoint(x: Double(contact.x), y: Double(contact.y))
-            switch contact.phase {
-            case .down, .move:
-                guard down[id] != nil || down.count < Self.maxContacts else { continue }
-                down[id] = point
-                listed.append(Contact(id: id, point: point, touching: true, confident: true))
-            case .up, .cancel:
-                guard down.removeValue(forKey: id) != nil else { continue }
-                listed.append(Contact(id: id, point: point, touching: false, confident: contact.phase == .up))
+        let reports = reportPlanner.plan(event: event, down: down)
+        guard !reports.isEmpty else { return }
+        let now = mach_absolute_time()
+        var timestamp = timestampMapper.map(timing: event.timing, now: now)
+        for (index, planned) in reports.enumerated() {
+            if index > 0 {
+                timestamp = timestampMapper.nextFollowUpTimestamp(fallbackNow: now)
             }
+            let normalized = planned.contacts.map { contact in
+                ReportContact(id: contact.id,
+                              x: contact.point.x / max(size.width, 1),
+                              y: contact.point.y / max(size.height, 1),
+                              touching: contact.touching,
+                              confident: contact.confident)
+            }
+            guard send(Self.report(normalized), timestamp: timestamp) else {
+                // Do not commit state transitions for a refused report; abort follow-ups so
+                // host contact tracking stays aligned with what macOS accepted.
+                return
+            }
+            for id in planned.removedIDs { down.removeValue(forKey: id) }
+            for (id, point) in planned.upserted { down[id] = point }
         }
-        for (id, point) in down where !mentioned.contains(id) {
-            down[id] = nil
-            listed.append(Contact(id: id, point: point, touching: false, confident: false))
-        }
-        guard !listed.isEmpty else { return }
-        send(Self.report(listed.prefix(Self.maxContacts).map { $0.normalized(in: size) }))
     }
 
     /// Lets go of every finger, as cancelled.
     func liftAll(size: CGSize) {
         guard !down.isEmpty else { return }
         let listed = down.map { Contact(id: $0.key, point: $0.value, touching: false, confident: false) }
-        down.removeAll()
-        send(Self.report(listed.prefix(Self.maxContacts).map { $0.normalized(in: size) }))
+        let timestamp = timestampMapper.map(timing: nil, now: mach_absolute_time())
+        let sent = send(Self.report(listed.prefix(Self.maxContacts).map { $0.normalized(in: size) }), timestamp: timestamp)
+        if sent { down.removeAll() }
     }
 
-    private func send(_ report: [UInt8]) {
+    @discardableResult
+    private func send(_ report: [UInt8], timestamp: UInt64) -> Bool {
         let result = report.withUnsafeBufferPointer {
-            IOHIDUserDeviceHandleReportWithTimeStamp(hidDevice, mach_absolute_time(), $0.baseAddress!, $0.count)
+            IOHIDUserDeviceHandleReportWithTimeStamp(hidDevice, timestamp, $0.baseAddress!, $0.count)
         }
-        if result != kIOReturnSuccess { Self.log.error("touch report refused: 0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public)") }
+        if result != kIOReturnSuccess {
+            Self.log.error("touch report refused: 0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public)")
+            return false
+        }
+        return true
     }
 
     private struct Contact {

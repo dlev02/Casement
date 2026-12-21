@@ -20,6 +20,8 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var stylus = false
     /// The host takes fingers as real touches (`HostCapabilities.touch`).
     var touch = false
+    /// The host accepts trailing sample timestamps on `touchEvent` (`HostCapabilities.touchTimestamps`).
+    var touchTimestamps = false
     #if os(iOS)
     /// Visible window traffic-light buttons in Direct Touch.
     var windowButtonsSnapshot: WindowButtonsSnapshot?
@@ -50,6 +52,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.onPencilAction = onPencilAction
         view.stylusEnabled = stylus
         view.hostTakesTouch = touch
+        view.input.sendTouchTimestamps = touchTimestamps
         #if os(iOS)
         view.windowButtonsSnapshot = windowButtonsSnapshot
         view.activeDisplayID = activeDisplayID

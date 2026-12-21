@@ -381,6 +381,16 @@ public class GoldenVectorTests
             Modifiers = KeyModifiers.Command | KeyModifiers.Option,
         }),
         ("touchEventEmpty", new TouchEvent { Contacts = [] }),
+        ("touchEventTimed", new TouchEvent
+        {
+            Contacts =
+            [
+                new TouchContact(0, TouchPhase.Down, 100.5f, 200.25f),
+                new TouchContact(1, TouchPhase.Move, 300, 400),
+            ],
+            Modifiers = KeyModifiers.Shift,
+            Timing = new TouchTiming(12_345_678_901, 15_000),
+        }),
         ("keyEvent", new KeyEvent { KeyCode = 0x7E, IsDown = true, Modifiers = KeyModifiers.Control | KeyModifiers.Function, IsRepeat = true }),
         ("fileChunkToClient", new FileChunk { ToHost = false, Id = Id, Offset = 262_144, Data = new byte[] { 1, 2, 3, 4, 5 } }),
         ("fileChunkToHost", new FileChunk { ToHost = true, Id = Id, Offset = 0x0102_0304_0506_0708, Data = new byte[] { 0xFF } }),

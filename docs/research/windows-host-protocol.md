@@ -251,6 +251,9 @@ Browser guests connect over an independent protocol described in [ADR-0008](../a
 - `platform?` String `"macos"|"windows"`
 - `stillFrame?` Bool: the host sends `stillFrame` (104) to a client with `features.stillFrame`
   (Mac host only)
+- `touch?` Bool: the host accepts `touchEvent` (126)
+- `touchTimestamps?` Bool: the host accepts optional trailing sample timing bytes on `touchEvent`
+  (126); clients omit the trailing bytes when absent or false
 
 **DisplayInfo** (all required)
 - `id` UInt32
@@ -416,6 +419,18 @@ and hides it on the next `videoFrame`, `videoConfig` or stream restart.
 
 **fileChunkToClient (103) / fileChunkToHost (124)**: `id 16B (RFC order) | offset u64 LE | bytes…`.
 24-byte header; 256 KiB of data (262 144 bytes) except the last chunk.
+
+**touchEvent (126, C→H)**: `count u8`, then `count` contacts (`id u8 | phase u8 | x f32 | y f32`),
+then `modifiers u32` (`5 + 10 × count` bytes), optionally followed by 12 trailing bytes when the
+host advertises `HostCapabilities.touchTimestamps`:
+
+| Off | Type | Field |
+|---|---|---|
+| `5 + 10×count` | u64 | `sampleTimeMicros`: client monotonic sample time in microseconds |
+| `13 + 10×count` | u32 | `sampleAgeMicros`: microseconds elapsed between sample and send (client clamps to 0…500,000) |
+
+Decoders accept exactly 0 or 12 trailing bytes and reject any other trailing length.
+Untimed payloads remain byte-for-byte identical to the original format.
 
 ## 7. Session behaviour
 

@@ -171,7 +171,12 @@ nonisolated final class InputInjector: @unchecked Sendable {
                 guard let self else { return }
                 self.queue.async { [weak self] in
                     guard let self, generation == self.touchGeneration else { return } // another display since
-                    self.touchscreen = made
+                    if let made {
+                        self.touchscreen = made
+                    } else {
+                        self.touchDisplayID = nil
+                        self.log.error("touchscreen creation failed for display \(id); cleared display ID to allow retry")
+                    }
                 }
             }
         }

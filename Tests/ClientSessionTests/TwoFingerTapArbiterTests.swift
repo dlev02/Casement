@@ -42,8 +42,8 @@ import Testing
         _ = arbiter.update(began: [.init(key: k1, point: CGPoint(x: 100, y: 100), atSystemEdge: false)], now: start)
         _ = arbiter.update(began: [.init(key: k2, point: CGPoint(x: 150, y: 100), atSystemEdge: false)], now: start + .milliseconds(20))
 
-        // Exceeds 14 pt excursion even though it would later return to start.
-        guard case .replay(let steps) = arbiter.update(moved: [(k1, CGPoint(x: 116, y: 100))], now: start + .milliseconds(50)) else {
+        // Exceeds 8 pt excursion even though it would later return to start.
+        guard case .replay(let steps) = arbiter.update(moved: [(k1, CGPoint(x: 110, y: 100))], sampleTimeMicros: 50_000, now: start + .milliseconds(50)) else {
             Issue.record("expected movement beyond slop to replay buffered contacts")
             return
         }
@@ -51,7 +51,35 @@ import Testing
         #expect(steps[0].began.map(\.key) == [k1])
         #expect(steps[1].began.map(\.key) == [k2])
         #expect(steps[2].moved.map(\.key) == [k1])
+        #expect(steps[2].sampleTimeMicros == 50_000)
         #expect(!arbiter.isBuffering)
+    }
+
+    @Test func tightenedSecondFingerWindowReplaysAfter65Ms() {
+        var arbiter = TwoFingerTapArbiter()
+        let t1 = Touch()
+        let k1 = ObjectIdentifier(t1)
+        let start = ContinuousClock.now
+
+        guard case .buffered(let flushAfter) = arbiter.update(
+            began: [.init(key: k1, point: CGPoint(x: 100, y: 100), atSystemEdge: false)],
+            sampleTimeMicros: 1_000_000,
+            now: start
+        ) else {
+            Issue.record("expected first finger to buffer")
+            return
+        }
+        #expect(flushAfter == .milliseconds(65))
+        guard case .buffered = arbiter.flushIfExpired(now: start + .milliseconds(60)) else {
+            Issue.record("expected still buffered before 65 ms")
+            return
+        }
+        guard case .replay(let steps) = arbiter.flushIfExpired(now: start + .milliseconds(65)) else {
+            Issue.record("expected replay at 65 ms")
+            return
+        }
+        #expect(steps.count == 1)
+        #expect(steps[0].sampleTimeMicros == 1_000_000)
     }
 
     @Test func thirdFingerAndTimeoutReplayBufferedSequence() {

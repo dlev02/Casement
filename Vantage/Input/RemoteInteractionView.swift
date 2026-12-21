@@ -113,6 +113,7 @@ final class RemoteInteractionView: UIView {
     private var trafficLights = TrafficLightsInteraction()
     private var claimedTrafficLightTouchID: ObjectIdentifier?
     private var claimedTrafficLightBegan: TwoFingerTapArbiter.BeganFinger?
+    private var claimedTrafficLightSampleTimeMicros: UInt64?
     private var activeDirectTouches: Set<ObjectIdentifier> = []
 
     func syncTrafficLightsBubbleState(_ external: TrafficLightsBubbleState?) {
@@ -1100,6 +1101,7 @@ final class RemoteInteractionView: UIView {
                 point: point,
                 atSystemEdge: startsAtSystemEdge(point)
             )
+            claimedTrafficLightSampleTimeMicros = Self.sampleTimeMicros(for: [touch])
             haptics.prepare()
             onTrafficLightsBubbleChange?(bubble)
             return true
@@ -1138,6 +1140,7 @@ final class RemoteInteractionView: UIView {
                 // arbiter instead of swallowing them.
                 let wasTentative = trafficLights.state?.isTrackingSlide == true && !trafficLights.hasSlidDeliberately
                 let firstFinger = claimedTrafficLightBegan
+                let firstSampleTime = claimedTrafficLightSampleTimeMicros
                 cancelTrafficLights()
                 if takesFingersAsTouches, wasTentative {
                     var replayBegan: [TwoFingerTapArbiter.BeganFinger] = []
@@ -1159,8 +1162,11 @@ final class RemoteInteractionView: UIView {
                         ))
                     }
                     if !replayBegan.isEmpty {
-                        let decision = tapArbiter.update(began: replayBegan, hasActiveRawTouches: !fingerTouches.isEmpty)
-                        applyArbiterDecision(decision, fallbackBegan: replayBegan)
+                        let sampleTime = Self.sampleTimeMicros(for: direct) ?? firstSampleTime
+                        let decision = tapArbiter.update(began: replayBegan,
+                                                         hasActiveRawTouches: !fingerTouches.isEmpty,
+                                                         sampleTimeMicros: sampleTime)
+                        applyArbiterDecision(decision, fallbackBegan: replayBegan, fallbackSampleTimeMicros: sampleTime)
                     }
                     return touches.subtracting(direct)
                 }
@@ -1215,6 +1221,7 @@ final class RemoteInteractionView: UIView {
         }
         claimedTrafficLightTouchID = nil
         claimedTrafficLightBegan = nil
+        claimedTrafficLightSampleTimeMicros = nil
         let point = touch.location(in: self)
         switch trafficLights.end(at: point) {
         case .perform(let action):
@@ -1240,6 +1247,7 @@ final class RemoteInteractionView: UIView {
         }
         claimedTrafficLightTouchID = nil
         claimedTrafficLightBegan = nil
+        claimedTrafficLightSampleTimeMicros = nil
         _ = trafficLights.cancel()
         onTrafficLightsBubbleChange?(nil)
         return touches.subtracting([touch])
@@ -1248,6 +1256,7 @@ final class RemoteInteractionView: UIView {
     private func cancelTrafficLights() {
         claimedTrafficLightTouchID = nil
         claimedTrafficLightBegan = nil
+        claimedTrafficLightSampleTimeMicros = nil
         activeDirectTouches.removeAll()
         if trafficLights.state != nil {
             _ = trafficLights.cancel()
@@ -1257,37 +1266,45 @@ final class RemoteInteractionView: UIView {
 
     // MARK: Fingers as touches (Mac Touchscreen)
 
+    private static func sampleTimeMicros(for touches: Set<UITouch>) -> UInt64? {
+        guard let latest = touches.map(\.timestamp).max(), latest > 0 else { return nil }
+        return UInt64((latest * 1_000_000).rounded())
+    }
+
     /// Fingers landing while they go to a Mac as touches; returns the touches left for the usual
     /// paths. A finger that lands away from the picture does nothing, as in Direct Touch.
     private func fingersBegan(_ touches: Set<UITouch>) -> Set<UITouch> {
         guard takesFingersAsTouches else { return touches }
         let fingers = touches.filter { $0.type == .direct }
         guard !fingers.isEmpty else { return touches }
-        let began = fingers.filter { !touchStartsAwayFromPicture($0) }.map { touch in
+        let filtered = fingers.filter { !touchStartsAwayFromPicture($0) }
+        let began = filtered.map { touch in
             let point = touch.location(in: self)
             return TwoFingerTapArbiter.BeganFinger(key: ObjectIdentifier(touch), point: point, atSystemEdge: startsAtSystemEdge(point))
         }
         guard !began.isEmpty else { return touches.subtracting(fingers) }
-        let decision = tapArbiter.update(began: began, hasActiveRawTouches: !fingerTouches.isEmpty)
-        applyArbiterDecision(decision, fallbackBegan: began)
+        let sampleTime = Self.sampleTimeMicros(for: filtered)
+        let decision = tapArbiter.update(began: began, hasActiveRawTouches: !fingerTouches.isEmpty, sampleTimeMicros: sampleTime)
+        applyArbiterDecision(decision, fallbackBegan: began, fallbackSampleTimeMicros: sampleTime)
         return touches.subtracting(fingers)
     }
 
     private func fingersMoved(_ touches: Set<UITouch>) -> Set<UITouch> {
         let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
+        let sampleTime = Self.sampleTimeMicros(for: fingers)
         let moved = fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }
         if tapArbiter.isBuffering {
             let buffered = moved.filter { tapArbiter.tracks($0.key) }
             let raw = moved.filter { fingerTouches.tracks($0.key) }
             if !buffered.isEmpty {
-                applyArbiterDecision(tapArbiter.update(moved: buffered))
+                applyArbiterDecision(tapArbiter.update(moved: buffered, sampleTimeMicros: sampleTime))
             }
             if !raw.isEmpty {
-                sendFingers(fingerTouches.update(moved: raw))
+                sendFingers(fingerTouches.update(moved: raw), sampleTimeMicros: sampleTime)
             }
         } else {
-            sendFingers(fingerTouches.update(moved: moved))
+            sendFingers(fingerTouches.update(moved: moved), sampleTimeMicros: sampleTime)
         }
         return touches.subtracting(fingers)
     }
@@ -1295,18 +1312,19 @@ final class RemoteInteractionView: UIView {
     private func fingersEnded(_ touches: Set<UITouch>) -> Set<UITouch> {
         let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
+        let sampleTime = Self.sampleTimeMicros(for: fingers)
         let ended = fingers.map { (key: ObjectIdentifier($0), point: $0.location(in: self)) }
         if tapArbiter.isBuffering {
             let buffered = ended.filter { tapArbiter.tracks($0.key) }
             let raw = ended.filter { fingerTouches.tracks($0.key) }
             if !buffered.isEmpty {
-                applyArbiterDecision(tapArbiter.update(ended: buffered))
+                applyArbiterDecision(tapArbiter.update(ended: buffered, sampleTimeMicros: sampleTime))
             }
             if !raw.isEmpty {
-                sendFingers(fingerTouches.update(ended: raw))
+                sendFingers(fingerTouches.update(ended: raw), sampleTimeMicros: sampleTime)
             }
         } else {
-            sendFingers(fingerTouches.update(ended: ended))
+            sendFingers(fingerTouches.update(ended: ended), sampleTimeMicros: sampleTime)
         }
         return touches.subtracting(fingers)
     }
@@ -1315,18 +1333,19 @@ final class RemoteInteractionView: UIView {
     private func fingersCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
         let fingers = touches.filter { tapArbiter.tracks(ObjectIdentifier($0)) || fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
+        let sampleTime = Self.sampleTimeMicros(for: fingers)
         let cancelled = fingers.map { ObjectIdentifier($0) }
         if tapArbiter.isBuffering {
             let buffered = cancelled.filter { tapArbiter.tracks($0) }
             let raw = cancelled.filter { fingerTouches.tracks($0) }
             if !buffered.isEmpty {
-                applyArbiterDecision(tapArbiter.update(cancelled: buffered))
+                applyArbiterDecision(tapArbiter.update(cancelled: buffered, sampleTimeMicros: sampleTime))
             }
             if !raw.isEmpty {
-                sendFingers(fingerTouches.update(cancelled: raw))
+                sendFingers(fingerTouches.update(cancelled: raw), sampleTimeMicros: sampleTime)
             }
         } else {
-            sendFingers(fingerTouches.update(cancelled: cancelled))
+            sendFingers(fingerTouches.update(cancelled: cancelled), sampleTimeMicros: sampleTime)
         }
         return touches.subtracting(fingers)
     }
@@ -1342,12 +1361,13 @@ final class RemoteInteractionView: UIView {
     }
 
     private func applyArbiterDecision(_ decision: TwoFingerTapArbiter.Decision,
-                                      fallbackBegan: [TwoFingerTapArbiter.BeganFinger] = []) {
+                                      fallbackBegan: [TwoFingerTapArbiter.BeganFinger] = [],
+                                      fallbackSampleTimeMicros: UInt64? = nil) {
         switch decision {
         case .passThrough:
             guard !fallbackBegan.isEmpty else { return }
             let mapped = fallbackBegan.map { (key: $0.key, point: $0.point, atSystemEdge: $0.atSystemEdge) }
-            sendFingers(fingerTouches.update(began: mapped))
+            sendFingers(fingerTouches.update(began: mapped), sampleTimeMicros: fallbackSampleTimeMicros)
             if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
         case .buffered(let flushAfter):
             scheduleBufferedFingerFlush(after: flushAfter)
@@ -1357,7 +1377,7 @@ final class RemoteInteractionView: UIView {
             for step in steps {
                 let mapped = step.began.map { (key: $0.key, point: $0.point, atSystemEdge: $0.atSystemEdge) }
                 let events = fingerTouches.update(began: mapped, moved: step.moved, ended: step.ended, cancelled: step.cancelled, now: step.at)
-                sendFingers(events)
+                sendFingers(events, sampleTimeMicros: step.sampleTimeMicros)
             }
             if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
         case .rightClick(let midpoint):
@@ -1393,8 +1413,10 @@ final class RemoteInteractionView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: release)
     }
 
-    private func sendFingers(_ events: [[FingerTouches.Contact]]) {
-        for contacts in events where !contacts.isEmpty { input.touch(contacts, modifiers: heldModifiers) }
+    private func sendFingers(_ events: [[FingerTouches.Contact]], sampleTimeMicros: UInt64? = nil) {
+        for contacts in events where !contacts.isEmpty {
+            input.touch(contacts, modifiers: heldModifiers, sampleTimeMicros: sampleTimeMicros)
+        }
     }
     #endif
 

@@ -197,12 +197,22 @@ the grant and target after any Accessibility call that can block.
   **Two-finger tap right-click in Direct Touch**: when `pointsAbsolutely` applies,
   `handleTwoFingerTap` moves the pointer to the tap location and guards mapping failure so an
   unmapped tap never right-clicks at a stale pointer position. With **Mac Touchscreen** enabled,
-  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 150 ms
-  for the second finger, 14 pt max excursion from each initial touch point, 300 ms total tap
+  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 65 ms
+  for the second finger, 8 pt max excursion from each initial touch point, 300 ms total tap
   duration): a clean two-finger tap drops the buffered raw contacts and emits one right-click at
   the midpoint (guarding mapping failure), while movement past slop, a third finger, a timeout, or
-  a single-finger lift replays the buffered sequence in original order into `FingerTouches`, and OS
-  cancellations drop unemitted contacts without right-clicking.
+  a single-finger lift replays the buffered sequence in original order into `FingerTouches` with
+  each step's `sampleTimeMicros`, and OS cancellations drop unemitted contacts without
+  right-clicking. When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
+  optional trailing timing (`sampleTimeMicros` u64, `sampleAgeMicros` u32 clamped to 500 ms), and
+  `VirtualTouchscreen` maps them through `TouchTimestampMapper` into strictly monotonic Mach
+  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so replayed bursts
+  preserve real spacing and velocity, re-anchoring after > 500 ms idle or > 50 ms drift).
+  `TouchReportPlanner` deduplicates masked contact IDs per event, ignores `.move` for unknown IDs,
+  and emits terminal lifts ahead of new contacts when splitting past `maxContacts` (5), committing
+  state transitions only after `IOHIDUserDeviceHandleReportWithTimeStamp` succeeds. If
+  `VirtualTouchscreen.make` fails, `InputInjector.updateDisplay` clears `touchDisplayID` so later
+  display updates can retry.
   **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
   (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
   and asks a host advertising `HostCapabilities.cursorVisibility` (both Mac and Windows hosts) for `WindowOptions.showsCursor = false`

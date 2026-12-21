@@ -152,6 +152,17 @@ nonisolated struct TwoFingerTapArbiter {
         let ended: [(key: Key, point: CGPoint)]
         let cancelled: [Key]
         let at: ContinuousClock.Instant
+        let sampleTimeMicros: UInt64?
+
+        init(began: [BeganFinger], moved: [(key: Key, point: CGPoint)], ended: [(key: Key, point: CGPoint)],
+             cancelled: [Key], at: ContinuousClock.Instant, sampleTimeMicros: UInt64? = nil) {
+            self.began = began
+            self.moved = moved
+            self.ended = ended
+            self.cancelled = cancelled
+            self.at = at
+            self.sampleTimeMicros = sampleTimeMicros
+        }
     }
 
     enum Decision {
@@ -167,9 +178,9 @@ nonisolated struct TwoFingerTapArbiter {
         case drop
     }
 
-    static let secondFingerWindow: Duration = .milliseconds(150)
+    static let secondFingerWindow: Duration = .milliseconds(65)
     static let maxTapDuration: Duration = .milliseconds(300)
-    static let maxExcursion: CGFloat = 14
+    static let maxExcursion: CGFloat = 8
 
     private struct CandidateFinger {
         let key: Key
@@ -205,6 +216,7 @@ nonisolated struct TwoFingerTapArbiter {
     mutating func update(began: [BeganFinger] = [], moved: [(key: Key, point: CGPoint)] = [],
                          ended: [(key: Key, point: CGPoint)] = [], cancelled: [Key] = [],
                          hasActiveRawTouches: Bool = false,
+                         sampleTimeMicros: UInt64? = nil,
                          now: ContinuousClock.Instant = .now) -> Decision {
         if case .idle = state {
             guard !hasActiveRawTouches,
@@ -213,7 +225,7 @@ nonisolated struct TwoFingerTapArbiter {
                   began.allSatisfy({ !$0.atSystemEdge }) else {
                 return .passThrough
             }
-            let step = RecordedStep(began: began, moved: [], ended: [], cancelled: [], at: now)
+            let step = RecordedStep(began: began, moved: [], ended: [], cancelled: [], at: now, sampleTimeMicros: sampleTimeMicros)
             buffer = [step]
             if began.count == 1 {
                 state = .oneFinger(startedAt: now, f1: CandidateFinger(key: began[0].key, initialPoint: began[0].point))
@@ -226,7 +238,7 @@ nonisolated struct TwoFingerTapArbiter {
             }
         }
 
-        buffer.append(RecordedStep(began: began, moved: moved, ended: ended, cancelled: cancelled, at: now))
+        buffer.append(RecordedStep(began: began, moved: moved, ended: ended, cancelled: cancelled, at: now, sampleTimeMicros: sampleTimeMicros))
 
         // Never synthesize a right-click from an OS-cancelled gesture. Because none of the buffered
         // touches have been emitted to the Mac yet, dropping them also avoids phantom clicks.
