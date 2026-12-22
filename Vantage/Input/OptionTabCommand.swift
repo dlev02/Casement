@@ -170,7 +170,9 @@ nonisolated struct OptionTabCommand: Sendable, Equatable {
                 return releaseSyntheticCommandEvents(modifiers: event.modifiers)
             }
             if isCommand {
-                if code == Self.leftCommand, event.isDown { return [] }
+                // Synthetic ⌘ is this same key on the Mac, so neither its press nor its release goes:
+                // the release would let go of ⌘ early. `heldPhysicalCommand` still follows it.
+                if code == Self.leftCommand { return [] }
                 return [with(event, modifiers(event.modifiers))]
             }
             if !event.isDown || Self.switcherKeys.contains(code) || Self.nonCommandModifierKeys.contains(code) {
@@ -190,7 +192,9 @@ nonisolated struct OptionTabCommand: Sendable, Equatable {
                 return releaseSyntheticCommandEvents(modifiers: event.modifiers)
             }
             if isCommand {
-                if code == Self.leftCommand, event.isDown { return [] }
+                // Synthetic ⌘ is this same key on the Mac, so neither its press nor its release goes:
+                // the release would let go of ⌘ early. `heldPhysicalCommand` still follows it.
+                if code == Self.leftCommand { return [] }
                 return [with(event, modifiers(event.modifiers))]
             }
             if code == Self.space {

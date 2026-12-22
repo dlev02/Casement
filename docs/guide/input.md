@@ -296,7 +296,8 @@ the grant and target after any Accessibility call that can block.
   across repeated `Tab`, `⇧Tab`, Grave, Escape, and arrow keys until Option releases; any unrelated
   key drops synthetic ⌘ immediately and sends Option+key instead. `⌥Space` releases synthetic ⌘ when
   Space comes up so ⌘ never leaks onto later keys while Option remains held. Physical ⌘ held with
-  Option prevents synthesizing or releasing physical ⌘, and multiple Option keys are tracked so the
+  Option prevents synthesizing or releasing physical ⌘; physical left ⌘ pressed or released while
+  synthetic ⌘ is held sends nothing, and takes ⌘ over if it is still down when Option comes up. Multiple Option keys are tracked so the
   second Option never leaks while ⌘ is held.
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`

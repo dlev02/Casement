@@ -7,7 +7,7 @@ import VantageCore
 @MainActor @Suite struct OptionTabCommandTests {
     private static let option: UInt16 = 0xE2, rightOption: UInt16 = 0xE6
     private static let command: UInt16 = 0xE3
-    private static let tab: UInt16 = 0x2B, space: UInt16 = 0x2C
+    private nonisolated static let tab: UInt16 = 0x2B, space: UInt16 = 0x2C
     private static let leftArrow: UInt16 = 0x50, shift: UInt16 = 0xE1
     private static let keyC: UInt16 = 0x06
 
@@ -120,6 +120,36 @@ import VantageCore
         input2.key(hidUsage: Self.option, isDown: false, modifiers: .command)
         input2.key(hidUsage: Self.command, isDown: false, modifiers: [])
         #expect(sent2().filter { $0.keyCode == 0x37 } == [down(0x37, .command), up(0x37)])
+    }
+
+    /// Tapping physical left ⌘ while synthetic ⌘ is held sends nothing: its release would close the
+    /// Mac's app switcher (or end ⌘Space) with Option still down.
+    @Test(arguments: [(tab, UInt16(0x30)), (space, UInt16(0x31))])
+    func tappingPhysicalCommandKeepsSyntheticCommandHeld(hidUsage: UInt16, macKey: UInt16) {
+        let (input, sent) = session()
+        input.key(hidUsage: Self.option, isDown: true, modifiers: .option)
+        input.key(hidUsage: hidUsage, isDown: true, modifiers: .option)
+        input.key(hidUsage: Self.command, isDown: true, modifiers: [.command, .option])
+        input.key(hidUsage: Self.command, isDown: false, modifiers: .option)
+        #expect(sent() == [down(0x37, .command), down(macKey, .command)])
+
+        // Physical ⌘ is up again, so Option coming up is what lets synthetic ⌘ go.
+        input.key(hidUsage: Self.option, isDown: false, modifiers: [])
+        #expect(sent() == [down(0x37, .command), down(macKey, .command), up(0x37)])
+    }
+
+    /// Physical left ⌘ still down when Option comes up takes ⌘ over: it stays down on the Mac until
+    /// the physical key is released.
+    @Test(arguments: [(tab, UInt16(0x30)), (space, UInt16(0x31))])
+    func physicalCommandHeldPastOptionReleasesCommandItself(hidUsage: UInt16, macKey: UInt16) {
+        let (input, sent) = session()
+        input.key(hidUsage: Self.option, isDown: true, modifiers: .option)
+        input.key(hidUsage: hidUsage, isDown: true, modifiers: .option)
+        input.key(hidUsage: Self.command, isDown: true, modifiers: [.command, .option])
+        input.key(hidUsage: Self.option, isDown: false, modifiers: .command)
+        #expect(sent() == [down(0x37, .command), down(macKey, .command)])
+        input.key(hidUsage: Self.command, isDown: false, modifiers: [])
+        #expect(sent() == [down(0x37, .command), down(macKey, .command), up(0x37)])
     }
 
     /// Holding both Left and Right Option does not leak the second Option while ⌘ is held.
