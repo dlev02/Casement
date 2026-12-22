@@ -1379,6 +1379,34 @@ final class RemoteInteractionView: UIView {
 
     // MARK: Hardware keyboard
 
+    #if os(iOS)
+    /// The shortcuts that never reach `pressesBegan` in a SwiftUI app on an iPad, though a plain UIKit
+    /// app there gets them. Found by pressing every chord on an iPad with iPadOS 27: the Find and Format
+    /// shortcuts, ⌘, for Settings, and the ones for tabs. Of these, only ⌘, is in the menus an app can
+    /// read (`buildMenu(with:)`). They name a US layout's keys. With a German
+    /// one, where + has its own key, UIKit moves ⇧⌘= to ⌘+ on iPadOS 27 but not on 26 (simulators).
+    private static let keptShortcuts: [(input: String, modifiers: UIKeyModifierFlags)] = [
+        ("b", .command), ("i", .command), ("u", .command), ("-", .command), ("=", [.command, .shift]),
+        ("f", .command), ("f", [.command, .alternate]), ("g", .command), ("g", [.command, .shift]), ("e", .command),
+        (",", .command), ("[", [.command, .shift]), ("]", [.command, .shift]), ("\\", [.command, .shift]),
+    ]
+
+    /// Claims those keys. That alone sends them to `pressesBegan`, down and up, like any other key; the
+    /// command itself doesn't fire, since UIKit runs it only for a press this view passes on, so no key
+    /// goes out twice. UIKit asks only the
+    /// responders a key would go to, and that is this view too while nothing is first responder.
+    override var keyCommands: [UIKeyCommand]? {
+        guard SessionKeyboardGate.isInFront(self), !MacHostedIPadApp.isRunning else { return super.keyCommands }
+        return Self.keptShortcuts.map { shortcut in
+            let command = UIKeyCommand(input: shortcut.input, modifierFlags: shortcut.modifiers, action: #selector(keptShortcutClaimed))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    @objc private func keptShortcutClaimed() {}
+    #endif
+
     /// Keys sent down to the computer and not yet up, by HID usage.
     private var heldKeyUsages: Set<UInt16> = []
     /// Keys Casement kept for itself (⌃⌥⌘S): their release isn't sent either.
