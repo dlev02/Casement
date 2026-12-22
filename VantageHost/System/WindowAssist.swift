@@ -7,11 +7,10 @@ import os
 /// Fill Windows and text-field focus for the sessions that asked, through Accessibility (the
 /// grant the host already has for input). One per Mac: it watches the front app with an
 /// `AXObserver` (focused and main window, focused element), re-attached when another app comes
-/// forward, and only while some session wants either; there is no polling.
+/// forward. Prompt and traffic-light reconciliation run only for subscribed sessions.
 ///
 /// Fill Windows moves and sizes each ordinary window that comes forward to the visible frame of
-/// its screen (below the menu bar, clear of the Dock; with Stage Manager on, that's the intended
-/// result too), or of Casement's virtual display while there is one (it's what the device sees),
+/// its screen (clear of the Dock, menu bar and persistent Stage Manager strip), or of Casement's virtual display while there is one (it's what the device sees),
 /// once per window (`WindowFillLedger`), and puts back the ones still where it put them when the
 /// last session wanting it turns it off or ends. When the screens change shape (a device rotated,
 /// a new Display Size), the windows it filled are filled again to their screen's new frame.
@@ -29,6 +28,12 @@ import os
 
     private struct Wants {
         var fill = false
+        var ignoreStageManager = false
+        var request: HostFocusRequest?
+        var selection = HostAppSelection()
+        var focusGeneration: UInt64 = 0
+        var prompts = PromptWatch()
+        var lastApp: AppFocusSnapshot?
         var focus = false
         var buttons = false
         var buttonDisplay: DisplayInfo?
@@ -78,10 +83,16 @@ import os
         var ledger: WindowFillLedger<WindowKey>
     }
 
-    private nonisolated struct ScreenLayoutSnapshot: Sendable {
+    private nonisolated struct ScreenLayoutSnapshot: Sendable, Equatable {
+        let ids: [CGDirectDisplayID]
         let frames: [CGRect]
         let preferred: Int?
         let screenFrames: [CGRect]
+
+        func display(for target: CGRect) -> CGRect {
+            guard let index = frames.firstIndex(of: target) else { return target }
+            return screenFrames[index]
+        }
     }
 
     private nonisolated struct FillOutcome: Sendable {
@@ -95,7 +106,7 @@ import os
         let deadKeys: [WindowKey]
         let refilled: [(key: WindowKey, filled: CGRect, target: CGRect)]
         let resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)]
-        let pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)]
+        let pendingVerify: [(key: WindowKey, target: CGRect)]
         let moved: Int
         let elapsedMillis: Int64
     }
@@ -119,6 +130,30 @@ import os
     private var sessions: [ObjectIdentifier: Wants] = [:]
     private var activation: (any NSObjectProtocol)?
     private var screenChanges: (any NSObjectProtocol)?
+    private var workspaceChanges: [any NSObjectProtocol] = []
+    private var stagePreferences: StageManagerPreferences?
+    private var stageState: StageManagerState?
+    private var reserves = StageManagerReserves()
+    private var lastRefitLayout: ScreenLayoutSnapshot?
+
+    /// Teardown records moves on the AX queue before a reconnect's first fill runs.
+    private nonisolated final class PlacementCache: Sendable {
+        let state = Mutex(ManualPlacements<WindowKey>())
+    }
+    private let placements = PlacementCache()
+    private var preMinimizeFrames: [WindowKey: MinimizedWindow] = [:]
+    private var minimizeReads: [WindowKey: Task<Void, Never>] = [:]
+    private var settledFrames: [WindowKey: CGRect] = [:]
+    private var restorations: [WindowKey: Task<Void, Never>] = [:]
+    private var settleWindow: Task<Void, Never>?
+    private var lastSettled: WindowKey?
+    private var checkMinimized: Task<Void, Never>?
+    private var promptTask: Task<Void, Never>?
+    private var promptPoll: Task<Void, Never>?
+    private var needsPromptRescan = false
+    private var appFocusTask: Task<Void, Never>?
+    private var needsAppRescan = false
+    private let pendingWrites = DispatchGroup()
     /// Screen changes come in bursts while a display is remade, and macOS moves windows after
     /// each, so filling again waits briefly for them to settle. A virtual display switch notifies
     /// us directly (`virtualDisplayReady`) as soon as it settles instead of waiting here.
@@ -147,10 +182,13 @@ import os
     private var observer: AXObserver?
     private var observedApp: AXUIElement?
     private var observedPID: pid_t = 0
+    private var observedNames: [String] = []
+    private var registration: Task<Void, Never>?
     private var observedIsTerminal = false
     private var observeGeneration: UInt64 = 0
     private var ledger = WindowFillLedger<WindowKey>()
     private var textFocus: Bool?
+    private var lastPointerDown: ContinuousClock.Instant?
     /// Focus settles before it's reported: moving between fields passes through an element with
     /// no role for a moment, which would close and reopen the device's keyboard.
     private var focusSettle: Task<Void, Never>?
@@ -172,7 +210,12 @@ import os
         }
     }
 
-    private var wantsFill: Bool { sessions.values.contains { $0.fill } }
+    private var wantsApp: Bool { sessions.values.contains { $0.request?.bundleID != nil } }
+    private var wantsPrompts: Bool { sessions.values.contains { $0.request?.reportPrompts == true } }
+    private var wantsFill: Bool { wantsApp || sessions.values.contains { $0.fill } }
+    private var wantsIgnoreStageManager: Bool {
+        sessions.values.contains { $0.ignoreStageManager || $0.selection.bundleID != nil }
+    }
     private var wantsFocus: Bool { sessions.values.contains { $0.focus } }
     private var wantsButtons: Bool { sessions.values.contains { $0.buttons && $0.buttonDisplay != nil } }
 
@@ -182,6 +225,14 @@ import os
         var wants = sessions[holder] ?? Wants(onTextFocus: onTextFocus)
         wants.onTextFocus = onTextFocus
         if let fill = options.fillWindows { wants.fill = fill }
+        wants.selection.select(options.focusedAppBundleID)
+        if wants.request?.bundleID != wants.selection.bundleID {
+            wants.request = nil
+            wants.lastApp = nil
+            wants.focusGeneration &+= 1
+        }
+        let ignoredStrip = wantsIgnoreStageManager
+        if let ignore = options.ignoreStageManager { wants.ignoreStageManager = ignore }
         let startsFocus = options.reportTextFocus == true && !wants.focus
         if let focus = options.reportTextFocus { wants.focus = focus }
         if let reportButtons = options.reportWindowButtons {
@@ -197,6 +248,7 @@ import os
         sessions[holder] = wants
         update(hadFill: hadFill, hadButtons: hadButtons)
         if startsFocus, let textFocus { onTextFocus(textFocus) }
+        if ignoredStrip != wantsIgnoreStageManager { screensChanged() }
     }
 
     func setWindowButtons(display: DisplayInfo?, enabled: Bool, for holder: ObjectIdentifier,
@@ -274,12 +326,29 @@ import os
         sessions[holder] = wants
     }
 
-    func sessionEnded(_ holder: ObjectIdentifier) {
+    func sessionEnded(_ holder: ObjectIdentifier) async {
         let hadFill = wantsFill
         let hadButtons = wantsButtons
-        guard var removed = sessions.removeValue(forKey: holder) else { return }
-        revokeButtonActions(&removed)
-        update(hadFill: hadFill, hadButtons: hadButtons)
+        let ignoredStrip = wantsIgnoreStageManager
+        if var removed = sessions.removeValue(forKey: holder) {
+            revokeButtonActions(&removed)
+            update(hadFill: hadFill, hadButtons: hadButtons)
+            if ignoredStrip != wantsIgnoreStageManager { screensChanged() }
+            refreshPrompts()
+            refreshAppFocus()
+        }
+        // A fill may still be returning from Accessibility and need its own rollback.
+        // Include it even when another teardown already removed this holder.
+        guard !wantsFill else { return }
+        let restored = await withCheckedContinuation { continuation in
+            let finished = Atomic(false)
+            let finish: @Sendable (Bool) -> Void = { success in
+                if !finished.exchange(true, ordering: .acquiringAndReleasing) { continuation.resume(returning: success) }
+            }
+            pendingWrites.notify(queue: .main) { finish(true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { finish(false) }
+        }
+        if !restored { log.error("putting back filled windows exceeded 600 ms before display release") }
     }
 
     private func revokeButtonActions(_ wants: inout Wants) {
@@ -292,27 +361,44 @@ import os
 
     private func update(hadFill: Bool, hadButtons: Bool) {
         if hadFill && !wantsFill { restoreFilledWindows() }
-        watchScreens(wantsFill || wantsButtons)
+        updateStageManager()
+        watchScreens(wantsFill || wantsButtons || wantsPrompts)
         updateButtonsReconciliation(hadButtons: hadButtons)
-        let needed = wantsFill || wantsFocus || wantsButtons
+        let needed = wantsFill || wantsFocus || wantsButtons || wantsPrompts
         if needed && activation == nil {
             activation = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
                 let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-                MainActor.assumeIsolated { if let pid { self?.observe(pid) } }
+                MainActor.assumeIsolated {
+                    if let pid { self?.observe(pid) }
+                    self?.screensChanged()
+                }
             }
             if let front = NSWorkspace.shared.frontmostApplication { observe(front.processIdentifier) }
+            workspaceChanges = [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didTerminateApplicationNotification,
+                                NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didHideApplicationNotification,
+                                NSWorkspace.didUnhideApplicationNotification].map { name in
+                NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        if name == NSWorkspace.activeSpaceDidChangeNotification { self?.screensChanged() }
+                        else { self?.refreshAppFocus() }
+                    }
+                }
+            }
             log.info("watching the front app (fill \(self.wantsFill), text focus \(self.wantsFocus), window buttons \(self.wantsButtons))")
         } else if !needed, let activation {
             NSWorkspace.shared.notificationCenter.removeObserver(activation)
             self.activation = nil
+            for token in workspaceChanges { NSWorkspace.shared.notificationCenter.removeObserver(token) }
+            workspaceChanges.removeAll()
             detach()
             focusSettle?.cancel()
             textFocus = nil
             lastClick = nil
             log.info("stopped watching the front app")
-        } else if needed, !hadFill, wantsFill {
-            fillFocusedWindow() // turned on: the window in front now fills straight away
+        } else if needed, let front = NSWorkspace.shared.frontmostApplication {
+            observe(front.processIdentifier)
+            if !hadFill, wantsFill { fillFocusedWindow() }
         }
     }
 
@@ -339,9 +425,13 @@ import os
     }
 
     private func screensChanged() {
+        refreshPrompts()
+        refreshAppFocus()
+        if let stagePreferences {
+            stageState = stagePreferences.state
+            if observedPID != 0, notifications != observedNames { observe(observedPID) }
+        }
         refitSettle?.cancel()
-        refitVerify?.cancel()
-        refitVerify = nil
         if wantsButtons {
             scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay)
         }
@@ -349,6 +439,8 @@ import os
         let delay = VirtualDisplayManager.isTransitioning ? Self.transitionFallbackDelay : Self.refitDelay
         refitSettle = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
+            await self?.measureStrips()
+            guard !Task.isCancelled else { return }
             self?.refitFilledWindows()
         }
     }
@@ -358,14 +450,14 @@ import os
     /// `NSScreen.screens` hasn't caught up to CoreGraphics yet) instead of waiting behind
     /// `didChangeScreenParametersNotification`'s settle debounce.
     func virtualDisplayReady() {
+        refreshPrompts()
+        refreshAppFocus()
         if wantsButtons {
             scheduleWindowButtonsScan(after: .milliseconds(100))
         }
         guard wantsFill else { return }
         refitSettle?.cancel()
         refitSettle = nil
-        refitVerify?.cancel()
-        refitVerify = nil
         if screenLayout() != nil {
             refitFilledWindows()
             return
@@ -387,17 +479,24 @@ import os
     /// frontmost window first so background apps never hold it up, pruning closed windows from the
     /// ledger, and scheduling one short follow-up check if a window didn't reach its target yet.
     private func refitFilledWindows() {
+        guard wantsFill, !VirtualDisplayManager.isTransitioning, let layout = screenLayout(),
+              lastRefitLayout != layout else { return }
+        lastRefitLayout = layout
+        let placements = self.placements
+        axQueue.async { placements.state.withLock { $0.configure(layout.screenFrames) } }
+        log.info("window layout changed: \(layout.frames.count) displays, ignoring Stage Manager \(wantsIgnoreStageManager)")
         refitVerify?.cancel()
         refitVerify = nil
         refitTask?.cancel()
-        guard wantsFill, !VirtualDisplayManager.isTransitioning, let layout = screenLayout() else { return }
         if observedApp != nil {
             fillFocusedWindow()
         }
         let appBox = observedApp.map(AXElementBox.init)
         let ledgerSnapshot = LedgerSnapshot(ledger: ledger)
-        let clickStamp = lastClick?.at
-        refitTask = Task { [weak self] in
+        let clickStamp = lastPointerDown
+        pendingWrites.enter()
+        refitTask = Task { [weak self, pendingWrites] in
+            defer { pendingWrites.leave() }
             guard let self else { return }
             let outcome = await self.runAX { isCancelled -> RefitOutcome in
                 let started = ContinuousClock.now
@@ -412,11 +511,11 @@ import os
                     let rect = Self.frame(of: key.element)
                     if rect == nil { deadKeys.append(key) }
                     return rect
-                }, screens: layout.frames, preferring: layout.preferred, prioritizing: focusedKey)
+                }, screens: layout.frames, displayFrames: layout.screenFrames, preferring: layout.preferred, prioritizing: focusedKey)
                 var moved = 0
                 var refilled: [(key: WindowKey, filled: CGRect, target: CGRect)] = []
                 var resizedOriginals: [(key: WindowKey, original: CGRect, filled: CGRect)] = []
-                var pendingVerify: [(key: WindowKey, target: CGRect, committed: Bool)] = []
+                var pendingVerify: [(key: WindowKey, target: CGRect)] = []
                 for refit in refits where WindowFillRule.isEligible(Self.traits(of: refit.key.element)) {
                     if isCancelled() { break }
                     let actual: CGRect
@@ -429,12 +528,9 @@ import os
                         }
                     }
                     let reached = WindowFillRule.isSame(actual, refit.target)
-                    if reached {
-                        refilled.append((refit.key, actual, refit.target))
-                        if refit.key == focusedKey { pendingVerify.append((refit.key, refit.target, true)) }
-                    } else {
-                        pendingVerify.append((refit.key, refit.target, false))
-                    }
+                    // Remember even a clamped result immediately. A disconnect may beat verification.
+                    refilled.append((refit.key, actual, refit.target))
+                    if !reached || refit.key == focusedKey { pendingVerify.append((refit.key, refit.target)) }
                     moved += 1
                 }
                 let elapsed = ContinuousClock.now - started
@@ -444,7 +540,7 @@ import os
             }
             if self.wantsFill {
                 for dead in outcome.deadKeys { self.ledger.forget(dead) }
-                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
+                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target, displayFrame: layout.display(for: item.target)) }
                 guard !Task.isCancelled else { return }
                 if outcome.moved > 0 || !outcome.deadKeys.isEmpty {
                     self.log.info("screens changed: filled \(outcome.moved) window(s) in \(outcome.elapsedMillis) ms (pruned \(outcome.deadKeys.count), verifying \(outcome.pendingVerify.count))")
@@ -452,7 +548,7 @@ import os
                 if !outcome.pendingVerify.isEmpty {
                     self.refitVerify = Task { [weak self] in
                         do { try await Task.sleep(for: Self.refitVerifyDelay) } catch { return }
-                        self?.verifyRefittedWindows(outcome.pendingVerify, clickStamp: clickStamp)
+                        self?.verifyRefittedWindows(outcome.pendingVerify, layout: layout, clickStamp: clickStamp)
                     }
                 }
             } else if !outcome.resizedOriginals.isEmpty {
@@ -464,13 +560,15 @@ import os
     /// One-shot verification after `refitFilledWindows`: retries any window that stopped short or
     /// got snapped back before the user touched it, then commits the target so windows with a
     /// genuine maximum size or cell snapping never loop.
-    private func verifyRefittedWindows(_ pending: [(key: WindowKey, target: CGRect, committed: Bool)],
-                                       clickStamp: ContinuousClock.Instant?) {
+    private func verifyRefittedWindows(_ pending: [(key: WindowKey, target: CGRect)],
+                                       layout: ScreenLayoutSnapshot, clickStamp: ContinuousClock.Instant?) {
         refitVerify = nil
         guard wantsFill, !VirtualDisplayManager.isTransitioning else { return }
-        let userClicked = lastClick?.at != clickStamp
+        let userClicked = lastPointerDown != clickStamp
         let ledgerSnapshot = LedgerSnapshot(ledger: ledger)
-        refitVerify = Task { [weak self] in
+        pendingWrites.enter()
+        refitVerify = Task { [weak self, pendingWrites] in
+            defer { pendingWrites.leave() }
             guard let self else { return }
             let outcome = await self.runAX { isCancelled -> VerifyOutcome in
                 var deadKeys: [WindowKey] = []
@@ -484,12 +582,11 @@ import os
                         deadKeys.append(item.key)
                         continue
                     }
-                    if userClicked || WindowFillRule.isSame(now, item.target) {
-                        if !item.committed { refilled.append((item.key, now, item.target)) }
-                        continue
-                    }
-                    guard WindowFillRule.isEligible(Self.traits(of: item.key.element)) else {
-                        if !item.committed { refilled.append((item.key, now, item.target)) }
+                    guard !userClicked,
+                          CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged) > 0.35,
+                          WindowFillRule.isEligible(Self.traits(of: item.key.element)) else { continue }
+                    if WindowFillRule.isSame(now, item.target) {
+                        refilled.append((item.key, now, item.target))
                         continue
                     }
                     if isCancelled() { break }
@@ -504,7 +601,7 @@ import os
             }
             if self.wantsFill {
                 for dead in outcome.deadKeys { self.ledger.forget(dead) }
-                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target) }
+                for item in outcome.refilled { self.ledger.refilled(item.key, filled: item.filled, target: item.target, displayFrame: layout.display(for: item.target)) }
                 guard !Task.isCancelled else { return }
                 self.refitVerify = nil
                 if outcome.retried > 0 { self.log.info("refit follow-up resized \(outcome.retried) window(s)") }
@@ -514,59 +611,476 @@ import os
         }
     }
 
+    private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
     /// Every screen's visible frame in Accessibility's coordinates, and which is Casement's
     /// virtual display, if one is up. Returns nil while an owned virtual display hasn't appeared
     /// in `NSScreen.screens` yet so windows are never mistakenly refitted onto the built-in display.
     private func screenLayout() -> ScreenLayoutSnapshot? {
         let screens = NSScreen.screens
         guard let mainHeight = screens.first?.frame.height else { return nil }
-        let frames = screens.map { WindowFillRule.accessibilityFrame(ofVisibleFrame: $0.visibleFrame, mainDisplayHeight: mainHeight) }
+        let ids = screens.compactMap { Self.displayID($0) }
+        guard ids.count == screens.count else { return nil }
         let screenFrames = screens.map { WindowFillRule.accessibilityFrame(ofVisibleFrame: $0.frame, mainDisplayHeight: mainHeight) }
-        if let virtualID = VirtualDisplayManager.ownedDisplayID {
-            guard let preferred = screens.firstIndex(where: {
-                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == virtualID
-            }) else { return nil }
-            return ScreenLayoutSnapshot(frames: frames, preferred: preferred, screenFrames: screenFrames)
+        let virtualID = VirtualDisplayManager.ownedDisplayID
+        let preferred = virtualID.flatMap { ids.firstIndex(of: $0) }
+        if virtualID != nil, preferred == nil { return nil }
+        reserves.configure(stageState, displays: Dictionary(uniqueKeysWithValues: zip(ids, screenFrames)))
+        let frames = screens.enumerated().map { index, screen in
+            var stage = stageState
+            stage?.measuredStripWidth = reserves.widths[ids[index]]
+            let target = WindowFillRule.usableFrame(visibleFrame: screen.visibleFrame, screenFrame: screen.frame,
+                                                    stageManager: stage, ignoreStageManager: wantsIgnoreStageManager)
+            return WindowFillRule.accessibilityFrame(ofVisibleFrame: target, mainDisplayHeight: mainHeight)
         }
-        return ScreenLayoutSnapshot(frames: frames, preferred: nil, screenFrames: screenFrames)
+        return ScreenLayoutSnapshot(ids: ids, frames: frames, preferred: preferred, screenFrames: screenFrames)
+    }
+
+    // MARK: Stage Manager
+
+    private func updateStageManager() {
+        guard wantsFill else {
+            stagePreferences = nil
+            lastRefitLayout = nil
+            settledFrames.removeAll()
+            lastSettled = nil
+            checkMinimized?.cancel()
+            preMinimizeFrames.removeAll()
+            settleWindow?.cancel()
+            for read in minimizeReads.values { read.cancel() }
+            minimizeReads.removeAll()
+            for task in restorations.values { task.cancel() }
+            restorations.removeAll()
+            return
+        }
+        if stagePreferences == nil {
+            stagePreferences = StageManagerPreferences { [weak self] in self?.screensChanged() }
+            screensChanged()
+        }
+    }
+
+    private func measureStrips() async {
+        guard let state = stageState, let strip = StageManagerLayout(state), !wantsIgnoreStageManager else { return }
+        let tiles = await runAX { cancelled in cancelled() ? [] : StageManagerPreferences.tiles() }
+        guard !Task.isCancelled, let layout = screenLayout() else { return }
+        for (id, screen) in zip(layout.ids, layout.screenFrames) {
+            let width = StageManagerLayout.measureStripWidth(from: tiles, in: screen, stripOnRight: strip.side == .right)
+            let previous = reserves.widths[id]
+            reserves.grow(id, measured: width ?? StageManagerLayout.baseline)
+            if previous != reserves.widths[id] {
+                log.info("Stage Manager display \(id) strip \(reserves.widths[id] ?? strip.width) pt, measured \(width ?? 0) pt")
+            }
+        }
+    }
+
+    private func rememberSettledWindow() {
+        guard wantsFill, StageManagerLayout(stageState) != nil, !wantsIgnoreStageManager, let observedApp else { return }
+        let app = AXElementBox(element: observedApp)
+        settleWindow?.cancel()
+        settleWindow = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard let self else { return }
+            let result = await self.runAX { cancelled -> (WindowKey, CGRect)? in
+                guard !cancelled(), let window = Self.focusedWindow(of: app.element),
+                      WindowFillRule.isEligible(Self.traits(of: window)), let frame = Self.frame(of: window) else { return nil }
+                return (WindowKey(window), frame)
+            }
+            guard !Task.isCancelled, let (key, frame) = result else { return }
+            if self.preMinimizeFrames[key] != nil || self.minimizeReads[key] != nil {
+                self.restoreAfterMinimize(key)
+            } else {
+                self.recordSettled(key, frame: frame)
+            }
+        }
+    }
+
+    private func recordSettled(_ key: WindowKey, frame: CGRect) {
+        if settledFrames.count >= 128, let first = settledFrames.keys.first { settledFrames[first] = nil }
+        settledFrames[key] = frame
+        lastSettled = key
+    }
+
+    /// A minimize can activate another app before the old observer delivers its notification.
+    private func checkLastWindowOnDeactivation() {
+        guard let key = lastSettled, settledFrames[key] != nil else { return }
+        lastSettled = nil
+        checkMinimized?.cancel()
+        checkMinimized = Task { [weak self] in
+            guard let self else { return }
+            let minimized = await self.runAX { cancelled in
+                !cancelled() && Self.copyBool(key.element, kAXMinimizedAttribute)
+            }
+            if !Task.isCancelled, minimized { self.minimized(key) }
+        }
+    }
+
+    private func minimized(_ key: WindowKey) {
+        guard wantsFill, !wantsIgnoreStageManager, let strip = StageManagerLayout(stageState),
+              let layout = screenLayout(), minimizeReads[key] == nil else { return }
+        restorations.removeValue(forKey: key)?.cancel()
+        let settled = settledFrames.removeValue(forKey: key)
+        // A drag immediately followed by minimize can beat the settle timer. Never infer
+        // position from the ledger: it describes the last fill, not the user's placement.
+        minimizeReads[key] = Task { [weak self] in
+            guard let self else { return }
+            let live = await self.runAX { cancelled in
+                cancelled() ? nil : Self.frame(of: key.element)
+            }
+            guard !Task.isCancelled else { return }
+            self.minimizeReads[key] = nil
+            guard self.preMinimizeFrames[key] == nil, let frame = live ?? settled,
+                  let i = WindowFillRule.screen(for: frame, among: layout.screenFrames) else { return }
+            if self.preMinimizeFrames.count >= 128, let first = self.preMinimizeFrames.keys.first {
+                self.preMinimizeFrames[first] = nil
+            }
+            self.preMinimizeFrames[key] = MinimizedWindow(frame: frame, usable: layout.frames[i], displayID: layout.ids[i],
+                                                          screen: layout.screenFrames[i], stripOnRight: strip.side == .right)
+        }
+    }
+
+    private nonisolated enum RestoreResult: Sendable {
+        case closed, retry, settled(CGRect)
+    }
+
+    private func restoreAfterMinimize(_ key: WindowKey) {
+        guard wantsFill, !wantsIgnoreStageManager, restorations[key] == nil,
+              preMinimizeFrames[key] != nil || minimizeReads[key] != nil else { return }
+        let click = lastPointerDown
+        restorations[key] = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.restorations[key] = nil } }
+            await self.minimizeReads[key]?.value
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            guard self.wantsFill, !self.wantsIgnoreStageManager, !VirtualDisplayManager.isTransitioning,
+                  let saved = self.preMinimizeFrames[key], let strip = StageManagerLayout(self.stageState),
+                  let layout = self.screenLayout(), let i = layout.ids.firstIndex(of: saved.displayID) else { return }
+            let untouched = click == self.lastPointerDown && saved.stripOnRight == (strip.side == .right)
+            let log = self.log
+            let result = await self.runAX { cancelled -> RestoreResult in
+                guard !cancelled() else { return .retry }
+                var minimized: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(key.element, kAXMinimizedAttribute as CFString, &minimized)
+                if status == .invalidUIElement { return .closed }
+                guard status == .success, minimized as? Bool == false,
+                      WindowFillRule.isEligible(Self.traits(of: key.element)),
+                      let current = Self.frame(of: key.element) else { return .retry }
+                guard untouched, !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                      CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged) > 0.35,
+                      var origin = saved.restoreOrigin(current: current, displayID: layout.ids[i],
+                                                       screen: layout.screenFrames[i], usable: layout.frames[i]),
+                      let position = AXValueCreate(.cgPoint, &origin) else { return .settled(current) }
+                guard !cancelled() else { return .retry }
+                let write = AXUIElementSetAttributeValue(key.element, kAXPositionAttribute as CFString, position)
+                log.info("Stage Manager restore after minimize: AXPosition status \(write.rawValue)")
+                guard write == .success, let final = Self.frame(of: key.element) else { return .retry }
+                return .settled(final)
+            }
+            guard !Task.isCancelled, self.preMinimizeFrames[key] == saved else { return }
+            switch result {
+            case .retry: return
+            case .closed: self.ledger.forget(key)
+            case .settled(let frame): self.recordSettled(key, frame: frame)
+            }
+            self.preMinimizeFrames[key] = nil
+        }
+    }
+
+    // MARK: Desktop focus subscriptions
+
+    func setFocus(_ request: HostFocusRequest?, for holder: ObjectIdentifier) {
+        guard var wants = sessions[holder] else { return }
+        let hadFill = wantsFill
+        let old = wants.request
+        guard request == nil || request?.bundleID == wants.selection.bundleID else { return }
+        wants.request = request
+        wants.focusGeneration &+= 1
+        if request?.reportPrompts != true || request?.forcePromptSnapshot == true {
+            wants.prompts.invalidate(clearTokens: request?.reportPrompts != true)
+        }
+        if old?.bundleID != request?.bundleID || old?.display != request?.display { wants.lastApp = nil }
+        sessions[holder] = wants
+        update(hadFill: hadFill, hadButtons: wantsButtons)
+        if let request, let id = request.bundleID, let deadline = wants.selection.launchDeadline, deadline > .now {
+            sendApp(AppFocusSnapshot(displayID: request.display.id, bundleID: id, state: .launching), to: holder)
+        }
+        refreshPrompts()
+        refreshAppFocus()
+    }
+
+    func appOpened(_ id: String, state: AppFocusState, for holder: ObjectIdentifier) {
+        guard sessions[holder]?.selection.bundleID == id else { return }
+        sessions[holder]?.selection.opened(state)
+        sessions[holder]?.focusGeneration &+= 1
+        guard let request = sessions[holder]?.request, request.bundleID == id else { return }
+        sendApp(AppFocusSnapshot(displayID: request.display.id, bundleID: id, state: state), to: holder)
+        if state != .notInstalled { refreshAppFocus() }
+    }
+
+    private func refreshPrompts() {
+        guard wantsPrompts else {
+            promptPoll?.cancel()
+            promptPoll = nil
+            promptTask?.cancel()
+            needsPromptRescan = false
+            return
+        }
+        if promptPoll == nil {
+            promptPoll = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    self?.refreshPrompts()
+                }
+            }
+        }
+        if promptTask != nil {
+            needsPromptRescan = true
+            return
+        }
+        needsPromptRescan = false
+        promptTask = Task { [weak self] in
+            guard let self else { return }
+            await self.scanPrompts()
+            self.promptTask = nil
+            if self.needsPromptRescan { self.refreshPrompts() }
+        }
+    }
+
+    private func scanPrompts() async {
+        let front = NSWorkspace.shared.frontmostApplication
+        let settings = front?.bundleIdentifier == AgentPolicy.systemSettingsBundleID ? front?.processIdentifier : nil
+        for holder in Array(sessions.keys) {
+            guard let wants = sessions[holder], let request = wants.request, request.reportPrompts else { continue }
+            let bounds = Self.globalBounds(of: request.display)
+            let candidates = await runAX { cancelled in
+                cancelled() ? [] : PromptWatch.scan(display: bounds, secureInput: request.secureInput, settingsPID: settings)
+            }
+            guard !Task.isCancelled else { return }
+            guard sessions[holder]?.focusGeneration == wants.focusGeneration else { continue }
+            if let snapshot = sessions[holder]?.prompts.snapshot(candidates, displayID: request.display.id) {
+                request.onPrompts(snapshot)
+            }
+        }
+    }
+
+    private func sendApp(_ snapshot: AppFocusSnapshot, to holder: ObjectIdentifier) {
+        guard let request = sessions[holder]?.request, request.bundleID == snapshot.bundleID,
+              request.display.id == snapshot.displayID, sessions[holder]?.lastApp != snapshot else { return }
+        log.info("App Mode display \(snapshot.displayID): \(snapshot.state.rawValue, privacy: .public)")
+        sessions[holder]?.lastApp = snapshot
+        request.onApp(snapshot)
+    }
+
+    private func refreshAppFocus() {
+        guard wantsApp else {
+            needsAppRescan = false
+            appFocusTask?.cancel()
+            return
+        }
+        if appFocusTask != nil {
+            needsAppRescan = true
+            return
+        }
+        needsAppRescan = false
+        pendingWrites.enter()
+        appFocusTask = Task { [weak self, pendingWrites] in
+            defer { pendingWrites.leave() }
+            guard let self else { return }
+            defer {
+                self.appFocusTask = nil
+                if self.needsAppRescan { self.refreshAppFocus() }
+            }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            while !Task.isCancelled {
+                self.needsAppRescan = false
+                for holder in Array(self.sessions.keys) {
+                    guard !Task.isCancelled, let wants = self.sessions[holder],
+                          let request = wants.request, let id = request.bundleID else { continue }
+                    await self.scanApp(id, request: request, holder: holder, generation: wants.focusGeneration)
+                }
+                guard !self.needsAppRescan, let deadline = self.sessions.values.compactMap({
+                    $0.request?.bundleID == nil ? nil : $0.selection.launchDeadline
+                }).min() else { return }
+                do { try await Task.sleep(until: min(deadline, .now + .milliseconds(400))) } catch { return }
+            }
+        }
+    }
+
+    private func launchPending(_ holder: ObjectIdentifier) -> Bool {
+        guard let deadline = sessions[holder]?.selection.launchDeadline else { return false }
+        if .now < deadline { return true }
+        log.notice("App Mode launch deadline expired before a window appeared")
+        sessions[holder]?.selection.launchDeadline = nil
+        return false
+    }
+
+    private func scanApp(_ id: String, request: HostFocusRequest, holder: ObjectIdentifier, generation: UInt64) async {
+        func checkLaunchDuringTransition() {
+            if sessions[holder]?.selection.launchDeadline != nil, !launchPending(holder) {
+                sendApp(AppFocusSnapshot(displayID: request.display.id, bundleID: id, state: .noWindow), to: holder)
+            }
+        }
+
+        let display = Self.globalBounds(of: request.display)
+        guard !VirtualDisplayManager.isTransitioning, let layout = screenLayout(),
+              let index = layout.ids.firstIndex(of: request.display.id), WindowFillRule.isSame(display, layout.screenFrames[index]),
+              let screen = NSScreen.screens.first(where: { Self.displayID($0) == request.display.id }) else {
+            checkLaunchDuringTransition()
+            return
+        }
+        let started = ContinuousClock.now
+        let target = layout.frames[index]
+        let menu = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+        let pid = RunningApps.running(id)?.processIdentifier
+        let known = Set(ledger.entries.keys)
+        let log = self.log
+        let placements = self.placements
+        let result = await runAX { cancelled -> (AppFocusState, CGRect?, FillOutcome?) in
+            guard let pid else { return (RunningApps.installedURL(id) == nil ? .notInstalled : .noWindow, nil, nil) }
+            guard AXIsProcessTrusted() else {
+                log.error("App Mode cannot fill or track windows without Accessibility permission")
+                return (.noWindow, nil, nil)
+            }
+            guard !cancelled(), NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == id else {
+                return (.noWindow, nil, nil)
+            }
+            let owner = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(owner, 0.25)
+            guard let windows = Self.copyAttribute(owner, kAXWindowsAttribute) as? [AXUIElement] else {
+                log.error("App Mode scan failed: AXWindows unavailable after \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+                return (.noWindow, nil, nil)
+            }
+            guard let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else {
+                log.error("App Mode scan failed: window list unavailable after \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+                return (.noWindow, nil, nil)
+            }
+            for info in visible {
+                guard !cancelled(), !VirtualDisplayManager.isTransitioning else { return (.noWindow, nil, nil) }
+                guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+                      info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+                      let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.intersects(display) else { continue }
+                let window: AXUIElement
+                switch Self.matchAXWindow(in: windows, to: frame, owner: owner) {
+                case .none: continue
+                case .ambiguous: return (.ready, frame, nil)
+                case .matched(let match): window = match
+                }
+                let traits = Self.traits(of: window)
+                guard traits.role == kAXWindowRole, traits.subrole == kAXStandardWindowSubrole,
+                      !traits.isModal, !traits.isMinimized else { continue }
+                let key = WindowKey(window)
+                guard !known.contains(key), !placements.state.withLock({ $0.contains(key, screens: layout.screenFrames) }),
+                      WindowFillRule.isEligible(traits), !cancelled(), !VirtualDisplayManager.isTransitioning else {
+                    return (.ready, frame, nil)
+                }
+                let actual = WindowFillRule.isSame(frame, target) ? frame : Self.setFrame(target, of: window) ?? frame
+                return (.ready, actual, FillOutcome(key: key, original: frame, filled: actual, target: target))
+            }
+            return (.noWindow, nil, nil)
+        }
+        log.debug("App Mode scan took \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+        if let fill = result.2 {
+            if sessions[holder]?.request?.bundleID == id, sessions[holder]?.request?.display == request.display {
+                if ledger.shouldFill(fill.key) {
+                    ledger.recordFill(fill.key, original: fill.original, filled: fill.filled, target: target, displayFrame: display)
+                }
+            } else {
+                restoreUncommitted([(fill.key, fill.original, fill.filled)])
+            }
+        }
+        guard !Task.isCancelled, sessions[holder]?.focusGeneration == generation else { return }
+        if VirtualDisplayManager.isTransitioning {
+            checkLaunchDuringTransition()
+            return
+        }
+        let rect = result.1.flatMap { PromptRule.normalized($0, in: display) }
+        if result.0 != .ready, launchPending(holder) { return }
+        sessions[holder]?.selection.launchDeadline = nil
+        sendApp(AppFocusSnapshot(displayID: request.display.id, bundleID: id, state: result.0,
+                                 x: rect.map { Double($0.minX) }, y: rect.map { Double($0.minY) },
+                                 width: rect.map { Double($0.width) }, height: rect.map { Double($0.height) },
+                                 menuBarHeight: menu), to: holder)
     }
 
     // MARK: Observing the front app
 
+    private nonisolated struct Observation: @unchecked Sendable {
+        let observer: AXObserver
+        let app: AXUIElement
+    }
+
+    private var notifications: [String] {
+        var names: [String] = []
+        if wantsFocus { names.append(kAXFocusedUIElementChangedNotification) }
+        if wantsFill || wantsButtons || wantsPrompts {
+            names += [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]
+        }
+        if wantsApp || wantsPrompts { names.append(kAXWindowCreatedNotification) }
+        if wantsPrompts { names.append(kAXSheetCreatedNotification) }
+        if wantsApp || (wantsFill && !wantsIgnoreStageManager && StageManagerLayout(stageState) != nil) {
+            names += [kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
+                      kAXWindowMovedNotification, kAXWindowResizedNotification]
+        }
+        return names
+    }
+
     private func observe(_ pid: pid_t) {
-        guard pid != observedPID else { return }
+        let names = notifications
+        guard pid != observedPID || names != observedNames else { return }
         detach()
-        guard pid != ProcessInfo.processInfo.processIdentifier else { return }
-        var created: AXObserver?
-        let callback: AXObserverCallback = { _, element, notification, refcon in
-            guard let refcon else { return }
-            let assist = Unmanaged<WindowAssist>.fromOpaque(refcon).takeUnretainedValue()
-            let name = notification as String
-            MainActor.assumeIsolated { assist.notified(name, element: element) }
-        }
-        guard AXObserverCreate(pid, callback, &created) == .success, let created else {
-            log.error("couldn't watch pid \(pid) (Accessibility not allowed?)")
-            return
-        }
-        let app = AXUIElementCreateApplication(pid)
-        // Answers within a quarter second or not at all: a hung app mustn't hold the host.
-        AXUIElementSetMessagingTimeout(app, 0.25)
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXFocusedUIElementChangedNotification] {
-            AXObserverAddNotification(created, app, name as CFString, refcon)
-        }
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
-        observer = created
-        observedApp = app
+        guard pid != ProcessInfo.processInfo.processIdentifier, !names.isEmpty else { return }
         observedPID = pid
-        observedIsTerminal = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(TextFocusRule.terminals.contains) ?? false
-        observeGeneration &+= 1
-        fillFocusedWindow()
-        checkFocus(after: .zero)
-        if wantsButtons { scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay) }
+        observedNames = names
+        let generation = observeGeneration
+        let log = self.log
+        registration = Task { [weak self] in
+            guard let self else { return }
+            let result = await self.runAX { cancelled -> Observation? in
+                guard !cancelled() else { return nil }
+                var created: AXObserver?
+                let callback: AXObserverCallback = { _, element, notification, _ in
+                    let name = notification as String
+                    let box = AXElementBox(element: element)
+                    MainActor.assumeIsolated { WindowAssist.shared.notified(name, element: box.element) }
+                }
+                let status = AXObserverCreate(pid, callback, &created)
+                guard status == .success, let created else {
+                    log.error("couldn't watch pid \(pid): AXObserverCreate status \(status.rawValue)")
+                    return nil
+                }
+                let app = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(app, 0.25)
+                for name in names {
+                    guard !cancelled() else { return nil }
+                    let status = AXObserverAddNotification(created, app, name as CFString, nil)
+                    if status != .success {
+                        log.debug("AX registration \(name, privacy: .public) for pid \(pid) returned \(status.rawValue)")
+                    }
+                }
+                return Observation(observer: created, app: app)
+            }
+            guard !Task.isCancelled, self.observeGeneration == generation else { return }
+            self.registration = nil
+            guard let result else { self.observedPID = 0; return }
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(result.observer), .defaultMode)
+            self.observer = result.observer
+            self.observedApp = result.app
+            self.observedIsTerminal = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(TextFocusRule.terminals.contains) ?? false
+            self.fillFocusedWindow()
+            self.checkFocus(after: .zero)
+            if self.wantsButtons { self.scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay) }
+        }
     }
 
     private func detach() {
+        registration?.cancel()
+        registration = nil
+        observedNames = []
+        checkLastWindowOnDeactivation()
+        settleWindow?.cancel()
         observeGeneration &+= 1
         fillTask?.cancel()
         fillTask = nil
@@ -580,7 +1094,14 @@ import os
     }
 
     private func notified(_ name: String, element: AXUIElement) {
+        if name != kAXFocusedUIElementChangedNotification {
+            refreshAppFocus()
+            if name != kAXWindowMovedNotification && name != kAXWindowResizedNotification { refreshPrompts() }
+        }
         switch name {
+        case kAXWindowMiniaturizedNotification: minimized(WindowKey(element))
+        case kAXWindowDeminiaturizedNotification: restoreAfterMinimize(WindowKey(element))
+        case kAXWindowMovedNotification, kAXWindowResizedNotification: rememberSettledWindow()
         case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
             fillFocusedWindow()
             if wantsButtons { scheduleWindowButtonsScan(after: Self.buttonsDebounceDelay) }
@@ -597,6 +1118,7 @@ import os
     /// already has focus moves no focus and sends no notification, so focus is looked at again
     /// once the app has handled the click.
     func clicked(at point: CGPoint, when instant: ContinuousClock.Instant) {
+        lastPointerDown = instant
         guard wantsFocus else { return }
         lastClick = (point, instant, false)
         checkFocus(after: .milliseconds(150))
@@ -702,17 +1224,26 @@ import os
     }
 
     private func fillFocusedWindow() {
+        rememberSettledWindow()
+        // App Mode owns its chosen window and only that window.
+        guard sessions.values.contains(where: { $0.fill && $0.selection.bundleID == nil }),
+              let running = NSRunningApplication(processIdentifier: observedPID),
+              !PromptRule.systemOwners.contains(running.executableURL?.lastPathComponent ?? ""),
+              running.bundleIdentifier != "at.obdev.littlesnitch.agent" else { return }
         guard wantsFill, !VirtualDisplayManager.isTransitioning, let app = observedApp, let layout = screenLayout() else { return }
         fillTask?.cancel()
         let appBox = AXElementBox(element: app)
         let pid = observedPID
         let knownKeys = Set(ledger.entries.keys)
-        fillTask = Task { [weak self] in
+        let placements = self.placements
+        pendingWrites.enter()
+        fillTask = Task { [weak self, pendingWrites] in
+            defer { pendingWrites.leave() }
             guard let self else { return }
             let outcome = await self.runAX { isCancelled -> FillOutcome? in
                 guard !isCancelled(), let window = Self.focusedWindow(of: appBox.element) else { return nil }
                 let key = WindowKey(window)
-                guard !knownKeys.contains(key) else { return nil }
+                guard !knownKeys.contains(key), !placements.state.withLock({ $0.contains(key, screens: layout.screenFrames) }) else { return nil }
                 guard WindowFillRule.isEligible(Self.traits(of: window)), let frame = Self.frame(of: window) else { return nil }
                 guard let index = WindowFillRule.screen(for: frame, among: layout.screenFrames, preferring: layout.preferred),
                       layout.frames.indices.contains(index) else { return nil }
@@ -725,7 +1256,8 @@ import os
             guard let outcome else { return }
             if self.wantsFill {
                 if self.ledger.shouldFill(outcome.key) {
-                    self.ledger.recordFill(outcome.key, original: outcome.original, filled: outcome.filled, target: outcome.target)
+                    self.ledger.recordFill(outcome.key, original: outcome.original, filled: outcome.filled, target: outcome.target,
+                                           displayFrame: layout.display(for: outcome.target))
                     self.log.info("filled a window of pid \(pid) to \(Int(outcome.target.width))×\(Int(outcome.target.height))")
                 }
             } else if !WindowFillRule.isSame(outcome.original, outcome.filled) {
@@ -737,7 +1269,7 @@ import os
     /// Restores windows resized just as Fill Windows turned off, only if they are still where
     /// Casement put them so a subsequent user move/resize is never overwritten.
     private func restoreUncommitted(_ entries: [(key: WindowKey, original: CGRect, filled: CGRect)]) {
-        axQueue.async {
+        axQueue.async(group: pendingWrites) {
             for (key, original, filled) in entries {
                 AXUIElementSetMessagingTimeout(key.element, 0.25)
                 if let current = Self.frame(of: key.element), WindowFillRule.isSame(current, filled) {
@@ -756,13 +1288,30 @@ import os
         refitVerify = nil
         guard !ledger.entries.isEmpty else { return }
         let snapshot = LedgerSnapshot(ledger: ledger)
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let screens = screenLayout()?.screenFrames
+        let placements = self.placements
         ledger = WindowFillLedger<WindowKey>()
         let log = self.log
-        axQueue.async {
-            var copy = snapshot.ledger
-            let restorations = copy.takeRestorations { key in Self.frame(of: key.element) }
-            for (key, frame) in restorations { _ = Self.setFrame(frame, of: key.element) }
-            if !restorations.isEmpty { log.info("put back \(restorations.count) filled windows") }
+        axQueue.async(group: pendingWrites) {
+            var count = 0
+            let first = frontPID.flatMap { pid -> WindowKey? in
+                let app = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(app, 0.1)
+                return Self.focusedWindow(of: app).map(WindowKey.init)
+            }
+            for key in snapshot.ledger.keys(prioritizing: first) {
+                AXUIElementSetMessagingTimeout(key.element, 0.25)
+                guard let current = Self.frame(of: key.element) else { continue }
+                if let screens, let entry = snapshot.ledger.entries[key], screens.contains(entry.displayFrame),
+                   !WindowFillRule.isSame(current, entry.filled) {
+                    placements.state.withLock { $0.remember(key, screens: screens) }
+                    continue
+                }
+                guard let original = snapshot.ledger.restoration(for: key, current: current) else { continue }
+                if Self.setFrame(original, of: key.element) != nil { count += 1 }
+            }
+            if count > 0 { log.info("put back \(count) filled windows") }
         }
     }
 
@@ -773,7 +1322,7 @@ import os
                      canMove: isSettable(window, kAXPositionAttribute), canResize: isSettable(window, kAXSizeAttribute))
     }
 
-    private nonisolated static func frame(of element: AXUIElement) -> CGRect? {
+    nonisolated static func frame(of element: AXUIElement) -> CGRect? {
         guard let positionValue = copyValue(element, kAXPositionAttribute), let sizeValue = copyValue(element, kAXSizeAttribute) else { return nil }
         var position = CGPoint.zero, size = CGSize.zero
         guard AXValueGetValue(positionValue, .cgPoint, &position), AXValueGetValue(sizeValue, .cgSize, &size) else { return nil }
@@ -1004,7 +1553,7 @@ import os
                     axWindows = capped
                 }
 
-                guard let windowElement = matchAXWindow(in: axWindows, to: cgBounds) else { continue }
+                guard case .matched(let windowElement) = matchAXWindow(in: axWindows, to: cgBounds) else { continue }
                 if copyBool(windowElement, kAXMinimizedAttribute) { continue }
                 let isFullScreen = copyBool(windowElement, "AXFullScreen")
 
@@ -1057,17 +1606,13 @@ import os
         return results
     }
 
-    private nonisolated static func matchAXWindow(in windows: [AXUIElement], to cgBounds: CGRect) -> AXUIElement? {
-        var match: AXUIElement?
-        for win in windows {
-            AXUIElementSetMessagingTimeout(win, 0.25)
-            guard let axFrame = frame(of: win) else { continue }
-            if WindowFillRule.isSame(axFrame, cgBounds, tolerance: 3) {
-                if match != nil { return nil } // ambiguous overlapping windows with identical frame
-                match = win
-            }
-        }
-        return match
+    private nonisolated static func matchAXWindow(in windows: [AXUIElement], to cgBounds: CGRect,
+                                                  owner: AXUIElement? = nil) -> WindowMatch<AXUIElement> {
+        WindowMatch.resolve(windows, bounds: cgBounds, frame: { window in
+            AXUIElementSetMessagingTimeout(window, 0.25)
+            return frame(of: window)
+        }, focused: { owner.flatMap { copyElement($0, kAXFocusedWindowAttribute) } },
+           main: { owner.flatMap { copyElement($0, kAXMainWindowAttribute) } })
     }
 
     private nonisolated static func pressWindowButton(target: WindowButtonTarget, kind: WindowButtonKind,
@@ -1145,7 +1690,7 @@ import os
 
     // MARK: Accessibility reads
 
-    private nonisolated static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    nonisolated static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
         return value
@@ -1159,7 +1704,7 @@ import os
         (copyAttribute(element, attribute) as? Bool) ?? false
     }
 
-    private nonisolated static func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    nonisolated static func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = copyAttribute(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement) // swiftlint:disable:this force_cast (type checked above)
     }
@@ -1186,6 +1731,14 @@ nonisolated struct WindowKey: Hashable, @unchecked Sendable {
 
 /// `WindowAssist` as a session sees it.
 nonisolated struct MacWindowAssist: HostWindowAssist {
+    func setFocus(_ request: HostFocusRequest?, for holder: ObjectIdentifier) async {
+        await WindowAssist.shared.setFocus(request, for: holder)
+    }
+
+    func appOpened(_ bundleID: String, state: AppFocusState, for holder: ObjectIdentifier) async {
+        await WindowAssist.shared.appOpened(bundleID, state: state, for: holder)
+    }
+
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async {
         await WindowAssist.shared.set(options, for: holder, onTextFocus: onTextFocus)
     }

@@ -83,6 +83,19 @@ import Testing
         ("authResultWindowButtons", .authResult(AuthResult(status: .ok,
                                                            capabilities: HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
                                                                                           platform: .macOS, windowButtons: true)))),
+        ("authResultFocus", .authResult(AuthResult(status: .ok, capabilities: HostCapabilities(
+            codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
+            platform: .macOS, promptFocus: true, appMode: true)))),
+        ("appCommandOpen", .appCommand(AppCommand(action: .open, bundleID: "com.apple.Safari"))),
+        ("appCommandIconSize", .appCommand(AppCommand(action: .icons, bundleID: "com.apple.Safari", pixels: 512))),
+        ("windowOptionsFocus", .windowOptions(WindowOptions(ignoreStageManager: true, focusedAppBundleID: "com.apple.Safari", reportPromptFocus: true))),
+        ("promptFocus", .promptFocus(PromptFocusSnapshot(displayID: 1, revision: 4, prompts: [
+            PromptTarget(id: "opaque", x: 0.25, y: 0.125, width: 0.5, height: 0.25, acceptsPassword: true),
+        ]))),
+        ("promptFocusClear", .promptFocus(PromptFocusSnapshot(displayID: 1, revision: 5, prompts: []))),
+        ("appFocus", .appFocus(AppFocusSnapshot(displayID: 1, bundleID: "com.apple.Safari", state: .ready,
+                                               x: 0, y: 0.025, width: 1, height: 0.975, menuBarHeight: 25))),
+        ("appFocusLaunching", .appFocus(AppFocusSnapshot(displayID: 1, bundleID: "com.apple.Safari", state: .launching))),
         ("windowButtons", .windowButtons(WindowButtonsSnapshot(displayID: 1, revision: 7, windows: [
             WindowButtonCluster(token: "a1b2c3d4e5f60708", buttons: [
                 WindowButton(kind: .close, x: 0.01, y: 0.02, width: 0.01, height: 0.015, enabled: true),
@@ -268,6 +281,11 @@ import Testing
         let encoded = try Message.windowOptions(legacyOptions).encodedPayload()
         let jsonObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         #expect(jsonObject["reportWindowButtons"] == nil)
+        #expect(jsonObject["reportPromptFocus"] == nil)
+        #expect(jsonObject["focusedAppBundleID"] == nil)
+        #expect(jsonObject["ignoreStageManager"] == nil)
+        let command = try Message.appCommand(AppCommand(action: .icons)).encodedPayload()
+        #expect(!String(decoding: command, as: UTF8.self).contains("pixels"))
 
         let decodedOptions = try Message.decode(kind: .windowOptions, payload: encoded)
         guard case .windowOptions(let roundTripped) = decodedOptions else {
@@ -299,7 +317,19 @@ import Testing
                           supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil)
         let abilities = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
                                                        canManageVirtualDisplay: true, dictationEngines: [], appsAndWindows: true,
-                                                       windowButtons: true)
+                                                       windowButtons: true, promptFocus: true, appMode: true)
+        let screen = SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities)
+        #expect(screen.promptFocus == true && screen.appMode == true)
+        var pc = abilities
+        pc.platform = .windows
+        let other = SessionAdmission.capabilities(for: .screen, hello: hello, host: pc)
+        #expect(other.promptFocus == nil && other.appMode == nil)
+        for kind in [SessionAdmission.Kind.availabilityCheck, .filesOnly, .inputOnly, .window] {
+            let caps = SessionAdmission.capabilities(for: kind, hello: hello, host: abilities)
+            let json = try JSONEncoder().encode(caps)
+            let fields = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+            #expect(fields["promptFocus"] == nil && fields["appMode"] == nil)
+        }
         #expect(SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities).windowButtons == true)
         #expect(SessionAdmission.capabilities(for: .availabilityCheck, hello: hello, host: abilities).windowButtons == nil)
         #expect(SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities).windowButtons == nil)

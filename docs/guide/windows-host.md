@@ -613,6 +613,9 @@ hides Apps for a PC, and leaves Fill Windows out of a PC's menus. Doing it on Wi
 top-level windows of `EnumWindows` (or the taskbar's), `SetForegroundWindow` with the foreground lock
 (the host would need to be the foreground process or hold `AllowSetForegroundWindow`), and UI
 Automation focus events for text fields.
+The codec also understands `promptFocus` (91), `appFocus` (92), opening by bundle ID and
+sized icons. Windows omits both `promptFocus` and `appMode` from admission. The shared vectors
+cover populated and empty prompts, a ready window and a launch without geometry.
 **Trackpad & Keyboard & Live Mic on Windows**: the iOS client shows **Trackpad & Keyboard**
 in a PC's menu and Info sheet just as it does for a Mac, gated on
 `HostCapabilities.inputOnlySessions`. **Live Mic** in the session panel is capability-gated on
@@ -633,7 +636,7 @@ fields, `windowRequest` (85), `windowList` (86), stream flags and pause state fo
 Windows admission refuses this hello before authentication. No Windows host advertises the
 capability, exposes its task list, or offers the browser share.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 87 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 107 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

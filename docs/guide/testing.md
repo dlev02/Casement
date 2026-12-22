@@ -91,7 +91,12 @@ frames for that long after connecting, so the host lowers the picture and the se
 `-VantageDropFirstKeyframe 1` keeps the first keyframe from the decoder, which then draws on blank
 grey as one that lost its reference picture does: the device log says "the picture is 95% blank
 grey… asking for a keyframe" within a second and the picture is whole again (`PictureCheck`).
-`--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's twelve pretend apps
+With `--synthetic-capture`, add `--synthetic-prompt` or `--synthetic-prompt password` to set
+secure input and report a centered password target when subscribed. Use `--synthetic-prompt permission`
+for a permission target without secure input. The target describes the test picture without drawing
+a dialog. For App Mode, open `at.studio.AsideBrowser` or request its icon by bundle ID. Quitting
+and reopening the fixture exercises launch, missing window and ready reports.
+`--synthetic-app-cycle <seconds>` (DEBUG) has a synthetic host's thirteen pretend apps
 (`SyntheticApps`, drawn icons, under the real apps' bundle ids so App Keys shows their built-in keys)
 change which is in front that often while a device watches the Apps rail or App Keys, and `--synthetic-text-focus` reports a text field focused 250 ms after one click and unfocused
 after the next (pair it with the client's `-VantageIgnoreHardwareKeyboard 1`); both log in the

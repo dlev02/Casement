@@ -85,12 +85,15 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         return session["CGSSessionScreenIsLocked"] as? Bool != true && session[kCGSessionOnConsoleKey] as? Bool == true
     }
 
-    static func mayBeTile(_ size: CGSize) -> Bool { size.width <= 160 && size.height <= 160 }
+    static func mayBeTile(_ frame: CGRect) -> Bool {
+        guard frame.width <= 260, frame.height <= 260 else { return false }
+        return StageManagerPreferences.tiles().contains { WindowFillRule.isSame($0, frame) }
+    }
 
     /// A background menu-bar app can't reliably activate another app through NSWorkspace.
     /// Only reveal a still-visible Stage Manager tile, never unhide or reopen an app.
     @concurrent static func revealTile(id: CGWindowID, pid: pid_t) async {
-        guard AXIsProcessTrusted(), unlocked, let frame = liveFrame(id: id, pid: pid), mayBeTile(frame.size) else { return }
+        guard AXIsProcessTrusted(), unlocked, let frame = liveFrame(id: id, pid: pid), mayBeTile(frame) else { return }
         let owner = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(owner, 0.25)
         AXUIElementSetAttributeValue(owner, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -131,7 +134,7 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
         for _ in 0..<24 {
             guard !Task.isCancelled, let frame, Self.value(window, kAXMinimizedAttribute) as? Bool == false else { return false }
             if Self.sameFrame(window, frame) { break }
-            if !revealed, Self.mayBeTile(frame.size) {
+            if !revealed, Self.mayBeTile(frame) {
                 revealed = true
                 await Self.revealTile(id: id, pid: pid)
             }
@@ -166,7 +169,7 @@ nonisolated final class WindowInputTarget: @unchecked Sendable {
             return nil
         }
         if !inFront {
-            guard Self.sameFrame(window, initial) || Self.mayBeTile(initial.size) else {
+            guard Self.sameFrame(window, initial) || Self.mayBeTile(initial) else {
                 passiveCache.withLock { $0 = nil }
                 return nil
             }

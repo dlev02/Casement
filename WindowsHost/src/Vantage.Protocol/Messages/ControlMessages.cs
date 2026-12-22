@@ -271,6 +271,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("touchTimestamps")] public bool? TouchTimestamps { get; init; }
     /// <summary>The host reports visible window traffic-light rects and performs verified AXPress (the Mac host only; never set here).</summary>
     [JsonPropertyName("windowButtons")] public bool? WindowButtons { get; init; }
+    [JsonPropertyName("promptFocus")] public bool? PromptFocus { get; init; }
+    [JsonPropertyName("appMode")] public bool? AppMode { get; init; }
     /// <summary>The host accepts live microphone passthrough.</summary>
     [JsonPropertyName("liveMic")] public bool? LiveMic { get; init; }
 }

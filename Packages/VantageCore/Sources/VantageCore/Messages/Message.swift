@@ -59,6 +59,8 @@ public enum Message: Sendable {
     case textFocus(TextFocus)
     /// Only sent to a client that asked for it in `windowOptions.reportWindowButtons`.
     case windowButtons(WindowButtonsSnapshot)
+    case promptFocus(PromptFocusSnapshot)
+    case appFocus(AppFocusSnapshot)
     /// Capability-gated: only sent to hosts whose capabilities say `windowButtons`.
     case windowButtonAction(WindowButtonAction)
     /// Capability-gated: only sent to hosts whose capabilities say `agents`.
@@ -126,6 +128,8 @@ public enum Message: Sendable {
         case .appIcon: .appIcon
         case .textFocus: .textFocus
         case .windowButtons: .windowButtons
+        case .promptFocus: .promptFocus
+        case .appFocus: .appFocus
         case .windowButtonAction: .windowButtonAction
         case .agentControl: .agentControl
         case .agentState: .agentState
@@ -221,6 +225,8 @@ extension Message {
         case .appIcon(let value): try Self.json(value)
         case .textFocus(let value): try Self.json(value)
         case .windowButtons(let value): try Self.json(value)
+        case .promptFocus(let value): try Self.json(value)
+        case .appFocus(let value): try Self.json(value)
         case .windowButtonAction(let value): try Self.json(value)
         case .agentControl(let value): try Self.json(value)
         case .agentState(let value): try Self.json(value)
@@ -331,6 +337,8 @@ extension Message {
         case .appIcon: .appIcon(try decodeJSON(AppIcon.self, payload))
         case .textFocus: .textFocus(try decodeJSON(TextFocus.self, payload))
         case .windowButtons: .windowButtons(try decodeJSON(WindowButtonsSnapshot.self, payload))
+        case .promptFocus: .promptFocus(try decodeJSON(PromptFocusSnapshot.self, payload))
+        case .appFocus: .appFocus(try decodeJSON(AppFocusSnapshot.self, payload))
         case .windowButtonAction: .windowButtonAction(try decodeJSON(WindowButtonAction.self, payload))
         case .agentControl: .agentControl(try decodeJSON(AgentControl.self, payload))
         case .agentState: .agentState(try decodeJSON(AgentState.self, payload))

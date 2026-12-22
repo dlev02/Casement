@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import ImageIO
 import Network
 import Synchronization
 import Testing
@@ -40,6 +41,64 @@ struct HostSessionTests {
         _ = try await next(.pong, on: desktop)
         await channel.close()
         await desktop.close()
+    }
+
+    @Test func openingBeforeDisplaySelectionPreservesLaunchingUntilTheWindowAppears() async throws {
+        let host = try await TestHost()
+        defer { host.stop() }
+        let (channel, _) = try await TestClient().connect(to: host.port, pairingCode: "246810")
+        let id = "at.studio.AsideBrowser"
+        // Start with the synthetic app installed but quit.
+        try await channel.send(.appCommand(AppCommand(action: .quit, pid: 513, bundleID: id)))
+        try await channel.send(.windowOptions(WindowOptions(focusedAppBundleID: id)))
+        try await channel.send(.appCommand(AppCommand(action: .open, bundleID: id)))
+        try await channel.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto)))
+        guard case .appFocus(let launch) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        try #require(launch.bundleID == id && launch.state == .launching && launch.width == nil)
+        guard case .appFocus(let ready) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        #expect(ready.bundleID == id && ready.displayID == launch.displayID && ready.state == .ready && ready.width != nil)
+        await channel.close()
+    }
+
+    @Test func desktopFocusFollowsDisplaySelectionAndBundleCommands() async throws {
+        let host = try await TestHost(prompt: true)
+        defer { host.stop() }
+        let (channel, result) = try await TestClient().connect(to: host.port, pairingCode: "246810")
+        #expect(result.capabilities?.promptFocus == true && result.capabilities?.appMode == true)
+        let id = "at.studio.AsideBrowser"
+        try await channel.send(.windowOptions(WindowOptions(reportPromptFocus: true)))
+        try await channel.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto)))
+        guard case .hostStatus(let status) = try await next(.hostStatus, on: channel) else { throw Failure.unexpected }
+        #expect(status.isSecureInputActive)
+        guard case .promptFocus(let prompts) = try await next(.promptFocus, on: channel) else { throw Failure.unexpected }
+        #expect(prompts.prompts.first?.acceptsPassword == true)
+        try await channel.send(.windowOptions(WindowOptions(reportPromptFocus: true)))
+        guard case .promptFocus(let refreshed) = try await next(.promptFocus, on: channel) else { throw Failure.unexpected }
+        #expect(refreshed.revision > prompts.revision && refreshed.prompts == prompts.prompts)
+        try await channel.send(.windowOptions(WindowOptions(reportPromptFocus: false)))
+        try await channel.send(.windowOptions(WindowOptions(reportPromptFocus: true)))
+        guard case .promptFocus(let resumed) = try await next(.promptFocus, on: channel) else { throw Failure.unexpected }
+        #expect(resumed.revision > refreshed.revision)
+        try await channel.send(.windowOptions(WindowOptions(ignoreStageManager: true, focusedAppBundleID: id)))
+        guard case .appFocus(let app) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        #expect(app.bundleID == id && app.displayID == prompts.displayID && app.state == .ready)
+        #expect((app.y ?? 0) > 0 && (app.y ?? 0) + (app.height ?? 0) == 1)
+        try await channel.send(.appCommand(AppCommand(action: .icons, bundleID: id, pixels: 900)))
+        guard case .appIcon(let icon) = try await next(.appIcon, on: channel),
+              let source = CGImageSourceCreateWithData(icon.png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure.unexpected }
+        #expect(icon.iconID == id && image.width == 512)
+        try await channel.send(.appCommand(AppCommand(action: .quit, pid: 513, bundleID: id)))
+        guard case .appFocus(let closed) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        #expect(closed.state == .noWindow)
+        try await channel.send(.appCommand(AppCommand(action: .open, bundleID: id)))
+        guard case .appFocus(let launch) = try await next(.appFocus, on: channel),
+              case .appFocus(let ready) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        #expect(launch.state == .launching && ready == app)
+        try await channel.send(.windowOptions(WindowOptions(focusedAppBundleID: "example.absent")))
+        guard case .appFocus(let missing) = try await next(.appFocus, on: channel) else { throw Failure.unexpected }
+        #expect(missing.state == .notInstalled && missing.width == nil)
+        await channel.close()
     }
 
     @Test func pairingThenStreamStartsWithStatusConfigAndAKeyframe() async throws {
@@ -472,7 +531,7 @@ final class TestHost: Sendable {
     /// many frames and then goes quiet, a still screen. `lostAnswer`: the encoder's answer to the
     /// encode with that number never arrives. `encoderStopFreezes`: an encoder's `stop` doesn't
     /// return until `thawEncoders`.
-    init(displayAsleep: Bool = false, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
+    init(displayAsleep: Bool = false, prompt: Bool? = nil, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          failingEncoder: FailingEncoder.Mode? = nil,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
@@ -482,7 +541,7 @@ final class TestHost: Sendable {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "HostSessionTests-\(UUID().uuidString)")
         var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, fileDestination: {
             FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
-        }, captureFailsFor: captureFailsFor)
+        }, captureFailsFor: captureFailsFor, prompt: prompt)
         if let makeInputSink { made.makeInputSink = makeInputSink }
         if let makeClipboard { made.makeClipboard = makeClipboard }
         if stopDelay != nil || startDelay != nil || frameLimit != nil {

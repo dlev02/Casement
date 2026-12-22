@@ -569,7 +569,11 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   `textFocus` are advertised to screen sessions only when both are there, and the session sends
   `appList`/`appIcon` only after `appCommand{subscribe|icons}` and `textFocus` only after
   `windowOptions.reportTextFocus`. Icons go one at a time, each awaited into the connection with 8 ms
-  between, so a rail's worth never queues ahead of video. Input-only sessions ignore all of it.
+  between, so a rail's worth never queues ahead of video. Mac desktop sessions can also subscribe
+  to `promptFocus` and `appFocus` through `windowOptions`. The session binds these subscriptions
+  to the display after each stream configuration and forwards secure-input changes. On disconnect
+  it awaits window restoration for up to 600 ms before releasing the virtual display. Input-only
+  and individual-window sessions have no desktop focus subscriptions.
 - **Capture lifecycle** (`CaptureLifecycle`, `VantageHost/Engine`; the Windows host's session runs
   the same machine): everything that keeps a picture coming for a screen session lives in one pure
   module, events in and decisions out, with the caller's clock on every event. Events: the device
