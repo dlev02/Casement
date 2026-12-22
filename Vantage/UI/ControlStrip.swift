@@ -72,6 +72,7 @@ struct ControlStrip: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -534,6 +535,7 @@ struct ControlStrip: View {
                 .padding(.vertical, 6)
                 .frame(minWidth: 236)
                 .fixedSize(horizontal: false, vertical: true)
+                .preferredColorScheme(colorScheme)
                 .presentationCompactAdaptation(.popover)
             }
             #else
@@ -1024,8 +1026,14 @@ private struct StripButtonStyle: ButtonStyle {
     }
 }
 
+/// The tabletop trackpad keeps its modifier keys alongside the horizontal mode picker.
+extension EnvironmentValues {
+    @Entry var compactDeckButtons = false
+}
+
 /// The strip button look, shared by `StripButtonStyle` and controls that track their own press.
 private struct StripGlyph: ViewModifier {
+    @Environment(\.compactDeckButtons) private var compactDeckButtons
     var isActive: Bool
     var isPressed: Bool
     var tint: Color?
@@ -1037,7 +1045,7 @@ private struct StripGlyph: ViewModifier {
         content
             .font(.system(size: stripGlyphSize, weight: .medium))
             .foregroundStyle(isActive ? Color.accentColor : (tint ?? Color.primary))
-            .frame(width: stripButtonSide, height: stripButtonSide)
+            .frame(width: compactDeckButtons ? 34 : stripButtonSide, height: stripButtonSide)
             .background {
                 Circle()
                     .fill(isActive ? Color.accentColor.opacity(0.2) : Color.primary.opacity(highlight))
@@ -1218,6 +1226,7 @@ private struct SendFileStripButton: View {
     let noun: HostNoun
     let tapGuard: StripTapGuard?
     #if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var isChoosingSendSource: Bool
     let onPickSource: (@escaping @MainActor () -> Void) -> Void
     #else
@@ -1257,6 +1266,7 @@ private struct SendFileStripButton: View {
                               onChooseFiles: { onPickSource { files.onSend() } },
                               onChoosePhotos: { onPickSource { files.onSendPhotos() } },
                               onShowTransfers: { onPickSource { files.onShowTransfers() } })
+                .preferredColorScheme(colorScheme)
                 .presentationCompactAdaptation(.popover)
         }
         #else
