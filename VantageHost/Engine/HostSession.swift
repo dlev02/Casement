@@ -897,7 +897,8 @@ actor HostSession {
 
         let epoch = captureEpoch
         let encoder = env.makeVideoEncoder(.init(codec: codec, width: chosen.pixelWidth, height: chosen.pixelHeight, fps: startFPS,
-                                                 bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP))
+                                                 bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP,
+                                                 isRealTime: !VideoEncoder.Configuration.encodesAtFullSpeed(codec: codec, fpsCap: fpsCap, isWindow: window != nil)))
         let pipeline = videoPipeline
         // VideoToolbox makes the session on the encoder's own thread; this actor waits without
         // lending it its thread. Outcomes flow straight into `VideoPipeline` without actor hops.

@@ -47,6 +47,19 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         var fps: Int
         var bitrateKbps: Int
         var maxQP: Int?
+        /// False lets the encoder finish each frame as fast as it can (`encodesAtFullSpeed`).
+        var isRealTime = true
+
+        /// In real-time mode Apple silicon's HEVC encoder fell short of 120 fps on a large screen
+        /// (91 at 2752 × 2064 on an M3 Ultra). Only for a whole screen the device asked for above
+        /// 60 fps, Sharp Text included though it sends at most 60: the rest keep real-time mode.
+        static func encodesAtFullSpeed(codec: VideoCodec, fpsCap: Int, isWindow: Bool) -> Bool {
+            #if arch(arm64)
+            return codec == .hevc && fpsCap > 60 && !isWindow
+            #else
+            return false
+            #endif
+        }
     }
 
     private let log = Log(.encoder)
@@ -263,7 +276,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         let codecType: CMVideoCodecType = config.codec == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
         // No `EnableLowLatencyRateControl`: on an M3 Max (macOS 27) it made each frame take 14 ms
         // at 2420 × 1668 and 21 ms at 4K against 11 and 9 ms without it, capping a stream at 45 fps
-        // at 4K; `RealTime`, no reordering and `DataRateLimits` keep frames small and prompt.
+        // at 4K; no reordering and `DataRateLimits` keep frames small and prompt.
         let encoderSpec: [CFString: Any] = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue!,
         ]
@@ -299,7 +312,7 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
         func set(_ key: CFString, _ value: Any) {
             VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
         }
-        set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue!)
+        set(kVTCompressionPropertyKey_RealTime, config.isRealTime ? kCFBooleanTrue! : kCFBooleanFalse!)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse!)
         set(kVTCompressionPropertyKey_MaximizePowerEfficiency, kCFBooleanFalse!)
         set(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 1))
