@@ -196,7 +196,11 @@ nonisolated enum TouchModeMigration {
 
     static func run(in defaults: UserDefaults, launchArguments: [String: Any]) {
         guard !defaults.bool(forKey: migratedKey), launchArguments[ScreenSessionModel.touchModeKey] == nil else { return }
-        defaults.set(InputController.TouchMode.direct.rawValue, forKey: ScreenSessionModel.touchModeKey)
+        // Only overwrite an existing saved mode; a fresh install already defaults to Direct Touch
+        // and shouldn't write a preference key that What's New reads as earlier use.
+        if defaults.object(forKey: ScreenSessionModel.touchModeKey) != nil {
+            defaults.set(InputController.TouchMode.direct.rawValue, forKey: ScreenSessionModel.touchModeKey)
+        }
         defaults.set(true, forKey: migratedKey)
     }
 }

@@ -91,18 +91,22 @@ nonisolated enum WhatsNewCatalog {
 
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(
-            id: "1.7", version: "1.7", dateLabel: "December 2026",
-            title: "PiP, Live Mic & Touch Upgrades",
-            subtitle: "Keep your computer floating in Picture in Picture, stream your mic live into Mac or PC apps, and enjoy better Direct Touch, Trackpad & Keyboard, and international typing.",
+            id: "1.7-22", version: "1.7", dateLabel: "December 2026",
+            title: "Apple Watch, Live Mic & Smarter Defaults",
+            subtitle: "Control computers from Apple Watch, auto-stream Live Mic, and start with Virtual Display, audio, and Direct Touch ready to go.",
             sections: [
                 WhatsNewSection(id: "1.7-new", kind: .new, entries: [
+                    WhatsNewEntry(
+                        id: "1.7-apple-watch", title: "Apple Watch Companion App",
+                        detail: "Wake, unlock, lock, and sleep any of your saved Macs or PCs right from your wrist. If it doesn't appear on your watch automatically, open the Watch app on iPhone to install Casement.",
+                        symbolName: "applewatch", platforms: [.iOS]),
                     WhatsNewEntry(
                         id: "1.7-pip", title: "Picture in Picture",
                         detail: "Keep a live floating window of your computer open when you switch apps. It starts automatically when leaving Casement (toggle in Settings › Connection › Picture in Picture) or from the session panel, and stops right away when App Lock engages.",
                         symbolName: "pip.enter", platforms: [.iOS]),
                     WhatsNewEntry(
-                        id: "1.7-live-mic", title: "Live Mic on Mac and PC",
-                        detail: "Stream your iPhone or iPad microphone into apps like Zoom or Discord from the session panel, with a live level meter, Mute, and Stop. Install Casement Microphone in Casement Host on your Mac (Settings › Dictation) or pick a virtual audio cable such as VB-Cable in Casement Host on Windows (General › Live microphone).",
+                        id: "1.7-live-mic", title: "Live Mic and Auto-Start",
+                        detail: "Stream your iPhone or iPad mic into apps like Zoom or Discord from the session panel, with a live meter, Mute, and Stop. Auto-Start Live Mic begins streaming whenever a Mac app listens to Casement Microphone and stops when it finishes (toggle in Settings › Dictation › Auto-Start Live Mic). Set up Casement Microphone in Casement Host on your Mac during first-run setup or Settings › Dictation (with optional Switch Default Input While Connected), or pick a virtual audio cable such as VB-Cable in Casement Host on Windows (General › Live microphone).",
                         symbolName: "waveform.circle", platforms: [.iOS]),
                     WhatsNewEntry(
                         id: "1.7-window-buttons", title: "Enlarged Mac Window Buttons",
@@ -119,15 +123,31 @@ nonisolated enum WhatsNewCatalog {
                 ]),
                 WhatsNewSection(id: "1.7-improved", kind: .improved, entries: [
                     WhatsNewEntry(
+                        id: "1.7-default-display-audio", title: "Virtual Display and Sound On by Default",
+                        detail: "Virtual Display for Macs and Mac/PC Audio are now on by default—including for existing installs that hadn't turned them off. Turn Virtual Display off per Mac in the session panel, Session menu, or Edit Computer, and mute audio anytime in the session panel, control strip, or Edit Computer.",
+                        symbolName: "slider.horizontal.3"),
+                    WhatsNewEntry(
+                        id: "1.7-default-direct-touch", title: "Direct Touch Is Now the Default",
+                        detail: "iPhone and iPad now default to Direct Touch—including for existing installs that hadn't chosen Trackpad—and Touch settings note which toggles Native Touch replaces. Switch back to Trackpad anytime in the session panel or Settings › Controls › Touch.",
+                        symbolName: "hand.tap", platforms: [.iOS]),
+                    WhatsNewEntry(
+                        id: "1.7-dictate-label", title: "Microphone Renamed to Dictate",
+                        detail: "The session panel's dictation tile is now labeled Dictate so it's easier to tell apart from Live Mic.",
+                        symbolName: "mic.fill", platforms: [.iOS]),
+                    WhatsNewEntry(
                         id: "1.7-pc-touch-and-speeds", title: "Windows Native Touch and Custom Speeds",
                         detail: "PCs now get native multi-touch with cursor hiding in Direct Touch (Settings › Controls › Touch › Native Touch), Trackpad & Keyboard mode, and Mac-matched scroll speed. On iPhone and iPad, override Tracking Speed and Scrolling Speed per computer in Edit Computer › Controls › Speeds.",
-                        symbolName: "hand.tap"),
+                        symbolName: "hand.draw"),
                     WhatsNewEntry(
                         id: "1.7-hover-and-disconnect", title: "Hover Highlights and Cleaner Disconnects",
                         detail: "The session panel and control strip now highlight on pointer hover on iPad, with a new Hover Moves Pointer toggle in Settings › Controls › Apple Pencil. Mac connections start faster, Disconnect is now red, and disconnecting on purpose removes the virtual display right away (with Restore Display in Casement Host if one stays active).",
                         symbolName: "cursorarrow.rays"),
                 ]),
                 WhatsNewSection(id: "1.7-fixed", kind: .fixed, entries: [
+                    WhatsNewEntry(
+                        id: "1.7-host-menu-wrapping", title: "Menu Bar Alert Wrapping",
+                        detail: "Needs Attention alerts in Casement Host on your Mac—such as \"Virtual display is still active\" beside Restore Display—now wrap cleanly instead of cutting off.",
+                        symbolName: "menubar.rectangle", platforms: [.macOS]),
                     WhatsNewEntry(
                         id: "1.7-ime-composition", title: "International Typing on iPhone & iPad",
                         detail: "Japanese, Chinese, Korean, and dead-key input now compose cleanly and commit properly on the on-screen keyboard.",
@@ -136,7 +156,7 @@ nonisolated enum WhatsNewCatalog {
                     WhatsNewEntry(
                         id: "1.7-ipad-scroll-right-click", title: "iPad Scrolling and Right-Clicks",
                         detail: "Swiping and scrolling on iPad no longer pop up the keyboard by mistake, and two-finger tap right-clicks in Direct Touch are more reliable.",
-                        symbolName: "hand.draw", platforms: [.iOS]),
+                        symbolName: "hand.point.up.left", platforms: [.iOS]),
                     WhatsNewEntry(
                         id: "1.7-mac-keychain-prompts", title: "Fewer Keychain Prompts on Mac",
                         detail: "Stopped repeated macOS Keychain access prompts when running Casement on a Mac.",
@@ -284,6 +304,7 @@ nonisolated enum WhatsNewPolicy {
     /// Keys Casement writes by itself on a first launch, which say nothing about earlier use.
     private static let launchWrittenKeys: Set<String> = [
         lastSeenReleaseIDKey, "vantage.controlStripStandardVersion", "vantage.iCloudSync", "vantage.secretsFilledIn",
+        "vantage.defaultsMigrated.directTouchV1",
     ]
     private static let launchWrittenPrefix = "vantage.firstRun."
 

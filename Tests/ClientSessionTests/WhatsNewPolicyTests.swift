@@ -43,7 +43,7 @@ import Testing
         #expect(!WhatsNewPolicy.hasPriorPersistedPreference(in: []))
         #expect(!WhatsNewPolicy.hasPriorPersistedPreference(in: [
             "vantage.controlStripStandardVersion", "vantage.iCloudSync", "vantage.secretsFilledIn", "vantage.firstRun.welcomed",
-            "vantage.firstRun.inSetup", WhatsNewPolicy.lastSeenReleaseIDKey, "NSWindow Frame main", "AppleLanguages",
+            "vantage.firstRun.inSetup", "vantage.defaultsMigrated.directTouchV1", WhatsNewPolicy.lastSeenReleaseIDKey, "NSWindow Frame main", "AppleLanguages",
         ]))
         #expect(WhatsNewPolicy.hasPriorPersistedPreference(in: ["vantage.firstRun.welcomed", "vantage.savedDevices"]))
         #expect(WhatsNewPolicy.hasPriorPersistedPreference(in: ["vantage.appearance"]))

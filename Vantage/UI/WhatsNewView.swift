@@ -67,23 +67,30 @@ struct WhatsNewSheetView: View {
     }
 
     private var masthead: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             CasementIconImage(size: 52)
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Text("What's New in Casement")
                     .font(.title2.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Version \(release.version) · \(release.dateLabel)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(release.version)
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2)
+                        .background(.tint.opacity(0.14), in: .capsule)
+                        .accessibilityLabel("Version \(release.version)")
+                    Text(release.dateLabel)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
-            VStack(spacing: 6) {
-                Text(release.title)
-                    .font(.headline)
-                Text(release.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            Text(release.subtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
