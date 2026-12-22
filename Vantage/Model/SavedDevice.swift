@@ -84,8 +84,8 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     var naturalScrollChosen: Bool?
     /// Fit the computer's display to this device: a virtual display on a Mac, the
     /// display mode and scale on a PC. Optional so devices saved by earlier builds still decode.
-    /// Read it through `fitsDisplay(on:)`: until the person chooses (`fitDisplayChosen`), a PC
-    /// fits and a Mac doesn't, whatever an earlier build wrote here.
+    /// Read it through `fitsDisplay(on:)`: until the person chooses (`fitDisplayChosen`), every
+    /// computer fits, whatever an earlier build wrote here.
     var useVirtualDisplay: Bool?
     /// The person set Fit Display / Virtual Display for this computer (Edit Computer, the session
     /// menu, the Mac's device pane). Earlier builds wrote `useVirtualDisplay = false` on every
@@ -103,8 +103,12 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// so devices saved by earlier builds decode; syncs with the rest of the entry.
     var controlStrip: ControlStripLayout?
     /// Play this Mac's sound on this device when a session starts (the strip's Mac Audio
-    /// toggle). Optional so devices saved by earlier builds decode; nil means off.
+    /// toggle). Read it through `playsAudio`: it counts only once `playMacAudioChosen` says so.
     var playMacAudio: Bool?
+    /// The person set the computer's sound for this computer (Edit Computer, the session panel, the
+    /// Mac's device pane), so `playMacAudio` is their choice. Earlier builds never recorded that;
+    /// nil means not set, and an older build that re-saves the entry only brings back the default.
+    var playMacAudioChosen: Bool?
     /// Black out the computer's own screen while connected (nil = off).
     var curtain: Bool?
     /// Fill Windows: each window brought forward on the Mac fills its screen while this device is
@@ -181,13 +185,15 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         Self.fitsDisplay(saved: useVirtualDisplay, chosen: fitDisplayChosen, platform: platform)
     }
 
-    /// The person's choice once made; until then a PC fits (its host matches the mode and Windows
-    /// scale to the device, which fills the screen at a readable size) and a Mac fits only if an
-    /// earlier build saved it on (a Mac's virtual display once needed BetterDisplay).
+    /// The person's choice once made; until then every computer fits: a PC's host matches the mode
+    /// and Windows scale to the device, a Mac's makes a virtual display of the device's shape.
     nonisolated static func fitsDisplay(saved: Bool?, chosen: Bool?, platform: HostPlatform) -> Bool {
         if chosen == true { return saved == true }
-        return platform == .windows || saved == true
+        return true
     }
+
+    /// Whether the computer's sound plays here: the person's choice once made, on until then.
+    var playsAudio: Bool { playMacAudioChosen == true ? playMacAudio == true : true }
 
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap {

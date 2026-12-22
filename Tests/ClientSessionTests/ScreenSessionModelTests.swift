@@ -163,7 +163,7 @@ private final class MockScreenHost: @unchecked Sendable {
     func recordPlatform(_ platform: HostPlatform, for id: UUID) { device.os = platform.savedOS }
     func recordHostKey(_ key: Data, for id: UUID) { device.hostPublicKey = key }
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID) { if device.naturalScrollChosen != true { device.naturalScroll = natural } }
-    func setPlayMacAudio(_ on: Bool, for id: UUID) { device.playMacAudio = on }
+    func setPlayMacAudio(_ on: Bool, for id: UUID) { device.playMacAudio = on; device.playMacAudioChosen = true }
     func setCurtain(_ on: Bool, for id: UUID) { device.curtain = on }
     func setUseVirtualDisplay(_ on: Bool, for id: UUID) { device.useVirtualDisplay = on; device.fitDisplayChosen = true }
     func setQuality(_ preset: QualityPreset, for id: UUID) { device.quality = preset }
@@ -325,6 +325,7 @@ struct ScreenSessionModelTests {
         #expect(store.connections == 1, "connecting was recorded")
         // Retry takes the saved choices as they are now, not as the session started.
         store.device.playMacAudio = false
+        store.device.playMacAudioChosen = true
         model.retry()
         #expect(!model.session.wantsCurtain && !model.session.wantsMacAudio)
         model.stop()

@@ -364,19 +364,19 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   the group in signed builds, and a release build of the host through `make-mac-release.sh --hid-profile`.
 - **Virtual display**: `VirtualDisplayManager` (an actor, one per Mac) gives the Mac a display shaped
   like the client's viewport in points (`viewport.widthPoints × heightPoints`, so 1× and 3× displays
-  get the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen). It is opt-in per saved Mac and on by default for a PC
-  (`SavedDevice.fitsDisplay(on:)`: the person's choice once `fitDisplayChosen` is set, else on for
-  a PC, off for a Mac unless an earlier build saved it on; earlier builds wrote `false` on every
-  Edit save, so a stored `false` alone isn't a choice. `ClientSession.wantsFitDisplay` reads it for
+  get the right logical size on iPad, iPhone, Mac, Vision Pro, and Full Screen). It is on by default for every computer
+  (`SavedDevice.fitsDisplay(on:)`: the person's choice once `fitDisplayChosen` is set, else on;
+  a Mac was opt-in until 2026-12-21, from when this needed BetterDisplay. Earlier builds wrote
+  `false` on every Edit save, so a stored `false` alone isn't a choice. `ClientSession.wantsFitDisplay` reads it for
   the platform the challenge names, so a PC added by hand, saved as a Mac until it answers, opens
   fitted on its first connection. → `SelectDisplay.useVirtualDisplay`; toggleable live from the
   session menu, the Mac's Session menu and detail pane, and the Edit sheet, where a PC shows it as
   "Fit the PC's display to this screen"). Turning it off mid-session sends
   `selectDisplay(useVirtualDisplay: false)` first (switching capture back to the main display; a PC
   restores its mode and scale on that alone) and on a Mac host follows with `restoreDisplays`, which
-  removes the virtual display unless another session still streams it. The
-  default path streams the main display immediately; never put a virtual display back on the
-  connect path unconditionally.
+  removes the virtual display unless another session still streams it. With it
+  off, the session streams the main display immediately; never put a virtual display on the
+  connect path of a session whose person turned it off.
   - **Shape** (`VirtualDisplayGeometry`, `HostDisplayTests`): the viewport's exact aspect, so the
     device shows no bars, in even points, grown until the short side is at least 560 pt (macOS
     refuses a 2× mode under 526 pt, research §2.3 rule 4: an iPhone at 402 × 874 gets 560 × 1218)

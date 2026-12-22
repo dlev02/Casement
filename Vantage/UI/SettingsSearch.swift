@@ -322,6 +322,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Save Dictation History", .dictation, keywords: "history recent dictations clear"),
+            .init("Auto-Start Live Mic", .dictation, keywords: "live microphone automatic automatically casement microphone zoom call mic mac"),
         ]
         #if os(iOS)
         items += [

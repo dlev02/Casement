@@ -254,7 +254,7 @@ final class ScreenSessionModel {
     private(set) var keyboardMode = SoftwareKeyboardMode.unicode
     private(set) var dictationEngine = DictationEnginePreference.mac
     private(set) var defaultStripLayout = ControlStripLayout.platformStandard
-    var touchMode = InputController.TouchMode.trackpad {
+    var touchMode = InputController.TouchMode.direct {
         didSet {
             guard touchMode != oldValue else { return }
             input.mode = touchMode
@@ -325,7 +325,8 @@ final class ScreenSessionModel {
     @ObservationIgnored private var feedbackWindows = 0
     #endif
 
-    static let touchModeKey = "vantage.touchMode"
+    nonisolated static let touchModeKey = "vantage.touchMode"
+    static let autoStartLiveMicKey = "vantage.liveMic.autoStart"
     private static let log = Log(.session)
     static let trackpadSensitivityKey = "vantage.trackpadSensitivity"
     static let keyboardModeKey = "vantage.softwareKeyboardMode"
@@ -1665,7 +1666,7 @@ final class ScreenSessionModel {
 
     /// This computer's saved choice (from the store, so it follows edits and iCloud), unless a
     /// debug launch flag says otherwise.
-    var wantsMacAudio: Bool { macAudioOverride ?? (isWindowSession ? false : savedDevice.playMacAudio ?? false) }
+    var wantsMacAudio: Bool { macAudioOverride ?? (isWindowSession ? false : savedDevice.playsAudio) }
 
     var macAudioFailed: Bool {
         if case .unavailable = macAudio.status { return true }
@@ -1719,8 +1720,7 @@ final class ScreenSessionModel {
         session.setCurtain(on)
     }
 
-    /// The person's choice, or until they make one, on for a PC and off for a Mac
-    /// (`SavedDevice.fitsDisplay`).
+    /// The person's choice, or on until they make one (`SavedDevice.fitsDisplay`).
     var wantsFitDisplay: Bool { !isWindowSession && savedDevice.fitsDisplay(on: hostPlatform) }
     var isFitDisplayAvailable: Bool { isConnected && session.hostOffersDisplayFitting }
     /// The host is fitting its display to this window, so the window shouldn't lock itself to the
@@ -2463,6 +2463,7 @@ final class ScreenSessionModel {
             guard let dictation, dictation.isListening || dictation.isPaused || dictation.isPreparing else { return }
             dictation.cancel()
         }
+        liveMic.canStartAutomatically = { [weak self] in self?.allowsAutomaticLiveMic == true }
         liveMic.onSessionActive = { [macAudio] active in macAudio.setLiveMicActive(active) }
         #if os(iOS)
         pictureInPicture.attach(displayLayer: video.displayLayer)
@@ -2518,6 +2519,10 @@ final class ScreenSessionModel {
             default:
                 break
             }
+        }
+        // Back on screen, unlocked, or done dictating while an app on the computer still listens.
+        watch({ $0.allowsAutomaticLiveMic }) { model, allowed in
+            if allowed { model.liveMic.startAutomaticallyIfNeeded() }
         }
         if isWindowSession {
             watch({ _ in AutoUnlock.isAppLocked() }) { model, _ in model.applyAudioChoice() }
@@ -2845,6 +2850,18 @@ final class ScreenSessionModel {
         }
     }
 
+    /// Live Mic may start by itself: the desktop is on screen here and in use. (`LiveMicController`
+    /// decides the rest: the setting, an app listening, Stop pressed.)
+    private var allowsAutomaticLiveMic: Bool {
+        #if os(macOS)
+        if viewsThisMac { return false } // this Mac's own microphone would feed itself
+        #endif
+        return phase == .running && isConnected && !isWindowSession && !isInputOnly
+            && !isInBackground && !session.isHeldInBackground && !pictureInPicture.isActiveOrStarting
+            && !isAppLockedProvider() && session.hostStatus?.isScreenLocked != true
+            && !dictation.isListening && !dictation.isPaused && !dictation.isPreparing
+    }
+
     // MARK: Settings
 
     /// What the defaults said last time, so only a key that has changed since is applied: a
@@ -2859,6 +2876,7 @@ final class ScreenSessionModel {
         var threeFingerSwipes: Bool?
         var keyboardForTextFields: Bool?
         var autoPiP: Bool?
+        var autoStartLiveMic: Bool?
         var mouseButtonActions: [PointerButton: MouseButtonAction]?
         var pointer: PointerPreferences?
         var defaultStripLayout: ControlStripLayout?
@@ -2867,7 +2885,7 @@ final class ScreenSessionModel {
 
     private func readPreferences() {
         let defaults = UserDefaults.standard
-        let touch = defaults.string(forKey: Self.touchModeKey).flatMap(InputController.TouchMode.init(rawValue:)) ?? .trackpad
+        let touch = defaults.string(forKey: Self.touchModeKey).flatMap(InputController.TouchMode.init(rawValue:)) ?? .direct
         if touch != readDefaults.touchMode {
             readDefaults.touchMode = touch
             if touch != touchMode { touchMode = touch }
@@ -2888,6 +2906,11 @@ final class ScreenSessionModel {
             readDefaults.autoPiP = autoPiP
             autoPiPEnabled = autoPiP
             updatePictureInPictureEligibility()
+        }
+        let autoLiveMic = defaults.object(forKey: Self.autoStartLiveMicKey) as? Bool ?? true
+        if autoLiveMic != readDefaults.autoStartLiveMic {
+            readDefaults.autoStartLiveMic = autoLiveMic
+            liveMic.autoStartEnabled = autoLiveMic
         }
         let swipes = defaults.object(forKey: Self.threeFingerSwipesKey) as? Bool ?? true
         if swipes != readDefaults.threeFingerSwipes {

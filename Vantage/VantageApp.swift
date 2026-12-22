@@ -14,6 +14,9 @@ struct VantageApp: App {
 
     init() {
         WhatsNewStore.captureLaunchBaseline() // before anything below saves a setting
+        #if os(iOS)
+        TouchModeMigration.run()
+        #endif
         ClientDiagnostics.start() // the log file and MetricKit, before anything else logs
         #if os(macOS)
         // View › Enter Full Screen is Vantage's own (with ⌃⌥⌘F, which a session leaves to

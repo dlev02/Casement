@@ -50,8 +50,12 @@ nonisolated protocol LiveMicCapturing: AnyObject, Sendable {
 ///
 /// State transitions require the host to acknowledge `.liveMicStatus(.active, streamID:)` with
 /// the matching `streamID` before capturing or sending microphone audio. Mutually exclusive with
-/// `DictationController`, and never auto-resumes after backgrounding, PiP entry, App Lock, or
-/// reconnect.
+/// `DictationController`, and stopped by backgrounding, PiP entry, App Lock and disconnecting.
+///
+/// With `autoStartEnabled`, it also starts by itself while an app on the computer listens to
+/// Casement Microphone (`LiveMicStatus.hostListening`) and stops when nothing does, but only the
+/// Live Mic it started: one the person started is theirs to stop. Stop pressed while an app is
+/// listening holds until that app stops and one starts again.
 @MainActor
 @Observable
 final class LiveMicController {
@@ -78,6 +82,16 @@ final class LiveMicController {
     private(set) var level: Float = 0
     private(set) var startedAt: Date?
     private(set) var currentStreamID: UUID?
+    /// An app on the computer is using Casement Microphone; false for a host that doesn't say.
+    private(set) var hostListening = false
+    private(set) var startedAutomatically = false
+    /// Stopped by the person, or refused, while an app was listening: not started by itself again
+    /// until nothing listens. Kept through a reconnect, so a dropped connection doesn't undo Stop.
+    private(set) var suppressedForCurrentListeningBurst = false
+    /// Settings → Dictation → Auto-Start Live Mic.
+    var autoStartEnabled = true {
+        didSet { if autoStartEnabled, !oldValue { startAutomaticallyIfNeeded() } }
+    }
 
     /// Exposed for diagnostics and tests.
     private(set) var uplinkQueue = LiveMicUplinkQueue(maxPackets: maxQueuedPackets)
@@ -117,6 +131,10 @@ final class LiveMicController {
     var requestMicrophonePermission: () async -> Bool = {
         await AVAudioApplication.requestRecordPermission()
     }
+    /// Whether the person has already said no to the microphone, so nothing starts by itself.
+    var isMicrophoneDenied: () -> Bool = { AVAudioApplication.shared.recordPermission == .denied }
+    /// The session is on screen, unlocked and not dictating (`ScreenSessionModel`).
+    var canStartAutomatically: () -> Bool = { false }
     /// Creates the low-latency 48 kHz mono capture engine (injectable for tests).
     var makeCapture: () -> any LiveMicCapturing = { LiveMicAudioCapture() }
     /// Timeout waiting for `.liveMicStatus(.active, streamID:)` after sending `.start`.
@@ -136,14 +154,35 @@ final class LiveMicController {
 
     func toggle() {
         if isActive {
-            stop()
+            stopByPerson()
         } else {
             start()
         }
     }
 
+    /// The person turned Live Mic on.
     func start() {
         guard !isActive else { return }
+        suppressedForCurrentListeningBurst = false
+        begin(automatically: false)
+    }
+
+    /// The person pressed Stop: the app still listening doesn't bring it back.
+    func stopByPerson() {
+        if hostListening { suppressedForCurrentListeningBurst = true }
+        stop()
+    }
+
+    /// Starts Live Mic if an app on the computer is listening and nothing stands in the way. Called
+    /// whenever one of those may have changed: a host status, or the session coming back on screen.
+    func startAutomaticallyIfNeeded() {
+        guard autoStartEnabled, hostListening, !isActive, !suppressedForCurrentListeningBurst,
+              hostStatus?.state == .ready, hostSupportsLiveMic(), canStartAutomatically(), !isMicrophoneDenied() else { return }
+        log.info("live mic starting by itself: an app on the computer is listening")
+        begin(automatically: true)
+    }
+
+    private func begin(automatically: Bool) {
         guard hostSupportsLiveMic() else {
             state = .unavailable("Live Mic isn't available on this computer.")
             return
@@ -162,6 +201,7 @@ final class LiveMicController {
         isMuted = false
         level = 0
         startedAt = nil
+        startedAutomatically = automatically
         state = .starting
         log.info("live mic requesting start (stream \(streamID.uuidString, privacy: .public))")
         send?(.liveMicControl(LiveMicControl(
@@ -216,7 +256,7 @@ final class LiveMicController {
     }
 
     /// Stops Live Mic immediately, flushes queued audio, releases the audio session claim, and
-    /// optionally informs the host. Never auto-resumes.
+    /// optionally informs the host.
     func stop(sendStopToHost: Bool = true) {
         let previousStreamID = currentStreamID
         let sentPackets = nextSequence
@@ -242,6 +282,7 @@ final class LiveMicController {
         isMuted = false
         level = 0
         startedAt = nil
+        startedAutomatically = false
         if state != .idle {
             state = .idle
         }
@@ -255,9 +296,9 @@ final class LiveMicController {
     }
 
     /// Stops immediately on disconnect without attempting to write `.stop` on a dead socket.
-    /// Never auto-resumes on reconnect.
     func connectionLost() {
         hostStatus = nil
+        hostListening = false
         stop(sendStopToHost: false)
     }
 
@@ -269,6 +310,32 @@ final class LiveMicController {
     // MARK: Host status handling
 
     func handle(_ status: LiveMicStatus) {
+        if let listening = status.hostListening { hostListeningChanged(listening) }
+        apply(status)
+        startAutomaticallyIfNeeded()
+    }
+
+    private func hostListeningChanged(_ listening: Bool) {
+        hostListening = listening
+        guard !listening else { return }
+        suppressedForCurrentListeningBurst = false
+        if isActive, startedAutomatically {
+            log.info("live mic stopping by itself: nothing on the computer is listening")
+            stop()
+        }
+    }
+
+    /// Ends a Live Mic that couldn't go on. One that started by itself says nothing (the person
+    /// didn't ask for it). Either way it isn't tried again by itself for the app now listening,
+    /// unless another device had the microphone, which may free up.
+    private func refuse(_ failure: State, tellHost: Bool, mayRetry: Bool = false) {
+        let quietly = startedAutomatically
+        stop(sendStopToHost: tellHost)
+        if hostListening, !mayRetry { suppressedForCurrentListeningBurst = true }
+        if !quietly { state = failure }
+    }
+
+    private func apply(_ status: LiveMicStatus) {
         switch state {
         case .idle, .unavailable, .failed:
             // Record host readiness updates so the session panel displays accurate status.
@@ -302,9 +369,8 @@ final class LiveMicController {
                     return
                 }
                 hostStatus = status
-                let message = status.message ?? Self.defaultMessage(for: status.state)
-                stop(sendStopToHost: false)
-                state = .unavailable(message)
+                refuse(.unavailable(status.message ?? Self.defaultMessage(for: status.state)), tellHost: false,
+                       mayRetry: status.state == .busy)
 
             case .ready:
                 if status.streamID == currentStreamID {
@@ -343,8 +409,7 @@ final class LiveMicController {
         guard !Task.isCancelled, attempt == myAttempt, currentStreamID == streamID, state == .starting else { return }
         guard granted else {
             log.info("live mic denied microphone permission")
-            stop(sendStopToHost: true)
-            state = .failed("Allow Microphone access in Settings to use Live Mic.")
+            refuse(.failed("Allow Microphone access in Settings to use Live Mic."), tellHost: true)
             return
         }
 
@@ -368,6 +433,7 @@ final class LiveMicController {
                     Task { @MainActor [weak self] in
                         guard let self, self.attempt == myAttempt, self.isActive else { return }
                         self.log.error("live mic capture failed: \(message, privacy: .public)")
+                        if self.hostListening { self.suppressedForCurrentListeningBurst = true }
                         self.stop(sendStopToHost: true)
                         self.state = .failed(message)
                     }
@@ -381,8 +447,7 @@ final class LiveMicController {
             capture = nil
             onSessionActive?(false)
             log.error("live mic failed to start capture: \(error.localizedDescription, privacy: .public)")
-            stop(sendStopToHost: true)
-            state = .failed("Casement couldn't start the microphone. Try again in a moment.")
+            refuse(.failed("Casement couldn't start the microphone. Try again in a moment."), tellHost: true)
             return
         }
 

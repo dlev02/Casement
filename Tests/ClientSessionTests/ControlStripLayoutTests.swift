@@ -151,7 +151,7 @@ import VantageCore
         let old = Data(#"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Studio Mac","host":"studio.ts.net","port":47820,"os":"macOS","connectionCount":3,"naturalScroll":true}"#.utf8)
         var device = try JSONDecoder().decode(SavedDevice.self, from: old)
         #expect(device.controlStrip == nil)
-        #expect(device.playMacAudio == nil) // Mac Audio stays off for Macs saved before it existed
+        #expect(device.playMacAudio == nil)
         device.controlStrip = ControlStripLayout(items: [.escape, .disconnect])
         device.playMacAudio = true
         let again = try JSONDecoder().decode(SavedDevice.self, from: JSONEncoder().encode(device))

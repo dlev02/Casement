@@ -192,7 +192,7 @@ struct SessionPanel: View {
         }
 
         if !model.windowIsViewOnly {
-            PanelToggle(title: "Microphone", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
+            PanelToggle(title: "Dictate", symbol: model.dictation.isListening ? "mic.fill" : "mic.slash",
                         isOn: model.dictation.isListening, unavailableReason: nil,
                         identifier: "session.panel.microphone") {
                 let on = model.dictation.isListening
@@ -210,7 +210,7 @@ struct SessionPanel: View {
                             identifier: "session.panel.liveMic") {
                     let wasActive = liveMic.isActive
                     if wasActive {
-                        liveMic.stop()
+                        liveMic.stopByPerson()
                     } else {
                         liveMic.start()
                         if liveMic.isActive { close() }

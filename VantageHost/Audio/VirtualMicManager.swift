@@ -5,12 +5,15 @@ import Security
 import VantageCore
 
 /// Inspects, locates, installs, updates, and uninstalls the embedded `CasementMic.driver`
-/// CoreAudio HAL loopback plug-in without ever changing the system default input or output device.
+/// CoreAudio HAL loopback plug-in. Nothing here changes the default input or output device; only
+/// `VirtualMicMonitor` does, for the input, when the person asked for it.
 nonisolated enum VirtualMicManager {
     static let driverBundleID = "me.drewlevinson.casement.mic.driver"
     static let pinnedTeamID = "7BVMD7TA97"
     static let inputDeviceUID = "me.drewlevinson.casement.mic.input"
     static let feedDeviceUID = "me.drewlevinson.casement.mic.feed"
+    /// Switch Default Input While Connected (Settings → Dictation), off until turned on.
+    static let autoSwitchDefaultInputKey = "liveMic.autoSwitchDefaultInput"
     static let installedDriverURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/CasementMic.driver", isDirectory: true)
     static let halDirectoryURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL", isDirectory: true)
 
@@ -32,6 +35,8 @@ nonisolated enum VirtualMicManager {
             case .invalidInstall: "Needs Reinstall"
             }
         }
+
+        var isReady: Bool { if case .ready = self { true } else { false } }
 
         var liveMicState: LiveMicState {
             switch self {

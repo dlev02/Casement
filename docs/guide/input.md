@@ -143,7 +143,8 @@ the grant and target after any Accessibility call that can block.
   title bar drags, edge resizing, touch scrolling, pinch, taps on window controls, and **touch and
   hold opens the context menu** (Finder, checked on this Mac: macOS gives a held finger the
   secondary click where nothing in the app claims it, so there's no client-side right-click and
-  Touch and Hold, One-Finger Scroll and Scrolling Speed don't apply). The pointer never moves.
+  Touch and Hold, One-Finger Scroll and Scrolling Speed don't apply; Settings → Controls says so
+  under the first two while Native Touch is on). The pointer never moves.
   A lifted finger is listed once with its tip clear (never just dropped, or macOS keeps it down);
   a cancelled one also with HID's confidence bit clear, which macOS 27.2 ignores (a cancelled tap
   still clicked in the experiment), so cancels lean on the client: a finger landing in the
@@ -429,7 +430,7 @@ the grant and target after any Accessibility call that can block.
   300 ms. Short stationary taps emit `.toggle`; swipes, strip drags, and pre-hold interruptions
   emit nothing (never opening the dictation panel or interrupting Live Mic).
 - **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
-  picker did (`vantage.touchMode`), naming the mode it's in.
+  picker did (`vantage.touchMode`, Direct Touch unless Trackpad was chosen), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`
   is a typealias) sends system-default chords; for a Mac (⌘Space, ⌃↑, ⌃↓, F11). The host posts keys the way a Mac keyboard does
   (`KeyboardSequencer`): a chord's modifiers go down first as their own flagsChanged keys (with

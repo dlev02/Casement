@@ -206,6 +206,7 @@ import Testing
         ("liveMicControlStop", .liveMicControl(LiveMicControl(action: .stop, streamID: id))),
         ("liveMicStatusActive", .liveMicStatus(LiveMicStatus(state: .active, streamID: id))),
         ("liveMicStatusDriverMissing", .liveMicStatus(LiveMicStatus(state: .driverMissing, message: "Install Casement Microphone in Casement Host Settings."))),
+        ("liveMicStatusHostListening", .liveMicStatus(LiveMicStatus(state: .ready, hostListening: true))),
         ("liveMicAudio", .liveMicAudio(LiveMicAudio(streamID: id, sequence: 7, sampleRate: 48_000, pcm16: Data([0x00, 0x01, 0xFE, 0xFF, 0x34, 0x12])))),
     ]
 

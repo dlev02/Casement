@@ -182,3 +182,21 @@ enum MacKeyboardSettings {
     /// Sends ⌃ for ⌘ and ⌘ for ⌃.
     static let swapCommandControlKey = "vantage.mac.swapCommandControl"
 }
+
+/// Direct Touch became the default on iPhone and iPad. Devices used before then may have Trackpad
+/// saved from when it was the default, so the first launch moves everyone over, once: Trackpad
+/// chosen afterwards stays. A launch that pins the mode (`-vantage.touchMode trackpad`, for tests)
+/// is left alone and doesn't count.
+nonisolated enum TouchModeMigration {
+    static let migratedKey = "vantage.defaultsMigrated.directTouchV1"
+
+    static func run(in defaults: UserDefaults = .standard) {
+        run(in: defaults, launchArguments: defaults.volatileDomain(forName: UserDefaults.argumentDomain))
+    }
+
+    static func run(in defaults: UserDefaults, launchArguments: [String: Any]) {
+        guard !defaults.bool(forKey: migratedKey), launchArguments[ScreenSessionModel.touchModeKey] == nil else { return }
+        defaults.set(InputController.TouchMode.direct.rawValue, forKey: ScreenSessionModel.touchModeKey)
+        defaults.set(true, forKey: migratedKey)
+    }
+}

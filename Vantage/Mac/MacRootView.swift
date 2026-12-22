@@ -265,7 +265,7 @@ private struct MacDeviceDetail: View {
 
             if device.platform == .windows {
                 Section {
-                    Toggle("Play PC Audio", isOn: Binding(get: { device.playMacAudio ?? false },
+                    Toggle("Play PC Audio", isOn: Binding(get: { device.playsAudio },
                                                          set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Fit Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                         set: { store.setUseVirtualDisplay($0, for: device.id) }))
@@ -279,7 +279,7 @@ private struct MacDeviceDetail: View {
                 }
             } else {
                 Section {
-                    Toggle("Play Mac Audio", isOn: Binding(get: { device.playMacAudio ?? false },
+                    Toggle("Play Mac Audio", isOn: Binding(get: { device.playsAudio },
                                                           set: { store.setPlayMacAudio($0, for: device.id) }))
                     Toggle("Virtual Display", isOn: Binding(get: { device.fitsDisplay(on: device.platform) },
                                                             set: { store.setUseVirtualDisplay($0, for: device.id) }))

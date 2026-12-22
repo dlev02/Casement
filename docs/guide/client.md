@@ -846,8 +846,9 @@ before showing a picture. A browser link opens directly in a browser and needs n
   dark variant, right for plum *text* on dark backgrounds, put white words on light lavender (3.5:1)
   on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
   agent banner and dictation history (another workstream's) still use the plain accent.
-- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
-  Trackpad), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
+- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct, the
+  default since 2026-12-21, or Trackpad; `TouchModeMigration` moved existing devices over once, and
+  a Trackpad chosen since stays), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
   default; swiping with one finger scrolls in Direct Touch while Touch and Hold and Apple Pencil
   still drag), Three-Finger Swipes, and Touch and Hold (Drag or Secondary Click) are chosen from
   small phone pictures (`PictureChoice`, like the system's Light and Dark) and toggles, each picture
@@ -949,7 +950,12 @@ before showing a picture. A browser link opens directly in a browser and needs n
   (showing `"Install Casement Microphone in Casement Host Settings."` if the Mac driver isn't
   installed yet). While starting or live, `LiveMicPill` floats unmistakably at the top of the
   session with a live level meter, Mute button, and Stop button. Foreground-only: stops on leaving,
-  PiP entry, App Lock, or disconnect and never auto-resumes.
+  PiP entry, App Lock, or disconnect. The tile beside it is **Dictate**
+  (`session.panel.microphone`). **Auto-Start Live Mic** (Settings → Dictation,
+  `vantage.liveMic.autoStart`, on): while the Mac says an app is listening to Casement Microphone,
+  `LiveMicController` starts by itself whenever the session is on screen
+  (`ScreenSessionModel.allowsAutomaticLiveMic`: not in the background, PiP, App Lock, dictation or a
+  locked Mac), so it also comes back after those; see [dictation-and-audio.md](dictation-and-audio.md).
 - **Enlarged traffic lights bubble** (iPhone and iPad, Direct Touch desktop sessions only):
   `ScreenSessionModel` keeps the latest `windowButtonsSnapshot` and active `trafficLightsBubble`,
   clearing both on disconnect, display change, switching out of Direct Touch, App Lock, Select Text,

@@ -63,7 +63,7 @@ Over Tailscale, Casement relies on Tailscale's encrypted WireGuard tunnel betwee
 
 Casement asks for a permission only for the feature that needs it:
 
-- **Microphone and Speech Recognition**, for dictation and Live Mic. Dictation audio is transcribed on your device, or sent to your own computer if you choose to dictate there, and isn't kept. When you turn on Live Mic in a desktop Mac session, live microphone audio streams directly to Casement Microphone on your own Mac only while Live Mic is active in the foreground and isn't recorded or stored by Casement.
+- **Microphone and Speech Recognition**, for dictation and Live Mic. Dictation audio is transcribed on your device, or sent to your own computer if you choose to dictate there, and isn't kept. Live Mic starts when you turn it on in a desktop session or, on a Mac, by itself when an app there starts using Casement Microphone while the session is on your screen; it stops when that app is done. To start it only yourself, turn off Auto-Start Live Mic in Settings → Dictation. While it's on, Casement shows a Live Mic indicator with Mute and Stop, and the audio streams directly to your own computer, only in the foreground, and isn't recorded or stored by Casement.
 - **Local Network**, to reach your computers, including a Mac's home-network address if you save one, and to find them on your home network if you turn that on. Casement Host for Mac asks for it too, when you turn on Local and VPN connections.
 - **Camera** (iPhone and iPad), only while Add Computer → Scan Pairing QR Code is open, to read the pairing code on your computer's screen. Nothing is recorded or kept.
 - **Face ID or Touch ID**, if you turn on the app lock. Apple handles the check; Casement never sees your biometric data.

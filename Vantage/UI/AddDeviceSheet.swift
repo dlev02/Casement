@@ -34,10 +34,12 @@ struct AddDeviceSheet: View {
     @State private var naturalScroll = true
     /// What the toggle showed when the sheet opened: changing it makes it the person's choice.
     @State private var initialNaturalScroll = true
-    @State private var useVirtualDisplay = false
+    @State private var useVirtualDisplay = true
     /// What the display toggle showed when the sheet opened: changing it makes it the person's choice.
-    @State private var initialUseVirtualDisplay = false
-    @State private var playAudio = false
+    @State private var initialUseVirtualDisplay = true
+    @State private var playAudio = true
+    /// What the sound toggle showed when the sheet opened: changing it makes it the person's choice.
+    @State private var initialPlayAudio = true
     @State private var curtain = false
     @State private var fillWindows = false
     @State private var password = ""
@@ -525,11 +527,6 @@ struct AddDeviceSheet: View {
         withAnimation(animated && !reduceMotion ? .smooth : nil) { link = found }
         name = found.name
         port = String(found.port)
-        if existing == nil {
-            // A PC fits its display by default; the switch starts as the computer will behave.
-            useVirtualDisplay = found.platform == .windows
-            initialUseVirtualDisplay = useVirtualDisplay
-        }
         if let tailnet = found.tailnetName {
             host = tailnet
             privateAddress = found.privateAddresses.first ?? ""
@@ -595,7 +592,10 @@ struct AddDeviceSheet: View {
             device.useVirtualDisplay = useVirtualDisplay
             device.fitDisplayChosen = true
         }
-        device.playMacAudio = playAudio ? true : nil
+        if playAudio != initialPlayAudio {
+            device.playMacAudio = playAudio
+            device.playMacAudioChosen = true
+        }
         device.curtain = curtain ? true : nil
         #if os(iOS)
         if !isPC { device.fillWindows = fillWindows ? true : nil }
@@ -671,7 +671,8 @@ struct AddDeviceSheet: View {
         follow(&initialNaturalScroll) { $0.naturalScroll }
         follow(&useVirtualDisplay) { $0.fitsDisplay(on: $0.platform) }
         follow(&initialUseVirtualDisplay) { $0.fitsDisplay(on: $0.platform) }
-        follow(&playAudio) { $0.playMacAudio == true }
+        follow(&playAudio) { $0.playsAudio }
+        follow(&initialPlayAudio) { $0.playsAudio }
         follow(&curtain) { $0.curtain == true }
         follow(&fillWindows) { $0.fillWindows == true }
         follow(&homeAddress) { $0.homeAddress ?? "" }
@@ -697,7 +698,8 @@ struct AddDeviceSheet: View {
         initialNaturalScroll = existing.naturalScroll
         useVirtualDisplay = existing.fitsDisplay(on: existing.platform)
         initialUseVirtualDisplay = useVirtualDisplay
-        playAudio = existing.playMacAudio == true
+        playAudio = existing.playsAudio
+        initialPlayAudio = playAudio
         curtain = existing.curtain == true
         fillWindows = existing.fillWindows == true
         password = DeviceSecrets.password(for: existing) ?? ""
