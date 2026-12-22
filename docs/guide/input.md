@@ -279,6 +279,16 @@ the grant and target after any Accessibility call that can block.
   responder. ⌃⌥⌘S from a hardware keyboard is Casement's own (`isSelectTextChord`, by key code): S and its
   release never reach the computer, though ⌃⌥⌘ themselves went down before it and are let go by
   `releaseAllInput`.
+- **Hardware keyboard modifiers and stale release reconciliation** (`KeyboardModifiers`,
+  `RemoteInteractionView`): every pointer, tap, pan, scroll (including discrete mouse wheel),
+  long-press, hover, stylus, and touch event uses the modifier flags UIKit reported on that event,
+  not stale flags remembered from an earlier key event that iPadOS intercepted (such as ⌘Tab or
+  ⌘Space). Before sending those modifiers, `reconcileStaleModifiers(against:)` checks
+  `heldKeyUsages` for any HID modifier (`0xE0...0xE7`) no longer set in UIKit's reported flags,
+  removes it, and sends a key-up so stuck physical modifiers clear on both Mac and Windows hosts
+  without touching `stickyModifiers`. `pressesBegan` processes modifier keys before other keys
+  and `pressesEnded` reverses that order; `UIApplication.willResignActiveNotification` and
+  `releaseHeldKeys()` always reset `keyboardModifiers` even when `heldKeyUsages` is already empty.
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
   in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
