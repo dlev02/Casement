@@ -36,12 +36,13 @@ public sealed class SecureDesktopHelper
     private readonly byte[] _seed;
     private readonly SecurityIdentifier _user;
     private readonly IEd25519 _ed25519 = new NSecEd25519();
-    private readonly BlockingCollection<InputAction[]> _input = new(boundedCapacity: 256);
+    private readonly BlockingCollection<HelperMessage> _input = new(boundedCapacity: 256);
     private readonly Lock _lock = new();
     private HelperDesktopKind _desktop = HelperDesktopKind.Other;
     private Action<HelperDesktopKind>? _desktopChanged;
     private CaptureLoop? _capture;
     private int _returning;
+    private volatile bool _cancelTouches;
     private string? _lastReturnRefusal;
 
     private SecureDesktopHelper(ILogger log, uint session, byte[] seed, SecurityIdentifier user)
@@ -161,6 +162,7 @@ public sealed class SecureDesktopHelper
                         _capture?.Stop();
                         _capture = null;
                     }
+                    _cancelTouches = true; // nobody is left to lift them
                 }
             }
         }
@@ -255,7 +257,11 @@ public sealed class SecureDesktopHelper
                 switch (message)
                 {
                     case HelperInput input:
-                        if (!_input.TryAdd(input.Actions)) _log.LogWarning("input backed up; dropped {Count} events", input.Actions.Length);
+                        if (!_input.TryAdd(input)) _log.LogWarning("input backed up; dropped {Count} events", input.Actions.Length);
+                        break;
+                    case HelperTouch touch:
+                        // A lost lift would leave the finger down for good, so a full queue cancels them all.
+                        if (!_input.TryAdd(touch)) _cancelTouches = true;
                         break;
                     case HelperStartCapture start:
                         lock (_lock)
@@ -338,14 +344,52 @@ public sealed class SecureDesktopHelper
     private void InputThread()
     {
         using var desktop = new InputDesktop();
-        foreach (var batch in _input.GetConsumingEnumerable())
+        WindowsTouchInjector? touch = null;
+        var fingersDown = false;
+        var lastTouch = 0L;
+        while (!_input.IsCompleted)
         {
-            desktop.Follow();
-            var sent = InputBatch.Send(batch);
-            if (sent != batch.Length)
-                _log.LogWarning("SendInput delivered {Sent} of {Count} events on {Desktop} (error {Error})",
-                                sent, batch.Length, desktop.Name, Marshal.GetLastPInvokeError());
+            // Fingers that rest are injected again from here: only this thread follows the input desktop.
+            _input.TryTake(out var message, fingersDown ? WindowsTouchInjector.RefreshInterval : TimeSpan.FromMilliseconds(500));
+            if (message is not null || fingersDown)
+            {
+                var was = desktop.Name;
+                desktop.Follow();
+                if (desktop.Name != was)
+                {
+                    // Fingers belong to the desktop they landed on, and so does the touch device.
+                    touch?.Dispose();
+                    touch = null;
+                    fingersDown = false;
+                }
+            }
+            if (_cancelTouches)
+            {
+                _cancelTouches = false;
+                touch?.CancelAll();
+                fingersDown = false;
+            }
+            switch (message)
+            {
+                case HelperInput { Actions: var batch }:
+                    var sent = InputBatch.Send(batch);
+                    if (sent != batch.Length)
+                        _log.LogWarning("SendInput delivered {Sent} of {Count} events on {Desktop} (error {Error})",
+                                        sent, batch.Length, desktop.Name, Marshal.GetLastPInvokeError());
+                    break;
+                case HelperTouch { Contacts: var contacts }:
+                    touch ??= new WindowsTouchInjector(_log, refreshesItself: false);
+                    fingersDown = touch.SendTouch(contacts);
+                    lastTouch = Environment.TickCount64;
+                    break;
+            }
+            if (fingersDown && Environment.TickCount64 - lastTouch >= (long)WindowsTouchInjector.RefreshInterval.TotalMilliseconds)
+            {
+                touch!.Refresh();
+                lastTouch = Environment.TickCount64;
+            }
         }
+        touch?.Dispose();
     }
 
     /// <summary>One capture of one monitor on its own thread, following the input desktop.</summary>

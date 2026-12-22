@@ -93,6 +93,20 @@ public sealed class HelperClient : IDisposable
         return prepared is not null && outgoing.Writer.TryWrite(new HelperInput(prepared));
     }
 
+    /// <summary>The connected helper can inject fingers (an older one, not updated since Host 1.24, can't).</summary>
+    public bool TakesTouch
+    {
+        get { lock (_lock) return _connected && _version >= HelperPipe.TouchVersion; }
+    }
+
+    /// <summary>Has the helper inject these fingers (none: cancel the ones still down); false if it can't.</summary>
+    public bool SendTouch(ReadOnlySpan<TouchPoint> contacts)
+    {
+        Channel<HelperMessage>? outgoing;
+        lock (_lock) outgoing = _connected && _version >= HelperPipe.TouchVersion ? _outgoing : null;
+        return outgoing is not null && outgoing.Writer.TryWrite(new HelperTouch(contacts.ToArray()));
+    }
+
     /// <summary>
     /// Asks the helper to capture <paramref name="monitorDevice"/>; frames (and a stop it reports)
     /// arrive on the pipe's thread, one at a time. Dispose the result to stop. One capture at a

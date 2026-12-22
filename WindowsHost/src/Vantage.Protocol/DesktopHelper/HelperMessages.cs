@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Vantage.Protocol.Input;
+using Vantage.Protocol.Messages;
 
 namespace Vantage.Protocol.DesktopHelper;
 
@@ -29,6 +30,8 @@ namespace Vantage.Protocol.DesktopHelper;
 /// <item>From version 2, the host sends <see cref="HelperBringToConsole"/> when a device is connected
 /// and the session is parked (Remote Desktop took it off the PC's screen and left); the helper puts
 /// it back on the console, locked. There is no answer: the host sees where its session is.</item>
+/// <item>From version 4, the host sends <see cref="HelperTouch"/> for fingers that land on the secure
+/// desktop or an administrator app; the helper keeps resting fingers alive itself.</item>
 /// </list>
 /// Versions: the host says the newest it speaks, the helper answers with the lower of that and its
 /// own, and each side keeps to the version agreed. A version 1 helper hangs up on any other hello,
@@ -36,8 +39,8 @@ namespace Vantage.Protocol.DesktopHelper;
 /// </remarks>
 public static class HelperPipe
 {
-    /// <summary>The newest version this build speaks. 2 added <see cref="HelperBringToConsole"/>; 3 added relative/cursor-less mouse actions.</summary>
-    public const uint Version = 3;
+    /// <summary>The newest version this build speaks. 2 added <see cref="HelperBringToConsole"/>; 3 added relative/cursor-less mouse actions; 4 added <see cref="HelperTouch"/>.</summary>
+    public const uint Version = 4;
 
     /// <summary>The oldest version this build still speaks (Host 1.8's helper).</summary>
     public const uint MinVersion = 1;
@@ -47,6 +50,9 @@ public static class HelperPipe
 
     /// <summary>The first version whose helper takes <see cref="InputActionType.MouseMoveRelative"/> and <see cref="InputActionType.MouseButtonHere"/>.</summary>
     public const uint RelativeInputVersion = 3;
+
+    /// <summary>The first version whose helper takes <see cref="HelperTouch"/>.</summary>
+    public const uint TouchVersion = 4;
 
     /// <summary>
     /// Downgrades <see cref="InputActionType.MouseMoveRelative"/> and <see cref="InputActionType.MouseButtonHere"/>
@@ -113,6 +119,7 @@ public enum HelperMessageKind : byte
     StopCapture = 3,
     Input = 4,
     BringToConsole = 5,
+    Touch = 6,
     Welcome = 101,
     Desktop = 102,
     Frame = 103,
@@ -173,6 +180,12 @@ public sealed record HelperInput(InputAction[] Actions) : HelperMessage
 public sealed record HelperBringToConsole : HelperMessage
 {
     public override HelperMessageKind Kind => HelperMessageKind.BringToConsole;
+}
+
+/// <summary>Host → helper (version 4): every finger, in virtual-desktop pixels; none cancels the ones still down.</summary>
+public sealed record HelperTouch(TouchPoint[] Contacts) : HelperMessage
+{
+    public override HelperMessageKind Kind => HelperMessageKind.Touch;
 }
 
 /// <summary>Helper → host: the input desktop now.</summary>
@@ -253,6 +266,17 @@ public static class HelperCodec
                     writer.Write((ushort)input.Actions.Length);
                     foreach (var action in input.Actions) WriteAction(writer, action);
                     break;
+                case HelperTouch touch:
+                    if (touch.Contacts.Length > TouchEvent.MaxContacts) throw new ArgumentException("Too many fingers.", nameof(message));
+                    writer.Write((byte)touch.Contacts.Length);
+                    foreach (var contact in touch.Contacts)
+                    {
+                        writer.Write(contact.Id);
+                        writer.Write((byte)contact.Phase);
+                        writer.Write(contact.X);
+                        writer.Write(contact.Y);
+                    }
+                    break;
                 case HelperDesktop desktop:
                     writer.Write((byte)desktop.Desktop);
                     break;
@@ -315,6 +339,7 @@ public static class HelperCodec
                 HelperMessageKind.StopCapture => new HelperStopCapture(),
                 HelperMessageKind.Input => ReadInput(reader),
                 HelperMessageKind.BringToConsole => new HelperBringToConsole(),
+                HelperMessageKind.Touch => ReadTouch(reader),
                 HelperMessageKind.Desktop => new HelperDesktop((HelperDesktopKind)reader.ReadByte()),
                 HelperMessageKind.Frame => ReadFrame(reader),
                 HelperMessageKind.CaptureStopped => new HelperCaptureStopped(ReadString(reader)),
@@ -337,6 +362,21 @@ public static class HelperCodec
         var actions = new InputAction[count];
         for (var i = 0; i < count; i++) actions[i] = ReadAction(reader);
         return new HelperInput(actions);
+    }
+
+    private static HelperTouch ReadTouch(BinaryReader reader)
+    {
+        var count = reader.ReadByte();
+        if (count > TouchEvent.MaxContacts) throw new InvalidDataException("Too many fingers in a helper message.");
+        var contacts = new TouchPoint[count];
+        for (var i = 0; i < count; i++)
+        {
+            var id = reader.ReadByte();
+            var phase = (TouchPhase)reader.ReadByte();
+            if (phase > TouchPhase.Cancel) throw new InvalidDataException("Unknown touch phase in a helper message.");
+            contacts[i] = new TouchPoint(id, phase, reader.ReadInt32(), reader.ReadInt32());
+        }
+        return new HelperTouch(contacts);
     }
 
     private static HelperFrame ReadFrame(BinaryReader reader)

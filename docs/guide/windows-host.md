@@ -151,7 +151,17 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   ones. Windows timestamps injected frames itself. The decoder accepts optional `TouchTiming` but
   the host leaves `touchTimestamps` unset. `SessionAdmission` also advertises `CursorVisibility = true`,
   applying `WindowOptions.ShowsCursor` live to `WgcCaptureStream.SetCursorVisible` and suppressed
-  `CursorPosition` updates. Needs verification on a real Windows PC.
+  `CursorPosition` updates.
+  **Resting fingers** (issue #76): Windows cancels an injected touch that isn't refreshed, and a
+  device sends nothing while a finger is still, so the injector sends the last frame again every
+  50 ms (`RefreshInterval`) until every finger lifts. **Administrator windows** (issue #77): Windows
+  drops a normal process's touch on them without an error, so `RoutedTouchInjector` lets the first
+  finger choose the route for the whole gesture: here, through Casement Host Service
+  (`HelperTouch`), or, with a service older than pipe version 4, a one-finger tap sent as a click.
+  Checked on the test PC (2026-12-22) with a check program: a 1.5 s hold opens the desktop's menu
+  (it didn't before), and through an elevated copy of the helper a tap closes Task Manager, a drag
+  scrolls its list and a hold opens a row's menu. Not checked: the SYSTEM service itself, a UAC
+  prompt or the lock screen by touch, and a real iPad.
 - **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `HostSessionCore` wraps the input
   sink in `MomentumInputSink`, which plays `ScrollMomentum` (the Mac's numbers: 1/60 s frames,
   0.998 per ms, ≥ 60 pt/s to start, ends under 10 pt/s or at 3 s) as momentum scrolls through the
@@ -359,7 +369,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   speaks, the helper answers `HelperPipe.Agreed` (the lower of the two) and each keeps to it; a
   version 1 helper (Host 1.8 to 1.11's service) answers 1 and hangs up on a newer hello, so the
   host connects again at once saying 1, logs that the installed service is older, and never sends
-  it the new kind. Built and its tests run on the Mac; **never run on a PC**: whether a SYSTEM
+  it the new kind. Version 4 added `HelperTouch` (kind 6, a complete snapshot of the fingers); the
+  helper refreshes resting fingers itself, makes its touch device again when the input desktop
+  changes, and cancels every finger when the host goes away or its queue fills. The return to the
+  console: built and its tests run on the Mac; **never run on a PC**: whether a SYSTEM
   reattach arrives locked, whether `LockWorkStation` works from the helper, how fast capture comes
   back, and the whole path from a real device need the test PC with someone to approve the
   service's reinstall (turn the switch off and on).
