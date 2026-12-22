@@ -388,7 +388,8 @@ the grant and target after any Accessibility call that can block.
   iPhone Duo tabletop, iPad); an empty/unset default keeps the smart default, while an explicit choice
   persists `"system"` or `"macKeys"`. Whenever keyboard or both is shown on the deck with no hardware
   keyboard attached, the control strip omits Keyboard and any modifiers, Escape and Tab already
-  available on the keys or accessory. Tap the selected Keyboard or Both button (`deck.keyboardStyle`)
+  available on the keys or accessory. On an iPad, whose System Keyboard has no accessory, the strip
+  leads with Escape, ⌃, ⌥, ⇧ and ⌘ instead, even if the person's own layout leaves them out. Tap the selected Keyboard or Both button (`deck.keyboardStyle`)
   or hold either button for a dark popover with **System Keyboard** and **Mac Keys** / **PC Keys**.
   It leaves the header in place and the keyboard up. Keep system menus out of
   the responder chain. The session panel (`•••`) also shows a segmented **Keyboard Style**
