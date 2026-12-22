@@ -25,6 +25,8 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// copies, and our own pastes. Those stay on this Mac.
     static let privateMarkers = [NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
                                  NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]
+    /// macOS puts this on what Universal Clipboard brought from another device.
+    static let remoteMarker = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
 
     private struct RawRead: Sendable {
         var payload: ClipboardPayload
@@ -279,6 +281,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// The kinds on the pasteboard, for a copy that sent nothing (a file, a private item).
     private func describeTypes() -> String {
         if pasteboard.availableType(from: Self.privateMarkers) != nil { return "marked private" }
+        if pasteboard.availableType(from: [Self.remoteMarker]) != nil { return "from another device" }
         let types = pasteboard.types?.map(\.rawValue).prefix(4).joined(separator: ", ") ?? ""
         return types.isEmpty ? "empty" : types
     }
@@ -288,6 +291,10 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
         var payload = ClipboardPayload()
         guard pasteboard.availableType(from: Self.privateMarkers) == nil else {
             return RawRead(payload: payload, pendingTIFF: nil, typesDescription: "marked private")
+        }
+        // The device it came from has it, or something newer; reading it here would also fetch it.
+        guard pasteboard.availableType(from: [Self.remoteMarker]) == nil else {
+            return RawRead(payload: payload, pendingTIFF: nil, typesDescription: "from another device")
         }
         payload.text = pasteboard.string(forType: .string)
         payload.rtf = pasteboard.data(forType: .rtf)

@@ -22,9 +22,10 @@ private func scratchPasteboard() -> NSPasteboard {
     NSPasteboard(name: NSPasteboard.Name("com.benjaminlevinson.vantage.tests.\(UUID().uuidString)"))
 }
 
-private func copy(_ text: String, to board: NSPasteboard) {
+private func copy(_ text: String, to board: NSPasteboard, marked type: String? = nil) {
     board.clearContents()
     board.setString(text, forType: .string)
+    if let type { board.setString("", forType: .init(type)) }
 }
 
 @MainActor
@@ -72,6 +73,28 @@ struct ClipboardBridgeTests {
 
         bridge.poll()
         #expect(changes.all.count == 1, "nothing new, nothing sent")
+    }
+
+    /// Copied on the iPad, brought here by Universal Clipboard: sent back to the iPad it would
+    /// replace what the person has copied there since. The next copy made here still goes, and the
+    /// iPad's own send still replaces what Universal Clipboard brought.
+    @Test func whatUniversalClipboardBringsIsNotSentToTheDevice() async {
+        let board = scratchPasteboard()
+        defer { board.releaseGlobally() }
+        let bridge = ClipboardBridge(pasteboard: board)
+        let changes = Changes()
+        bridge.onLocalChange = { changes.append($0) }
+
+        copy("from the iPad", to: board, marked: "com.apple.is-remote-clipboard")
+        #expect(bridge.currentPayload().isEmpty)
+        bridge.poll()
+        #expect(changes.all.isEmpty)
+        copy("older, from the iPad", to: board, marked: "com.apple.is-remote-clipboard")
+        await bridge.apply(ClipboardPayload(text: "newer, from the iPad"))
+        #expect(board.string(forType: .string) == "newer, from the iPad")
+        copy("from the Mac", to: board)
+        bridge.poll()
+        #expect(changes.all.map(\.text) == ["from the Mac"])
     }
 
     @Test func applyWritesOnTheMainThreadWithoutAnEcho() async throws {
