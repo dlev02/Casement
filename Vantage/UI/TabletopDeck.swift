@@ -69,7 +69,7 @@ enum TabletopDeckMode: String, CaseIterable, Identifiable {
         switch self {
         case .trackpad: "rectangle.and.hand.point.up.left"
         case .keyboard: "keyboard"
-        case .both: "rectangle.split.2x1"
+        case .both: "rectangle.split.1x2"
         }
     }
 }
@@ -151,8 +151,6 @@ struct TabletopDeck<Strip: View, Subheader: View>: View {
 
     /// A phone on its side has room for one or the other.
     private var switchesInsteadOfBoth: Bool { fillsScreen && verticalSizeClass == .compact }
-    /// The Both glyph follows the arrangement of the keys and trackpad.
-    private var stacksBoth: Bool { besidePicture == nil }
     /// A hardware keyboard is the keyboard.
     private var keysAway: Bool { fillsScreen && devices.hasKeyboard }
     private var shown: TabletopDeckMode {
@@ -167,6 +165,11 @@ struct TabletopDeck<Strip: View, Subheader: View>: View {
     private var usesSystemKeyboard: Bool { isKeyboardShown && effectiveKeyboardStyle == .system }
 
     private var switchOnTrackpad: Bool { horizontalSizeClass == .compact && verticalSizeClass == .regular }
+    /// Past this the keys turn into tall slabs. A portrait iPad or open Duo has height to spare
+    /// but not width, so there the width sets it.
+    private func maxKeyboardHeight(width: CGFloat) -> CGFloat {
+        fillsScreen && !switchOnTrackpad ? min(440, width * 0.42) : 440
+    }
     private var floatsHeader: Bool { floatsControls && shown == .trackpad }
     private var overlaysPicker: Bool { !keysAway && switchOnTrackpad && !isKeyboardShown && !floatsHeader }
 
@@ -190,16 +193,19 @@ struct TabletopDeck<Strip: View, Subheader: View>: View {
                         // Give the pad every point above the full-width keys. Keep the
                         // phone's bottom third and the folded deck's larger key share.
                         let fraction: CGFloat = fillsScreen ? (switchOnTrackpad ? 1.0 / 3 : 0.55) : 0.6
+                        let height = min(maxKeyboardHeight(width: geometry.size.width), geometry.size.height * fraction)
                         VStack(spacing: 12) {
                             trackpad
                             TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
-                                .frame(height: min(440, geometry.size.height * fraction))
+                                .frame(height: height)
                         }
                     }
                 } else if shown == .keyboard {
-                    TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
-                        .frame(maxHeight: 440)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
+                    GeometryReader { geometry in
+                        TabletopKeyboard(host: host, modifiers: $stickyModifiers, onKey: onKey)
+                            .frame(height: min(maxKeyboardHeight(width: geometry.size.width), geometry.size.height))
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
                 } else {
                     trackpad
                 }
@@ -286,11 +292,11 @@ struct TabletopDeck<Strip: View, Subheader: View>: View {
         } label: {
             Label("Show Keyboard", systemImage: "keyboard")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.accentColor, in: .capsule)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 44)
                 .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("deck.showSystemKeyboard")
@@ -319,13 +325,13 @@ struct TabletopDeck<Strip: View, Subheader: View>: View {
                     }
                 } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: option == .both && stacksBoth ? "rectangle.split.1x2" : option.symbol)
+                        Image(systemName: option.symbol)
                             .font(.system(size: 15, weight: .medium))
                         if offersStyle {
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                         }
                     }
-                    .frame(width: 42, height: 36)
+                    .frame(width: 44, height: 44) // 52 pt with the capsule, like the strip's pills
                     .foregroundStyle(selected ? Color.white : .primary)
                     .background(selected ? Color.accentColor : .clear, in: .capsule)
                     .contentShape(.rect)
@@ -409,9 +415,12 @@ struct TabletopKeyboard: View {
     var body: some View {
         GeometryReader { geometry in
             let rowHeight = (geometry.size.height - Self.spacing * CGFloat(rows.count - 1)) / CGFloat(rows.count)
+            // One size for the whole keyboard, from a letter key: 17 pt on a phone, up to 25 on an iPad.
+            let keyWidth = (geometry.size.width - Self.spacing * CGFloat(rows[0].count - 1)) / rows[0].reduce(0) { $0 + $1.units }
+            let letterSize = min(max(min(keyWidth, rowHeight) * 0.33, 17), 25)
             VStack(spacing: Self.spacing) {
                 ForEach(rows.indices, id: \.self) { index in
-                    row(rows[index], width: geometry.size.width, height: rowHeight)
+                    row(rows[index], width: geometry.size.width, height: rowHeight, letterSize: letterSize)
                 }
             }
         }
@@ -421,7 +430,7 @@ struct TabletopKeyboard: View {
         .accessibilityLabel("Keyboard")
     }
 
-    private func row(_ keys: [KeyCap], width: CGFloat, height: CGFloat) -> some View {
+    private func row(_ keys: [KeyCap], width: CGFloat, height: CGFloat, letterSize: CGFloat) -> some View {
         let units = keys.reduce(0) { $0 + $1.units }
         let unit = (width - Self.spacing * CGFloat(keys.count - 1)) / units
         return HStack(spacing: Self.spacing) {
@@ -429,11 +438,11 @@ struct TabletopKeyboard: View {
                 Group {
                     if case .arrowsUpDown = key.kind {
                         VStack(spacing: 2) {
-                            keyButton(KeyCap("↑", 0x7E, name: "Up Arrow"), width: unit, height: (height - 2) / 2)
-                            keyButton(KeyCap("↓", 0x7D, name: "Down Arrow"), width: unit, height: (height - 2) / 2)
+                            keyButton(KeyCap("↑", 0x7E, name: "Up Arrow"), width: unit, height: (height - 2) / 2, letterSize: letterSize)
+                            keyButton(KeyCap("↓", 0x7D, name: "Down Arrow"), width: unit, height: (height - 2) / 2, letterSize: letterSize)
                         }
                     } else {
-                        keyButton(key, width: unit * key.units, height: height)
+                        keyButton(key, width: unit * key.units, height: height, letterSize: letterSize)
                     }
                 }
                 .frame(width: unit * key.units)
@@ -441,12 +450,12 @@ struct TabletopKeyboard: View {
         }
     }
 
-    private func keyButton(_ key: KeyCap, width: CGFloat, height: CGFloat) -> some View {
+    private func keyButton(_ key: KeyCap, width: CGFloat, height: CGFloat, letterSize: CGFloat) -> some View {
         let latched = key.modifier.map { modifiers.contains($0) } ?? false
         return Button {
             press(key)
         } label: {
-            label(for: key, width: width)
+            label(for: key, width: width, letterSize: letterSize)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.horizontal, key.units > 1.2 ? 6 : 0)
@@ -470,19 +479,21 @@ struct TabletopKeyboard: View {
         }
     }
 
+    /// Letters at `letterSize`; the other keys keep their 11, 13, 15 and 16 pt to a letter's 17.
     @ViewBuilder
-    private func label(for key: KeyCap, width: CGFloat) -> some View {
+    private func label(for key: KeyCap, width: CGFloat, letterSize: CGFloat) -> some View {
         let shifted = modifiers.contains(.shift)
+        let scale = letterSize / 17
         if let shiftLabel = key.shiftLabel {
             VStack(spacing: 0) {
-                Text(shiftLabel).font(.system(size: 11)).opacity(shifted ? 1 : 0.6)
-                Text(key.label).font(.system(size: 15)).opacity(shifted ? 0.6 : 1)
+                Text(shiftLabel).font(.system(size: 11 * scale)).opacity(shifted ? 1 : 0.6)
+                Text(key.label).font(.system(size: 15 * scale)).opacity(shifted ? 0.6 : 1)
             }
         } else if key.kind == .letter {
-            Text(shifted ? key.label.uppercased() : key.label).font(.system(size: 17))
+            Text(shifted ? key.label.uppercased() : key.label).font(.system(size: letterSize))
         } else {
             let text = keycapText(key, width: width)
-            Text(text).font(.system(size: text.count > 2 ? 13 : 16))
+            Text(text).font(.system(size: (text.count > 2 ? 13 : 16) * scale))
         }
     }
 
@@ -583,21 +594,22 @@ struct KeyCap: Identifiable {
     }
 }
 
-/// Dark keys on the black deck, lighter while pressed; a latched modifier takes the accent.
+/// Dark keys on the black deck, lighter while pressed; a latched modifier turns white
+/// with a black label, as Shift does on the iOS keyboard.
 private struct KeyCapStyle: ButtonStyle {
     let latched: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(.white)
+            .foregroundStyle(latched ? .black : .white)
             .background(background(pressed: configuration.isPressed),
                         in: .rect(cornerRadius: 7, style: .continuous))
             .contentShape(.rect(cornerRadius: 7, style: .continuous))
     }
 
-    private func background(pressed: Bool) -> AnyShapeStyle {
-        if latched { return AnyShapeStyle(Color.accentColor) }
-        return AnyShapeStyle(Color.white.opacity(pressed ? 0.32 : 0.14))
+    private func background(pressed: Bool) -> Color {
+        if latched { return .white.opacity(pressed ? 0.75 : 1) }
+        return .white.opacity(pressed ? 0.32 : 0.14)
     }
 }
 #endif
