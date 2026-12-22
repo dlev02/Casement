@@ -12,6 +12,11 @@ Thanks for your interest in Casement. Bug reports, ideas, and pull requests are 
 2. Keep each pull request to one change, and describe what it does for someone using the app.
 3. Run `scripts/install-git-hooks.sh` once, so each commit and push is checked against the repo's rules, and read [`CODING_STANDARDS.md`](CODING_STANDARDS.md), the standard reviews hold a change to. Run `scripts/check.sh` before you open it. It runs both Swift test suites and builds the host and the iOS and macOS clients. If you touched `WindowsHost/`, also run `dotnet test --solution Vantage.Windows.slnx` from that folder.
 4. If you change a wire message, update both the Swift and the C# golden vectors (see "Golden vectors" in [`docs/guide/windows-host.md`](docs/guide/windows-host.md)).
+5. Casement spans the Mac host, Windows host, iPad, iPhone, Mac client, visionOS, and external displays (1×, 2×, and 3× scales). Check shared client or model changes against all of them and mention in your pull request which combinations you tested.
+6. For keyboard, pointer, or modifier changes, check both client and host state on Mac and Windows, including missing key-up events and interrupted system shortcuts.
+7. New toggles that remap or intercept existing shortcuts should default to off (opt-in) unless the original shortcut can never reach the remote computer cleanly without breaking normal usage.
+8. If you open multiple related pull requests, keep them either independent or cleanly stacked on the same base rather than duplicating helper files with different behavior.
+9. Maintainers are happy to help with release notes, Help & FAQ wording, and follow-up polish.
 
 ## Licensing of contributions
 

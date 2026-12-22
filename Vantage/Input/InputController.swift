@@ -48,9 +48,14 @@ final class InputController {
     /// pointer is. Moves go as `moveBy` deltas (with acceleration, so a phone-sized pad still
     /// crosses a big display) and the host clicks wherever its pointer is.
     var relativeOnly = false
-    /// "⌘ acts as Ctrl" for a PC. Applies to the hardware keyboard only: callers pass modifiers
-    /// already remapped (`keyRemap.modifiers`) with the strip's sticky ones added as they are.
-    var keyRemap = KeyRemap.none
+    /// "⌘ acts as Ctrl" for a PC, "⌥Tab sends ⌘Tab" for a Mac. Applies to the hardware keyboard
+    /// only: callers pass modifiers already remapped (`keyboardModifiers`) with the strip's
+    /// sticky ones added as they are.
+    var keyRemap = KeyRemap.none {
+        didSet { if !keyRemap.optionTabSendsCommand { releaseRemappedKeys() } }
+    }
+    /// ⌥Tab and ⌥Space as ⌘Tab and ⌘Space, while `keyRemap` says so.
+    private var optionTab = OptionTabCommand()
     /// Three-finger swipes on the trackpad send the host's Spaces and Mission Control shortcuts
     /// (Settings → Controls).
     var threeFingerSwipes = true
@@ -416,10 +421,18 @@ final class InputController {
 
     // MARK: Touches
 
+    /// True when the connected host advertises `HostCapabilities.touchTimestamps`. When false,
+    /// `TouchEvent.timing` is always omitted so older hosts receive the exact untimed layout.
+    var sendTouchTimestamps = false
+
+    /// Maximum sample age encoded into `TouchTiming.sampleAgeMicros` (500 ms).
+    nonisolated static let maxTouchSampleAgeMicros: UInt64 = 500_000
+
     /// Fingers as real touches on a Mac (`HostCapabilities.touch`), each mapped like every
     /// absolute position. A finger landing puts the pointer's place there too, so the picture
     /// keeps what was touched in sight above the keyboard.
-    func touch(_ fingers: [FingerTouches.Contact], modifiers: KeyModifiers = []) {
+    func touch(_ fingers: [FingerTouches.Contact], modifiers: KeyModifiers = [], sampleTimeMicros: UInt64? = nil,
+               nowUptimeMicros: UInt64? = nil) {
         var landed: CGPoint?
         let contacts = fingers.compactMap { finger -> TouchContact? in
             guard let point = pointerMapping.displayPoint(forViewPoint: finger.point) else { return nil }
@@ -427,9 +440,18 @@ final class InputController {
             return TouchContact(id: finger.id, phase: finger.phase, x: Float(point.x), y: Float(point.y))
         }
         guard !contacts.isEmpty else { return }
+        let timing: TouchTiming?
+        if sendTouchTimestamps, let sampleTimeMicros {
+            let nowMicros = nowUptimeMicros ?? UInt64((ProcessInfo.processInfo.systemUptime * 1_000_000).rounded())
+            let rawAge = nowMicros >= sampleTimeMicros ? (nowMicros - sampleTimeMicros) : 0
+            timing = TouchTiming(sampleTimeMicros: sampleTimeMicros,
+                                 sampleAgeMicros: UInt32(min(rawAge, Self.maxTouchSampleAgeMicros)))
+        } else {
+            timing = nil
+        }
         flushPendingMoves()
         if let landed { cursorPoint = landed }
-        send?(.touchEvent(TouchEvent(contacts: contacts, modifiers: modifiers)))
+        send?(.touchEvent(TouchEvent(contacts: contacts, modifiers: modifiers, timing: timing)))
         if landed != nil { onPointerMoved?() }
     }
 
@@ -528,13 +550,26 @@ final class InputController {
     func key(hidUsage: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
         guard let keyCode = HIDKeyMap.virtualKey(forHIDUsage: hidUsage) else { return }
         flushPendingMoves()
-        send?(.keyEvent(KeyEvent(keyCode: keyRemap.keyCode(keyCode), isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
+        let event = KeyEvent(keyCode: keyRemap.keyCode(keyCode), isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)
+        for event in keyRemap.optionTabSendsCommand ? optionTab.events(for: event) : [event] {
+            send?(.keyEvent(event))
+        }
     }
 
     /// A key by macOS virtual key code, the wire's own format (the Mac client's `NSEvent.keyCode`).
     func keyCode(_ keyCode: UInt16, isDown: Bool, modifiers: KeyModifiers, isRepeat: Bool = false) {
         flushPendingMoves()
         send?(.keyEvent(KeyEvent(keyCode: keyCode, isDown: isDown, modifiers: modifiers, isRepeat: isRepeat)))
+    }
+
+    /// The keyboard's modifiers as the computer should see them (`keyRemap`).
+    func keyboardModifiers(_ modifiers: KeyModifiers) -> KeyModifiers {
+        optionTab.modifiers(keyRemap.modifiers(modifiers))
+    }
+
+    /// Lets go on the computer of any key the remap holds down of its own (⌘ held for ⌥Tab).
+    func releaseRemappedKeys() {
+        for event in optionTab.release() { send?(.keyEvent(event)) }
     }
 
     /// Sends a modifier key as a discrete press+release (for the on-screen modifier strip acting

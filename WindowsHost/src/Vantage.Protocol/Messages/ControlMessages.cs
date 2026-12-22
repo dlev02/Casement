@@ -267,6 +267,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
     /// <summary>The host takes <see cref="TouchEvent"/> (the Mac host on macOS 27 only; never set here).</summary>
     [JsonPropertyName("touch")] public bool? Touch { get; init; }
+    /// <summary>The host accepts optional trailing sample timing bytes on <see cref="TouchEvent"/>.</summary>
+    [JsonPropertyName("touchTimestamps")] public bool? TouchTimestamps { get; init; }
     /// <summary>The host reports visible window traffic-light rects and performs verified AXPress (the Mac host only; never set here).</summary>
     [JsonPropertyName("windowButtons")] public bool? WindowButtons { get; init; }
     /// <summary>The host accepts live microphone passthrough (the Mac host only; never set here).</summary>

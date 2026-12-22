@@ -1,7 +1,6 @@
 import CoreAudio
 import Foundation
 import os
-import Synchronization
 import VantageCore
 
 /// Single-writer CoreAudio output driving the hidden `Casement Microphone Feed` device
@@ -41,6 +40,10 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
     private var hasPrevSample16k = false
     /// Scratch buffer for PCM16 → Float32 conversion (confined to `leaseLock`).
     private var scratch: [Float] = []
+    /// Non-RT diagnostic counters (confined to `leaseLock`).
+    private var packetsReceived: UInt64 = 0
+    private var peakLevel: Float = 0
+    private var loggedFirstPacket = false
 
     /// Pre-allocated lock-free SPSC ring buffer read by the CoreAudio IOProc.
     private let ringBuffer: LiveMicRingBuffer
@@ -90,6 +93,9 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             ringBuffer.reset()
             prevSample16k = 0
             hasPrevSample16k = false
+            packetsReceived = 0
+            peakLevel = 0
+            loggedFirstPacket = false
 
             if !acquireHogMode(feedID) {
                 log.error("CasementMic feed device is hogged by another process")
@@ -138,6 +144,17 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             }
             convertTo48kFloat(audio.pcm16, sampleRate: audio.sampleRate)
             guard !scratch.isEmpty else { return }
+            packetsReceived += 1
+            var packetPeak: Float = 0
+            for sample in scratch {
+                let magnitude = abs(sample)
+                if magnitude > packetPeak { packetPeak = magnitude }
+            }
+            if packetPeak > peakLevel { peakLevel = packetPeak }
+            if !loggedFirstPacket {
+                loggedFirstPacket = true
+                log.info("CasementMic first packet received (rate \(audio.sampleRate, privacy: .public) Hz, frames \(self.scratch.count, privacy: .public), peak \(String(format: "%.3f", packetPeak), privacy: .public))")
+            }
             ringBuffer.push(scratch)
         }
     }
@@ -198,6 +215,13 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
         if dev != kAudioObjectUnknown {
             releaseHogModeIfOwned(dev)
         }
+        if started || packetsReceived > 0 {
+            let stats = ringBuffer.snapshotStats()
+            log.info("CasementMic summary: packets=\(self.packetsReceived, privacy: .public) framesWritten=\(stats.framesWritten, privacy: .public) droppedFrames=\(stats.droppedFrames, privacy: .public) peak=\(String(format: "%.3f", self.peakLevel), privacy: .public) ioCallbacks=\(stats.ioCallbacks, privacy: .public) underruns=\(stats.underruns, privacy: .public)")
+        }
+        packetsReceived = 0
+        peakLevel = 0
+        loggedFirstPacket = false
         ringBuffer.reset()
     }
 
@@ -312,109 +336,5 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             }
         }
         return noErr
-    }
-}
-
-/// Strict single-producer / single-consumer circular buffer for mono Float32 samples between
-/// `write()` (sole writer of `writeIndex`) and the CoreAudio IOProc thread (sole writer of
-/// `readIndex`). Zero allocations, zero locks, zero logging in `render`.
-private nonisolated final class LiveMicRingBuffer: @unchecked Sendable {
-    private let capacity: Int
-    private let maxBufferedFrames: Int
-    private let staleTimeoutNanos: UInt64
-    private let storage: UnsafeMutablePointer<Float>
-    private let readIndex = Atomic<Int>(0)
-    private let writeIndex = Atomic<Int>(0)
-    private let active = Atomic<Bool>(false)
-    private let lastWriteNanos = Atomic<UInt64>(0)
-
-    init(capacity: Int, maxBufferedFrames: Int, staleTimeoutNanos: UInt64) {
-        self.capacity = capacity
-        self.maxBufferedFrames = min(maxBufferedFrames, capacity - 1)
-        self.staleTimeoutNanos = staleTimeoutNanos
-        self.storage = .allocate(capacity: capacity)
-        self.storage.initialize(repeating: 0, count: capacity)
-    }
-
-    deinit {
-        storage.deinitialize(count: capacity)
-        storage.deallocate()
-    }
-
-    func setActive(_ isActive: Bool) {
-        active.store(isActive, ordering: .releasing)
-    }
-
-    /// Only call while the IOProc is stopped (before `AudioDeviceStart` or after `AudioDeviceStop`).
-    func reset() {
-        writeIndex.store(0, ordering: .releasing)
-        readIndex.store(0, ordering: .releasing)
-        lastWriteNanos.store(0, ordering: .releasing)
-    }
-
-    func push(_ samples: [Float]) {
-        guard !samples.isEmpty else { return }
-        let r = readIndex.load(ordering: .acquiring)
-        let w = writeIndex.load(ordering: .relaxed)
-        let available = max(0, w - r)
-        let free = max(0, (capacity - 1) - available)
-        let count = min(samples.count, free)
-        if count > 0 {
-            for i in 0..<count {
-                storage[(w + i) % capacity] = samples[i]
-            }
-            writeIndex.store(w + count, ordering: .releasing)
-        }
-        lastWriteNanos.store(MonotonicClock.nanos(), ordering: .releasing)
-    }
-
-    /// Real-time audio thread pull. Fills with silence on inactive, stale (> 500 ms), or underrun.
-    /// Drops oldest samples from the consumer side if buffered latency exceeds `maxBufferedFrames`.
-    func render(into output: UnsafeMutablePointer<Float>, frames: Int, channels: Int) {
-        guard frames > 0, channels > 0 else { return }
-        let total = frames * channels
-        guard active.load(ordering: .acquiring) else {
-            output.initialize(repeating: 0, count: total)
-            return
-        }
-        let lastWrite = lastWriteNanos.load(ordering: .acquiring)
-        let now = MonotonicClock.nanos()
-        if lastWrite == 0 || now &- lastWrite > staleTimeoutNanos {
-            output.initialize(repeating: 0, count: total)
-            return
-        }
-
-        var r = readIndex.load(ordering: .relaxed)
-        let w = writeIndex.load(ordering: .acquiring)
-        var available = max(0, w - r)
-        if available > maxBufferedFrames {
-            r = w - maxBufferedFrames
-            available = maxBufferedFrames
-        }
-        let toCopy = min(frames, available)
-
-        if channels == 1 {
-            for i in 0..<toCopy {
-                output[i] = storage[(r + i) % capacity]
-            }
-            if toCopy < frames {
-                (output + toCopy).initialize(repeating: 0, count: frames - toCopy)
-            }
-        } else {
-            for i in 0..<toCopy {
-                let sample = storage[(r + i) % capacity]
-                let base = i * channels
-                for c in 0..<channels {
-                    output[base + c] = sample
-                }
-            }
-            if toCopy < frames {
-                (output + toCopy * channels).initialize(repeating: 0, count: (frames - toCopy) * channels)
-            }
-        }
-        let nextRead = r + toCopy
-        if nextRead != readIndex.load(ordering: .relaxed) {
-            readIndex.store(nextRead, ordering: .releasing)
-        }
     }
 }

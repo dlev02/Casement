@@ -708,7 +708,14 @@ choose a display. The browser relay speaks a separate protocol and never enters 
 - **Display Size** (session panel; `DisplaySize`): while fitting, the viewport asked for is the
   device's points × 0.8 (Larger Text) or × 1.25 (More Space), scale ÷ the same, so pixels stay put
   (`ScreenSessionModel.requestedViewport`, sent at connect and through `updateViewport` on a
-  change). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
+  change). At Default on a Mac, when the session window's own `UIScreen.nativeScale` is below
+  `viewport.scale` (iPadOS More Space, e.g. 1600×1200 @ 2× over a 2752×2064 panel at 1.72×),
+  `DisplaySize.pixelExact(_:nativeScale:)` requests even points at 2× (`1376×1032 @ 2`) so the Mac
+  matches the panel's pixels instead of rendering 35% extra. External displays, 1× non-Retina
+  monitors, 3× displays, Windows PCs, Mac client, and visionOS are untouched; `measuredViewport`
+  keeps `displayScale`. Note that `VirtualDisplayGeometry` still applies its 560 pt short-side
+  floor, 2560 pt long-side cap, and even-point rounding (and Split View windows use their own
+  viewport bounds). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
   Virtual display); a PC chooses its mode and scale from them.
   `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
 - **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,

@@ -197,12 +197,22 @@ the grant and target after any Accessibility call that can block.
   **Two-finger tap right-click in Direct Touch**: when `pointsAbsolutely` applies,
   `handleTwoFingerTap` moves the pointer to the tap location and guards mapping failure so an
   unmapped tap never right-clicks at a stale pointer position. With **Mac Touchscreen** enabled,
-  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 150 ms
-  for the second finger, 14 pt max excursion from each initial touch point, 300 ms total tap
+  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 65 ms
+  for the second finger, 8 pt max excursion from each initial touch point, 300 ms total tap
   duration): a clean two-finger tap drops the buffered raw contacts and emits one right-click at
   the midpoint (guarding mapping failure), while movement past slop, a third finger, a timeout, or
-  a single-finger lift replays the buffered sequence in original order into `FingerTouches`, and OS
-  cancellations drop unemitted contacts without right-clicking.
+  a single-finger lift replays the buffered sequence in original order into `FingerTouches` with
+  each step's `sampleTimeMicros`, and OS cancellations drop unemitted contacts without
+  right-clicking. When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
+  optional trailing timing (`sampleTimeMicros` u64, `sampleAgeMicros` u32 clamped to 500 ms), and
+  `VirtualTouchscreen` maps them through `TouchTimestampMapper` into strictly monotonic Mach
+  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so replayed bursts
+  preserve real spacing and velocity, re-anchoring after > 500 ms idle or > 50 ms drift).
+  `TouchReportPlanner` deduplicates masked contact IDs per event, ignores `.move` for unknown IDs,
+  and emits terminal lifts ahead of new contacts when splitting past `maxContacts` (5), committing
+  state transitions only after `IOHIDUserDeviceHandleReportWithTimeStamp` succeeds. If
+  `VirtualTouchscreen.make` fails, `InputInjector.updateDisplay` clears `touchDisplayID` so later
+  display updates can retry.
   **Pointer hidden in Direct Touch**: on iOS in Direct Touch with no mouse or trackpad connected
   (`ScreenSessionModel.hidesPointer`), the client hides its drawn local cursor (`InputController.hidesLocalCursor`)
   and asks a host advertising `HostCapabilities.cursorVisibility` (both Mac and Windows hosts) for `WindowOptions.showsCursor = false`
@@ -269,6 +279,26 @@ the grant and target after any Accessibility call that can block.
   responder. ⌃⌥⌘S from a hardware keyboard is Casement's own (`isSelectTextChord`, by key code): S and its
   release never reach the computer, though ⌃⌥⌘ themselves went down before it and are let go by
   `releaseAllInput`.
+- **Hardware keyboard modifiers and stale release reconciliation** (`KeyboardModifiers`,
+  `RemoteInteractionView`): every pointer, tap, pan, scroll (including discrete mouse wheel),
+  long-press, hover, stylus, and touch event uses the modifier flags UIKit reported on that event,
+  not stale flags remembered from an earlier key event that iPadOS intercepted (such as ⌘Tab or
+  ⌘Space). Before sending those modifiers, `reconcileStaleModifiers(against:)` checks
+  `heldKeyUsages` for any HID modifier (`0xE0...0xE7`) no longer set in UIKit's reported flags,
+  removes it, and sends a key-up so stuck physical modifiers clear on both Mac and Windows hosts
+  without touching `stickyModifiers`. `pressesBegan` processes modifier keys before other keys
+  and `pressesEnded` reverses that order; `UIApplication.willResignActiveNotification` and
+  `releaseHeldKeys()` always reset `keyboardModifiers` and release remapped keys even when
+  `heldKeyUsages` is already empty.
+- **⌥Tab and ⌥Space Send ⌘Tab and ⌘Space** (`OptionTabCommand`, `KeyRemap.optionTabSendsCommand`,
+  `SavedDevice.optionTabSendsCommand`): opt-in per Mac in Edit Computer (default off; ignored on PCs,
+  nil platforms, and the Mac client). On a hardware keyboard, `⌥Tab` presses left ⌘ and holds it
+  across repeated `Tab`, `⇧Tab`, Grave, Escape, and arrow keys until Option releases; any unrelated
+  key drops synthetic ⌘ immediately and sends Option+key instead. `⌥Space` releases synthetic ⌘ when
+  Space comes up so ⌘ never leaks onto later keys while Option remains held. Physical ⌘ held with
+  Option prevents synthesizing or releasing physical ⌘; physical left ⌘ pressed or released while
+  synthetic ⌘ is held sends nothing, and takes ⌘ over if it is still down when Option comes up. Multiple Option keys are tracked so the
+  second Option never leaks while ⌘ is held.
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
   in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and
@@ -392,6 +422,12 @@ the grant and target after any Accessibility call that can block.
   longer text (pasted), both through `tapChord`, so neither is remapped. Possible only while
   nothing else has reached the computer since (`inputSent` clears it on a click, key, typing or
   stylus touch) and never after Return. Details in [dictation-and-audio.md](dictation-and-audio.md).
+- **Dictate button press handling** (`DictationPressTracker` in `Model/StripActions.swift`,
+  `DictationStripButton` in `UI/ControlStrip.swift`): uses global coordinates and respects
+  `StripTapGuard`, checks drift from initial touch and translation >= 12 pt on every callback
+  including the first, and delays push-to-talk `.began` until the finger has held still for
+  300 ms. Short stationary taps emit `.toggle`; swipes, strip drags, and pre-hold interruptions
+  emit nothing (never opening the dictation panel or interrupting Live Mic).
 - **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
   picker did (`vantage.touchMode`), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`

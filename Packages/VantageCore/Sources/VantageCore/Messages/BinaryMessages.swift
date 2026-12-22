@@ -387,24 +387,43 @@ public struct TouchContact: Sendable, Equatable {
     }
 }
 
+/// Optional trailing sample timing on a `TouchEvent` (12 bytes: `sampleTimeMicros u64 | sampleAgeMicros u32`),
+/// sent only when the host advertises `HostCapabilities.touchTimestamps`.
+public struct TouchTiming: Sendable, Equatable {
+    /// Client monotonic sample timestamp in microseconds (derived from `UITouch.timestamp`).
+    public var sampleTimeMicros: UInt64
+    /// Microseconds elapsed between the sample and when the packet was sent.
+    public var sampleAgeMicros: UInt32
+
+    public init(sampleTimeMicros: UInt64, sampleAgeMicros: UInt32) {
+        self.sampleTimeMicros = sampleTimeMicros
+        self.sampleAgeMicros = sampleAgeMicros
+    }
+}
+
 /// Client → host fingers as real touches (`HostCapabilities.touch`): every finger down on the
 /// picture, each with its phase, sent whenever any of them changes. A lifted or cancelled finger
 /// appears once with that phase and not again. The modifiers are held on the computer while
 /// any finger is down (a sticky ⌘ from the control strip). `count u8`, then per contact
-/// `id u8 | phase u8 | x f32 | y f32`, then `modifiers u32`: 5 + 10 × count bytes.
+/// `id u8 | phase u8 | x f32 | y f32`, then `modifiers u32`, optionally followed by
+/// `sampleTimeMicros u64 | sampleAgeMicros u32` (12 bytes) when `timing` is present:
+/// 5 + 10 × count (+ 12 if timed) bytes.
 public struct TouchEvent: Sendable, Equatable {
     /// More fingers than this in one event is refused as malformed.
     public static let maxContacts = 10
+    public static let timingByteLength = 12
 
     public var contacts: [TouchContact]
     public var modifiers: KeyModifiers
+    public var timing: TouchTiming?
 
-    public init(contacts: [TouchContact], modifiers: KeyModifiers = []) {
+    public init(contacts: [TouchContact], modifiers: KeyModifiers = [], timing: TouchTiming? = nil) {
         self.contacts = contacts
         self.modifiers = modifiers
+        self.timing = timing
     }
 
-    var encodedLength: Int { 5 + 10 * min(contacts.count, Self.maxContacts) }
+    var encodedLength: Int { 5 + 10 * min(contacts.count, Self.maxContacts) + (timing == nil ? 0 : Self.timingByteLength) }
 
     func encode(into writer: inout BinaryWriter) {
         let listed = contacts.prefix(Self.maxContacts)
@@ -416,6 +435,10 @@ public struct TouchEvent: Sendable, Equatable {
             writer.write(contact.y)
         }
         writer.write(modifiers.rawValue)
+        if let timing {
+            writer.write(timing.sampleTimeMicros)
+            writer.write(timing.sampleAgeMicros)
+        }
     }
 
     func encode() -> Data {
@@ -435,7 +458,17 @@ public struct TouchEvent: Sendable, Equatable {
             let phase = try reader.readEnum(TouchPhase.self)
             contacts.append(TouchContact(id: id, phase: phase, x: try reader.readFloat(), y: try reader.readFloat()))
         }
-        return TouchEvent(contacts: contacts, modifiers: KeyModifiers(rawValue: try reader.readUInt32()))
+        let modifiers = KeyModifiers(rawValue: try reader.readUInt32())
+        let timing: TouchTiming?
+        switch reader.remaining {
+        case 0:
+            timing = nil
+        case timingByteLength:
+            timing = TouchTiming(sampleTimeMicros: try reader.readUInt64(), sampleAgeMicros: try reader.readUInt32())
+        default:
+            throw BinaryDecodingError.invalidLength("TouchEvent.timing", reader.remaining)
+        }
+        return TouchEvent(contacts: contacts, modifiers: modifiers, timing: timing)
     }
 }
 

@@ -591,6 +591,7 @@ public enum SessionAdmission {
                                     textFocus: host.appsAndWindows ? true : nil, siri: host.siri ? true : nil,
                                     agents: host.agents ? true : nil, cursorVisibility: host.cursorVisibility ? true : nil,
                                     stillFrame: host.stillFrame ? true : nil, touch: host.touch ? true : nil,
+                                    touchTimestamps: host.touch ? true : nil,
                                     windowButtons: host.windowButtons ? true : nil,
                                     liveMic: host.liveMic && hello.features?.liveMic == true ? true : nil)
         case .inputOnly:

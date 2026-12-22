@@ -188,6 +188,10 @@ import Testing
                                                         TouchContact(id: 15, phase: .cancel, x: 2559, y: 0)],
                                               modifiers: [.command, .option]))),
         ("touchEventEmpty", .touchEvent(TouchEvent(contacts: []))),
+        ("touchEventTimed", .touchEvent(TouchEvent(contacts: [TouchContact(id: 0, phase: .down, x: 100.5, y: 200.25),
+                                                             TouchContact(id: 1, phase: .move, x: 300, y: 400)],
+                                                   modifiers: [.shift],
+                                                   timing: TouchTiming(sampleTimeMicros: 12_345_678_901, sampleAgeMicros: 15_000)))),
         ("keyEvent", .keyEvent(KeyEvent(keyCode: 0x7E, isDown: true, modifiers: [.control, .function], isRepeat: true))),
         ("fileChunkToClient", .fileChunkToClient(FileChunk(id: id, offset: 262_144, data: Data([1, 2, 3, 4, 5])))),
         ("fileChunkToHost", .fileChunkToHost(FileChunk(id: id, offset: 0x0102_0304_0506_0708, data: Data([0xFF])))),
@@ -342,5 +346,40 @@ import Testing
         // Exact max boundary with even PCM succeeds.
         let maxValid = try LiveMicAudio.decode(Data(repeating: 0, count: LiveMicAudio.maxPayloadBytes))
         #expect(maxValid.pcm16.count == LiveMicAudio.maxPCMBytes)
+    }
+
+    @Test func touchTimestampsGateByTouchAndRejectMalformedTrailingBytes() throws {
+        let hello = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: Self.key32,
+                          supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil)
+        let withTouch = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
+                                                       canManageVirtualDisplay: true, dictationEngines: [], touch: true)
+        let withoutTouch = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
+                                                          canManageVirtualDisplay: true, dictationEngines: [], touch: false)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: hello, host: withTouch).touchTimestamps == true)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: hello, host: withoutTouch).touchTimestamps == nil)
+
+        let untimed = TouchEvent(contacts: [TouchContact(id: 0, phase: .down, x: 10, y: 20)])
+        let untimedData = untimed.encode()
+        #expect(untimedData.count == 15)
+        let decodedUntimed = try TouchEvent.decode(untimedData)
+        #expect(decodedUntimed.timing == nil)
+
+        let timed = TouchEvent(contacts: [TouchContact(id: 0, phase: .down, x: 10, y: 20)],
+                               modifiers: [.command],
+                               timing: TouchTiming(sampleTimeMicros: 999_000, sampleAgeMicros: 12_500))
+        let timedData = timed.encode()
+        #expect(timedData.count == 27)
+        #expect(try TouchEvent.decode(timedData) == timed)
+
+        var badTrailing = untimedData
+        badTrailing.append(contentsOf: [1, 2, 3, 4, 5])
+        #expect(throws: BinaryDecodingError.self) {
+            _ = try TouchEvent.decode(badTrailing)
+        }
+        var tooManyTrailing = timedData
+        tooManyTrailing.append(contentsOf: [0, 0, 0, 0])
+        #expect(throws: BinaryDecodingError.self) {
+            _ = try TouchEvent.decode(tooManyTrailing)
+        }
     }
 }

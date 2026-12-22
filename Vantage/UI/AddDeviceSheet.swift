@@ -51,6 +51,7 @@ struct AddDeviceSheet: View {
     /// Save tests a new private address first (`PrivateAddressTest`).
     @State private var addressTest: AddressTest = .idle
     @State private var commandSendsControl = true
+    @State private var optionTabSendsCommand = false
     /// Save clears the remembered host key.
     @State private var forgetsIdentity = false
     /// Kept here and saved with the rest, so Cancel also discards a controls change.
@@ -399,6 +400,11 @@ struct AddDeviceSheet: View {
                 if isPC {
                     Toggle("⌘ Acts as Ctrl", isOn: $commandSendsControl)
                 }
+                #if !os(macOS) // iPadOS keeps ⌘Tab and ⌘Space; a Mac client's keyboard isn't remapped
+                if !isPC {
+                    Toggle("⌥Tab and ⌥Space Send ⌘Tab and ⌘Space", isOn: $optionTabSendsCommand)
+                }
+                #endif
                 #if os(macOS)
                 LabeledContent("Control Strip") {
                     HStack(spacing: 10) {
@@ -418,6 +424,11 @@ struct AddDeviceSheet: View {
             } header: {
                 Text("Controls")
             } footer: {
+                #if !os(macOS)
+                if !isPC, optionTabSendsCommand {
+                    Text("Option with Tab or Space presses ⌘ on the Mac, for its app switcher and ⌘Space. Option with any other key is Option.")
+                }
+                #endif
                 if isPC {
                     Text(commandSendsControl
                          ? "⌘ presses Ctrl and Control presses the Windows key, so ⌘C and ⌘V work as on a Mac."
@@ -593,6 +604,9 @@ struct AddDeviceSheet: View {
         device.trackpadSensitivity = trackpadSensitivity
         device.scrollSpeed = scrollSpeed
         if isPC { device.commandSendsControl = commandSendsControl }
+        #if !os(macOS)
+        if !isPC { device.optionTabSendsCommand = optionTabSendsCommand ? true : nil }
+        #endif
     }
 
     /// The saved account and password, which only a Mac uses (through its Screen Sharing).
@@ -666,6 +680,7 @@ struct AddDeviceSheet: View {
         follow(&trackpadSensitivity) { $0.trackpadSensitivity }
         follow(&scrollSpeed) { $0.scrollSpeed }
         follow(&commandSendsControl) { $0.commandSendsControl ?? true }
+        follow(&optionTabSendsCommand) { $0.optionTabSendsCommand == true }
         filledFrom = fresh
     }
 
@@ -694,6 +709,7 @@ struct AddDeviceSheet: View {
         trackpadSensitivity = existing.trackpadSensitivity
         scrollSpeed = existing.scrollSpeed
         commandSendsControl = existing.commandSendsControl ?? true
+        optionTabSendsCommand = existing.optionTabSendsCommand == true
     }
 
     private func save(testingPrivateAddress: Bool = true) {

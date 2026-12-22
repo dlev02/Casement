@@ -103,6 +103,8 @@ struct RemoteSessionLayout: View {
     @Environment(\.layoutDirection) private var layoutDirection
     /// Which way the window is turned, for which side of a sideways iPhone has the camera.
     @State private var interfaceOrientation = UIInterfaceOrientation.unknown
+    /// This session window's physical screen scale (differs from `displayScale` in iPadOS More Space).
+    @State private var panelNativeScale: CGFloat?
     #endif
     /// Where the finger has dragged the strip from its corner. Plain state rather than
     /// `@GestureState`, so the release can animate it back in the same transaction that moves
@@ -147,6 +149,13 @@ struct RemoteSessionLayout: View {
         #endif
         return viewportSize.map { Viewport(widthPoints: Double($0.width), heightPoints: Double($0.height), scale: Double(scale)) }
     }
+    private var effectivePanelNativeScale: Double? {
+        #if os(iOS)
+        externalScreen == nil ? panelNativeScale.map(Double.init) : nil
+        #else
+        nil
+        #endif
+    }
     #if os(visionOS)
     /// The Mac display's width over its height (16:10 until the host says which display).
     private var visionPictureAspect: CGFloat {
@@ -174,6 +183,7 @@ struct RemoteSessionLayout: View {
         #if os(iOS)
         picture.stylus = session.capabilities?.stylus == true
         picture.touch = session.capabilities?.touch == true
+        picture.touchTimestamps = session.capabilities?.touchTimestamps == true
         picture.windowButtonsSnapshot = model.windowButtonsSnapshot
         picture.activeDisplayID = session.activeConfig?.display.id
         picture.windowButtonsActive = model.wantsWindowButtons && model.windowButtonsSnapshot != nil && !model.isSelectingText
@@ -527,6 +537,11 @@ struct RemoteSessionLayout: View {
         .onChange(of: measuredViewport) { _, viewport in
             if let viewport { model.viewportChanged(viewport) }
         }
+        #if os(iOS)
+        .onChange(of: effectivePanelNativeScale) { _, scale in
+            model.panelNativeScaleChanged(scale)
+        }
+        #endif
         .onChange(of: toolbarCollapsed) { _, value in UserDefaults.standard.set(value, forKey: "vantage.toolbarCollapsed") }
         .onChange(of: toolbarDock) { _, value in UserDefaults.standard.set(value.rawValue, forKey: "vantage.toolbarDock") }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
@@ -658,7 +673,7 @@ struct RemoteSessionLayout: View {
             Text(model.screenSharingError ?? "")
         }
         .task(id: screenSize != nil) {
-            if let viewport = measuredViewport { model.start(viewport: viewport) }
+            if let viewport = measuredViewport { model.start(viewport: viewport, panelNativeScale: effectivePanelNativeScale) }
         }
         .onDisappear { model.stop() }
     }
@@ -696,6 +711,7 @@ struct RemoteSessionLayout: View {
             }
             #if os(iOS)
             .background { InterfaceOrientationReader { interfaceOrientation = $0 } }
+            .background { PanelNativeScaleReader { panelNativeScale = $0 } }
             #endif
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -1625,4 +1641,56 @@ private struct KeyboardAndRailFollowing: ViewModifier {
 
 #if canImport(UIKit)
 import UIKit
+#endif
+
+#if os(iOS)
+/// Reads `nativeScale` from this session view's own window scene so iPadOS More Space can be
+/// detected without touching `measuredViewport` or other scenes/displays.
+private struct PanelNativeScaleReader: UIViewRepresentable {
+    let onChange: (CGFloat?) -> Void
+
+    func makeUIView(context: Context) -> ReaderView {
+        ReaderView(onChange: onChange)
+    }
+
+    func updateUIView(_ view: ReaderView, context: Context) {
+        view.onChange = onChange
+    }
+
+    final class ReaderView: UIView {
+        var onChange: (CGFloat?) -> Void
+        private var lastScale: CGFloat?
+
+        init(onChange: @escaping (CGFloat?) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+            backgroundColor = .clear
+            registerForTraitChanges([UITraitDisplayScale.self, UITraitUserInterfaceIdiom.self]) { (self: ReaderView, _) in
+                self.reportScale()
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            reportScale()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            reportScale()
+        }
+
+        private func reportScale() {
+            let raw = window?.windowScene?.screen.nativeScale
+            let scale = raw.flatMap { $0 > 0 ? $0 : nil }
+            guard scale != lastScale else { return }
+            lastScale = scale
+            Task { @MainActor in self.onChange(scale) }
+        }
+    }
+}
 #endif

@@ -65,6 +65,7 @@ public enum BinaryDecodingError: Error, Sendable {
     case truncated(expected: Int, remaining: Int)
     case invalidUTF8
     case invalidEnum(String, UInt64)
+    case invalidLength(String, Int)
 }
 
 /// Little-endian binary reader mirroring `BinaryWriter`.

@@ -4,7 +4,16 @@ import Testing
 import VantageCore
 
 @MainActor
-@Suite struct LiveMicControllerTests {
+@Suite(.timeLimit(.minutes(2))) struct LiveMicControllerTests {
+    /// Waits for as long as it takes; only the suite's time limit gives up. A deadline here would
+    /// race the controller's own tasks: every test shares the main actor, and on a loaded CI
+    /// machine one stall outlasts any short deadline before those tasks get a turn.
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        while !condition() {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     private final class StubCapture: LiveMicCapturing, @unchecked Sendable {
         var startCount = 0
         var stopCount = 0
@@ -48,6 +57,7 @@ import VantageCore
         controller.requestMicrophonePermission = { true }
         controller.makeCapture = { stub }
         controller.send = { log.messages.append($0) }
+        controller.startTimeout = .seconds(600) // never what ends this test
 
         controller.start()
         #expect(controller.state == .starting)
@@ -71,7 +81,7 @@ import VantageCore
 
         // Matching streamID transitions to live and starts capture.
         controller.handle(LiveMicStatus(state: .active, streamID: streamID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
         #expect(stub.startCount == 1)
 
@@ -103,7 +113,7 @@ import VantageCore
         #expect(cancelledDictation)
 
         controller.handle(LiveMicStatus(state: .active, streamID: streamID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
 
         // Starting dictation immediately stops Live Mic.
@@ -127,7 +137,7 @@ import VantageCore
         controller.start()
         let firstID = try #require(controller.currentStreamID)
         controller.handle(LiveMicStatus(state: .active, streamID: firstID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
 
         controller.stopForBackgroundOrLock()
@@ -146,7 +156,7 @@ import VantageCore
         controller.start()
         let secondID = try #require(controller.currentStreamID)
         controller.handle(LiveMicStatus(state: .active, streamID: secondID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
         log.messages.removeAll()
 
@@ -182,7 +192,6 @@ import VantageCore
         let controller = LiveMicController()
         var inFlight: CheckedContinuation<Bool, Never>?
         var startedSeqs: [UInt32] = []
-        var waitForFirstPacket: CheckedContinuation<Void, Never>?
 
         controller.hostSupportsLiveMic = { true }
         controller.requestMicrophonePermission = { true }
@@ -190,10 +199,6 @@ import VantageCore
         controller.sendAsync = { message in
             guard case .liveMicAudio(let audio) = message else { return true }
             startedSeqs.append(audio.sequence)
-            if startedSeqs.count == 1 {
-                waitForFirstPacket?.resume()
-                waitForFirstPacket = nil
-            }
             return await withCheckedContinuation { cont in
                 inFlight = cont
             }
@@ -202,24 +207,19 @@ import VantageCore
         controller.start()
         let streamID = try #require(controller.currentStreamID)
         controller.handle(LiveMicStatus(state: .active, streamID: streamID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
 
         // Emit chunk 0 and wait until the serial pump is blocked awaiting its completion.
         let sampleChunk = Data(repeating: 0, count: LiveMicController.chunkBytes)
-        let firstStarted = Task {
-            await withCheckedContinuation { cont in
-                waitForFirstPacket = cont
-            }
-        }
         stub.onChunk?(sampleChunk)
-        await firstStarted.value
+        try await waitUntil { inFlight != nil }
 
         // Now emit 9 more chunks while packet 0 is blocked waiting for network completion.
         for _ in 1..<10 {
             stub.onChunk?(sampleChunk)
         }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.nextSequence == 10 }
 
         // Only packet 0 should be in flight; packets 1..3 were dropped and 4..9 remain bounded (capacity 6).
         #expect(startedSeqs == [0])
@@ -247,12 +247,12 @@ import VantageCore
         controller.start()
         let streamID = try #require(controller.currentStreamID)
         controller.handle(LiveMicStatus(state: .active, streamID: streamID))
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .starting }
         #expect(controller.state == .live)
         #expect(sessionActiveTransitions == [true])
 
         stub.onFailure?("The microphone stopped after an audio route change.")
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { controller.state != .live }
         #expect(controller.state == .failed("The microphone stopped after an audio route change."))
         #expect(sessionActiveTransitions == [true, false])
         #expect(stub.stopCount == 1)
@@ -285,5 +285,56 @@ import VantageCore
         #expect(controller.state == .starting)
         #expect(dictation.phase == .review)
         #expect(dictation.text == savedText)
+    }
+
+    @Test func startTimeoutAndReadyPreemptionStopCleanly() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.startTimeout = .milliseconds(80)
+
+        controller.start()
+        #expect(controller.state == .starting)
+        try await waitUntil { controller.state != .starting }
+        #expect(controller.state == .failed("Casement Host didn't respond to Live Mic. Try again in a moment."))
+        #expect(controller.currentStreamID == nil)
+
+        // Matching .ready status while starting stops instead of streaming into a dead lease.
+        controller.startTimeout = .seconds(5)
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .ready, streamID: streamID))
+        #expect(controller.state == .idle)
+        #expect(controller.currentStreamID == nil)
+    }
+
+    @Test func stopsAndFailsAfterFiveConsecutiveSendFailures() async throws {
+        let stub = StubCapture()
+        let controller = LiveMicController()
+        var attempts = 0
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.makeCapture = { stub }
+        controller.sendAsync = { _ in
+            attempts += 1
+            return false
+        }
+
+        controller.start()
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID))
+        try await waitUntil { controller.state != .starting }
+        #expect(controller.state == .live)
+
+        let chunk = Data(repeating: 0, count: LiveMicController.chunkBytes)
+        for _ in 0..<5 {
+            stub.onChunk?(chunk)
+        }
+        try await waitUntil { controller.state != .live }
+        #expect(attempts == 5)
+        #expect(controller.state == .failed("Live Mic couldn't send audio to the computer."))
+        #expect(stub.stopCount == 1)
     }
 }

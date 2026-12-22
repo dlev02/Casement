@@ -121,6 +121,10 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// does on a Mac (`KeyRemap`). Nil means on for a PC; a Mac ignores it. Optional so devices
     /// saved by earlier builds decode.
     var commandSendsControl: Bool?
+    /// On a Mac, ⌥Tab and ⌥Space on this device's keyboard send ⌘Tab and ⌘Space, which iPadOS
+    /// keeps for itself (`KeyRemap.optionTabSendsCommand`). Nil means off; a PC ignores it.
+    /// Optional so devices saved by earlier builds decode.
+    var optionTabSendsCommand: Bool?
     /// The host's Ed25519 public key as verified on the first connection (the pairing). Every
     /// later connection must present the same key, or Casement refuses to sign in. Optional so
     /// devices saved by earlier builds decode; nil until the first connection with a host that
@@ -186,9 +190,11 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// The keyboard remapping this device's sessions use.
-    var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
+    var keyRemap: KeyRemap {
+        KeyRemap.forHost(platform, commandSendsControl: commandSendsControl, optionTabSendsCommand: optionTabSendsCommand)
+    }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil, trackpadSensitivity: Double? = nil, scrollSpeed: Double? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, optionTabSendsCommand: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil, trackpadSensitivity: Double? = nil, scrollSpeed: Double? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -205,6 +211,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.controlStrip = controlStrip
         self.playMacAudio = playMacAudio
         self.commandSendsControl = commandSendsControl
+        self.optionTabSendsCommand = optionTabSendsCommand
         self.hostPublicKey = hostPublicKey
         self.privateAddress = privateAddress
         self.model = model
@@ -262,7 +269,9 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
     /// so the pixels stay the same. A phone (short side under `phoneFloor`) is scaled to
     /// `phoneShortSide` in its own shape instead, in even points, with the scale brought down to
     /// keep the pixels.
-    func applied(to viewport: Viewport) -> Viewport {
+    /// On a Mac, Default asks for the device's own pixels (`pixelExact`) only when `panelNativeScale`
+    /// is smaller than `viewport.scale` (iPadOS More Space).
+    func applied(to viewport: Viewport, on host: HostPlatform?, panelNativeScale: Double? = nil) -> Viewport {
         let short = min(viewport.widthPoints, viewport.heightPoints)
         if short > 0, short < Self.phoneFloor {
             let ratio = phoneShortSide / short
@@ -270,9 +279,29 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
             return Viewport(widthPoints: even(viewport.widthPoints * ratio), heightPoints: even(viewport.heightPoints * ratio),
                             scale: viewport.scale / ratio)
         }
-        guard self != .standard else { return viewport }
+        guard self != .standard else {
+            if host == .macOS,
+               let nativeScale = panelNativeScale,
+               nativeScale > 0,
+               viewport.scale > 0,
+               nativeScale < viewport.scale {
+                return Self.pixelExact(viewport, nativeScale: nativeScale)
+            }
+            return viewport
+        }
         return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
                         scale: viewport.scale / factor)
+    }
+
+    /// The device's own pixels from a Mac for an iPadOS More Space panel (`nativeScale < viewport.scale`).
+    /// The Mac's virtual display is always 2×, so points × 2 overstates a downsampled panel
+    /// (for example 1600 × 1200 at 1.72× becomes 3200 × 2400 instead of 2752 × 2064). Rounded to
+    /// even points at 2× to match `VirtualDisplayGeometry`.
+    static func pixelExact(_ viewport: Viewport, nativeScale: Double) -> Viewport {
+        func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
+        return Viewport(widthPoints: even(viewport.widthPoints * nativeScale / 2),
+                        heightPoints: even(viewport.heightPoints * nativeScale / 2),
+                        scale: 2)
     }
 }
 

@@ -31,14 +31,90 @@ enum ClipboardCommand: String, CaseIterable {
 }
 
 /// A press on the control strip's mic button.
-enum DictationPress {
+nonisolated enum DictationPress: Equatable, Sendable {
     case began
     /// `held` is true for a press of ~0.3 s or more (push-to-talk).
     case ended(held: Bool)
     /// The finger moved off as the start of a drag of the whole strip: undo what `began` did.
     case cancelled
-    /// VoiceOver / Full Keyboard Access: start or stop in one action.
+    /// VoiceOver / Full Keyboard Access / deliberate tap: start or stop in one action.
     case toggle
+}
+
+/// Pure press tracker for `DictationStripButton`.
+///
+/// Delays `.began` until the finger has held still for `holdDuration` (300 ms), checks distance
+/// from the initial `.global` touch location AND translation on every callback including the first,
+/// and validates `tapGuard` so a swipe or strip drag never triggers dictation or interrupts Live Mic.
+nonisolated struct DictationPressTracker: Sendable {
+    static let cancelDistance: CGFloat = 12
+    static let holdDuration: Duration = .milliseconds(300)
+
+    private(set) var startLocation: CGPoint?
+    private(set) var startedAt: ContinuousClock.Instant?
+    private(set) var cancelled = false
+    private(set) var holdStarted = false
+
+    var isPressed: Bool { startedAt != nil }
+    var showsPressed: Bool { startedAt != nil && !cancelled }
+
+    mutating func changed(location: CGPoint, translation: CGSize = .zero,
+                          at now: ContinuousClock.Instant = .now, tapAllowed: Bool = true) -> [DictationPress] {
+        if startLocation == nil {
+            startLocation = location
+            startedAt = now
+            cancelled = false
+            holdStarted = false
+        }
+        guard !cancelled else { return [] }
+        let drift = startLocation.map { hypot(location.x - $0.x, location.y - $0.y) } ?? 0
+        let translationDistance = hypot(translation.width, translation.height)
+        if !tapAllowed || max(drift, translationDistance) >= Self.cancelDistance {
+            cancelled = true
+            return holdStarted ? [.cancelled] : []
+        }
+        return []
+    }
+
+    mutating func holdTimerFired(at now: ContinuousClock.Instant = .now, tapAllowed: Bool = true) -> [DictationPress] {
+        guard let startedAt, !cancelled, !holdStarted else { return [] }
+        guard tapAllowed else {
+            cancelled = true
+            return []
+        }
+        guard now - startedAt >= Self.holdDuration else { return [] }
+        holdStarted = true
+        return [.began]
+    }
+
+    mutating func ended(location: CGPoint, translation: CGSize = .zero,
+                        at now: ContinuousClock.Instant = .now, tapAllowed: Bool = true) -> [DictationPress] {
+        defer { reset() }
+        guard startedAt != nil else { return [] }
+        let drift = startLocation.map { hypot(location.x - $0.x, location.y - $0.y) } ?? 0
+        let translationDistance = hypot(translation.width, translation.height)
+        let withinDistance = max(drift, translationDistance) < Self.cancelDistance
+        if holdStarted {
+            return cancelled ? [] : [.ended(held: true)]
+        }
+        if !cancelled && tapAllowed && withinDistance {
+            return [.toggle]
+        }
+        return []
+    }
+
+    mutating func interrupted() -> [DictationPress] {
+        let shouldCancel = holdStarted && !cancelled
+        reset()
+        return shouldCancel ? [.cancelled] : []
+    }
+
+    mutating func reset() {
+        startLocation = nil
+        startedAt = nil
+        cancelled = false
+        holdStarted = false
+    }
 }
 
 /// What the strip needs to draw and flip the Mac (or PC) Audio toggle.
