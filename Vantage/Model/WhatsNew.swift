@@ -91,9 +91,9 @@ nonisolated enum WhatsNewCatalog {
 
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(
-            id: "1.7-22", version: "1.7", dateLabel: "December 2026",
-            title: "Apple Watch, Live Mic & Smarter Defaults",
-            subtitle: "Control your computers from Apple Watch, auto-stream Live Mic into apps like OpenAI Skydive, and start with Virtual Display, audio, and Direct Touch ready to go.",
+            id: "1.7-23", version: "1.7", dateLabel: "December 2026",
+            title: "Skydive on Mac",
+            subtitle: "New Mac shortcuts for Skydive use ⌘Space. If you saved ⌃Space in build 22, change it in Settings › Controls › Shortcuts › Skydive. Update Casement Host to 1.24 if you also use Raycast.",
             sections: [
                 WhatsNewSection(id: "1.7-new", kind: .new, entries: [
                     WhatsNewEntry(
