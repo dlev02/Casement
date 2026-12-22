@@ -64,9 +64,9 @@ final class RemoteInteractionView: UIView {
         }
     }
 
-    /// Felt when a gesture turns into a mouse press or click: a long press and multi-finger taps.
-    /// Plain taps, pointer motion, and scrolling never buzz.
-    private lazy var haptics = ViewHaptics(view: self)
+    /// A press, multi-finger click, or tap to click on the dedicated trackpad.
+    /// Taps on the picture, pointer motion and scrolling stay quiet.
+    private lazy var haptics = ViewHaptics(view: self, trackpad: isTrackpadSurface)
 
     /// A Pencil points at what you mean, so it always positions the pointer absolutely no matter
     /// which touch mode fingers are using.
@@ -573,6 +573,7 @@ final class RemoteInteractionView: UIView {
             input.moveAbsolute(viewPoint: location, action: .move, modifiers: held)
         }
         input.click(button: .left, clickCount: 1, modifiers: held)
+        if isTrackpadSurface && !isPencilTouch { haptics.play(.trackpadClick, at: location) }
     }
 
     @objc private func handleTwoFingerTap(_ recognizer: UITapGestureRecognizer) {

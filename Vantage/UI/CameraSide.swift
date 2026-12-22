@@ -24,9 +24,17 @@ enum CameraSide: Equatable {
         self = cameraOnLeft == (layoutDirection == .leftToRight) ? .leading : .trailing
     }
 
-    /// `insets` with the side away from `camera` brought in to `openSideMargin`. Only when both
-    /// sides have the same inset, the camera's copied across; uneven insets (an iPhone Duo's side
-    /// bar) are real and stay. Nil (no camera side known) keeps them all.
+    /// The Duo's outer panel reserves a side rail on just one edge, even upright. A
+    /// full-screen session draws under that rail. A regular phone mirrors the camera
+    /// inset on both sides, so keep its normal camera avoidance.
+    static func panelInsets(_ insets: EdgeInsets) -> EdgeInsets {
+        guard min(insets.leading, insets.trailing) == 0 else { return insets }
+        var panel = insets
+        panel.leading = 0
+        panel.trailing = 0
+        return panel
+    }
+
     static func insets(_ insets: EdgeInsets, camera: CameraSide?) -> EdgeInsets {
         guard let camera, insets.leading == insets.trailing, insets.leading > openSideMargin else { return insets }
         var trimmed = insets
@@ -42,13 +50,11 @@ enum CameraSide: Equatable {
     /// corner than a control's rounded glass does.
     static let pictureOpenSideMargin: CGFloat = 24
 
-    /// The picture's margins on an iPhone held sideways, so none of it runs under the camera or
-    /// into the screen's rounded corners: the camera's side keeps its inset (the picture stops at
-    /// the Dynamic Island) and the open side `pictureOpenSideMargin`, under the same rule as
-    /// `insets(_:camera:)` (uneven insets stay, an unknown camera keeps both); at least 10 pt at
-    /// the top, and the home indicator's inset at the bottom, between 12 and 21 pt.
+    /// In landscape keep the Dynamic Island inset and the opposite corner margin.
+    /// On a one-sided panel the picture runs behind the small corner camera.
+    /// The top keeps at least 10 pt and the bottom between 12 and 21 pt.
     static func pictureInsets(_ insets: EdgeInsets, camera: CameraSide?) -> EdgeInsets {
-        var picture = insets
+        var picture = panelInsets(insets)
         if let camera, insets.leading == insets.trailing, insets.leading > pictureOpenSideMargin {
             switch camera {
             case .leading: picture.trailing = pictureOpenSideMargin
