@@ -195,20 +195,18 @@ the grant and target after any Accessibility call that can block.
   **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
   `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
   (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).
-  **Two-finger tap right-click in Direct Touch**: when `pointsAbsolutely` applies,
-  `handleTwoFingerTap` moves the pointer to the tap location and guards mapping failure so an
-  unmapped tap never right-clicks at a stale pointer position. With **Mac Touchscreen** enabled,
-  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 65 ms
-  for the second finger, 8 pt max excursion from each initial touch point, 300 ms total tap
-  duration): a clean two-finger tap drops the buffered raw contacts and emits one right-click at
-  the midpoint (guarding mapping failure), while movement past slop, a third finger, a timeout, or
-  a single-finger lift replays the buffered sequence in original order into `FingerTouches` with
-  each step's `sampleTimeMicros`, and OS cancellations drop unemitted contacts without
-  right-clicking. When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
+  **Two-finger tap right-click and Native Touch delivery**: when `pointsAbsolutely` applies
+  outside Native Touch (or in Trackpad mode), `handleTwoFingerTap` moves the pointer to the tap
+  location and guards mapping failure so an unmapped tap never right-clicks at a stale pointer
+  position. With **Native Touch** active, `RemoteInteractionView` forwards direct touches straight
+  into `FingerTouches` as they arrive with no client-side two-finger tap buffer (preserving
+  system-edge swipe protection in `FingerTouches` and immediate native touch cadence without
+  replayed tap bursts; context menus use native touch-and-hold, sticky `⌃` + tap, or Apple
+  Pencil). When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
   optional trailing timing (`sampleTimeMicros` u64, `sampleAgeMicros` u32 clamped to 500 ms), and
   `VirtualTouchscreen` maps them through `TouchTimestampMapper` into strictly monotonic Mach
-  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so replayed bursts
-  preserve real spacing and velocity, re-anchoring after > 500 ms idle or > 50 ms drift).
+  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so live cadence and
+  velocity stay smooth across network jitter, re-anchoring after > 500 ms idle or > 50 ms drift).
   `TouchReportPlanner` deduplicates masked contact IDs per event, ignores `.move` for unknown IDs,
   and emits terminal lifts ahead of new contacts when splitting past `maxContacts` (5), committing
   state transitions only after `IOHIDUserDeviceHandleReportWithTimeStamp` succeeds. If
@@ -230,7 +228,7 @@ the grant and target after any Accessibility call that can block.
   display replacement), and emits opaque session-scoped tokens in `windowButtons` (87) with a 750 ms
   reconciliation loop only while at least one session subscribes. On the client, `RemoteInteractionView`
   claims single-finger touches landing within 14 pt of a cluster's bounding box before gesture
-  recognizers, `TwoFingerTapArbiter`, or `FingerTouches` (so zero raw contacts or clicks reach macOS),
+  recognizers or `FingerTouches` (so zero raw contacts or clicks reach macOS),
   opening a Liquid Glass capsule (`TrafficLightsBubble`) offset away from the fingertip with 44×44 pt
   Close, Minimize, and Zoom/Exit Full Screen buttons. A stationary tap leaves the bubble open for a
   second tap; sliding onto a target and releasing performs `windowButtonAction` (88) and dismisses;
