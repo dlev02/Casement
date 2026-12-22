@@ -355,6 +355,74 @@ struct PictureInPictureTests {
         #expect(!pip.isActiveOrStarting)
     }
 
+    /// Back by the icon, the app switcher or a link: AVKit says nothing, so the app ends PiP.
+    @Test @MainActor func comingBackEndsPiPAndRefillsThePicture() async throws {
+        let host = try await PiPMockHost()
+        defer { host.stop() }
+        let (model, pip) = makePiPModel(host: host)
+        defer { model.stop() }
+        var stopCalls = 0
+        pip.stopHandler = { stopCalls += 1 }
+
+        model.start(viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2))
+        try await waitUntil("connected") { model.isConnected }
+        model.video.onFirstFrame?(model.pictureEpoch)
+        try await waitUntil("first frame") { model.hasPicture }
+
+        pip.handleWillStart()
+        pip.handleDidStart()
+        model.leave(beginBackgroundTime: nil)
+        pip.handleSetPlaying(false)
+        try await waitUntil("paused from the PiP window") { host.receivedPauses == [true] }
+
+        model.resume()
+        #expect(stopCalls == 1)
+        try await waitUntil("stream runs again") { host.receivedPauses == [true, false] }
+        try await waitUntil("keyframes on start and resume") { host.receivedKeyframeRequests >= 2 }
+        let keyframesBeforeStop = host.receivedKeyframeRequests
+
+        pip.handleWillStop()
+        pip.handleDidStop()
+        #expect(pip.state == .inline)
+        #expect(!pip.isPlaybackPaused)
+        try await waitUntil("keyframe once the picture is inline") { host.receivedKeyframeRequests > keyframesBeforeStop }
+        #expect(model.session.state == .connected)
+        #expect(!model.session.isHeldInBackground)
+        #expect(host.receivedPauses == [true, false])
+    }
+
+    /// Back before AVKit finished starting PiP (a swipe up let go, a quick there-and-back).
+    @Test @MainActor func comingBackWhilePiPStartsCallsItOff() async throws {
+        let host = try await PiPMockHost()
+        defer { host.stop() }
+        let (model, pip) = makePiPModel(host: host)
+        defer { model.stop() }
+        var stopCalls = 0
+        pip.stopHandler = { stopCalls += 1 }
+
+        model.start(viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2))
+        try await waitUntil("connected") { model.isConnected }
+        model.video.onFirstFrame?(model.pictureEpoch)
+        try await waitUntil("first frame") { model.hasPicture }
+
+        pip.handleWillStart()
+        model.resume()
+        #expect(!pip.isActiveOrStarting)
+        let stopsBeforeStart = stopCalls
+        pip.handleDidStart()
+        #expect(stopCalls == stopsBeforeStart + 1)
+        #expect(pip.state == .inline)
+        // The start's own keyframe and the called-off start's.
+        try await waitUntil("earlier keyframes") { host.receivedKeyframeRequests >= 2 }
+        let keyframesBeforeStop = host.receivedKeyframeRequests
+
+        pip.handleDidStop()
+        try await waitUntil("keyframe once AVKit lets go") { host.receivedKeyframeRequests > keyframesBeforeStop }
+        #expect(model.session.state == .connected)
+        #expect(!model.session.isHeldInBackground)
+        #expect(host.receivedPauses.isEmpty)
+    }
+
     @Test @MainActor func pipPauseControlAndOverlappingRestoreRequests() async throws {
         let host = try await PiPMockHost()
         defer { host.stop() }
