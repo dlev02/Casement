@@ -71,7 +71,8 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
     /// anyone who remapped an app's default keys can adjust them before saving.
     static func suggestedPresets(for platform: HostPlatform?) -> [CustomShortcut] {
         [
-            CustomShortcut(name: "Skydive", symbol: "waveform", keyCode: 0x31, modifiers: .control,
+            CustomShortcut(name: "Skydive", symbol: "waveform", keyCode: 0x31,
+                           modifiers: platform == .windows ? .control : .command,
                            scope: .everyApp, madeFor: platform),
         ]
     }

@@ -91,9 +91,9 @@ nonisolated enum WhatsNewCatalog {
 
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(
-            id: "1.7-22", version: "1.7", dateLabel: "December 2026",
-            title: "Apple Watch, Live Mic & Smarter Defaults",
-            subtitle: "Control your computers from Apple Watch, auto-stream Live Mic into apps like OpenAI Skydive, and start with Virtual Display, audio, and Direct Touch ready to go.",
+            id: "1.7-23", version: "1.7", dateLabel: "December 2026",
+            title: "Skydive on Mac",
+            subtitle: "New Mac shortcuts for Skydive use ⌘Space. If you saved ⌃Space in build 22, change it in Settings › Controls › Shortcuts › Skydive. Update Casement Host to 1.24 if you also use Raycast.",
             sections: [
                 WhatsNewSection(id: "1.7-new", kind: .new, entries: [
                     WhatsNewEntry(
@@ -110,7 +110,7 @@ nonisolated enum WhatsNewCatalog {
                         symbolName: "waveform.circle", platforms: [.iOS]),
                     WhatsNewEntry(
                         id: "1.7-skydive-shortcut", title: "Skydive Shortcut Preset",
-                        detail: "Add a ready-made Skydive shortcut (⌃Space, editable if you remapped it) in Settings › Controls › Shortcuts. It shows up in App Keys and can be pinned to your control strip in Settings › Controls › Customize Control Strip.",
+                        detail: "Add a ready-made Skydive shortcut (⌘Space on Mac, Ctrl+Space on Windows) in Settings › Controls › Shortcuts. It shows up in App Keys and can be pinned to your control strip in Settings › Controls › Customize Control Strip.",
                         symbolName: "waveform"),
                     WhatsNewEntry(
                         id: "1.7-window-buttons", title: "Enlarged Mac Window Buttons",

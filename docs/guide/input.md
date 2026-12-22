@@ -316,7 +316,7 @@ the grant and target after any Accessibility call that can block.
   (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
   (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
   chosen; it used to start as ⇧F. `ShortcutsSettings` also lists `CustomShortcut.suggestedPresets(for:)`
-  (currently **Skydive**, `⌃Space` / `Ctrl+Space`, hidden once a shortcut with that name exists),
+  (currently **Skydive**, `⌘Space` / `Ctrl+Space`, hidden once a shortcut with that name exists),
   opening the editor prefilled so remapped keys can be adjusted before saving. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
   Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
   (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
@@ -447,7 +447,8 @@ the grant and target after any Accessibility call that can block.
   macOS is concerned, so Raycast should answer it, but that hasn't been tried (it opens a launcher on
   the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
   key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
-  Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
+  When Skydive is running and its saved launcher binding is ⌘Space, the host sends the keys
+  through instead. Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
   else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast.
   The URL only ever shows Raycast, so a second ⌘Space while Raycast is the front app closes it
   (`RaycastToggle`): the host makes the app that was in front before active again, and Raycast

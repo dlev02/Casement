@@ -1,0 +1,5 @@
+Skydive on Mac
+
+Update Casement Host to 1.24. In Settings › Controls › Shortcuts, add Skydive or edit the shortcut you saved in build 22. Check that it matches Skydive’s launcher shortcut on your Mac. New Mac presets use Command-Space. Existing shortcuts stay unchanged.
+
+With Skydive and Raycast running, tap Skydive in App Keys or on your control strip. Check that the launcher opens and a second tap closes it. On Windows the preset still uses Ctrl+Space.

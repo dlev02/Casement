@@ -1,13 +1,27 @@
 import AppKit
 
 extension SearchShortcut {
+    /// Skydive stores its launcher binding in the Tinysky preferences domain. Only override
+    /// the Raycast fallback for a running launcher with an explicit matching binding.
+    private nonisolated static func skydiveOwnsCommandSpace() -> Bool {
+        struct Binding: Decodable {
+            let keyCode: UInt16
+            let modifiers: UInt64
+        }
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty,
+              let data = UserDefaults(suiteName: "com.openai.Tinysky")?.data(forKey: "skydive.launcherShortcut"),
+              let binding = try? JSONDecoder().decode(Binding.self, from: data) else { return false }
+        return binding.keyCode == 0x31 && binding.modifiers == CGEventFlags.maskCommand.rawValue
+    }
+
     /// Where ⌘Space should go instead of being typed: Raycast's URL when Spotlight has given the
     /// shortcut up and Raycast is running; nil to send the keystroke (Spotlight, Alfred, and other
     /// system or Carbon hot keys answer it).
     nonisolated static func launcherURL() -> URL? {
         let hotKeys = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
         guard !spotlightOwnsCommandSpace(hotKeys),
-              !NSRunningApplication.runningApplications(withBundleIdentifier: raycastBundleID).isEmpty else { return nil }
+              !NSRunningApplication.runningApplications(withBundleIdentifier: raycastBundleID).isEmpty,
+              !skydiveOwnsCommandSpace() else { return nil }
         return URL(string: raycastURL)
     }
 }
