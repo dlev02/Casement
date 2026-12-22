@@ -16,6 +16,7 @@ struct SessionPanel: View {
     let isControlsCollapsed: Bool
     /// Whether the session is showing `TabletopDeck` (Trackpad & Keyboard, tabletop, or external display).
     var isOnDeck = false
+    @Binding var openingDestination: Bool
     let onToggleKeyboard: () -> Void
     let onToggleControlsCollapsed: () -> Void
 
@@ -355,7 +356,7 @@ struct SessionPanel: View {
                         identifier: "session.menu.curtain") { flip(curtain.isOn, curtain.onToggle) }
         }
 
-        if !model.windowIsViewOnly {
+        if !model.windowIsViewOnly && !isOnDeck {
             PanelToggle(title: "Keyboard", symbol: "keyboard", isOn: isKeyboardShown, unavailableReason: nil,
                         identifier: "session.panel.keyboard") {
                 onToggleKeyboard()
@@ -718,11 +719,13 @@ struct SessionPanel: View {
     /// Closes the panel, then opens what it leads to once the panel has gone (a sheet can't
     /// open over the panel's own sheet on an iPhone).
     private func closeThen(_ action: @escaping @MainActor () -> Void) {
+        openingDestination = true
         close()
         let delay: Duration = floats ? .zero : .milliseconds(450)
         Task { @MainActor in
             if delay > .zero { try? await Task.sleep(for: delay) }
             action()
+            openingDestination = false
         }
     }
 }
@@ -1015,12 +1018,21 @@ struct SessionPanelPlacement: Equatable {
     static let margin: CGFloat = 12
 
     static func make(screen: CGSize, insets: EdgeInsets, strip: CGRect?, dockIsLeading: Bool, dockIsTop: Bool,
-                     isPhoneLandscape: Bool, isAccessibilitySize: Bool) -> SessionPanelPlacement {
+                     isPhoneLandscape: Bool, isAccessibilitySize: Bool,
+                     tabletopDeckTop: CGFloat? = nil) -> SessionPanelPlacement {
         let width = min(isAccessibilitySize ? 440 : 372, screen.width - 2 * margin)
         let top = max(insets.top, margin)
         let bottom = screen.height - max(insets.bottom, margin)
         let leadingEdge = max(insets.leading, margin)
         let trailingEdge = screen.width - max(insets.trailing, margin)
+        if let tabletopDeckTop {
+            // In tabletop mode, stay on the flat lower half below the hinge so rows never
+            // bend across the crease and the standing picture remains unobstructed.
+            let y = tabletopDeckTop
+            let x = max(leadingEdge, 16)
+            return SessionPanelPlacement(frame: CGRect(x: x, y: y, width: width, height: max(0, bottom - y)),
+                                         anchor: .topLeading)
+        }
         let x = dockIsLeading ? leadingEdge : trailingEdge - width
         let anchor: UnitPoint = switch (dockIsLeading, dockIsTop) {
         case (true, true): .topLeading

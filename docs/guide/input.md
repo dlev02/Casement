@@ -195,20 +195,18 @@ the grant and target after any Accessibility call that can block.
   **Trackpad feel**: on-screen Trackpad mode (`InputController.moveRelative`, `!relativeOnly`) uses
   `InputController.defaultTrackpadSensitivity` (`1.8`) with smooth velocity acceleration
   (`InputController.trackpadGain`, `1×` for small steps up to `2.6×` on fast flicks).
-  **Two-finger tap right-click in Direct Touch**: when `pointsAbsolutely` applies,
-  `handleTwoFingerTap` moves the pointer to the tap location and guards mapping failure so an
-  unmapped tap never right-clicks at a stale pointer position. With **Mac Touchscreen** enabled,
-  `TwoFingerTapArbiter` briefly buffers stationary contacts ahead of `FingerTouches` (up to 65 ms
-  for the second finger, 8 pt max excursion from each initial touch point, 300 ms total tap
-  duration): a clean two-finger tap drops the buffered raw contacts and emits one right-click at
-  the midpoint (guarding mapping failure), while movement past slop, a third finger, a timeout, or
-  a single-finger lift replays the buffered sequence in original order into `FingerTouches` with
-  each step's `sampleTimeMicros`, and OS cancellations drop unemitted contacts without
-  right-clicking. When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
+  **Two-finger tap right-click and Native Touch delivery**: when `pointsAbsolutely` applies
+  outside Native Touch (or in Trackpad mode), `handleTwoFingerTap` moves the pointer to the tap
+  location and guards mapping failure so an unmapped tap never right-clicks at a stale pointer
+  position. With **Native Touch** active, `RemoteInteractionView` forwards direct touches straight
+  into `FingerTouches` as they arrive with no client-side two-finger tap buffer (preserving
+  system-edge swipe protection in `FingerTouches` and immediate native touch cadence without
+  replayed tap bursts; context menus use native touch-and-hold, sticky `⌃` + tap, or Apple
+  Pencil). When a host advertises `HostCapabilities.touchTimestamps`, `touchEvent` appends
   optional trailing timing (`sampleTimeMicros` u64, `sampleAgeMicros` u32 clamped to 500 ms), and
   `VirtualTouchscreen` maps them through `TouchTimestampMapper` into strictly monotonic Mach
-  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so replayed bursts
-  preserve real spacing and velocity, re-anchoring after > 500 ms idle or > 50 ms drift).
+  timestamps (backdating capped at 250 ms, projecting intra-gesture deltas so live cadence and
+  velocity stay smooth across network jitter, re-anchoring after > 500 ms idle or > 50 ms drift).
   `TouchReportPlanner` deduplicates masked contact IDs per event, ignores `.move` for unknown IDs,
   and emits terminal lifts ahead of new contacts when splitting past `maxContacts` (5), committing
   state transitions only after `IOHIDUserDeviceHandleReportWithTimeStamp` succeeds. If
@@ -230,7 +228,7 @@ the grant and target after any Accessibility call that can block.
   display replacement), and emits opaque session-scoped tokens in `windowButtons` (87) with a 750 ms
   reconciliation loop only while at least one session subscribes. On the client, `RemoteInteractionView`
   claims single-finger touches landing within 14 pt of a cluster's bounding box before gesture
-  recognizers, `TwoFingerTapArbiter`, or `FingerTouches` (so zero raw contacts or clicks reach macOS),
+  recognizers or `FingerTouches` (so zero raw contacts or clicks reach macOS),
   opening a Liquid Glass capsule (`TrafficLightsBubble`) offset away from the fingertip with 44×44 pt
   Close, Minimize, and Zoom/Exit Full Screen buttons. A stationary tap leaves the bubble open for a
   second tap; sliding onto a target and releasing performs `windowButtonAction` (88) and dismisses;
@@ -380,25 +378,29 @@ the grant and target after any Accessibility call that can block.
   shows `TabletopDeck` full screen (trackpad, on-screen keyboard, or both; the strip on top), which
   also works as an iPhone companion input device while watching the computer on an iPad. Its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
-  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
+  with `acceleratedGain` (sensitivity up to 4× for fast flicks). Only a single finger tapping
+  to click on `TrackpadSurface` triggers `.trackpadClick` in `handleTap`. The iPhone's Haptics
+  setting gates it. Movement, scrolling, taps on the picture and hardware clicks stay quiet. An iPad's mouse drives it through
   pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
 - **System Keyboard in `TabletopDeck`** (`TabletopKeyboardStyle`, `vantage.tabletopKeyboardStyle`):
   defaults to **System Keyboard** on a portrait compact screen (portrait iPhone) and **Mac Keys**
   (**PC Keys** on Windows — the custom five-row `TabletopKeyboard`) on wider decks (landscape iPhone,
   iPhone Duo tabletop, iPad); an empty/unset default keeps the smart default, while an explicit choice
   persists `"system"` or `"macKeys"`. Whenever keyboard or both is shown on the deck with no hardware
-  keyboard attached, the control strip drops Keyboard, modifiers, Escape, Tab, and Collapse (when
-  expanded) to share one compact top row with the horizontal mode picker; tapping the already-selected
-  Keyboard or Both button opens a native `Menu` (`deck.keyboardStyle`) to switch between **System
-  Keyboard** and **Mac Keys** / **PC Keys** (with checkmarks), long-pressing a non-selected Keyboard or
-  Both button opens the same menu, and the session panel (`•••`) shows a segmented **Keyboard Style**
+  keyboard attached, the control strip omits Keyboard and any modifiers, Escape and Tab already
+  available on the keys or accessory. Tap the selected Keyboard or Both button (`deck.keyboardStyle`)
+  or hold either button for a dark popover with **System Keyboard** and **Mac Keys** / **PC Keys**.
+  It leaves the header in place and the keyboard up. Keep system menus out of
+  the responder chain. The session panel (`•••`) also shows a segmented **Keyboard Style**
   picker (`session.panel.keyboardStyle`) whenever on a deck. **System Keyboard** uses
   `RemoteKeyboardField` with `allowsAutocorrection = true` (QuickPath swipe typing, autocorrect,
   spell checking, and inline predictions; smart quotes/dashes off) and `darkAppearance = true` to
   match the black session canvas, with `KeyRowAccessory` above it on iPhone. Switching to `.system`
   in `.keyboard` or `.both` raises the keyboard; dismissing it leaves a `"Show Keyboard"` button
   (`deck.showSystemKeyboard`) rather than reopening automatically. Switching to `.trackpad` or
-  `.macKeys`, or disappearing, dismisses it.
+  `.macKeys`, or leaving tabletop, dismisses it. The same responder stays mounted throughout
+  the session. Clear its presentation request before resigning so teardown cannot dispatch a
+  stale user dismissal into the next presentation. See the Duo layout in [client.md](client.md).
 - **Apple Pencil canvas** (`stylusEvent` 125, gated on `HostCapabilities.stylus`): with a host that
   offers it, `RemoteInteractionView.stylusEnabled` takes the Pencil off the tap, pan and long-press
   recognizers and sends every coalesced touch (`event.coalescedTouches`, up to 240 Hz) as a

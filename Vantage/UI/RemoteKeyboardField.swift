@@ -20,20 +20,25 @@ struct RemoteKeyboardField: UIViewRepresentable {
     func makeUIView(context: Context) -> RemoteKeyboardView { RemoteKeyboardView() }
 
     func updateUIView(_ view: RemoteKeyboardView, context: Context) {
+        view.wantsKeyboard = isPresented
+        if !isPresented {
+            view.hasPendingDismiss = false
+            if view.isFirstResponder { _ = view.resignFirstResponder() }
+            return
+        }
         view.setAccessoryContent(accessory)
         view.allowsAutocorrection = allowsAutocorrection
         view.darkAppearance = darkAppearance
         view.onText = onText
         view.onKey = onKey
         view.onDismiss = { isPresented = false }
-        view.wantsKeyboard = isPresented
-        if !isPresented { view.hasPendingDismiss = false }
-        if isPresented, !view.hasPendingDismiss, view.window != nil, !view.isFirstResponder { view.becomeFirstResponder() }
-        else if !isPresented, view.isFirstResponder { view.resignFirstResponder() }
+        if !view.hasPendingDismiss, view.window != nil, !view.isFirstResponder { _ = view.becomeFirstResponder() }
     }
 
     static func dismantleUIView(_ view: RemoteKeyboardView, coordinator: ()) {
-        view.resignFirstResponder()
+        view.wantsKeyboard = false
+        view.hasPendingDismiss = false
+        _ = view.resignFirstResponder()
     }
 }
 
@@ -54,7 +59,7 @@ final class RemoteKeyboardView: UIView, UITextInput {
     /// asked again on every update of the session's view, and took the keyboard back from a field
     /// in a pairing link's Add Computer, so typing went to the computer.
     override func becomeFirstResponder() -> Bool {
-        guard SessionKeyboardGate.isInFront(self) else { return false }
+        guard wantsKeyboard, SessionKeyboardGate.isInFront(self) else { return false }
         return super.becomeFirstResponder()
     }
 
@@ -66,10 +71,10 @@ final class RemoteKeyboardView: UIView, UITextInput {
             buffer.reset()
             if inFront, wantsKeyboard, !hasPendingDismiss {
                 hasPendingDismiss = true
-                let dismiss = onDismiss
                 DispatchQueue.main.async { [weak self] in
-                    self?.hasPendingDismiss = false
-                    dismiss?()
+                    guard let self, self.hasPendingDismiss else { return }
+                    self.hasPendingDismiss = false
+                    self.onDismiss?()
                 }
             }
         }
@@ -287,7 +292,7 @@ final class RemoteKeyboardView: UIView, UITextInput {
         return true
     }
 
-    @objc private func dismissKeyboard() { resignFirstResponder(); onDismiss?() }
+    @objc private func dismissKeyboard() { _ = resignFirstResponder() }
 }
 
 private final class RemoteTextPosition: UITextPosition {
