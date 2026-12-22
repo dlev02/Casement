@@ -423,6 +423,9 @@ final class DeviceStore {
         ControlCenter.shared.reloadControls(ofKind: DeviceCatalog.controlKind)
         #endif
         VantageShortcuts.updateAppShortcutParameters()
+        #if os(iOS)
+        WatchBridge.shared.syncComputers(devices)
+        #endif
         let removed = Array(previous.subtracting(macs.map(\.id)))
         Task { await MacSpotlight.sync(macs, removed: removed) }
     }

@@ -87,7 +87,7 @@ if [ "$mode" != commits ]; then
          done || true)"
 
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------
-  app_swift=('Vantage/*.swift' 'VantageHost/*.swift' 'Shared/*.swift' 'VantageWidgets/*.swift' 'Packages/VantageCore/Sources/*.swift')
+  app_swift=('Vantage/*.swift' 'VantageHost/*.swift' 'Shared/*.swift' 'VantageWidgets/*.swift' 'VantageWatch/*.swift' 'Packages/VantageCore/Sources/*.swift')
 
   report "Pointer lock is asked for only while the device shows no picture, never unconditionally (docs/guide/input.md)" \
     "$(grep_files 'prefersPointerLocked[[:space:]]*(:[^=]*)?=[[:space:]]*true|prefersPointerLocked:[[:space:]]*Bool[[:space:]]*\{[[:space:]]*true' "${app_swift[@]}" | code_only)"

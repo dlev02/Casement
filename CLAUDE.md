@@ -34,7 +34,8 @@ groups). Read this before working here.
 | `Vantage` | `Vantage/` | `Casement.app`: iPadOS/iOS 26+ client (universal), also native visionOS 26+ and macOS 26+ (`SDKROOT = auto`; sandbox entitlements from `ENABLE_*[sdk=macosx*]` build settings, merged with `Vantage/VantageMac.entitlements`; iOS and visionOS sign with `Vantage/Vantage.entitlements`) |
 | `VantageCore` | `Packages/VantageCore/` | Local SPM package shared by both: wire protocol, transport, identity |
 | `VantageWidgets` | `VantageWidgets/` | iOS widget extension (`VantageWidgets.entitlements`: the App Group) (WidgetKit + App Intents), embedded in `Vantage` on iOS only (`platformFilters = (ios, )` on the embed file and dependency) |
-| — | `Shared/` | Synced folder compiled into both `Vantage` and `VantageWidgets`: `DeviceCatalog`, `MacEntity`, widget views |
+| `VantageWatch` | `VantageWatch/` | Apple Watch companion app (`me.drewlevinson.casement.watchkitapp`), embedded in `Vantage` on iOS only (`platformFilters = (ios, )`) |
+| — | `Shared/` | Synced folder compiled into `Vantage`, `VantageWidgets`, and (for `WatchBridgeProtocol`) `VantageWatch`: `DeviceCatalog`, `MacEntity`, widget views, Watch bridge protocol |
 
 Inside them: the client is `Vantage/{Model, UI, Input, Video, Audio, Dictation, Transfer, Net,
 Intents, Mac}` (`Mac/` is the macOS-only shell); the host `VantageHost/{Engine, Input, System, UI,
@@ -98,6 +99,7 @@ changing an area, read its guide; a change that spans areas reads each one.
 | Mac window sessions, browser guests, the HTTPS relay and public access boundary | [ADR-0008](docs/adr/0008-individual-windows-and-browser-links.md), [guest setup](GuestRelay/README.md) |
 | Pairing, trust and the auth handshake, the Tailscale API sign-in, the virtual display, display sleep or a missing picture | [`connection.md`](docs/guide/connection.md) |
 | The iPhone, iPad or Vision Pro client's UI: app lock, control strip, session menu, iPhone Duo, haptics, Siri and widgets, iCloud sync, visionOS, the iPad app on a Mac | [`client.md`](docs/guide/client.md) |
+| Apple Watch companion app (`VantageWatch/`, `WatchBridge`, WatchConnectivity relay) | [`watch.md`](docs/guide/watch.md) |
 | Pointer, touch, trackpad, scrolling, keyboard, shortcuts sent to the host, typing a saved password, Screen Sharing sign-in, the local pointer | [`input.md`](docs/guide/input.md) |
 | Anything the client does differently for a PC (`HostNoun`, `HostPlatform`, PC shortcuts, ⌘ as Ctrl) | [`pc-on-the-client.md`](docs/guide/pc-on-the-client.md) |
 | Dictation, MacWhisper, Parakeet, Mac or PC audio | [`dictation-and-audio.md`](docs/guide/dictation-and-audio.md) |

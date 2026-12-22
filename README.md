@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
-  <img src="https://img.shields.io/badge/iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20visionOS-26%2B-black" alt="iOS, iPadOS, macOS, visionOS 26 or later">
+  <img src="https://img.shields.io/badge/iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20visionOS%20%7C%20watchOS-26%2B-black" alt="iOS, iPadOS, macOS, visionOS, watchOS 26 or later">
   <img src="https://img.shields.io/badge/host-macOS%20%7C%20Windows-black" alt="Hosts: macOS and Windows">
   <a href="https://ko-fi.com/dlev384895"><img src="https://img.shields.io/badge/Ko--fi-support%20Casement-FF5E5B?logo=ko-fi&logoColor=white" alt="Support Casement on Ko-fi"></a>
 </p>
@@ -75,6 +75,7 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 - **iPhone and iPad.** **Direct Touch** (the default) or **Trackpad** (with one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control or Windows desktops and Task View, momentum scrolling, Apple Pencil, and hardware keyboards, mice, and trackpads). Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27 or a Windows PC, **Native Touch** passes your fingers through in Direct Touch as real multi-touch input to scroll, pinch, drag title bars, and touch and hold for menus.
 - **Built for iPhone.** The screen gets the space above a compact strip, shifts up under the camera when the keyboard or a panel opens, and puts a **key row** above the software keyboard (esc, ⌃ ⌥ ⇧ ⌘, the front app's keys, and a small screen map to pan without closing the keyboard). Half fold an iPhone Duo to use it like a laptop.
 - **Mac and Apple Vision Pro.** On a Mac, each computer opens in its own window with your keyboard shortcuts passed through and true full screen. On Apple Vision Pro, look and pinch in windows that keep the computer's shape.
+- **Apple Watch.** Wake, unlock, lock, and sleep any of your saved Macs or PCs from your wrist using the bundled watchOS companion app, relayed through Casement on your iPhone.
 - **Control strip and session panel.** Rearrange the floating **control strip** per computer, drag it to any corner, or collapse it. On iPhone and iPad, its `⋯` button opens the **session panel**: connection status and figures, quick toggles for sound, microphone, touch mode, Curtain, keyboard, and Disconnect, plus Display, Quality, and the rest one tap down (Mac and Vision Pro use the **session menu**).
 - **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** shows shortcuts for the app in front on the Mac and follows as you switch, alongside shortcuts you make yourself in Settings › Controls › Shortcuts (synced through iCloud and available on the control strip).
 - **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).

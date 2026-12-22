@@ -28,6 +28,9 @@ struct VantageApp: App {
         // the disk only: nothing is loaded or fetched here.
         OnDeviceParakeet.shared.start()
         #endif
+        #if os(iOS)
+        WatchBridge.shared.activate() // here, since a message from Apple Watch can launch Casement with no window
+        #endif
     }
 
     var body: some Scene {
