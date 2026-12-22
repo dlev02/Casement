@@ -117,8 +117,10 @@ final class WatchSessionClient: NSObject {
     private nonisolated static let answerLimit: Duration = .seconds(45)
 
     private nonisolated static func ask(_ request: WatchRequest) async throws -> Answer {
-        // Asked for at launch, activation may still be under way.
-        for _ in 0..<40 where WCSession.default.activationState != .activated {
+        // Just after launch the session is still activating, and then says for a moment that the
+        // iPhone isn't reachable when it is, which fails a message sent right away. An iPhone
+        // that's really away still gets the message, for its error.
+        for _ in 0..<60 where WCSession.default.activationState != .activated || !WCSession.default.isReachable {
             try await Task.sleep(for: .milliseconds(50))
         }
         return try await withCheckedThrowingContinuation { continuation in
