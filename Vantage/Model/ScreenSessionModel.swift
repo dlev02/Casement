@@ -501,11 +501,12 @@ final class ScreenSessionModel {
     var isWakeRequested: Bool { wakeRequest.value != nil }
 
     /// Connects, and keeps the collaborators in step with the connection from here on.
-    func start(viewport: Viewport) {
+    func start(viewport: Viewport, panelNativeScale: Double? = nil) {
         guard phase == .idle else { return }
         phase = .running
         ActiveSessionTracker.shared.begin(ObjectIdentifier(self))
         self.viewport = viewport
+        self.panelNativeScale = panelNativeScale
         if let fileLink { session.useFileLink(fileLink) }
         session.files.onReceived = { [weak self] transfer in self?.showReceived(transfer) }
         #if DEBUG
@@ -926,6 +927,23 @@ final class ScreenSessionModel {
             return
         }
         self.viewport = viewport
+        scheduleViewportUpdate()
+    }
+
+    /// The session window's physical panel scale (`UIScreen.nativeScale` on iOS/iPadOS when on
+    /// the built-in display; nil on external displays, Mac, and visionOS).
+    @ObservationIgnored private var panelNativeScale: Double?
+
+    func panelNativeScaleChanged(_ scale: Double?) {
+        let normalized = scale.flatMap { $0 > 0 ? $0 : nil }
+        guard normalized != panelNativeScale else { return }
+        let previous = requestedViewport
+        panelNativeScale = normalized
+        guard phase == .running, requestedViewport != previous else { return }
+        scheduleViewportUpdate()
+    }
+
+    private func scheduleViewportUpdate() {
         viewportDebounce?.cancel()
         // Select Text reads the picture as it was; the computer refits once it closes.
         if isSelectingText {
@@ -950,7 +968,9 @@ final class ScreenSessionModel {
     var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
 
     /// The viewport the computer is asked to fit: this device's, scaled by Display Size.
-    var requestedViewport: Viewport { isWindowSession ? viewport : displaySize.applied(to: viewport) }
+    var requestedViewport: Viewport {
+        isWindowSession ? viewport : displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
+    }
 
     /// Display Size offers itself while the computer fits its display to this device.
     var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }

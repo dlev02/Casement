@@ -262,7 +262,9 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
     /// so the pixels stay the same. A phone (short side under `phoneFloor`) is scaled to
     /// `phoneShortSide` in its own shape instead, in even points, with the scale brought down to
     /// keep the pixels.
-    func applied(to viewport: Viewport) -> Viewport {
+    /// On a Mac, Default asks for the device's own pixels (`pixelExact`) only when `panelNativeScale`
+    /// is smaller than `viewport.scale` (iPadOS More Space).
+    func applied(to viewport: Viewport, on host: HostPlatform?, panelNativeScale: Double? = nil) -> Viewport {
         let short = min(viewport.widthPoints, viewport.heightPoints)
         if short > 0, short < Self.phoneFloor {
             let ratio = phoneShortSide / short
@@ -270,9 +272,29 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
             return Viewport(widthPoints: even(viewport.widthPoints * ratio), heightPoints: even(viewport.heightPoints * ratio),
                             scale: viewport.scale / ratio)
         }
-        guard self != .standard else { return viewport }
+        guard self != .standard else {
+            if host == .macOS,
+               let nativeScale = panelNativeScale,
+               nativeScale > 0,
+               viewport.scale > 0,
+               nativeScale < viewport.scale {
+                return Self.pixelExact(viewport, nativeScale: nativeScale)
+            }
+            return viewport
+        }
         return Viewport(widthPoints: (viewport.widthPoints * factor).rounded(), heightPoints: (viewport.heightPoints * factor).rounded(),
                         scale: viewport.scale / factor)
+    }
+
+    /// The device's own pixels from a Mac for an iPadOS More Space panel (`nativeScale < viewport.scale`).
+    /// The Mac's virtual display is always 2×, so points × 2 overstates a downsampled panel
+    /// (for example 1600 × 1200 at 1.72× becomes 3200 × 2400 instead of 2752 × 2064). Rounded to
+    /// even points at 2× to match `VirtualDisplayGeometry`.
+    static func pixelExact(_ viewport: Viewport, nativeScale: Double) -> Viewport {
+        func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
+        return Viewport(widthPoints: even(viewport.widthPoints * nativeScale / 2),
+                        heightPoints: even(viewport.heightPoints * nativeScale / 2),
+                        scale: 2)
     }
 }
 
