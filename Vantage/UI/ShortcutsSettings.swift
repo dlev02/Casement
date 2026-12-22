@@ -22,6 +22,13 @@ struct ShortcutsSettings: View {
         !store.devices.isEmpty && store.devices.allSatisfy { $0.platform == .windows } ? .windows : .macOS
     }
 
+    /// Presets the person hasn't already added under the same name.
+    private var unaddedPresets: [CustomShortcut] {
+        CustomShortcut.suggestedPresets(for: platform).filter { preset in
+            !library.shortcuts.contains { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }
+        }
+    }
+
     var body: some View {
         List {
             Section {
@@ -48,6 +55,35 @@ struct ShortcutsSettings: View {
                 .accessibilityIdentifier("shortcuts.add")
             } footer: {
                 Text("Shortcuts show in App Keys, and can go on the control strip.")
+            }
+
+            if !unaddedPresets.isEmpty {
+                Section("Suggested") {
+                    ForEach(unaddedPresets) { preset in
+                        Button {
+                            let draft = CustomShortcut(name: preset.name, symbol: preset.symbol, keyCode: preset.keyCode,
+                                                       modifiers: preset.modifiers, scope: preset.scope, madeFor: platform)
+                            editing = ShortcutEditorRequest(kind: .new(draft), platform: platform)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ShortcutTile(symbol: preset.symbol, chord: preset.notation(for: platform))
+                                Text(preset.displayName(for: platform))
+                                Spacer(minLength: 8)
+                                Text(preset.notation(for: platform))
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "plus.circle.fill")
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .tint(.primary)
+                        .accessibilityLabel("Add \(preset.displayName(for: platform))")
+                        .accessibilityValue(ShortcutNotation.spoken(keyCode: preset.keyCode, modifiers: preset.modifiers, platform: platform))
+                        .accessibilityIdentifier("shortcuts.preset.\(preset.name)")
+                    }
+                }
             }
         }
         .navigationTitle("Shortcuts")
@@ -349,7 +385,7 @@ private struct SymbolGrid: View {
     }
 
     static let symbols = [
-        "command", "star", "bolt", "wand.and.stars", "arrow.clockwise", "arrow.uturn.backward",
+        "command", "star", "bolt", "wand.and.stars", "waveform", "mic", "arrow.clockwise", "arrow.uturn.backward",
         "chevron.backward", "chevron.forward", "plus.square.on.square", "xmark.square", "magnifyingglass", "link",
         "doc.on.doc", "square.and.arrow.down", "trash", "folder", "terminal", "hammer",
         "play", "stop", "sidebar.left", "rectangle.split.2x1", "camera.viewfinder", "text.cursor",

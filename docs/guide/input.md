@@ -315,7 +315,9 @@ the grant and target after any Accessibility call that can block.
   modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
   (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
   (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
-  chosen; it used to start as ⇧F. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
+  chosen; it used to start as ⇧F. `ShortcutsSettings` also lists `CustomShortcut.suggestedPresets(for:)`
+  (currently **Skydive**, `⌃Space` / `Ctrl+Space`, hidden once a shortcut with that name exists),
+  opening the editor prefilled so remapped keys can be adjusted before saving. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
   Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
   (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
   writes each in that notation (one made in a PC session reads Ctrl+D there, though it still applies to

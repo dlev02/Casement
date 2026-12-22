@@ -285,7 +285,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Customize Control Strip", .controls, section: "Control Strip", keywords: "toolbar buttons controls edit layout"),
-            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command"),
+            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command skydive"),
             .init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"),
         ]
         #if os(iOS)
@@ -322,7 +322,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Save Dictation History", .dictation, keywords: "history recent dictations clear"),
-            .init("Auto-Start Live Mic", .dictation, keywords: "live microphone automatic automatically casement microphone zoom call mic mac"),
+            .init("Auto-Start Live Mic", .dictation, keywords: "live microphone automatic automatically casement microphone skydive zoom call mic mac"),
         ]
         #if os(iOS)
         items += [
@@ -402,7 +402,7 @@ extension SettingsSearchItem {
             .init("System Keyboard", elsewhere: "In Trackpad & Keyboard and Laptop Layout",
                   keywords: "quickpath swipe autocorrect third-party mac keys pc keys ios keyboard"),
             .init("Live Mic", elsewhere: "In \(session)",
-                  keywords: "live microphone passthrough virtual audio cable vb-cable steam streaming casement microphone mac pc windows"),
+                  keywords: "live microphone passthrough virtual audio cable vb-cable steam streaming casement microphone skydive mac pc windows"),
             .init("Mac Audio", elsewhere: both, keywords: "sound audio speakers pc audio play music volume"),
             .init("Virtual Display", elsewhere: both, keywords: "fit display resolution betterdisplay screen size"),
             .init("Display Size", elsewhere: "In \(session)", keywords: "larger text more space scale zoom bigger smaller"),
