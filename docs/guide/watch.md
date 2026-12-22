@@ -2,7 +2,7 @@
 
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
-`VantageWatch` (`me.drewlevinson.casement.watchkitapp`, displayed as **Casement**) is a minimal watchOS 26+ companion app embedded inside the iOS build of `Vantage` (`platformFilters = (ios, )` on both the Embed Watch Content copy phase and target dependency, so macOS and visionOS builds never embed it).
+`VantageWatch` (`me.drewlevinson.casement.watchkitapp`, displayed as **Casement**) is a minimal watchOS 26+ companion app (`WKRunsIndependentlyOfCompanionApp = NO`) embedded inside the iOS build of `Vantage` (`platformFilters = (ios, )` on both the Embed Watch Content copy phase and target dependency, so macOS and visionOS builds never embed it).
 
 ## Architecture
 
