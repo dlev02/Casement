@@ -150,6 +150,10 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     func encode(_ pixelBuffer: CVPixelBuffer, ptsNanos: UInt64, forceKeyframe: Bool, encodeID: UInt64) {
         thread.async { [weak self] in
             guard let self, let session = self.session else { return }
+            // ScreenCaptureKit hands over sRGB values under a BT.709 transfer tag. Left alone,
+            // VideoToolbox converts them to the session's sRGB and lifts every mid-tone
+            // (grey 128 came out as 140), so say what they are.
+            CVBufferSetAttachment(pixelBuffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
             let pts = CMTime(value: CMTimeValue(ptsNanos), timescale: 1_000_000_000)
             var properties: [CFString: Any]?
             if forceKeyframe {
