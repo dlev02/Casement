@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Vantage.Protocol.Input;
@@ -15,6 +16,11 @@ namespace Vantage.Host.Windows.Input;
 /// Real touch input gives native Windows touch scrolling, inertia, pinch-to-zoom, touch selection
 /// handles, press-and-hold right-click, and automatic mouse cursor suppression (<c>CURSOR_SUPPRESSED</c>).
 /// </summary>
+/// <remarks>
+/// Windows cancels an injected touch it stops hearing about, and a device sends nothing while a
+/// finger rests, so the fingers that are down are injected again every <see cref="RefreshInterval"/>:
+/// without that a press and hold never becomes the context menu.
+/// </remarks>
 public sealed class WindowsTouchInjector : ITouchInjector
 {
     private const uint MaxContacts = TouchEvent.MaxContacts;
@@ -22,18 +28,29 @@ public sealed class WindowsTouchInjector : ITouchInjector
     private const uint TouchMaskPressure = 0x0000_0004;
     private const uint DefaultPressure = 512;
     private const int ContactHalfSizePixels = 2;
+    private const int ErrorNotReady = 21;
+
+    /// <summary>How often resting fingers are injected again.</summary>
+    internal static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(50);
 
     private readonly ILogger _log;
     private readonly Lock _lock = new();
     private readonly Dictionary<byte, (int X, int Y)> _active = [];
     private HSYNTHETICPOINTERDEVICE _device;
+    private readonly Timer? _refresh;
     private bool _disposed;
     private long _lastErrorLog;
 
     /// <summary>Creates a synthetic Windows touch device (up to 10 simultaneous fingers).</summary>
-    public WindowsTouchInjector(ILogger logger)
+    /// <param name="logger">Input logs.</param>
+    /// <param name="refreshesItself">
+    /// False for the desktop helper, which must inject from the thread that follows the input
+    /// desktop and so calls <see cref="Refresh"/> there.
+    /// </param>
+    public WindowsTouchInjector(ILogger logger, bool refreshesItself = true)
     {
         _log = logger;
+        if (refreshesItself) _refresh = new Timer(_ => Refresh());
         _device = PInvoke.CreateSyntheticPointerDevice(
             POINTER_INPUT_TYPE.PT_TOUCH,
             MaxContacts,
@@ -66,15 +83,35 @@ public sealed class WindowsTouchInjector : ITouchInjector
             if (_disposed || _device.IsNull) return false;
             Span<TouchPoint> plan = stackalloc TouchPoint[(int)MaxContacts];
             var count = Plan(_active, contacts, plan, out var split);
-            if (!SendLocked(plan[..count])) return false;
-            if (split)
+            if (SendLocked(plan[..count]) && split)
             {
                 // The first report freed slots for new fingers. Don't repeat its lifts.
                 count = Plan(_active, contacts, plan, out _);
                 SendLocked(plan[..count]);
             }
-            return _active.Count != 0;
+            var isDown = _active.Count != 0;
+            _refresh?.Change(isDown ? RefreshInterval : Timeout.InfiniteTimeSpan, RefreshInterval);
+            return isDown;
         }
+    }
+
+    /// <summary>Injects the fingers that are down again, where they are. Nothing to do when none is.</summary>
+    internal void Refresh()
+    {
+        lock (_lock)
+        {
+            if (_disposed || _device.IsNull || _active.Count == 0) return;
+            Span<TouchPoint> plan = stackalloc TouchPoint[(int)MaxContacts];
+            SendLocked(plan[..Resting(_active, plan)]);
+            if (_active.Count == 0) _refresh?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    internal static int Resting(Dictionary<byte, (int X, int Y)> active, Span<TouchPoint> plan)
+    {
+        var count = 0;
+        foreach (var (id, last) in active) plan[count++] = new TouchPoint(id, TouchPhase.Move, last.X, last.Y);
+        return count;
     }
 
     // Every wire event is a snapshot. Account for every prior ID first, including omitted
@@ -166,6 +203,7 @@ public sealed class WindowsTouchInjector : ITouchInjector
             if (!_device.IsNull) PInvoke.DestroySyntheticPointerDevice(_device);
             _device = default;
             _disposed = true;
+            _refresh?.Dispose();
         }
     }
 
@@ -190,6 +228,13 @@ public sealed class WindowsTouchInjector : ITouchInjector
         {
             if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length))
                 return true;
+            if (Marshal.GetLastPInvokeError() == ErrorNotReady)
+            {
+                // Two reports within 0.1 ms (a move just after a refresh): the same one again is taken.
+                var since = Stopwatch.GetTimestamp();
+                while (Stopwatch.GetElapsedTime(since) < TimeSpan.FromMilliseconds(0.2)) Thread.SpinWait(20);
+                if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length)) return true;
+            }
             var now = Environment.TickCount64;
             if (now - _lastErrorLog > 1000)
             {
