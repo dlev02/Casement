@@ -45,6 +45,9 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
     private var peakLevel: Float = 0
     private var loggedFirstPacket = false
 
+    /// Whether an app is recording from Casement Microphone, and the default input while connected.
+    private(set) var monitor: VirtualMicMonitor!
+
     /// Pre-allocated lock-free SPSC ring buffer read by the CoreAudio IOProc.
     private let ringBuffer: LiveMicRingBuffer
 
@@ -53,20 +56,36 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
                                             maxBufferedFrames: Self.maxBufferedFrames,
                                             staleTimeoutNanos: Self.staleTimeoutNanos)
         self.scratch.reserveCapacity(12_288)
+        self.monitor = VirtualMicMonitor(
+            hasSessions: { [unowned self] in leaseLock.withLock { !subscribers.isEmpty } },
+            onChange: { [unowned self] in tellSubscribers() })
     }
 
     // MARK: HostLiveMic
 
     func status(for holder: ObjectIdentifier) -> LiveMicStatus {
         let driver = VirtualMicManager.inspect()
-        let currentLease = leaseLock.withLock { lease }
-        if let currentLease {
-            if currentLease.holder == holder {
-                return LiveMicStatus(state: .active, streamID: currentLease.streamID)
+        return leaseLock.withLock { statusLocked(for: holder, driver: driver) }
+    }
+
+    private func statusLocked(for holder: ObjectIdentifier, driver: VirtualMicManager.DriverStatus) -> LiveMicStatus {
+        let listening = monitor.isListening
+        if let lease {
+            if lease.holder == holder {
+                return LiveMicStatus(state: .active, streamID: lease.streamID, hostListening: listening)
             }
-            return LiveMicStatus(state: .busy, message: "Another device is using Casement Microphone right now.")
+            return LiveMicStatus(state: .busy, message: "Another device is using Casement Microphone right now.", hostListening: listening)
         }
-        return LiveMicStatus(state: driver.liveMicState, message: driver.clientMessage)
+        return LiveMicStatus(state: driver.liveMicState, message: driver.clientMessage, hostListening: listening)
+    }
+
+    /// An app started or stopped listening, or the driver came or went. Sent under the lock, so
+    /// no device hears "ready" after the "active" that answered its own start.
+    private func tellSubscribers() {
+        let driver = VirtualMicManager.inspect()
+        leaseLock.withLock {
+            for (holder, notify) in subscribers { notify(statusLocked(for: holder, driver: driver)) }
+        }
     }
 
     func start(streamID: UUID, for holder: ObjectIdentifier) -> LiveMicStatus {
@@ -166,7 +185,7 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
             log.info("CasementMic live feed stopped (stream \(active.streamID.uuidString, privacy: .public))")
             tearDownIOLocked()
             let driver = VirtualMicManager.inspect()
-            let refreshed = LiveMicStatus(state: driver.liveMicState, message: driver.clientMessage)
+            let refreshed = LiveMicStatus(state: driver.liveMicState, message: driver.clientMessage, hostListening: monitor.isListening)
             return subscribers.compactMap { id, notify in
                 guard id != holder else { return nil }
                 return (notify, refreshed)
@@ -186,12 +205,14 @@ nonisolated final class VirtualMicOutput: HostLiveMic, @unchecked Sendable {
         leaseLock.withLock {
             subscribers[holder] = onChange
         }
+        monitor.sessionJoined()
     }
 
     func unsubscribe(_ holder: ObjectIdentifier) {
         _ = leaseLock.withLock {
             subscribers.removeValue(forKey: holder)
         }
+        monitor.sessionLeft()
     }
 
     // MARK: Internals

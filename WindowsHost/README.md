@@ -112,6 +112,14 @@ Casement Host can send the PC's sound: everything the PC plays except Casement H
 (or, where Windows won't leave those out, everything its output device plays), only after Casement
 asks for it, and nothing while the PC is quiet.
 
+For **Live Mic**, choose the cable in **Settings › General › Live microphone**. With VB-CABLE,
+choose **CABLE Input** here and **CABLE Output** as the microphone in your calling app. With
+Steam Streaming Microphone, choose its **Speakers** here and its **Microphone** in the app.
+Windows keeps its default input. While the desktop session is in front, Live Mic starts when
+an app uses the matching microphone and stops when the last app releases it. Press **Stop** to
+keep it off until the next use, or turn off **Auto-Start Live Mic** in Casement's **Settings ›
+Dictation**. For other cables or renamed endpoints, use **Live Mic** in the session panel.
+
 ### Unlocking and dictation
 
 On a PC, Casement types a saved PIN or password only at the lock screen, with **Control

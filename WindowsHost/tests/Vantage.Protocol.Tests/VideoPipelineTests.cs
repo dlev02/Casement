@@ -83,7 +83,7 @@ public class VideoPipelineTests
     }
 
     [Fact]
-    public async Task AnEncoderThatNeverAnswersIsGivenUpAfterAFewStallsInARow()
+    public async Task AnEncoderThatNeverAnswersAtStartupIsReplacedAfterOneStall()
     {
         var failures = new List<Exception>();
         var (pipeline, encoder, lane, queue, clock) = Started(onEncoderFailed: error =>
@@ -96,24 +96,16 @@ public class VideoPipelineTests
         {
             await queue.RunAsync(() => pipeline.IngestAsync(new Frame(1)));
             await DrainAsync(queue);
-            // Issue #48: each stall was retried at once as an IDR, for good. Now the encoder gets FailureLimit tries.
-            for (var stall = 1; stall < VideoPipeline.FailureLimit; stall++)
-            {
-                clock.Advance(VideoPipeline.EncodeStallLimit);
-                await DrainAsync(queue);
-                Assert.Equal(stall + 1, encoder.Forced.Count);
-                Assert.Empty(failures);
-            }
             clock.Advance(VideoPipeline.EncodeStallLimit);
             await DrainAsync(queue);
             Assert.IsType<EncoderFailedException>(Assert.Single(failures));
-            Assert.Equal(VideoPipeline.FailureLimit, encoder.Forced.Count); // no encode after the last stall
+            Assert.Single(encoder.Forced); // no encode after the last stall
 
             // Nothing more is encoded, whatever arrives.
             await queue.RunAsync(() => pipeline.IngestAsync(new Frame(2)));
             clock.Advance(VideoPipeline.EncodeStallLimit * 3);
             await DrainAsync(queue);
-            Assert.Equal(VideoPipeline.FailureLimit, encoder.Forced.Count);
+            Assert.Single(encoder.Forced);
             Assert.Single(failures);
             Assert.Empty(lane.Posted);
         }

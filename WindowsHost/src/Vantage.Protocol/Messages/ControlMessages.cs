@@ -132,7 +132,7 @@ public sealed record ClientFeatures
     [JsonPropertyName("agents")] public bool? Agents { get; init; }
     /// <summary>The client shows <see cref="StillFrame"/> over the video. This host never sends it.</summary>
     [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
-    /// <summary>The client understands <see cref="LiveMicStatus"/> and streams live mic audio to a Mac host.</summary>
+    /// <summary>The client understands <see cref="LiveMicStatus"/> and streams live mic audio to the host.</summary>
     [JsonPropertyName("liveMic")] public bool? LiveMic { get; init; }
 }
 
@@ -265,13 +265,13 @@ public sealed record HostCapabilities
     [JsonPropertyName("cursorVisibility")] public bool? CursorVisibility { get; init; }
     /// <summary>Sends a full-RGB <see cref="StillFrame"/> of a still screen (the Mac host only).</summary>
     [JsonPropertyName("stillFrame")] public bool? StillFrame { get; init; }
-    /// <summary>The host takes <see cref="TouchEvent"/> (the Mac host on macOS 27 only; never set here).</summary>
+    /// <summary>The host takes <see cref="TouchEvent"/> for native touch injection.</summary>
     [JsonPropertyName("touch")] public bool? Touch { get; init; }
     /// <summary>The host accepts optional trailing sample timing bytes on <see cref="TouchEvent"/>.</summary>
     [JsonPropertyName("touchTimestamps")] public bool? TouchTimestamps { get; init; }
     /// <summary>The host reports visible window traffic-light rects and performs verified AXPress (the Mac host only; never set here).</summary>
     [JsonPropertyName("windowButtons")] public bool? WindowButtons { get; init; }
-    /// <summary>The host accepts live microphone passthrough (the Mac host only; never set here).</summary>
+    /// <summary>The host accepts live microphone passthrough.</summary>
     [JsonPropertyName("liveMic")] public bool? LiveMic { get; init; }
 }
 

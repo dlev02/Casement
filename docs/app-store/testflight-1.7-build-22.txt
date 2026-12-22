@@ -1,0 +1,20 @@
+Casement 1.7 (22): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.23 for Mac and Windows: https://github.com/dlev02/Casement/releases/tag/host-1.23
+
+NEW IN BUILD 22
+- Apple Watch companion app: Wake, Unlock, Lock, and Sleep any saved Mac or PC from your wrist (relayed through your paired iPhone). If it doesn't show up automatically, open the Watch app on iPhone to install Casement.
+- In-app What's New & Update Log: see what changed in Settings > What's New (Help > What's New on Mac) and once after updating.
+- Auto-Start Live Mic & Skydive preset (with Host 1.23): stream your iPhone or iPad mic into OpenAI Skydive, Zoom, or Discord automatically when a Mac app uses Casement Microphone or a Windows app uses VB-CABLE or Steam Streaming Microphone (Settings > Dictation > Auto-Start Live Mic). Add the ready-made Skydive shortcut (⌃Space) in Settings > Controls > Shortcuts. Mac Host adds first-run mic setup and optional Switch Default Input While Connected; the session panel tile is now labeled Dictate.
+- Smarter defaults: Virtual Display (Mac), Mac/PC Audio, and Direct Touch (iPhone/iPad) now default on, including for existing installs that hadn't turned them off. Override anytime in the session panel, Edit Computer, or Settings > Controls > Touch.
+- Windows Host 1.23 parity: native multi-touch with cursor hiding in Direct Touch, Trackpad & Keyboard mode, Mac-matched scroll speed, automatic Live Mic on paired cables, stall recovery, faster startup, and cleaner handoffs. Per-computer speeds are in Edit Computer > Speeds.
+- Fixes & contributor improvements: faster Direct Touch scrolling/drags, long-press stability, and no accidental Dictate swipes (thanks to @Jingyan-Hsu, #66); no more stuck modifiers/zooming after ⌘Tab on iPad (@jainnam-1993, #61); opt-in ⌥Tab and ⌥Space Send ⌘Tab and ⌘Space in Edit Computer (@jainnam-1993, #62); pixel-exact Mac virtual display with iPadOS More Space (@jainnam-1993, #63); Live Mic stall recovery; fewer Mac Keychain prompts; and wrapped Needs Attention alerts in Mac Host.
+
+WHAT TO TEST
+1. Install Casement Host 1.23 on your Mac and/or Windows PC, then test Auto-Start Live Mic with OpenAI Skydive (or Zoom/Discord), verify it starts and stops automatically, and try the Skydive shortcut preset.
+2. On Apple Watch, open Casement and try Wake, Lock, Unlock, and Sleep on a saved computer.
+3. On iPad with a hardware keyboard, try ⌘Tab app switching followed by trackpad scrolling (no stuck zoom), enable ⌥Tab and ⌥Space Send ⌘Tab and ⌘Space in Edit Computer, and check Default Display Size with iPadOS More Space on.
+4. In Direct Touch on iPad, check faster scrolling/drags, long presses, and swiping across the screen without triggering Dictate.
+5. Verify Virtual Display, audio, and Direct Touch defaults match your expectation and can be toggled off where noted, and check Settings > What's New.
+
+Report anything broken from Settings > Report a Problem.

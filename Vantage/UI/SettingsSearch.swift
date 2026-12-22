@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One page of Settings, as the front page lists it.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance, controls, dictation, externalDisplay, connection, privacy, help, report, about
+    case appearance, controls, dictation, externalDisplay, connection, privacy, help, report, whatsNew, about
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: "Privacy & Security"
         case .help: "Help & FAQ"
         case .report: "Report a Problem"
+        case .whatsNew: "What's New"
         case .about: "About Casement"
         }
     }
@@ -35,6 +36,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: String(localized: "Privacy & Security")
         case .help: String(localized: "Help & FAQ")
         case .report: String(localized: "Report a Problem")
+        case .whatsNew: String(localized: "What's New")
         case .about: String(localized: "About Casement")
         }
     }
@@ -49,6 +51,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: "hand.raised"
         case .help: "questionmark.circle"
         case .report: "exclamationmark.bubble"
+        case .whatsNew: "sparkles"
         case .about: "info.circle"
         }
     }
@@ -70,6 +73,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: SecuritySettings()
         case .help: HelpScreen()
         case .report: ReportProblemScreen()
+        case .whatsNew: UpdateLogView()
         case .about: AboutScreen()
         }
     }
@@ -281,7 +285,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Customize Control Strip", .controls, section: "Control Strip", keywords: "toolbar buttons controls edit layout"),
-            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command"),
+            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command skydive"),
             .init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"),
         ]
         #if os(iOS)
@@ -318,6 +322,7 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Save Dictation History", .dictation, keywords: "history recent dictations clear"),
+            .init("Auto-Start Live Mic", .dictation, keywords: "live microphone automatic automatically casement microphone skydive zoom call mic mac windows pc vb-cable steam"),
         ]
         #if os(iOS)
         items += [
@@ -361,6 +366,7 @@ extension SettingsSearchItem {
         items += [
             .init("Set Up a Computer", .help, keywords: "setup install casement host pair first"),
             .init("Report a Problem", .report, keywords: "bug feedback logs report send"),
+            .init("What's New", .whatsNew, keywords: "update log changelog release notes version history updates"),
             .init("About Casement", .about, keywords: "version website source code privacy policy"),
         ]
         #endif
@@ -396,7 +402,7 @@ extension SettingsSearchItem {
             .init("System Keyboard", elsewhere: "In Trackpad & Keyboard and Laptop Layout",
                   keywords: "quickpath swipe autocorrect third-party mac keys pc keys ios keyboard"),
             .init("Live Mic", elsewhere: "In \(session)",
-                  keywords: "live microphone passthrough virtual audio cable vb-cable steam streaming casement microphone mac pc windows"),
+                  keywords: "live microphone passthrough virtual audio cable vb-cable steam streaming casement microphone skydive mac pc windows"),
             .init("Mac Audio", elsewhere: both, keywords: "sound audio speakers pc audio play music volume"),
             .init("Virtual Display", elsewhere: both, keywords: "fit display resolution betterdisplay screen size"),
             .init("Display Size", elsewhere: "In \(session)", keywords: "larger text more space scale zoom bigger smaller"),

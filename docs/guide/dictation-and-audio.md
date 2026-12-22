@@ -245,8 +245,9 @@ no host dictation engines and exposes no saved-password action.
   queued the Mac's first audio into a burst that landed just after playback began and was cut back
   with an audible skip. A stop during a start, and the mic taking over, wait for that queue, so the
   session never changes under the mic. A Windows host (1.3+) sends the same kinds; the client names the toggle after the
-  host ("PC Audio") and gates it on `HostCapabilities.audio` only. Per Mac or PC: `SavedDevice.playMacAudio`
-  (`DeviceStore.setPlayMacAudio`); strip item `macAudio` + session-menu toggle; a failure shows
+  host ("PC Audio") and gates it on `HostCapabilities.audio` only. Per Mac or PC: `SavedDevice.playsAudio`,
+  on until the person chooses (`playMacAudio` counts once `playMacAudioChosen` is set, by
+  `DeviceStore.setPlayMacAudio` or Edit Computer; a window session's App Audio starts off); strip item `macAudio` + session-menu toggle; a failure shows
   `MacAudioNotice` and the toggle retries. `ControlStripLayout.upgradeSavedLayouts` moves layouts
   saved as an older standard (the editor saves the full list even on Reset) to the new one once;
   add to `standardHistory` whenever the standard gains a control. Stats log every 10 s (`audio`
@@ -274,8 +275,8 @@ no host dictation engines and exposes no saved-password action.
   and mismatched bundle IDs, installs via a root-owned `mktemp -d` staging directory with symlink
   rejection, `codesign --verify --deep --strict` against bundle ID
   `me.drewlevinson.casement.mic.driver` and the host's pinned Team ID (`7BVMD7TA97`), `root:wheel`
-  ownership, and `u=rwX,go=rX` permissions (stripping group/world write bits), never changes system
-  default audio devices, and restarts `coreaudiod` only after explicit confirmation in Host Settings
+  ownership, and `u=rwX,go=rX` permissions (stripping group/world write bits), never changes
+  system default audio devices itself, and restarts `coreaudiod` only after explicit confirmation in Host Settings
   → Dictation. **HAL loopback trust boundary**: CoreAudio does not enforce per-app ACLs on
   `AudioServerPlugIn` devices, so hiding the feed UID keeps it out of UI pickers rather than acting
   as authentication against local processes running as the same user; `CasementMicDriver.c` enforces
@@ -284,7 +285,7 @@ no host dictation engines and exposes no saved-password action.
   `VirtualMicManager.inspect()` checks that both the hidden feed UID and public input UID are
   exposed by `coreaudiod` before reporting `.ready`. `VirtualMicOutput`
   enforces a single writer lease per host (`.busy` for a second session, pushing refreshed
-  `.liveMicStatus` to subscribed desktop sessions when the lease is released without auto-resuming),
+  `.liveMicStatus` to subscribed desktop sessions when the lease is released),
   with a strict SPSC lock-free ring buffer (`LiveMicRingBuffer`: refreshing `lastWriteNanos` only
   when frames actually fit, and discarding stale frames from the consumer side so a ring that filled
   while Core Audio stalled takes new audio again) and immediate silence on underrun, stop, timeout (> 500 ms), screen lock, disconnect, or
@@ -302,5 +303,22 @@ no host dictation engines and exposes no saved-password action.
   allows retrying from the Session Panel after temporary failures (`.busy`, `.unavailable`,
   `.driverMissing`), is strictly mutually exclusive with active `DictationController` recording
   (without clearing unsent `.review` text), and stops immediately on backgrounding, PiP entry, App
-  Lock, or disconnect without auto-resuming. Live `coreaudiod` installation and end-to-end audio
-  loopback still need a hardware check on a Mac with the driver installed.
+  Lock, or disconnect.
+  **Listening** (2026-12-21): `VirtualMicMonitor` (host, one serial queue) watches
+  `kAudioDevicePropertyDeviceIsRunningSomewhere` on the public input while a device that can use Live
+  Mic is connected, and `LiveMicStatus.hostListening` says so in the first status and on each change
+  (nil means "doesn't say" for older hosts, unmatched cables and individual stream replies).
+  [Windows](windows-host.md) reports the same flag for recognized VB-CABLE and Steam Streaming
+  Microphone pairs using capture session state, leaving the default input alone. On Mac the feed device has its own
+  running count, so Casement's writing never reads as listening (checked with a probe against the
+  installed driver). A stop counts after 0.5 s, for apps that reopen their input. The client starts
+  Live Mic on true and stops it on false only if it started it; Stop, or a refusal other than busy,
+  holds until the next false (`suppressedForCurrentListeningBurst`, kept through a reconnect); a
+  denied microphone never starts or shows a notice. **Switch Default Input While Connected** (Mac host
+  Settings → Dictation, `liveMic.autoSwitchDefaultInput`, off): `DefaultInputSwitch` saves the current
+  input's UID (`liveMic.previousDefaultInputUID`), switches once per connection, and restores it when
+  the last such session ends, the switch goes off, the driver is uninstalled, the host quits, or at
+  the next launch after a crash; an input the person picked meanwhile is left alone, and if the saved
+  one is gone the built-in microphone is used. With it on, anything that keeps the default input
+  open keeps Live Mic on. Live `coreaudiod` installation and end-to-end audio loopback still need a
+  hardware check on a Mac with the driver installed.

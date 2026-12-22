@@ -40,6 +40,7 @@
 		E10000000000000000000012 /* CasementRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* CasementRingBuffer.c */; };
 		E10000000000000000000013 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* CoreFoundation.framework */; };
 		E10000000000000000000014 /* CasementMic.driver in Embed Casement Microphone Driver */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* CasementMic.driver */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		F10000000000000000000010 /* VantageWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* VantageWatch.app */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,6 +50,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = E10000000000000000000007;
 			remoteInfo = CasementMic;
+		};
+		F10000000000000000000012 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000020 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F10000000000000000000006;
+			remoteInfo = VantageWatch;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -63,13 +71,15 @@
 		E10000000000000000000005 /* CasementMicConfig.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CasementMicConfig.h; sourceTree = "<group>"; };
 		E10000000000000000000006 /* CasementRingBuffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CasementRingBuffer.h; sourceTree = "<group>"; };
 		E1000000000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F10000000000000000000001 /* VantageWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VantageWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A100000000000000000000C1 /* Vantage */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C10000000000000000000015 /* Exceptions for "Vantage" folder in "Vantage" target */, ); path = Vantage; sourceTree = "<group>"; };
 		A100000000000000000000C2 /* VantageHost */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C10000000000000000000017 /* Exceptions for "VantageHost" folder in "VantageHost" target */, ); path = VantageHost; sourceTree = "<group>"; };
 		C10000000000000000000002 /* VantageWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C10000000000000000000016 /* Exceptions for "VantageWidgets" folder in "VantageWidgets" target */, ); path = VantageWidgets; sourceTree = "<group>"; };
-		C10000000000000000000003 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		C10000000000000000000003 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (F10000000000000000000014 /* Exceptions for "Shared" folder in "VantageWatch" target */, ); path = Shared; sourceTree = "<group>"; };
+		F10000000000000000000002 /* VantageWatch */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VantageWatch; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -93,6 +103,16 @@
 				Info.plist,
 			);
 			target = A10000000000000000000052 /* VantageHost */;
+		};
+		F10000000000000000000014 /* Exceptions for "Shared" folder in "VantageWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ConnectToRecentMacIntent.swift,
+				ConnectWidgetView.swift,
+				DeviceCatalog.swift,
+				MacEntity.swift,
+			);
+			target = F10000000000000000000006 /* VantageWatch */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -131,6 +151,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F10000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -140,6 +167,7 @@
 				C10000000000000000000003 /* Shared */,
 				C10000000000000000000002 /* VantageWidgets */,
 				A100000000000000000000C1 /* Vantage */,
+				F10000000000000000000002 /* VantageWatch */,
 				A100000000000000000000C2 /* VantageHost */,
 				E10000000000000000000030 /* CasementMic */,
                 B10000000000000000000002,
@@ -164,6 +192,7 @@
 			isa = PBXGroup;
 			children = (
 				C10000000000000000000001 /* VantageWidgets.appex */,
+				F10000000000000000000001 /* VantageWatch.app */,
 				A100000000000000000000A1 /* Casement.app */,
 				A100000000000000000000A2 /* Casement Host.app */,
 				E10000000000000000000001 /* CasementMic.driver */,
@@ -184,11 +213,13 @@
 				A100000000000000000000F1 /* Frameworks */,
 				A10000000000000000000031 /* Resources */,
 				C10000000000000000000012 /* Embed Foundation Extensions */,
+				F10000000000000000000011 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				C10000000000000000000014 /* PBXTargetDependency */,
+				F10000000000000000000013 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A100000000000000000000C1 /* Vantage */,
@@ -267,6 +298,27 @@
 			productReference = E10000000000000000000001 /* CasementMic.driver */;
 			productType = "com.apple.product-type.bundle";
 		};
+		F10000000000000000000006 /* VantageWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000007 /* Build configuration list for PBXNativeTarget "VantageWatch" */;
+			buildPhases = (
+				F10000000000000000000003 /* Sources */,
+				F10000000000000000000004 /* Frameworks */,
+				F10000000000000000000005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F10000000000000000000002 /* VantageWatch */,
+				C10000000000000000000003 /* Shared */,
+			);
+			name = VantageWatch;
+			productName = VantageWatch;
+			productReference = F10000000000000000000001 /* VantageWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -284,6 +336,9 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					C10000000000000000000007 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					F10000000000000000000006 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 					E10000000000000000000007 = {
@@ -313,6 +368,7 @@
 				A10000000000000000000051 /* Vantage */,
 				A10000000000000000000052 /* VantageHost */,
 				C10000000000000000000007 /* VantageWidgets */,
+				F10000000000000000000006 /* VantageWatch */,
 				E10000000000000000000007 /* CasementMic */,
                 B10000000000000000000007,
                 D10000000000000000000007,
@@ -336,6 +392,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C10000000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F10000000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -375,6 +438,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F10000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -382,6 +452,14 @@
 			isa = PBXTargetDependency;
 			target = E10000000000000000000007 /* CasementMic */;
 			targetProxy = E10000000000000000000020 /* PBXContainerItemProxy */;
+		};
+		F10000000000000000000013 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilters = (
+				ios,
+			);
+			target = F10000000000000000000006 /* VantageWatch */;
+			targetProxy = F10000000000000000000012 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -406,6 +484,17 @@
 				E10000000000000000000014 /* CasementMic.driver in Embed Casement Microphone Driver */,
 			);
 			name = "Embed Casement Microphone Driver";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F10000000000000000000011 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				F10000000000000000000010 /* VantageWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -549,7 +638,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -607,7 +696,7 @@
 				CODE_SIGN_ENTITLEMENTS = Vantage/Vantage.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Vantage/VantageMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				"ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER[sdk=macosx*]" = readwrite;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
@@ -665,7 +754,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -682,7 +771,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.22;
+				MARKETING_VERSION = 1.23;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -700,7 +789,7 @@
 				CODE_SIGN_ENTITLEMENTS = VantageHost/VantageHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -717,7 +806,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.22;
+				MARKETING_VERSION = 1.23;
 				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.host;
 				PRODUCT_MODULE_NAME = VantageHost;
 				PRODUCT_NAME = "Casement Host";
@@ -733,7 +822,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
@@ -762,7 +851,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = VantageWidgets/VantageWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VantageWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Casement;
@@ -829,6 +918,73 @@
 			};
 			name = Release;
 		};
+		F10000000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Casement;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Drew Levinson";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = me.drewlevinson.casement;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.7;
+				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		F10000000000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Casement;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Drew Levinson";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = me.drewlevinson.casement;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.7;
+				PRODUCT_BUNDLE_IDENTIFIER = me.drewlevinson.casement.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -873,6 +1029,15 @@
 			buildConfigurations = (
 				E10000000000000000000009 /* Debug */,
 				E10000000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F10000000000000000000007 /* Build configuration list for PBXNativeTarget "VantageWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000008 /* Debug */,
+				F10000000000000000000009 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

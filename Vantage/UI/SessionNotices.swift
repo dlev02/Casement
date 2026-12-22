@@ -319,7 +319,7 @@ struct LiveMicPill: View {
             .accessibilityIdentifier("session.liveMic.mute")
 
             Button("Stop") {
-                liveMic.stop()
+                liveMic.stopByPerson()
             }
             .buttonStyle(.onCardProminent)
             .controlSize(.small)

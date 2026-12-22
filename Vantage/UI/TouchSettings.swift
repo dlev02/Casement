@@ -5,7 +5,7 @@ import VantageCore
 /// Settings → Controls on iPhone and iPad: Touch, Touch and Hold and Trackpad, each choice shown
 /// as a small moving picture (`ControlPictures.swift`) rather than explained in a paragraph.
 struct TouchSettingsSections: View {
-    @AppStorage(ScreenSessionModel.touchModeKey) private var touchMode = InputController.TouchMode.trackpad
+    @AppStorage(ScreenSessionModel.touchModeKey) private var touchMode = InputController.TouchMode.direct
     @AppStorage(PointerPreferences.directTouchWithPointerKey) private var directWithPointer = true
     @AppStorage(PointerPreferences.directTouchOneFingerScrollKey) private var directTouchOneFingerScroll = true
     @AppStorage(PointerPreferences.macTouchKey) private var macTouch = true
@@ -33,9 +33,13 @@ struct TouchSettingsSections: View {
             Toggle("Direct Touch with a Mouse or Trackpad", isOn: $directWithPointer)
                 .accessibilityIdentifier("settings.directTouchWithPointer")
                 .settingsAnchor("Direct Touch with a Mouse or Trackpad")
-            Toggle("One-Finger Scroll in Direct Touch", isOn: $directTouchOneFingerScroll)
-                .accessibilityIdentifier("settings.directTouchOneFingerScroll")
-                .settingsAnchor("One-Finger Scroll in Direct Touch")
+            Toggle(isOn: $directTouchOneFingerScroll) {
+                Text("One-Finger Scroll in Direct Touch")
+                if macTouch { Text("Only when Native Touch isn't active") }
+            }
+            .foregroundStyle(macTouch ? .secondary : .primary)
+            .accessibilityIdentifier("settings.directTouchOneFingerScroll")
+            .settingsAnchor("One-Finger Scroll in Direct Touch")
             Toggle("Native Touch", isOn: $macTouch)
                 .accessibilityIdentifier("settings.macTouch")
                 .settingsAnchor("Native Touch")
@@ -59,6 +63,8 @@ struct TouchSettingsSections: View {
             .settingsAnchor("Touch and Hold")
         } header: {
             Text("Touch and Hold")
+        } footer: {
+            if macTouch { Text("Applies in Trackpad mode, or when Native Touch isn't active.") }
         }
 
         Section {

@@ -8,21 +8,8 @@ struct DictationSettingsTab: View {
     /// An engine's raw value, or empty for Automatic (`HostTranscriber.preferredEngineKey`).
     @AppStorage(HostTranscriber.preferredEngineKey) private var preferred = ""
     @State private var engines: [DictationEngineID]?
-    @State private var driverStatus: VirtualMicManager.DriverStatus?
-    @State private var driverBusy = false
-    @State private var driverError: String?
-    @State private var confirmingDriverAction: DriverDialog?
-
-    private enum DriverDialog: Identifiable {
-        case install(isUpdate: Bool)
-        case uninstall
-        var id: String {
-            switch self {
-            case .install(let isUpdate): isUpdate ? "update" : "install"
-            case .uninstall: "uninstall"
-            }
-        }
-    }
+    @AppStorage(VirtualMicManager.autoSwitchDefaultInputKey) private var switchesDefaultInput = false
+    @State private var driver = CasementMicInstaller()
 
     private static let choices: [(DictationEngineID, String)] = [(.macWhisper, "MacWhisper"), (.parakeet, "Parakeet"), (.apple, "Apple Speech")]
 
@@ -66,50 +53,8 @@ struct DictationSettingsTab: View {
         }
         .formStyle(.grouped)
         .task(id: parakeet.state) { engines = await HostTranscriber.availableEngines() }
-        .task { driverStatus = await Task.detached { VirtualMicManager.inspect() }.value }
-        .confirmationDialog(dialogTitle, isPresented: Binding(
-            get: { confirmingDriverAction != nil },
-            set: { if !$0 { confirmingDriverAction = nil } }
-        ), titleVisibility: .visible, presenting: confirmingDriverAction) { action in
-            switch action {
-            case .install(let isUpdate):
-                Button(isUpdate ? "Update & Restart Audio" : "Install & Restart Audio") {
-                    runDriverAction(.install, restartAudio: true)
-                }
-                Button(isUpdate ? "Update Without Restarting" : "Install Without Restarting") {
-                    runDriverAction(.install, restartAudio: false)
-                }
-                Button("Cancel", role: .cancel) {}
-            case .uninstall:
-                Button("Uninstall & Restart Audio", role: .destructive) {
-                    runDriverAction(.uninstall, restartAudio: true)
-                }
-                Button("Uninstall Without Restarting", role: .destructive) {
-                    runDriverAction(.uninstall, restartAudio: false)
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-        } message: { action in
-            switch action {
-            case .install:
-                Text("Installing the audio driver asks for an administrator password. Restarting Core Audio briefly interrupts audio in apps that are playing or recording.")
-            case .uninstall:
-                Text("Removing the audio driver asks for an administrator password. Restarting Core Audio briefly interrupts audio in apps that are playing or recording.")
-            }
-        }
-    }
-
-    private var dialogTitle: String {
-        switch confirmingDriverAction {
-        case .install(let isUpdate)?: isUpdate ? "Update Casement Microphone?" : "Install Casement Microphone?"
-        case .uninstall?: "Uninstall Casement Microphone?"
-        case nil: ""
-        }
-    }
-
-    private enum DriverOperation {
-        case install
-        case uninstall
+        .task { await driver.refresh() }
+        .casementMicDialog(driver)
     }
 
     @ViewBuilder private var liveMicrophoneSection: some View {
@@ -123,42 +68,47 @@ struct DictationSettingsTab: View {
 
             HStack {
                 Spacer()
-                if driverBusy {
+                if driver.isBusy {
                     ProgressView().controlSize(.small)
                 }
-                if case .outdated = driverStatus {
-                    Button("Update…") { confirmingDriverAction = .install(isUpdate: true) }
-                        .disabled(driverBusy)
-                } else if case .notInstalled = driverStatus {
-                    Button("Install…") { confirmingDriverAction = .install(isUpdate: false) }
-                        .disabled(driverBusy)
-                } else if case .invalidInstall = driverStatus {
-                    Button("Reinstall…") { confirmingDriverAction = .install(isUpdate: true) }
-                        .disabled(driverBusy)
-                } else if case .needsAudioRestart = driverStatus {
-                    Button("Install & Restart Audio…") { confirmingDriverAction = .install(isUpdate: true) }
-                        .disabled(driverBusy)
+                if case .outdated = driver.status {
+                    Button("Update…") { driver.confirming = .install(isUpdate: true) }
+                        .disabled(driver.isBusy)
+                } else if case .notInstalled = driver.status {
+                    Button("Install…") { driver.confirming = .install(isUpdate: false) }
+                        .disabled(driver.isBusy)
+                } else if case .invalidInstall = driver.status {
+                    Button("Reinstall…") { driver.confirming = .install(isUpdate: true) }
+                        .disabled(driver.isBusy)
+                } else if case .needsAudioRestart = driver.status {
+                    Button("Install & Restart Audio…") { driver.confirming = .install(isUpdate: true) }
+                        .disabled(driver.isBusy)
                 }
-                if let driverStatus, driverStatus != .notInstalled {
-                    Button("Uninstall…", role: .destructive) { confirmingDriverAction = .uninstall }
-                        .disabled(driverBusy)
+                if let status = driver.status, status != .notInstalled {
+                    Button("Uninstall…", role: .destructive) { driver.confirming = .uninstall }
+                        .disabled(driver.isBusy)
                 }
             }
 
-            if let driverError {
-                Label(driverError, systemImage: "exclamationmark.triangle.fill")
+            if let error = driver.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+
+            Toggle("Switch Default Input While Connected", isOn: $switchesDefaultInput)
+                .onChange(of: switchesDefaultInput) { VirtualMicOutput.shared.monitor.settingChanged() }
         } header: {
             Text("Live Microphone (Casement Microphone)")
         } footer: {
-            Footer("Casement Host never changes this Mac's default input or output device. Select Casement Microphone in any app you want to use it with.")
+            Footer(switchesDefaultInput
+                   ? "While a device that can use Live Mic is connected, Casement Microphone is this Mac's default input. Casement Host puts the previous input back when the session ends, unless you pick another meanwhile."
+                   : "Select Casement Microphone in any app you want to use it with, or turn this on to make it this Mac's default input while a device is connected.")
         }
     }
 
     @ViewBuilder private var liveMicStatusBadge: some View {
-        switch driverStatus {
+        switch driver.status {
         case .ready?:
             Label("Ready", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
@@ -179,27 +129,6 @@ struct DictationSettingsTab: View {
                 .labelStyle(.titleAndIcon)
         case nil:
             ProgressView().controlSize(.small)
-        }
-    }
-
-    private func runDriverAction(_ operation: DriverOperation, restartAudio: Bool) {
-        driverBusy = true
-        driverError = nil
-        Task {
-            defer { driverBusy = false }
-            do {
-                switch operation {
-                case .install:
-                    try await VirtualMicManager.installOrUpdate(restartCoreAudio: restartAudio)
-                case .uninstall:
-                    try await VirtualMicManager.uninstall(restartCoreAudio: restartAudio)
-                }
-            } catch VirtualMicManager.ActionError.cancelled {
-                // User cancelled the administrator password prompt.
-            } catch {
-                driverError = error.localizedDescription
-            }
-            driverStatus = await Task.detached { VirtualMicManager.inspect() }.value
         }
     }
 

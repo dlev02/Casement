@@ -29,6 +29,7 @@ internal static unsafe class Wasapi
     public const string ProcessLoopbackDevice = @"VAD\Process_Loopback";
 
     public const int eRender = 0;
+    public const int eCapture = 1;
     public const int eConsole = 0;
     public const uint DEVICE_STATE_ACTIVE = 0x0000_0001;
     public const uint CLSCTX_ALL = 0x17;
@@ -166,10 +167,12 @@ internal static unsafe class Wasapi
     // IMMDevice
 
     /// <summary>IMMDevice::Activate (slot 3) for an <c>IAudioClient</c>.</summary>
-    public static int ActivateAudioClient(nint device, out nint client)
+    public static int ActivateAudioClient(nint device, out nint client) =>
+        Activate(device, IID_IAudioClient, out client);
+
+    private static int Activate(nint device, Guid iid, out nint client)
     {
         var fn = (delegate* unmanaged[Stdcall]<nint, Guid*, uint, PropVariant*, nint*, int>)Vtbl(device)[3];
-        var iid = IID_IAudioClient;
         nint result = 0;
         var hr = fn(device, &iid, CLSCTX_ALL, null, &result);
         client = result;
@@ -215,6 +218,43 @@ internal static unsafe class Wasapi
         finally
         {
             CoTaskMemFree(idPtr);
+        }
+    }
+
+    // audiopolicy.h. Get a fresh snapshot every time: session enumerators don't track new sessions.
+    // Called only with an active eCapture endpoint. No capture stream is opened.
+    internal static bool HasActiveSession(nint device)
+    {
+        nint manager = 0, sessions = 0;
+        try
+        {
+            Check(Activate(device, new Guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f"), out manager),
+                  "IMMDevice::Activate(IAudioSessionManager2)");
+            Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Vtbl(manager)[5])(manager, &sessions),
+                  "IAudioSessionManager2::GetSessionEnumerator");
+            int count = 0;
+            Check(((delegate* unmanaged[Stdcall]<nint, int*, int>)Vtbl(sessions)[3])(sessions, &count),
+                  "IAudioSessionEnumerator::GetCount");
+            for (var i = 0; i < count; i++)
+            {
+                nint session = 0;
+                try
+                {
+                    Check(((delegate* unmanaged[Stdcall]<nint, int, nint*, int>)Vtbl(sessions)[4])(sessions, i, &session),
+                          "IAudioSessionEnumerator::GetSession");
+                    int state = 0;
+                    Check(((delegate* unmanaged[Stdcall]<nint, int*, int>)Vtbl(session)[3])(session, &state),
+                          "IAudioSessionControl::GetState");
+                    if (state == 1) return true; // AudioSessionStateActive
+                }
+                finally { Release(ref session); }
+            }
+            return false;
+        }
+        finally
+        {
+            Release(ref sessions);
+            Release(ref manager);
         }
     }
 

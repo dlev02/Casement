@@ -242,11 +242,14 @@ final class DeviceStore {
         save()
     }
 
-    /// Remembers whether this Mac's sound plays here. Stamped like any other edit, so it follows
-    /// the Mac to other devices through iCloud.
+    /// The person turned this computer's sound on or off: from now on it's their choice, not the
+    /// default (`SavedDevice.playsAudio`). Stamped like any other edit, so it follows the computer
+    /// to other devices through iCloud.
     func setPlayMacAudio(_ on: Bool, for id: UUID) {
-        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].playMacAudio ?? false) != on else { return }
+        guard let index = devices.firstIndex(where: { $0.id == id }),
+              devices[index].playMacAudio != on || devices[index].playMacAudioChosen != true else { return }
         devices[index].playMacAudio = on
+        devices[index].playMacAudioChosen = true
         devices[index].updatedAt = Date()
         save()
     }
@@ -420,6 +423,9 @@ final class DeviceStore {
         ControlCenter.shared.reloadControls(ofKind: DeviceCatalog.controlKind)
         #endif
         VantageShortcuts.updateAppShortcutParameters()
+        #if os(iOS)
+        WatchBridge.shared.syncComputers(devices)
+        #endif
         let removed = Array(previous.subtracting(macs.map(\.id)))
         Task { await MacSpotlight.sync(macs, removed: removed) }
     }

@@ -74,6 +74,9 @@
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can I hear the PC?">
                     <TextBlock Margin="16" Text="With Casement Host 1.3 or later, turn on PC Audio in the client’s session controls. The PC keeps playing its sound too. The client remembers this choice for each computer." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
             </Expander>
+            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can I use my device’s microphone on this PC?">
+                    <TextBlock Margin="16" Text="In General → Live microphone, choose CABLE Input for VB-CABLE or Speakers (Steam Streaming Microphone) for Steam. In your calling app, choose CABLE Output or Microphone (Steam Streaming Microphone). With Auto-Start Live Mic on in Casement → Settings → Dictation, Live Mic starts when an app uses the matching microphone and stops when the last app lets go. You can also start or stop Live Mic from the session panel. Windows keeps its default input." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
+            </Expander>
             <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Can the picture fit my device?">
                     <TextBlock Margin="16" Text="Yes, unless you turn it off for this PC in Casement, or turn off Display → Let devices fit this PC’s display to their screen. With the virtual display installed (Display → Virtual display), a device gets a display of its own size, edge to edge. Without it, the host switches this PC’s display to the resolution closest to the device’s shape. Everything goes back when the device disconnects." TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxWidth="720" HorizontalAlignment="Left" />
             </Expander>

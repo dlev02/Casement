@@ -71,7 +71,7 @@ private final class PiPFakeStore: ScreenSessionStore {
     func recordPlatform(_ platform: HostPlatform, for id: UUID) {}
     func recordHostKey(_ key: Data, for id: UUID) {}
     func adoptHostNaturalScroll(_ natural: Bool, for id: UUID) {}
-    func setPlayMacAudio(_ on: Bool, for id: UUID) { device.playMacAudio = on }
+    func setPlayMacAudio(_ on: Bool, for id: UUID) { device.playMacAudio = on; device.playMacAudioChosen = true }
     func setCurtain(_ on: Bool, for id: UUID) { device.curtain = on }
     func setUseVirtualDisplay(_ on: Bool, for id: UUID) { device.useVirtualDisplay = on }
     func setQuality(_ preset: QualityPreset, for id: UUID) { device.quality = preset }

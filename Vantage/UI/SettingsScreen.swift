@@ -32,6 +32,7 @@ struct SettingsScreen: View {
                     SetUpComputerRow(action: setUpComputer)
                     pageRow(.help)
                     pageRow(.report)
+                    pageRow(.whatsNew)
                     pageRow(.about)
                 }
                 #endif
@@ -373,6 +374,7 @@ struct ControlSettings: View {
 struct DictationSettings: View {
     @AppStorage("vantage.dictationEngine") private var dictationEngine = DictationEnginePreference.mac
     @AppStorage(DictationHistory.enabledKey) private var savesDictationHistory = true
+    @AppStorage(ScreenSessionModel.autoStartLiveMicKey) private var autoStartsLiveMic = true
     @State private var isConfirmingClearHistory = false
     private let dictationHistory = DictationHistory.shared
 
@@ -416,6 +418,16 @@ struct DictationSettings: View {
             .confirmationDialog("Clear Dictation History?", isPresented: $isConfirmingClearHistory, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { dictationHistory.clear() }
                 Button("Cancel", role: .cancel) {}
+            }
+
+            Section {
+                Toggle("Auto-Start Live Mic", isOn: $autoStartsLiveMic)
+                    .accessibilityIdentifier("settings.autoStartLiveMic")
+                    .settingsAnchor("Auto-Start Live Mic")
+            } header: {
+                Text("Live Mic")
+            } footer: {
+                Text("Live Mic starts when an app uses Casement Microphone on a Mac or a recognized virtual microphone on a PC. It stops when the last app finishes.")
             }
         }
         .macGroupedForm()
@@ -698,7 +710,7 @@ struct AboutScreen: View {
 
 /// A List on iOS and visionOS; a grouped Form on the Mac, where a List's section footers stay
 /// on one line and rows lose their boxes.
-private struct SettingsContainer<Content: View>: View {
+struct SettingsContainer<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -838,7 +850,7 @@ struct HelpScreen: View {
             FAQEntry("HEVC or H.264?",
                      "HEVC looks better at the same bandwidth and is the default. Choose H.264 only if something in the path can't decode HEVC."),
             FAQEntry("What does Virtual Display do?",
-                     "Casement Host adds a display to the Mac shaped exactly like this device and makes it the Mac's main display, so the Mac's windows fit your screen instead of being letterboxed. It goes a minute after you leave. With it off, Casement streams the Mac's main display, which connects fastest. Older versions of Casement Host need BetterDisplay for it."),
+                     "Casement Host adds a display to the Mac shaped exactly like this device and makes it the Mac's main display, so the Mac's windows fit your screen instead of being letterboxed. It goes a minute after you leave. It's on until you turn it off for a Mac; then Casement streams the Mac's main display, which connects fastest. Older versions of Casement Host need BetterDisplay for it."),
             FAQEntry("Do I need BetterDisplay or MacWhisper?",
                      "No. Casement Host makes its own virtual display. Without MacWhisper, dictation is transcribed on this device, or on the Mac by Casement Host's optional built-in Parakeet model."),
             FAQEntry("The picture went soft for a moment.",
@@ -868,7 +880,7 @@ struct HelpScreen: View {
             FAQEntry("Where do files end up?",
                      "On a Mac, in Downloads, or the folder chosen in Casement Host's Settings → Files; the Mac can show them in Finder or open them as they arrive. On a PC, in Downloads or the folder chosen in Casement Host's settings. Files from the computer land \(receivedFilesPlace). A transfer cut off by a dropped connection picks up where it stopped, and a file only appears once it has arrived whole."),
             FAQEntry("Can I hear the Mac's or PC's sound?",
-                     "Yes. Turn on Mac Audio (PC Audio for a PC) in the control strip or the \(sessionPlace), and the computer's sound plays on \(LocalDevice.this) while you're connected (the computer keeps playing it too). Casement remembers the choice for each Mac and PC, and you can set it ahead of time in a computer's settings. A PC sends its sound with Casement Host 1.3 or later; an older one dims the button and says why."),
+                     "Yes. The computer's sound plays on \(LocalDevice.this) while you're connected (the computer keeps playing it too), until you turn off Mac Audio (PC Audio for a PC) in the control strip or the \(sessionPlace). Casement remembers the choice for each Mac and PC, and you can set it ahead of time in a computer's settings. A PC sends its sound with Casement Host 1.3 or later; an older one dims the button and says why."),
             FAQEntry("How does the clipboard work?",
                      clipboardAnswer, picture: .clipboard),
         ] + selectTextEntries),
@@ -893,6 +905,8 @@ struct HelpScreen: View {
         FAQSection("About Casement", [
             FAQEntry("Is Casement free?",
                      "Yes. Casement and Casement Host are free and open source, with no ads, subscriptions, or in-app purchases. The source code is on GitHub."),
+            FAQEntry("What changed in the last update?",
+                     "Settings → What's New (on a Mac, Help → What's New) lists what's new, improved and fixed in each version. After an update, Casement also shows the newest one once."),
             FAQEntry("Where can I get help or report a bug?",
                      "Settings → Report a Problem (on a Mac, Help → Report a Problem…; after a failed connection, the Report a Problem… button on its card). Say what happened, then share the report it makes, or choose Open an Issue and attach the report there. The report holds Casement's recent log, versions and settings, with names and addresses taken out; Show Report shows every line before you send it, and nothing leaves this device until you do. For connection problems, mention whether Tailscale shows both devices as connected."),
         ]),
@@ -1015,7 +1029,7 @@ extension HelpScreen {
     #else
     private static let touchEntries: [FAQEntry] = [
                 FAQEntry("Trackpad or Direct Touch?",
-                         "Trackpad moves the pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch puts the pointer exactly where you tap; swipe with one finger to scroll, or touch and hold to drag (turn off One-Finger Scroll in Direct Touch to drag with a swipe instead). Switch with Touch in the session panel or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
+                         "Trackpad moves the pointer relative to your finger, like a laptop trackpad — better for precision on a big desktop. Direct Touch, the default, puts the pointer exactly where you tap; swipe with one finger to scroll, or touch and hold to drag (turn off One-Finger Scroll in Direct Touch to drag with a swipe instead). Switch with Touch in the session panel or in Settings → Controls, where a small picture of each shows the difference. While a mouse or trackpad is connected, your fingers touch directly whichever you choose; turn off Direct Touch with a Mouse or Trackpad to keep Trackpad."),
                 FAQEntry("How do I right-click or middle-click?",
                          "Two-finger tap is a right-click and three-finger tap is a middle-click. Holding a finger still picks up what's under the pointer to drag it, or, with Settings → Controls → Touch and Hold set to Secondary Click, right-clicks. With a mouse or trackpad attached, the real buttons work, including dragging with the right or middle button held. Settings → Controls → Mouse can give a mouse's middle and side buttons a shortcut instead, like Mission Control. On a Mac with macOS 27 or a Windows PC with the newest Casement Host, Native Touch hands your fingers to the computer itself: touch and hold for the menu, scroll natively, drag a window by its title bar, pinch to zoom."),
                 FAQEntry("How do I switch apps on the Mac?",
@@ -1050,11 +1064,11 @@ extension HelpScreen {
                 FAQEntry("What are App Keys?",
                          "A row of shortcuts for the app in front on the Mac, which changes as you switch apps: back, forward, reload and the address bar in Safari, Chrome, Arc and Firefox, and a handful each for Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack and Preview, then your own shortcuts for that app and for every app. Open it with App Keys in the control strip (the front app's icon), or bring up the keyboard on iPhone. Touch and hold a key to change it, or + to add one for that app. A PC doesn't say which app is in front, so it shows only your shortcuts."),
                 FAQEntry("What's in the session panel?",
-                         "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, the microphone, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
+                         "The ⋯ button at the end of the control strip opens it: the computer and how it's connected (tap that line for every figure, and it says when the picture is lower until the connection improves), big buttons for the computer's sound, Dictate, Live Mic, Trackpad or Direct Touch, Curtain, the keyboard and Disconnect, then Display, Quality and the rest, one tap down. While the computer's display is fitted to this device, Display Size makes everything larger or gives you more room, remembered for each computer."),
                 FAQEntry("Can I dictate to the Mac?",
                          "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Dictation (handy for a PC, which has no engine of its own). The microphone button on the dictation panel mutes and unmutes without losing your words, the language button picks what you're speaking (remembered on this device), and Undo, right after Send, takes the text back off the computer and back into the panel to fix. Choose the Mac or this device with Transcribe in Settings → Dictation. Audio is only used for that one transcript and isn't kept."),
                 FAQEntry("Can I use this device's microphone live in apps on my Mac or PC?",
-                         "Yes. In a desktop session, open the session panel (⋯) and tap Live Mic. On a Mac, your microphone streams live into Casement Microphone without changing the Mac's default input or output device—install it once in Casement Host Settings → Dictation. On a Windows PC, pick a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) in Casement Host Settings to receive the audio. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
+                         "Yes. In a desktop session, open the session panel (⋯) and tap Live Mic. On a Mac, your microphone streams live into Casement Microphone—install it once in Casement Host Settings → Dictation, then choose it in the app, or turn on Switch Default Input While Connected there. On a PC, choose a virtual cable in Casement Host Settings → General → Live microphone, then choose its other end as the microphone in your app. Live Mic can start and stop automatically when apps use Casement Microphone, VB-CABLE or Steam Streaming Microphone. Turn that off with Auto-Start Live Mic in Settings → Dictation. If you press Stop, it stays off until an app starts listening again. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
                 dictationHistoryEntry,
     ]
     #endif

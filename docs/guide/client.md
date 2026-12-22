@@ -251,6 +251,22 @@ before showing a picture. A browser link opens directly in a browser and needs n
   13-inch iPad simulator, light and dark, and at the largest accessibility text size. Needs a
   device check: the haptic's feel, Handoff of the download link, Open/Get Tailscale with the real
   app, and the Mac and visionOS sheets (built, not run).
+- **What's New** (`Model/WhatsNew.swift`, `UI/WhatsNewView.swift`, 2026-12-21): the newest release in a
+  sheet (`WhatsNewSheetView`) once after an update, and every release since 1.4 in Settings › What's New
+  (`UpdateLogView`; Help › What's New on the Mac, see [mac-client.md](mac-client.md)). The words and the
+  rule for adding a release are in [releases.md](releases.md), What's New. `WhatsNewStore` compares the
+  newest release's `id` with `vantage.whatsNew.lastSeenReleaseID`, which stays on this device (never
+  iCloud). An install from before the key existed counts as existing if it has a computer or any
+  `vantage.` setting a launch doesn't write by itself; `captureLaunchBaseline()` reads those first thing
+  in `VantageApp.init`, so **a new key written at every launch belongs in
+  `WhatsNewPolicy.launchWrittenKeys`**, or a fresh install looks like an old one. `FirstRun.finish`
+  records a fresh install as up to date. The sheet hangs on the device list (`whatsNewPresentation`),
+  waits 0.9 s, and never opens over a session, App Lock, the first launch or another sheet; a widget,
+  shared file or session asked for meanwhile takes its place. A new device whose list arrives from
+  iCloud before any welcome sees it once. Debug: `-VantageWhatsNew` opens it whatever was seen.
+  Checked on an 11-inch iPad simulator (updating an older install, light, dark, largest text, search)
+  and a clean iPhone 18 Pro one (welcome, quitting mid-setup, no sheet after). Needs a look on Vision
+  Pro and in a signed Mac build (built, not run), and with VoiceOver.
 - **Report a Problem** (a page of its own on Settings' front page, Help › Report a Problem… on the Mac,
   and a failed or ended session's card, whose button has the ellipsis because it opens a sheet; About
   no longer repeats it): see [diagnostics.md](diagnostics.md). Settings → Privacy & Security → Logs
@@ -792,8 +808,8 @@ before showing a picture. A browser link opens directly in a browser and needs n
   Security at Sync with iCloud), then each page as a row with a white symbol on a coloured tile
   (`SettingsPage`, `SettingsIconTile`, 29 pt growing to 40 at most): Appearance, Controls, Dictation (its
   own page since 2026-11-29: Transcribe, Parakeet on this device, Dictation History), External Display |
-  Connection, Privacy & Security | Set Up a Computer (accent tile), Help & FAQ, Report a Problem, About
-  Casement (the version is on the About page only). At accessibility sizes the header stacks. **Search**
+  Connection, Privacy & Security | Set Up a Computer (accent tile), Help & FAQ, Report a Problem,
+  What's New, About Casement (the version is on the About page only). At accessibility sizes the header stacks. **Search**
   (`.searchable`, always shown on iPhone): `SettingsSearchItem.all` lists every setting by page and
   section with other words people use for it ("sensitivity" finds Tracking Speed); every word must match,
   ignoring case and accents. A result pushes its page with `settingsSearchTarget` set; the page's
@@ -809,7 +825,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
   beside it "Appearance" broke as "Appear-ance"), menu pickers on Settings pages open a list of their
   own (`settingsPickers()`; the row showed "Unic…e Text"), and Connection's rows are `LabeledContent`,
   which stacks. Large navigation titles still truncate at AX5, as the system's do.
-  Debug: `-VantageOpenScreen appearance|controls|dictation|externalDisplay|connection|security|help|about|editMac|pairing|pairingPC`.
+  Debug: `-VantageOpenScreen appearance|controls|dictation|externalDisplay|connection|security|help|whatsNew|about|editMac|pairing|pairingPC`.
   Checked on the iPhone 18 Pro simulator light and dark, default and AX5; search for "speed" landed on
   Scrolling Speed. Needs a device check: VoiceOver order through results, iPad and Vision Pro layout.
 - **Explanatory pictures** (`ExplanatoryPictures.swift`, 2026-11-29): Curtain, Virtual Display / Fit Display,
@@ -830,8 +846,9 @@ before showing a picture. A browser link opens directly in a browser and needs n
   dark variant, right for plum *text* on dark backgrounds, put white words on light lavender (3.5:1)
   on every filled button in dark mode and on the always-dark connecting card. The dictation panel,
   agent banner and dictation history (another workstream's) still use the plain accent.
-- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct or
-  Trackpad), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
+- **Settings → Controls** (`TouchSettings.swift`, `ControlPictures.swift`): Touch (Direct, the
+  default since 2026-12-21, or Trackpad; `TouchModeMigration` moved existing devices over once, and
+  a Trackpad chosen since stays), Direct Touch with a Mouse or Trackpad, One-Finger Scroll in Direct Touch (on by
   default; swiping with one finger scrolls in Direct Touch while Touch and Hold and Apple Pencil
   still drag), Three-Finger Swipes, and Touch and Hold (Drag or Secondary Click) are chosen from
   small phone pictures (`PictureChoice`, like the system's Light and Dark) and toggles, each picture
@@ -933,7 +950,12 @@ before showing a picture. A browser link opens directly in a browser and needs n
   (showing `"Install Casement Microphone in Casement Host Settings."` if the Mac driver isn't
   installed yet). While starting or live, `LiveMicPill` floats unmistakably at the top of the
   session with a live level meter, Mute button, and Stop button. Foreground-only: stops on leaving,
-  PiP entry, App Lock, or disconnect and never auto-resumes.
+  PiP entry, App Lock, or disconnect. The tile beside it is **Dictate**
+  (`session.panel.microphone`). **Auto-Start Live Mic** (Settings → Dictation,
+  `vantage.liveMic.autoStart`, on): while the Mac says an app is listening to Casement Microphone,
+  `LiveMicController` starts by itself whenever the session is on screen
+  (`ScreenSessionModel.allowsAutomaticLiveMic`: not in the background, PiP, App Lock, dictation or a
+  locked Mac), so it also comes back after those; see [dictation-and-audio.md](dictation-and-audio.md).
 - **Enlarged traffic lights bubble** (iPhone and iPad, Direct Touch desktop sessions only):
   `ScreenSessionModel` keeps the latest `windowButtonsSnapshot` and active `trafficLightsBubble`,
   clearing both on disconnect, display change, switching out of Direct Touch, App Lock, Select Text,

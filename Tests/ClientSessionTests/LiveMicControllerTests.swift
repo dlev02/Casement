@@ -170,6 +170,85 @@ import VantageCore
         #expect(controller.currentStreamID == nil)
     }
 
+    private func makeAutomatic(_ stub: StubCapture) -> LiveMicController {
+        let controller = LiveMicController()
+        controller.hostSupportsLiveMic = { true }
+        controller.requestMicrophonePermission = { true }
+        controller.isMicrophoneDenied = { false }
+        controller.canStartAutomatically = { true }
+        controller.makeCapture = { stub }
+        return controller
+    }
+
+    private func goLive(_ controller: LiveMicController) async throws {
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID, hostListening: true))
+        for _ in 0..<500 where controller.state != .live { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.state == .live)
+    }
+
+    @Test func startsAndStopsWithTheAppListeningOnTheHost() async throws {
+        let controller = makeAutomatic(StubCapture())
+        controller.handle(LiveMicStatus(state: .ready)) // an older host, or a PC, doesn't say
+        #expect(controller.state == .idle)
+
+        controller.handle(LiveMicStatus(state: .ready, hostListening: true))
+        #expect(controller.state == .starting && controller.startedAutomatically)
+        try await goLive(controller)
+        controller.handle(LiveMicStatus(state: .active, streamID: controller.currentStreamID, hostListening: false))
+        #expect(controller.state == .idle)
+
+        // One the person started is theirs to stop.
+        controller.start()
+        try await goLive(controller)
+        #expect(!controller.startedAutomatically)
+        controller.handle(LiveMicStatus(state: .active, streamID: controller.currentStreamID, hostListening: false))
+        #expect(controller.state == .live)
+    }
+
+    @Test func stopHoldsUntilTheAppStopsListening() async throws {
+        let controller = makeAutomatic(StubCapture())
+        controller.handle(LiveMicStatus(state: .ready, hostListening: true))
+        try await goLive(controller)
+        controller.stopByPerson()
+        controller.handle(LiveMicStatus(state: .ready, hostListening: true)) // the host's answer
+        #expect(controller.state == .idle && controller.suppressedForCurrentListeningBurst)
+
+        // A dropped connection isn't a new app listening.
+        controller.connectionLost()
+        controller.handle(LiveMicStatus(state: .ready, hostListening: true))
+        #expect(controller.state == .idle)
+
+        controller.handle(LiveMicStatus(state: .ready, hostListening: false))
+        controller.handle(LiveMicStatus(state: .ready, hostListening: true))
+        #expect(controller.state == .starting)
+    }
+
+    @Test func staysQuietWhenItMayNotStartByItself() async throws {
+        let controller = makeAutomatic(StubCapture())
+        let listening = LiveMicStatus(state: .ready, hostListening: true)
+        controller.isMicrophoneDenied = { true }
+        controller.handle(listening)
+        #expect(controller.state == .idle)
+        controller.isMicrophoneDenied = { false }
+        controller.canStartAutomatically = { false } // in the background, locked, dictating
+        controller.handle(listening)
+        #expect(controller.state == .idle)
+        controller.canStartAutomatically = { true }
+        controller.autoStartEnabled = false
+        controller.handle(listening)
+        #expect(controller.state == .idle)
+
+        // Refused in the permission prompt: no notice, and not asked again for the same app.
+        controller.requestMicrophonePermission = { false }
+        controller.autoStartEnabled = true
+        let streamID = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: streamID, hostListening: true))
+        for _ in 0..<500 where controller.isActive { try await Task.sleep(for: .milliseconds(10)) }
+        controller.handle(listening)
+        #expect(controller.state == .idle)
+    }
+
     @Test func boundedUplinkQueueDropsOldestPackets() {
         let streamID = UUID()
         var queue = LiveMicUplinkQueue(maxPackets: 5)

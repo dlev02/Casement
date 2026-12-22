@@ -59,113 +59,102 @@ public sealed class WindowsTouchInjector : ITouchInjector
     }
 
     /// <inheritdoc />
-    public void SendTouch(ReadOnlySpan<TouchPoint> contacts)
+    public bool SendTouch(ReadOnlySpan<TouchPoint> contacts)
     {
-        if (contacts.IsEmpty) return;
         lock (_lock)
         {
-            if (_disposed || _device.IsNull) return;
-            Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(contacts.Length, (int)MaxContacts)];
-            Span<(byte Id, int X, int Y, bool Active)> changes = stackalloc (byte, int, int, bool)[frame.Length];
-            var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
-            var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
-            var count = 0;
-            var changeCount = 0;
-            var allFreshDown = true;
-
-            for (var i = 0; i < frame.Length; i++)
+            if (_disposed || _device.IsNull) return false;
+            Span<TouchPoint> plan = stackalloc TouchPoint[(int)MaxContacts];
+            var count = Plan(_active, contacts, plan, out var split);
+            if (!SendLocked(plan[..count])) return false;
+            if (split)
             {
-                var c = contacts[i];
-                var wasActive = _active.ContainsKey(c.Id);
-                POINTER_FLAGS flags;
-                uint pressure;
-
-                switch (c.Phase)
-                {
-                    case TouchPhase.Down:
-                        flags = wasActive
-                            ? POINTER_FLAGS.POINTER_FLAG_UPDATE | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT
-                            : POINTER_FLAGS.POINTER_FLAG_DOWN | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
-                        if (wasActive) allFreshDown = false;
-                        pressure = DefaultPressure;
-                        changes[changeCount++] = (c.Id, c.X, c.Y, true);
-                        break;
-                    case TouchPhase.Move:
-                        if (!wasActive)
-                        {
-                            flags = POINTER_FLAGS.POINTER_FLAG_DOWN | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
-                        }
-                        else
-                        {
-                            flags = POINTER_FLAGS.POINTER_FLAG_UPDATE | POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
-                            allFreshDown = false;
-                        }
-                        pressure = DefaultPressure;
-                        changes[changeCount++] = (c.Id, c.X, c.Y, true);
-                        break;
-                    case TouchPhase.Up:
-                        if (!wasActive) continue;
-                        allFreshDown = false;
-                        flags = POINTER_FLAGS.POINTER_FLAG_UP;
-                        pressure = 0;
-                        changes[changeCount++] = (c.Id, c.X, c.Y, false);
-                        break;
-                    case TouchPhase.Cancel:
-                        if (!wasActive) continue;
-                        allFreshDown = false;
-                        flags = POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED;
-                        pressure = 0;
-                        changes[changeCount++] = (c.Id, c.X, c.Y, false);
-                        break;
-                    default:
-                        continue;
-                }
-
-                frame[count++] = MakeTouchInfo(c.Id, c.X - originX, c.Y - originY, flags, pressure);
+                // The first report freed slots for new fingers. Don't repeat its lifts.
+                count = Plan(_active, contacts, plan, out _);
+                SendLocked(plan[..count]);
             }
-
-            if (count == 0) return;
-            var ok = InjectLocked(frame[..count]);
-            if (!ok)
-            {
-                // Retry once on transient failure; if still rejected, reset the synthetic device so
-                // stale pointer IDs never poison subsequent gestures.
-                ok = InjectLocked(frame[..count]);
-                if (!ok)
-                {
-                    ResetDeviceLocked();
-                    if (allFreshDown && !_device.IsNull) ok = InjectLocked(frame[..count]);
-                }
-            }
-            if (!ok) return;
-            for (var i = 0; i < changeCount; i++)
-            {
-                var ch = changes[i];
-                if (ch.Active) _active[ch.Id] = (ch.X, ch.Y);
-                else _active.Remove(ch.Id);
-            }
+            return _active.Count != 0;
         }
+    }
+
+    // Every wire event is a snapshot. Account for every prior ID first, including omitted
+    // contacts (cancel) and duplicate IDs (a lift wins). Windows requires UP at the last
+    // injected position. An orphan move after a display change or reset isn't a new tap.
+    internal static int Plan(Dictionary<byte, (int X, int Y)> active, ReadOnlySpan<TouchPoint> contacts,
+                             Span<TouchPoint> plan, out bool split)
+    {
+        var count = 0;
+        foreach (var (id, last) in active)
+        {
+            var next = new TouchPoint(id, TouchPhase.Cancel, last.X, last.Y);
+            foreach (var c in contacts)
+            {
+                if (c.Id != id) continue;
+                if (c.Phase is TouchPhase.Up or TouchPhase.Cancel)
+                {
+                    next = new TouchPoint(id, c.Phase, last.X, last.Y);
+                    break;
+                }
+                next = c with { Phase = TouchPhase.Move };
+            }
+            plan[count++] = next;
+        }
+        split = false;
+        foreach (var c in contacts)
+        {
+            if (c.Phase != TouchPhase.Down || active.ContainsKey(c.Id)) continue;
+            var duplicate = false;
+            foreach (var other in contacts)
+                if (other.Id == c.Id && other.Phase is TouchPhase.Up or TouchPhase.Cancel) duplicate = true;
+            foreach (var other in plan[..count])
+                if (other.Id == c.Id) duplicate = true;
+            if (duplicate) continue;
+            if (count == plan.Length)
+            {
+                split = true;
+                return active.Count;
+            }
+            plan[count++] = c;
+        }
+        return count;
+    }
+
+    private bool SendLocked(ReadOnlySpan<TouchPoint> plan)
+    {
+        if (plan.IsEmpty) return true;
+        var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
+        var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
+        Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[plan.Length];
+        for (var i = 0; i < plan.Length; i++)
+        {
+            var c = plan[i];
+            const POINTER_FLAGS held = POINTER_FLAGS.POINTER_FLAG_INRANGE | POINTER_FLAGS.POINTER_FLAG_INCONTACT;
+            var flags = c.Phase switch
+            {
+                TouchPhase.Down => POINTER_FLAGS.POINTER_FLAG_DOWN | held,
+                TouchPhase.Move => POINTER_FLAGS.POINTER_FLAG_UPDATE | held,
+                TouchPhase.Up => POINTER_FLAGS.POINTER_FLAG_UP,
+                _ => POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED,
+            };
+            var pressure = c.Phase is TouchPhase.Down or TouchPhase.Move ? DefaultPressure : 0;
+            frame[i] = MakeTouchInfo(c.Id, c.X - originX, c.Y - originY, flags, pressure);
+        }
+        if (!InjectLocked(frame) && !InjectLocked(frame))
+        {
+            var fresh = _active.Count == 0;
+            ResetDeviceLocked();
+            if (!fresh || _device.IsNull || !InjectLocked(frame)) return false;
+        }
+        foreach (var c in plan)
+        {
+            if (c.Phase is TouchPhase.Up or TouchPhase.Cancel) _active.Remove(c.Id);
+            else _active[c.Id] = (c.X, c.Y);
+        }
+        return true;
     }
 
     /// <inheritdoc />
-    public void CancelAll()
-    {
-        lock (_lock)
-        {
-            if (_disposed || _device.IsNull || _active.Count == 0) return;
-            var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
-            var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
-            Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(_active.Count, (int)MaxContacts)];
-            var count = 0;
-            foreach (var (id, pos) in _active)
-            {
-                if (count >= frame.Length) break;
-                frame[count++] = MakeTouchInfo(id, pos.X - originX, pos.Y - originY, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
-            }
-            if (count > 0 && !InjectLocked(frame[..count])) ResetDeviceLocked();
-            _active.Clear();
-        }
-    }
+    public void CancelAll() => SendTouch([]);
 
     /// <inheritdoc />
     public void Dispose()
@@ -173,25 +162,9 @@ public sealed class WindowsTouchInjector : ITouchInjector
         lock (_lock)
         {
             if (_disposed) return;
-            if (!_device.IsNull)
-            {
-                if (_active.Count > 0)
-                {
-                    var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
-                    var originY = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_YVIRTUALSCREEN);
-                    Span<POINTER_TYPE_INFO> frame = stackalloc POINTER_TYPE_INFO[Math.Min(_active.Count, (int)MaxContacts)];
-                    var count = 0;
-                    foreach (var (id, pos) in _active)
-                    {
-                        if (count >= frame.Length) break;
-                        frame[count++] = MakeTouchInfo(id, pos.X - originX, pos.Y - originY, POINTER_FLAGS.POINTER_FLAG_UP | POINTER_FLAGS.POINTER_FLAG_CANCELED, 0);
-                    }
-                    _active.Clear();
-                    if (count > 0) InjectLocked(frame[..count]);
-                }
-                PInvoke.DestroySyntheticPointerDevice(_device);
-                _device = default;
-            }
+            CancelAll();
+            if (!_device.IsNull) PInvoke.DestroySyntheticPointerDevice(_device);
+            _device = default;
             _disposed = true;
         }
     }

@@ -143,7 +143,8 @@ the grant and target after any Accessibility call that can block.
   title bar drags, edge resizing, touch scrolling, pinch, taps on window controls, and **touch and
   hold opens the context menu** (Finder, checked on this Mac: macOS gives a held finger the
   secondary click where nothing in the app claims it, so there's no client-side right-click and
-  Touch and Hold, One-Finger Scroll and Scrolling Speed don't apply). The pointer never moves.
+  Touch and Hold, One-Finger Scroll and Scrolling Speed don't apply; Settings → Controls says so
+  under the first two while Native Touch is on). The pointer never moves.
   A lifted finger is listed once with its tip clear (never just dropped, or macOS keeps it down);
   a cancelled one also with HID's confidence bit clear, which macOS 27.2 ignores (a cancelled tap
   still clicked in the experiment), so cancels lean on the client: a finger landing in the
@@ -314,7 +315,9 @@ the grant and target after any Accessibility call that can block.
   modifier keys alone don't count, a bare Escape stops), or the modifier buttons and a key picker
   (letters, numbers, punctuation, arrows, navigation, F1–F20). A new shortcut starts empty
   (`CustomShortcut.blank`, key `noKey`, "No Keys" and None in the picker) with Add off until a key is
-  chosen; it used to start as ⇧F. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
+  chosen; it used to start as ⇧F. `ShortcutsSettings` also lists `CustomShortcut.suggestedPresets(for:)`
+  (currently **Skydive**, `⌃Space` / `Ctrl+Space`, hidden once a shortcut with that name exists),
+  opening the editor prefilled so remapped keys can be adjusted before saving. Notation: ⌃⌥⇧⌘ then the key for a Mac ("⇧⌘T"),
   Ctrl+Alt+Shift+Win+Key for a PC. Each shortcut remembers the kind of computer it was made for
   (`madeFor`, stored as `"platform": "windows"` only for a PC; older builds ignore it), and Settings
   writes each in that notation (one made in a PC session reads Ctrl+D there, though it still applies to
@@ -429,7 +432,7 @@ the grant and target after any Accessibility call that can block.
   300 ms. Short stationary taps emit `.toggle`; swipes, strip drags, and pre-hold interruptions
   emit nothing (never opening the dictation panel or interrupting Live Mic).
 - **Touch from the session panel**: the panel's Touch toggle flips `touchMode` like the menu's
-  picker did (`vantage.touchMode`), naming the mode it's in.
+  picker did (`vantage.touchMode`, Direct Touch unless Trackpad was chosen), naming the mode it's in.
 - **Mac shortcuts and password**: `HostShortcut` (`Vantage/Model/HostShortcut.swift`; `MacShortcut`
   is a typealias) sends system-default chords; for a Mac (⌘Space, ⌃↑, ⌃↓, F11). The host posts keys the way a Mac keyboard does
   (`KeyboardSequencer`): a chord's modifiers go down first as their own flagsChanged keys (with

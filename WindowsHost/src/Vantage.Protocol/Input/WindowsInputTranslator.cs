@@ -38,6 +38,7 @@ public sealed class WindowsInputTranslator : IInputSink
     private readonly Dictionary<PointerButton, List<ushort>> _impliedForButton = [];
     private readonly List<ushort> _impliedForTouch = [];
     private bool _hasActiveTouches;
+    private KeyModifiers _touchModifiers;
     private readonly List<InputAction> _batch = [];
     private DisplayInfo? _display;
     private int _lastX;
@@ -65,7 +66,11 @@ public sealed class WindowsInputTranslator : IInputSink
     public IReadOnlyCollection<ushort> HeldModifiers => _heldModifiers;
 
     /// <inheritdoc />
-    public void SetDisplay(DisplayInfo display) => _display = display;
+    public void SetDisplay(DisplayInfo display)
+    {
+        if (_display != display) CancelTouches();
+        _display = display;
+    }
 
     /// <summary>
     /// A point in the display's point space → virtual-desktop pixels:
@@ -218,6 +223,7 @@ public sealed class WindowsInputTranslator : IInputSink
         }
         if (ScanCodes.IsModifier(code))
         {
+            _impliedForTouch.Remove(code); // an explicit modifier event takes ownership
             if (keyEvent.IsDown) _heldModifiers.Add(code); else _heldModifiers.Remove(code);
             _batch.Add(InputAction.KeyScan(scan.Code, scan.Extended, keyEvent.IsDown));
             Flush();
@@ -287,9 +293,14 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <inheritdoc />
     public void Touch(TouchEvent touchEvent)
     {
-        if (_display is null || _touchInjector is null || !_touchInjector.IsAvailable || touchEvent.Contacts.Count == 0) return;
+        if (_display is null || _touchInjector is null) return;
+        if (!_touchInjector.IsAvailable || touchEvent.Contacts.Count is 0 or > TouchEvent.MaxContacts)
+        {
+            CancelTouches();
+            return;
+        }
         var hasActive = false;
-        Span<TouchPoint> points = stackalloc TouchPoint[Math.Min(touchEvent.Contacts.Count, TouchEvent.MaxContacts)];
+        Span<TouchPoint> points = stackalloc TouchPoint[touchEvent.Contacts.Count];
         for (var i = 0; i < points.Length; i++)
         {
             var contact = touchEvent.Contacts[i];
@@ -297,41 +308,43 @@ public sealed class WindowsInputTranslator : IInputSink
             points[i] = new TouchPoint(contact.Id, contact.Phase, px, py);
             if (contact.Phase is TouchPhase.Down or TouchPhase.Move) hasActive = true;
         }
-        if (hasActive && touchEvent.Modifiers != 0 && _impliedForTouch.Count == 0)
+        if (hasActive && touchEvent.Modifiers != _touchModifiers)
         {
             _batch.Clear();
-            var implied = PressImplied(touchEvent.Modifiers);
-            if (implied.Count > 0)
-            {
-                _impliedForTouch.AddRange(implied);
-                Flush();
-            }
-        }
-        _touchInjector.SendTouch(points);
-        _hasActiveTouches = hasActive;
-        if (!hasActive && _impliedForTouch.Count > 0)
-        {
-            _batch.Clear();
-            ReleaseImplied(_impliedForTouch);
-            _impliedForTouch.Clear();
+            _touchModifiers = touchEvent.Modifiers;
+            var wanted = ModifierKeys(_touchModifiers);
+            var stale = _impliedForTouch.Where(k => !wanted.Contains(k)).ToList();
+            ReleaseImplied(stale);
+            foreach (var key in stale) _impliedForTouch.Remove(key);
+            _impliedForTouch.AddRange(PressImplied(touchEvent.Modifiers));
             Flush();
         }
+        _hasActiveTouches = _touchInjector.SendTouch(points);
+        if (!_hasActiveTouches) ReleaseTouchModifiers();
+    }
+
+    private void CancelTouches()
+    {
+        if (_hasActiveTouches) _touchInjector?.CancelAll();
+        _hasActiveTouches = false;
+        ReleaseTouchModifiers();
+    }
+
+    private void ReleaseTouchModifiers()
+    {
+        _touchModifiers = 0;
+        if (_impliedForTouch.Count == 0) return;
+        _batch.Clear();
+        ReleaseImplied(_impliedForTouch);
+        _impliedForTouch.Clear();
+        Flush();
     }
 
     /// <inheritdoc />
     public void ReleaseAll()
     {
-        if (_hasActiveTouches)
-        {
-            _hasActiveTouches = false;
-            _touchInjector?.CancelAll();
-        }
+        CancelTouches();
         _batch.Clear();
-        if (_impliedForTouch.Count > 0)
-        {
-            ReleaseImplied(_impliedForTouch);
-            _impliedForTouch.Clear();
-        }
         foreach (var button in _heldButtons.OrderBy(b => b))
             _batch.Add(_display is null || _lastPointerWasRelative
                 ? InputAction.MouseButtonHere(Map(button), false)

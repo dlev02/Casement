@@ -365,7 +365,7 @@ public readonly record struct TouchTiming(ulong SampleTimeMicros, uint SampleAge
 /// <summary>
 /// Kind 126, 5 + 10 × count (+ 12 when timed) bytes: every finger down on the picture, each with
 /// its phase, the modifiers, and optional <c>sampleTimeMicros u64 | sampleAgeMicros u32</c>.
-/// Only sent to hosts with <see cref="HostCapabilities.Touch"/>, which this one doesn't offer.
+/// Only sent to hosts with <see cref="HostCapabilities.Touch"/>.
 /// </summary>
 public sealed record TouchEvent : IBinaryMessage
 {

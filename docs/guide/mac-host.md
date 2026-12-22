@@ -31,7 +31,8 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   with Copy (an iPad without a Tailscale key can't list the tailnet, so it adds the Mac by name)
   above the code. Then a Needs Attention section only when something does (permissions, Tailscale, a failed
   listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
-  a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
+  a small glass capsule, `RowAction`; a `SettingsRow` never truncates its title: when the title doesn't
+  fit beside the action, as with Restore Display, the action moves under the text and the title wraps),
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
   its frames a second and bit rate, Send Files (when its file channel is up) and a Disconnect
   button always in view, with no "Connected" badge (being listed says so); Disconnect sends
@@ -80,7 +81,9 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   host doesn't post them).
 - **Host setup window** (`HostSetup`/`SetupView` in `UI/SetupWindow.swift`): one compact window,
   six numbered steps that turn into green checks (Screen Recording, Accessibility, Start at Login,
-  notifications, Tailscale, Pair a Device with the pairing panel inline) and a progress bar. It
+  notifications, Tailscale, Pair a Device with the pairing panel inline) and a progress bar, then an
+  optional Casement Microphone step that isn't numbered, counted or needed (`CasementMicInstaller`,
+  shared with Settings → Dictation). It
   opens under the menu bar icon at launch until it has been closed once (`setup.completed`),
   whenever Screen Recording or Accessibility is missing at launch, when either goes missing later
   (`HostController.onRequiredPermissionLost`, a 15 s background check), and from More › Set Up
@@ -273,7 +276,8 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   `scripts/sign-host-with-profile.sh`, never installed during builds). Settings → Dictation → Live
   Microphone (Casement Microphone) reports `Ready`, `Not Installed`, `Update Available`, or
   `Restart Core Audio to Activate`, and lets the owner choose whether to restart Core Audio (with a
-  warning that active audio apps briefly interrupt) during Install/Update or Uninstall.
+  warning that active audio apps briefly interrupt) during Install/Update or Uninstall. Switch
+  Default Input While Connected is there too (Live Mic in [dictation-and-audio.md](dictation-and-audio.md)).
 - **Host updates** (`VantageHost/Updates`; Sparkle 2, linked into the host target only, never the client):
   the Windows host's rules on Sparkle's machinery. `UpdatePolicy` (pure, `HostUpdateTests`): first check 2 min
   after launch, then every 24 h, an hour after a failure, none at all while Install Updates Automatically

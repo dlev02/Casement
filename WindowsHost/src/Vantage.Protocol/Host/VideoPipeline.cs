@@ -9,7 +9,7 @@ namespace Vantage.Protocol.Host;
 
 /// <summary>
 /// Captured frame → <c>videoConfig</c>/<c>videoFrame</c> on the wire, for one capture of one screen
-/// session: idle suppression, adaptive frame rate and max QP, latest frame wins with one encode in
+/// session: idle suppression, adaptive frame rate and max QP, latest frame wins with up to two encodes in
 /// flight, a keyframe when one is due (stream start, <c>requestKeyframe</c>, a dropped frame, bad
 /// output) and only once the lane has drained, Annex-B → AVCC/HVCC with the parameter sets pulled
 /// out, <c>videoConfig</c> before an IDR whose sets changed, waiting for an IDR before any frame,
@@ -406,16 +406,16 @@ internal sealed class VideoPipeline : IAsyncDisposable
     }
 
     /// <summary>
-    /// One more encode came to nothing: at <see cref="FailureLimit"/> in a row the encoder is given up
-    /// on and the session told, on the queue after this work (it disposes this pipeline).
+    /// Replace a silent encoder on the first startup timeout, otherwise after
+    /// <see cref="FailureLimit"/> consecutive failures. The session disposes it on the queue.
     /// </summary>
-    private bool NoteFailure(string reason)
+    private bool NoteFailure(string reason, bool timedOut = false)
     {
         _failuresInARow++;
-        if (_failuresInARow < FailureLimit) return false;
+        if (_failuresInARow < FailureLimit && !(timedOut && _framesSent == 0)) return false;
         if (_failed) return true;
         _failed = true;
-        var message = $"{_failuresInARow} encodes in a row failed, the last: {reason}";
+        var message = _framesSent == 0 ? $"encoder startup failed: {reason}" : $"{_failuresInARow} encodes in a row failed, the last: {reason}";
         _log.LogError("giving up on the encoder: {Reason}", message);
         _queue.Post(async () =>
         {
@@ -475,7 +475,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>The encoder answered encode <paramref name="encodeId"/>; only encodes still in flight are accepted.</summary>
     private async Task EmitAsync(long encodeId, EncodedFrame? output)
     {
-        if (_disposed)
+        if (_disposed || _failed)
         {
             output?.Dispose();
             return;
@@ -488,7 +488,6 @@ internal sealed class VideoPipeline : IAsyncDisposable
             _log.LogInformation("encode {Id} answered after it was given up on; {What} dropped", encodeId, output is null ? "the skip" : "its frame");
             return;
         }
-        _failuresInARow = 0; // it answered: a frame, or one rate control left out
         if (output is not null)
         {
             var sentKeyframe = Send(output);
@@ -498,6 +497,10 @@ internal sealed class VideoPipeline : IAsyncDisposable
         {
             RequireKeyframe(); // the IDR it was asked for never came: the next encode is one
         }
+        // Media Foundation can answer a timed-out input with a skip. A run of skips
+        // or unusable keyframes before the first picture must not keep startup alive forever.
+        if (_framesSent > 0) _failuresInARow = 0;
+        else if (NoteFailure("no decodable first picture", finished.Deadline <= _time.GetUtcNow())) return;
         if (WantsEncodeNow && CanStartEncode)
             await EncodeLatestAsync().ConfigureAwait(false);
         else if (_sharpenDue && _inFlight.Count == 0 && _encoder.CanAcceptInput)
@@ -537,7 +540,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
             _log.LogWarning("encoder did not request input within {Ms} ms ({Count} stalls so far); forcing a keyframe",
                             (int)EncodeStallLimit.TotalMilliseconds, _stalls);
             RequireKeyframe();
-            if (NoteFailure($"encoder did not request input in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
+            if (NoteFailure($"encoder did not request input in {(int)EncodeStallLimit.TotalMilliseconds} ms", timedOut: true)) return;
             ArmReadinessWatchdogIfNeeded();
             return;
         }
@@ -555,7 +558,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
                         oldest.Id, (int)EncodeStallLimit.TotalMilliseconds, _stalls);
         RequireKeyframe();
         if (_inFlight.Count > 0) EnsureStallTimerArmed();
-        if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms")) return;
+        if (NoteFailure($"no answer from the encoder in {(int)EncodeStallLimit.TotalMilliseconds} ms", timedOut: true)) return;
         await EncodeLatestAsync().ConfigureAwait(false);
         if (_inFlight.Count == 0) ArmReadinessWatchdogIfNeeded();
     }

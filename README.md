@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
-  <img src="https://img.shields.io/badge/iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20visionOS-26%2B-black" alt="iOS, iPadOS, macOS, visionOS 26 or later">
+  <img src="https://img.shields.io/badge/iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20visionOS%20%7C%20watchOS-26%2B-black" alt="iOS, iPadOS, macOS, visionOS, watchOS 26 or later">
   <img src="https://img.shields.io/badge/host-macOS%20%7C%20Windows-black" alt="Hosts: macOS and Windows">
   <a href="https://ko-fi.com/dlev384895"><img src="https://img.shields.io/badge/Ko--fi-support%20Casement-FF5E5B?logo=ko-fi&logoColor=white" alt="Support Casement on Ko-fi"></a>
 </p>
@@ -49,7 +49,7 @@
 
 Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.4](docs/releases/1.4.md).
 
-**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.22 for Mac](docs/releases/host-1.22.md) · [Host 1.20 for Windows](docs/releases/host-1.20.md):
+**Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.23](docs/releases/host-1.23.md):
 
 | Computer | Download | Install |
 | --- | --- | --- |
@@ -68,13 +68,14 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 ### See your screen
 - **Sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Up to 120 frames a second on ProMotion screens (iPhone Pro, iPad Pro, MacBook Pro) and 90 on Apple Vision Pro in Fluid and Balanced; Sharp Text stays at 60.
 - **Quality per computer.** Pick **Fluid** for smooth motion, **Balanced** (the default) to adapt and sharpen text once the screen settles, or **Sharp Text** for crisp detail. Once a Mac's screen stops moving in Balanced or Sharp Text, Casement Host sends a full-colour still so small text and icons stay clean.
-- **Fit the display.** Turn on **Virtual Display** and Casement Host on a Mac creates its own display shaped like your iPad or iPhone (no BetterDisplay needed); a PC switches its display to the resolution closest to your screen's shape (**Fit Display**). While fitted, **Display Size** switches between **Larger Text**, **Default**, and **More Space**.
+- **Fit the display.** Casement Host on a Mac creates its own display shaped like your iPad or iPhone (**Virtual Display**, no BetterDisplay needed); a PC switches its display to the resolution closest to your screen's shape (**Fit Display**). Both are on until you turn them off for a computer. While fitted, **Display Size** switches between **Larger Text**, **Default**, and **More Space**.
 - **External displays and Trackpad & Keyboard.** Plug an iPhone or iPad into a monitor or TV, or choose one in Screen Mirroring, and the computer fills that display at its own shape while your device becomes its trackpad and keyboard (the **deck**). Or open a Mac or PC from the list as **Trackpad & Keyboard** with no picture at all—handy as a companion input device on iPhone while watching on iPad. Portrait iPhone defaults to **System Keyboard** (the native iOS keyboard with QuickPath swipe typing, autocorrect, and Casement's modifier and shortcut row), while wider decks default to **Mac Keys** (**PC Keys** on Windows); tap the active keyboard button again, long-press it, or open the session panel to switch.
 
 ### Control it naturally
-- **iPhone and iPad.** **Trackpad** or **Direct Touch** (with one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control or Windows desktops and Task View, momentum scrolling, Apple Pencil, and hardware keyboards, mice, and trackpads). Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27 or a Windows PC, **Native Touch** passes your fingers through in Direct Touch as real multi-touch input to scroll, pinch, drag title bars, and touch and hold for menus.
+- **iPhone and iPad.** **Direct Touch** (the default) or **Trackpad** (with one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control or Windows desktops and Task View, momentum scrolling, Apple Pencil, and hardware keyboards, mice, and trackpads). Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27 or a Windows PC, **Native Touch** passes your fingers through in Direct Touch as real multi-touch input to scroll, pinch, drag title bars, and touch and hold for menus.
 - **Built for iPhone.** The screen gets the space above a compact strip, shifts up under the camera when the keyboard or a panel opens, and puts a **key row** above the software keyboard (esc, ⌃ ⌥ ⇧ ⌘, the front app's keys, and a small screen map to pan without closing the keyboard). Half fold an iPhone Duo to use it like a laptop.
 - **Mac and Apple Vision Pro.** On a Mac, each computer opens in its own window with your keyboard shortcuts passed through and true full screen. On Apple Vision Pro, look and pinch in windows that keep the computer's shape.
+- **Apple Watch.** Wake, unlock, lock, and sleep any of your saved Macs or PCs from your wrist using the bundled watchOS companion app, relayed through Casement on your iPhone.
 - **Control strip and session panel.** Rearrange the floating **control strip** per computer, drag it to any corner, or collapse it. On iPhone and iPad, its `⋯` button opens the **session panel**: connection status and figures, quick toggles for sound, microphone, touch mode, Curtain, keyboard, and Disconnect, plus Display, Quality, and the rest one tap down (Mac and Vision Pro use the **session menu**).
 - **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** shows shortcuts for the app in front on the Mac and follows as you switch, alongside shortcuts you make yourself in Settings › Controls › Shortcuts (synced through iCloud and available on the control strip).
 - **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
@@ -94,8 +95,8 @@ Guests start in **View Only** every time. Compare the six digits with your guest
 
 ### Files, sound, dictation, and clipboard
 - **Move files both ways.** Drop files onto the screen, share them from another app, or send them from the list without opening the screen. Transfers travel on their own file channel, resume where they stopped after a dropped connection, and keep going after you disconnect.
-- **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus).
-- **Dictate and Live Mic.** Speak and Casement types for you, transcribed on your device (Apple speech recognition or an optional Parakeet download) or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Mute and unmute mid-sentence, switch languages, undo right after sending, and copy or resend from **Dictation History** (your last 30 dictations, kept on that device only). Or open **Live Mic** in the session panel to stream your microphone straight into Casement Microphone on a Mac, or into a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings on a Windows PC.
+- **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus). It's on until you turn it off for a computer.
+- **Dictate and Live Mic.** Speak and Casement types for you, transcribed on your device (Apple speech recognition or an optional Parakeet download) or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Mute and unmute mid-sentence, switch languages, undo right after sending, and copy or resend from **Dictation History** (your last 30 dictations, kept on that device only). Or open **Live Mic** in the session panel to stream your microphone straight into Casement Microphone on a Mac, or into a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings on a Windows PC. **Auto-Start Live Mic** starts streaming when an app uses Casement Microphone on Mac or a recognized VB-CABLE or Steam Streaming Microphone input on Windows. On Mac, Casement Host can also make it the default input while you're connected.
 - **Share the clipboard.** Text, rich text, and images. What you copy on the computer arrives on your device automatically, except items a password manager marks as private. Coming back from another app on iPhone or iPad with something copied offers a quick button to send or paste it; on a Mac, ⌘V sends your clipboard as it pastes.
 - **Select Text.** On iPhone, iPad, and Apple Vision Pro, freeze the computer's picture and select text it won't let you select, like a serial number in a dialog or words in a picture, then copy, look up, or translate it. Live Text reads it on your device; nothing is sent anywhere.
 
@@ -142,7 +143,7 @@ The first time Casement opens, it walks you through these steps and checks each 
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
 4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its pairing QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
-The in-app **Help & FAQ** (Settings › Help & FAQ, or Help › Casement Help on a Mac) covers controls, files, dictation, locked Macs, and restarts in more detail.
+The in-app **Help & FAQ** (Settings › Help & FAQ, or Help › Casement Help on a Mac) covers controls, files, dictation, locked Macs, and restarts in more detail. **What’s New** (Settings › What’s New, or Help › What’s New on a Mac) lists what changed in each version.
 
 ## Troubleshooting
 

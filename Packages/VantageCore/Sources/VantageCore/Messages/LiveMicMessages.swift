@@ -42,11 +42,16 @@ public struct LiveMicStatus: Codable, Sendable, Equatable {
     public var state: LiveMicState
     public var streamID: UUID?
     public var message: String?
+    /// Whether an app on the computer is using the virtual microphone right now, so the device can
+    /// start Live Mic by itself. Nil says nothing about it: from hosts that predate it, from an unrecognized cable,
+    /// and in answers about one stream.
+    public var hostListening: Bool?
 
-    public init(state: LiveMicState, streamID: UUID? = nil, message: String? = nil) {
+    public init(state: LiveMicState, streamID: UUID? = nil, message: String? = nil, hostListening: Bool? = nil) {
         self.state = state
         self.streamID = streamID
         self.message = message
+        self.hostListening = hostListening
     }
 }
 

@@ -248,7 +248,7 @@ struct DebugScreenView: View {
         content
             .toolbar {
                 // Screens that are pages in Settings have no Done of their own as a sheet.
-                if [.report, .help, .about, .controls, .security, .appearance, .connection, .dictation].contains(screen) {
+                if [.report, .help, .about, .whatsNew, .controls, .security, .appearance, .connection, .dictation].contains(screen) {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 }
             }
@@ -262,6 +262,7 @@ struct DebugScreenView: View {
         case .help: HelpScreen()
         case .report: ReportProblemScreen()
         case .about: AboutScreen()
+        case .whatsNew: UpdateLogView()
         case .tailscale: TailscaleAccountScreen()
         case .tailscaleOAuth: TailscaleOAuthSetup()
         case .tailscaleToken: TailscaleTokenSetup()

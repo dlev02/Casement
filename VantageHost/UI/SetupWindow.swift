@@ -95,6 +95,8 @@ final class HostSetup: NSObject, NSWindowDelegate {
 final class SetupModel {
     var startAtLogin: Bool
     var notifications: HostNotifications.Delivery?
+    /// The optional Casement Microphone step. Never part of what's needed or counted.
+    let microphone = CasementMicInstaller()
     let preview: Bool
 
     init(startAtLogin: Bool, preview: Bool) {
@@ -159,6 +161,13 @@ struct SetupView: View {
                             .transition(.opacity)
                     }
                 }
+                section("Live Mic", footer: model.microphone.error) {
+                    StepRow(symbol: "mic", title: "Casement Microphone",
+                            subtitle: "Use your iPhone or iPad as this Mac's mic — optional",
+                            done: model.microphone.status?.isReady == true) {
+                        microphoneAction
+                    }
+                }
             }
             footer
                 .padding(.top, 22)
@@ -169,6 +178,7 @@ struct SetupView: View {
         .frame(width: 500)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: doneCount)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: controller.pairingCode)
+        .casementMicDialog(model.microphone)
         .task {
             controller.refreshTailscale()
             var tick = 0
@@ -176,7 +186,10 @@ struct SetupView: View {
             while !Task.isCancelled {
                 controller.refreshPermissions()
                 model.notifications = await HostNotifications.shared.delivery()
-                if tick % 3 == 0 { controller.refreshTailscale() }
+                if tick % 3 == 0 {
+                    controller.refreshTailscale()
+                    if !model.microphone.isBusy { await model.microphone.refresh() }
+                }
                 tick += 1
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
@@ -285,6 +298,26 @@ struct SetupView: View {
         }
     }
 
+    @ViewBuilder
+    private var microphoneAction: some View {
+        if model.microphone.isBusy {
+            ProgressView().controlSize(.small)
+        } else {
+            switch model.microphone.status {
+            case .ready:
+                AllowedLabel(text: "Ready")
+            case .notInstalled:
+                Button("Install…") { model.microphone.confirming = .install(isUpdate: false) }
+                    .buttonStyle(.glass)
+            case .outdated, .needsAudioRestart, .invalidInstall:
+                Button("Update…") { model.microphone.confirming = .install(isUpdate: true) }
+                    .buttonStyle(.glass)
+            case nil:
+                ProgressView().controlSize(.small)
+            }
+        }
+    }
+
     private var tailscaleTitle: String {
         controller.tailscaleRunning ? "Tailscale is running" : "Tailscale"
     }
@@ -358,7 +391,9 @@ struct SetupView: View {
 /// One step: a numbered badge that becomes a green check, a title and one line under it, and
 /// the step's control at the trailing edge.
 private struct StepRow<Trailing: View>: View {
-    let number: Int
+    /// Nil for an optional step, which shows `symbol` in the number's place.
+    var number: Int?
+    var symbol = ""
     let title: String
     let subtitle: String
     let done: Bool
@@ -366,7 +401,7 @@ private struct StepRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            StepBadge(number: number, done: done)
+            StepBadge(number: number, symbol: symbol, done: done)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 Text(subtitle)
@@ -384,12 +419,13 @@ private struct StepRow<Trailing: View>: View {
         .padding(.vertical, 9)
         .frame(minHeight: 48)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Step \(number), \(title)\(done ? ", done" : "")")
+        .accessibilityLabel("\(number.map { "Step \($0)" } ?? "Optional"), \(title)\(done ? ", done" : "")")
     }
 }
 
 private struct StepBadge: View {
-    let number: Int
+    let number: Int?
+    let symbol: String
     let done: Bool
 
     var body: some View {
@@ -402,12 +438,14 @@ private struct StepBadge: View {
                     .background(Color.green.gradient, in: .circle)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else {
-                Text("\(number)")
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .frame(width: MenuMetrics.iconSize, height: MenuMetrics.iconSize)
-                    .overlay(Circle().strokeBorder(.tertiary, lineWidth: 1.5))
-                    .transition(.opacity)
+                Group {
+                    if let number { Text("\(number)") } else { Image(systemName: symbol) }
+                }
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+                .frame(width: MenuMetrics.iconSize, height: MenuMetrics.iconSize)
+                .overlay(Circle().strokeBorder(.tertiary, lineWidth: 1.5))
+                .transition(.opacity)
             }
         }
         .accessibilityHidden(true)

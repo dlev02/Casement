@@ -414,6 +414,7 @@ public class GoldenVectorTests
         ("liveMicControlStop", new LiveMicControl { Action = LiveMicAction.Stop, StreamId = Id }),
         ("liveMicStatusActive", new LiveMicStatus { State = LiveMicState.Active, StreamId = Id }),
         ("liveMicStatusDriverMissing", new LiveMicStatus { State = LiveMicState.DriverMissing, Message = "Install Casement Microphone in Casement Host Settings." }),
+        ("liveMicStatusHostListening", new LiveMicStatus { State = LiveMicState.Ready, HostListening = true }),
         ("liveMicAudio", new LiveMicAudio { StreamId = Id, Sequence = 7, SampleRate = 48_000, Pcm16 = new byte[] { 0x00, 0x01, 0xFE, 0xFF, 0x34, 0x12 } }),
     ];
 

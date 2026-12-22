@@ -135,4 +135,6 @@ public sealed record LiveMicStatus : IMessage
     [JsonPropertyName("state")] public required LiveMicState State { get; init; }
     [JsonPropertyName("streamID")] public Guid? StreamId { get; init; }
     [JsonPropertyName("message")] public string? Message { get; init; }
+    /// <summary>Whether an app on the computer is using the virtual microphone. Null leaves the previous listening state unchanged.</summary>
+    [JsonPropertyName("hostListening")] public bool? HostListening { get; init; }
 }

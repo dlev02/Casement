@@ -42,6 +42,7 @@ struct DeviceListScreen: View {
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .top) { TailscaleBanner() }
             .deviceActionPresentations(actions)
+            .whatsNewPresentation(actions: actions, sessionIsOpen: selectedDevice != nil)
             .task {
                 if selectedDevice == nil, let host = ClientOptions.takeAutoConnectHost() {
                     let device = ClientOptions.savedDevice(host, in: store.devices)
@@ -255,6 +256,16 @@ final class DeviceActions {
     /// Trackpad & Keyboard: this device as the computer's trackpad and keyboard, with no picture.
     var inputOnlyDevice: SavedDevice?
     var windowDevice: SavedDevice?
+
+    /// A sheet, picker, question or session of the list's own is up (or about to be).
+    var isPresenting: Bool {
+        #if os(iOS)
+        if showSendPhotos { return true }
+        #endif
+        return showAddDevice || showSettings || showTailscaleDevices || showSendFiles
+            || [infoDevice, editingDevice, coverDevice, deviceToDelete, deviceToLogIn, transfersDevice,
+                inputOnlyDevice, windowDevice, connectDevice].contains { $0 != nil }
+    }
 
     func openWindow(on device: SavedDevice) {
         guard device.platform == .macOS else { return }

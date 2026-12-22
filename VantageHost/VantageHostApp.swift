@@ -52,6 +52,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.start()
         HostNotifications.shared.install()
+        if !HostOptions.shared.syntheticCapture { VirtualMicOutput.shared.monitor.recoverAfterLaunch() }
         ParakeetModel.shared.start() // Warms the built-in engine only if the user turned it on.
         HostUpdater.shared.start(controller: controller)
         HostDiagnostics.runLaunchRequests(controller: controller)
@@ -186,6 +187,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         ScreenCurtain.shared.hostWillQuit()
+        if !HostOptions.shared.syntheticCapture { VirtualMicOutput.shared.monitor.hostWillQuit() }
         GuestSharing.shared.stop()
         controller.stop()
     }

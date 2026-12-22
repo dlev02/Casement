@@ -163,8 +163,8 @@ enum ClientDiagnostics {
             parts.append(device.hostPublicKey == nil ? "identity not yet saved" : "identity saved")
             if device.homeAddress != nil { parts.append("home address saved") }
             if let quality = device.quality { parts.append("quality \(quality.rawValue)") }
-            if let fit = device.useVirtualDisplay { parts.append("fit display \(fit ? "on" : "off")") }
-            if device.playMacAudio == true { parts.append("sound on") }
+            parts.append("fit display \(device.fitsDisplay(on: device.platform) ? "on" : "off")")
+            parts.append("sound \(device.playsAudio ? "on" : "off")")
             if device.curtain == true { parts.append("curtain on") }
             return parts.joined(separator: ", ")
         }

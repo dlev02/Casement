@@ -78,6 +78,10 @@ public sealed class HostSessionCore
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
     private int _captureGeneration; // frames and stops can both arrive after a replacement starts
     private int _desktopRevision;
+    private IReadOnlyList<DisplayInfo>? _initialDisplays;
+    private long _listedAt;
+    // Remains set through teardown until SessionEnded removes this session from the listener.
+    internal bool OwnsScreen { get; private set; }
     private ICaptureStream? _capture;
     private VideoPipeline? _video; // frames from _capture to the wire; made and dropped with it
     private ulong _nextSequence; // videoFrame numbering continues across captures
@@ -272,35 +276,57 @@ public sealed class HostSessionCore
                 _log.LogInformation("input-only session for {Client}", hello.ClientName);
                 return true;
             default:
-                // One screen at a time: another device's screen session hands over to this one and
-                // finishes tearing down first, so a display it fitted is back before this one looks.
-                await _listener.TakeOverScreenAsync(this, hello.ClientName, hello.DeviceModel).ConfigureAwait(false);
-                // A sleeping display may list nothing, so wake it before looking.
-                if (_env.Status.Current.IsDisplayAsleep) await WakeDisplayForStreamingAsync().ConfigureAwait(false);
-                var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
-                _clientTakesFiles = admission.ClientTakesFiles;
-                _clientTakesAudio = admission.ClientTakesAudio;
-                _clientTakesLiveMic = admission.ClientTakesLiveMic && _env.LiveMic is not null;
-                var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
-                State = SessionState.Streaming;
-                ConnectedAt = _env.Time.GetUtcNow();
-                await _connection.SendAsync(admission.Accept(SessionKind.Screen, sessionToken, displays)).ConfigureAwait(false);
-                _log.LogInformation("client authenticated: {Client}", hello.ClientName);
-                // A curtain left up by a session that ended: this one takes it on and can lower it.
-                if (admission.ClientKnowsCurtain && _env.Curtain?.Adopt(Id, _connection.Post) == true)
-                    _connection.Post(new CurtainStatus { IsUp = true });
-                if (_clientTakesLiveMic && _env.LiveMic is { } liveMic)
+                await _listener.ScreenAdmission.WaitAsync(deadline).ConfigureAwait(false);
+                try
                 {
-                    liveMic.Subscribe(Id, status => _queue.Post(() =>
-                    {
-                        if (State != SessionState.Streaming) return;
-                        if (status.State != LiveMicState.Active) _activeLiveMicStreamId = null;
-                        _connection.Post(status);
-                    }));
-                    _liveMicSubscribed = true;
-                    _connection.Post(liveMic.Status(Id));
+                    if (_connection.IsClosed) return false;
+                    await AdmitScreenAsync(hello, admission).ConfigureAwait(false);
+                    return true;
                 }
-                return true;
+                finally { _listener.ScreenAdmission.Release(); }
+        }
+    }
+
+    private async Task AdmitScreenAsync(Hello hello, SessionAdmission admission)
+    {
+        // One screen at a time: another device's screen session hands over to this one and
+        // finishes tearing down first, so a display it fitted is back before this one looks.
+        await _listener.TakeOverScreenAsync(this, hello.ClientName, hello.DeviceModel).ConfigureAwait(false);
+        // A sleeping display may list nothing, so wake it before looking.
+        if (_env.Status.Current.IsDisplayAsleep) await WakeDisplayForStreamingAsync().ConfigureAwait(false);
+        _desktopRevision = _env.Status.Current.DesktopRevision;
+        var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
+        _initialDisplays = displays;
+        _listedAt = _env.Time.GetTimestamp();
+        OwnsScreen = true;
+        _clientTakesFiles = admission.ClientTakesFiles;
+        _clientTakesAudio = admission.ClientTakesAudio;
+        _clientTakesLiveMic = admission.ClientTakesLiveMic && _env.LiveMic is not null;
+        var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
+        State = SessionState.Streaming;
+        ConnectedAt = _env.Time.GetUtcNow();
+        await _connection.SendAsync(admission.Accept(SessionKind.Screen, sessionToken, displays)).ConfigureAwait(false);
+        _log.LogInformation("client authenticated: {Client}", hello.ClientName);
+        // A curtain left up by a session that ended: this one takes it on and can lower it.
+        if (admission.ClientKnowsCurtain && _env.Curtain?.Adopt(Id, _connection.Post) == true)
+            _connection.Post(new CurtainStatus { IsUp = true });
+        if (_clientTakesLiveMic && _env.LiveMic is { } liveMic)
+        {
+            liveMic.Subscribe(Id, status => _queue.Post(() =>
+            {
+                if (State != SessionState.Streaming) return;
+                // A monitor sample can wait behind a Start or Stop on this queue.
+                if (status.State == LiveMicState.Active && status.StreamId != _activeLiveMicStreamId) return;
+                if (status.State != LiveMicState.Active && _activeLiveMicStreamId is not null)
+                {
+                    var current = liveMic.Status(Id);
+                    if (current.State == LiveMicState.Active) status = current;
+                    else _activeLiveMicStreamId = null;
+                }
+                PostLiveMicStatus(status);
+            }));
+            _liveMicSubscribed = true;
+            PostLiveMicStatus(liveMic.Status(Id));
         }
     }
 
@@ -341,6 +367,8 @@ public sealed class HostSessionCore
                     _log.LogInformation("skipping unknown kind {Kind} ({Length} bytes)", unknown.RawKind, unknown.Length);
                     continue;
                 case UndecodableMessage bad:
+                    if (bad.MessageKind == MessageKind.TouchEvent && State == SessionState.Streaming)
+                        await _queue.RunAsync(() => HandleAsync(new TouchEvent { Contacts = [] })).ConfigureAwait(false);
                     if (undecodable++ < 5) _log.LogError("dropping a {Kind} that didn't decode: {Error}", bad.MessageKind, bad.Error.Message);
                     continue;
                 case PointerEvent move when PointerMoveCoalescer.IsCoalescable(move.Action):
@@ -371,7 +399,14 @@ public sealed class HostSessionCore
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
-                if (_connection.IsClosed) return; // the client went away mid-message
+                if (_connection.IsClosed)
+                {
+                    // Sending a response failed after FIN. The reader may already have queued
+                    // the goodbye behind this message. Don't execute any more input.
+                    while (_connection.TryReceive(out var pending))
+                        if (pending is DisconnectMessage) _saidGoodbye = true;
+                    return;
+                }
                 _log.LogError("handling {Kind} failed: {Error}", message.Kind, error.Message);
             }
         }
@@ -400,7 +435,7 @@ public sealed class HostSessionCore
     private async Task HandleAsync(IMessage message)
     {
         FlushPendingPointerMove();
-        if (State == SessionState.InputOnly && message is SelectDisplay or AudioRequest or CurtainRequest
+        if (State == SessionState.InputOnly && message is SelectDisplay or AudioRequest or CurtainRequest or TouchEvent
             or LiveMicControl or LiveMicAudio or QualityFeedback or RequestKeyframe or ViewportChanged or WindowOptions)
         {
             return;
@@ -558,6 +593,7 @@ public sealed class HostSessionCore
     {
         var lifting = touch.Contacts.All(c => c.Phase is TouchPhase.Up or TouchPhase.Cancel);
         if (AdmitsInput(lifting)) _input?.Touch(touch);
+        else _input?.Touch(new TouchEvent { Contacts = [] }); // a blocked mixed frame may contain lifts
     }
 
     private void HandleWindowOptions(WindowOptions options)
@@ -774,8 +810,13 @@ public sealed class HostSessionCore
         var began = _env.Time.GetTimestamp();
         await StopCaptureAsync().ConfigureAwait(false);
         if (_captureFailsUntil is { } until && _env.Time.GetUtcNow() < until) throw new CaptureUnavailableException("capture fails on purpose (--capture-fails-for)");
-        _desktopRevision = _env.Status.Current.DesktopRevision;
-        var chosen = await _display.ChooseAsync(select).ConfigureAwait(false);
+        var revision = _env.Status.Current.DesktopRevision;
+        var initial = _initialDisplays;
+        _initialDisplays = null; // retries, mode changes and later selections always enumerate again
+        if (revision != _desktopRevision || _env.Time.GetElapsedTime(_listedAt) > TimeSpan.FromSeconds(1))
+            initial = null;
+        _desktopRevision = revision;
+        var chosen = await _display.ChooseAsync(select, initial).ConfigureAwait(false);
         // The display's own refresh rate (after any fitting) bounds it: a 60 Hz mode can't give 120 different frames.
         var fps = AdaptiveController.FpsCap(select.TargetFPS, chosen.RefreshRate);
         var hello = _hello!;
@@ -981,6 +1022,7 @@ public sealed class HostSessionCore
                 _input?.ReleaseAll();
                 break;
             case HostCommand.RefreshDisplays:
+                _initialDisplays = null;
                 var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
                 _connection.Post(new DisplayList { Displays = displays });
                 break;
@@ -1041,7 +1083,7 @@ public sealed class HostSessionCore
         if (now.IsScreenLocked && _activeLiveMicStreamId is not null)
             StopLiveMic(notify: true, LiveMicState.Unavailable, "The PC locked, so Live Mic stopped.");
         else if (wasLocked && !now.IsScreenLocked && _clientTakesLiveMic && _env.LiveMic is { } liveMic && _activeLiveMicStreamId is null)
-            _connection.Post(liveMic.Status(Id));
+            PostLiveMicStatus(liveMic.Status(Id));
         var desktopChanged = now.DesktopRevision != _desktopRevision ||
             (_lastStatus is { IsSecureInputActive: true } && !now.IsSecureDesktop && !now.IsScreenLocked) ||
             (wasLocked && !now.IsScreenLocked);
@@ -1178,6 +1220,13 @@ public sealed class HostSessionCore
 
     // MARK: Live microphone passthrough
 
+    private void PostLiveMicStatus(LiveMicStatus status)
+    {
+        if (status.HostListening == true && _env.Status.Current.IsScreenLocked)
+            status = status with { HostListening = false };
+        _connection.Post(status);
+    }
+
     private void HandleLiveMicControl(LiveMicControl control)
     {
         if (State != SessionState.Streaming || !_clientTakesLiveMic || _env.LiveMic is not { } liveMic) return;
@@ -1201,7 +1250,7 @@ public sealed class HostSessionCore
             case LiveMicAction.Stop:
                 liveMic.Stop(control.StreamId, Id);
                 if (_activeLiveMicStreamId == control.StreamId) _activeLiveMicStreamId = null;
-                _connection.Post(liveMic.Status(Id));
+                PostLiveMicStatus(liveMic.Status(Id));
                 break;
         }
     }
@@ -1323,7 +1372,6 @@ public sealed class HostSessionCore
                 {
                     _liveMicSubscribed = false;
                     _activeLiveMicStreamId = null;
-                    _env.LiveMic?.Unsubscribe(Id);
                     _env.LiveMic?.SessionEnded(Id);
                 }
                 _env.Curtain?.SessionEnded(Id);

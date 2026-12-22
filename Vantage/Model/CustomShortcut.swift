@@ -67,6 +67,15 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
         CustomShortcut(name: "", keyCode: noKey, modifiers: [], scope: scope, madeFor: platform)
     }
 
+    /// Ready-made shortcuts offered in Settings → Controls → Shortcuts, opened in the editor so
+    /// anyone who remapped an app's default keys can adjust them before saving.
+    static func suggestedPresets(for platform: HostPlatform?) -> [CustomShortcut] {
+        [
+            CustomShortcut(name: "Skydive", symbol: "waveform", keyCode: 0x31, modifiers: .control,
+                           scope: .everyApp, madeFor: platform),
+        ]
+    }
+
     var hasKey: Bool { keyCode != Self.noKey }
 
     /// "⇧⌘T" for a Mac, "Ctrl+Shift+T" for a PC.

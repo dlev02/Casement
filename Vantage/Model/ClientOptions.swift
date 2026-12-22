@@ -208,6 +208,8 @@ enum DebugScreen: String, Identifiable {
     case transfers
     /// Settings › Help › Report a Problem (with `-VantageWriteReport 1` it also writes the report to tmp/Report).
     case report
+    /// Settings › What's New, the whole update log (`-VantageWhatsNew` shows the sheet after an update).
+    case whatsNew
     /// The other Settings pages, and the Edit sheet for the first saved Mac.
     case appearance, connection, dictation, externalDisplay, editMac
     /// The pairing prompt over black, for a Mac (`pairing`) and a PC (`pairingPC`).

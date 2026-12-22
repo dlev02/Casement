@@ -84,6 +84,7 @@ struct MacCommands: Commands {
             if !MacWindowLaunch.isWindowProcess {
                 Button("Set Up a Computer…") { showDeviceList { FirstRun.shared.showSetup() } }
             }
+            Button("What's New") { openWindow(id: MacWhatsNewWindow.sceneID) }
             Button("Report a Problem…") { openWindow(id: MacReportWindow.sceneID) }
         }
     }

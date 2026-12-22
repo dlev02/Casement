@@ -117,6 +117,8 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 80–84 | fileOffer/Accept/Complete/Result/Cancel | JSON | both, file channel only | handle and send |
 | 85 | windowRequest | JSON | C→H | Mac window sessions only, ignore |
 | 86 | windowList | JSON | H→C | Mac window sessions only, never send |
+| 89 | liveMicControl | JSON | C→H | handle when `liveMic` is advertised: start or stop one stream |
+| 90 | liveMicStatus | JSON | H→C | send at sign-in to a client with `features.liveMic`, in answer to `liveMicControl` and when it changes; `hostListening` (an app is using the virtual microphone) is optional and only a Mac sends it |
 | 100 | videoFrame | bin | H→C | send |
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |
 | 102 | audioPacket | bin | H→C | send while audio is on (§9.5) |
@@ -127,6 +129,7 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 122 | keyEvent | bin | C→H | handle |
 | 123 | micAudio | bin | C→H | gated; ignore |
 | 124 | fileChunkToHost | bin | C→H, file channel | handle |
+| 127 | liveMicAudio | bin | C→H | handle while a stream is active |
 
 **Unknown kinds.** Swift hosts and clients drop the connection. That is why every new kind is gated
 on a capability in `Hello.features` or `HostCapabilities`. The Windows host is more tolerant: if the
