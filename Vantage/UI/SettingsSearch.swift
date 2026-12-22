@@ -298,7 +298,7 @@ extension SettingsSearchItem {
             ]
         }
         if Haptics.isSupported {
-            items += [.init("Haptics", .controls, keywords: "vibration feedback taps")]
+            items += [.init("Haptics", .controls, keywords: "vibration feedback taps trackpad click")]
         }
         if UIDevice.current.userInterfaceIdiom == .phone {
             items += [.init("Set Up a Mouse on iPhone", .controls, section: "Mouse", keywords: "assistivetouch bluetooth")]

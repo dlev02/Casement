@@ -120,9 +120,11 @@ final class ViewHaptics {
     /// Nil where haptics can't play (iPad), so nothing is created there.
     private let light: UIImpactFeedbackGenerator?
     private let medium: UIImpactFeedbackGenerator?
+    private let rigid: UIImpactFeedbackGenerator?
 
-    init(view: UIView) {
+    init(view: UIView, trackpad: Bool) {
         let supported = Haptics.isSupported
+        rigid = supported && trackpad ? UIImpactFeedbackGenerator(style: .rigid, view: view) : nil
         light = supported ? UIImpactFeedbackGenerator(style: .light, view: view) : nil
         medium = supported ? UIImpactFeedbackGenerator(style: .medium, view: view) : nil
     }
@@ -132,17 +134,22 @@ final class ViewHaptics {
         guard Haptics.isEnabled else { return }
         light?.prepare()
         medium?.prepare()
+        rigid?.prepare()
     }
 
     func play(_ haptic: Haptic, at location: CGPoint) {
         guard Haptics.isEnabled else { return }
         Haptics.record(haptic)
         let style = haptic.impactStyle
-        let generator = style.style == .light ? light : medium
+        let generator = switch style.style {
+        case .rigid: rigid
+        case .light: light
+        default: medium
+        }
         generator?.impactOccurred(intensity: style.intensity, at: location)
     }
     #else
-    init(view: AnyObject) {}
+    init(view: AnyObject, trackpad: Bool) {}
     func prepare() {}
     func play(_ haptic: Haptic, at location: CGPoint) {}
     #endif
@@ -159,6 +166,7 @@ extension Haptic {
         case .stop: .impact(weight: .light, intensity: 0.7)
         case .snap: .impact(weight: .medium, intensity: 0.6)
         case .press: .impact(weight: .medium, intensity: 0.8)
+        case .trackpadClick: .impact(flexibility: .rigid, intensity: 0.4)
         case .secondaryClick: .impact(weight: .light, intensity: 0.6)
         case .bringForward: .impact(weight: .light, intensity: 0.5)
         case .agentNeedsYou: .impact(weight: .medium, intensity: 1)
@@ -186,6 +194,7 @@ extension Haptic {
         case .stop: (.light, 0.7)
         case .snap: (.medium, 0.6)
         case .press: (.medium, 0.8)
+        case .trackpadClick: (.rigid, 0.4)
         case .secondaryClick: (.light, 0.6)
         case .bringForward: (.light, 0.5)
         case .agentNeedsYou: (.medium, 1)

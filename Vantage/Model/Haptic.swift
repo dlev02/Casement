@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Haptics confirm what the eye can't: a gesture that was recognized, a state that changed under
 /// the thumb, an outcome that happened out of sight. Pointer movement, scrolling, typing (but for
-/// the on-screen Mac keyboard's `.keyPress`), and plain taps never buzz.
+/// the on-screen Mac keyboard's `.keyPress`), and taps on the picture never buzz.
 nonisolated enum Haptic: Equatable, Sendable {
     /// A sticky modifier (or similar latch) turned on.
     case latch
@@ -19,6 +19,8 @@ nonisolated enum Haptic: Equatable, Sendable {
     case snap
     /// A touch gesture became a mouse press: a long press grabbed (Direct Touch) or clicked.
     case press
+    /// A finger tapped the dedicated trackpad to click.
+    case trackpadClick
     /// A multi-finger tap (or a held finger, with Touch and Hold set so) became a right- or middle-click.
     case secondaryClick
     /// An app on the computer was brought to the front from the Apps rail.

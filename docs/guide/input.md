@@ -380,7 +380,9 @@ the grant and target after any Accessibility call that can block.
   shows `TabletopDeck` full screen (trackpad, on-screen keyboard, or both; the strip on top), which
   also works as an iPhone companion input device while watching the computer on an iPad. Its
   `TrackpadSurface` takes the hardware keyboard, and `InputController.relativeOnly` sends `moveBy`
-  with `acceleratedGain` (sensitivity up to 4× for fast flicks). An iPad's mouse drives it through
+  with `acceleratedGain` (sensitivity up to 4× for fast flicks). Only a single finger tapping
+  to click on `TrackpadSurface` triggers `.trackpadClick` in `handleTap`. The iPhone's Haptics
+  setting gates it. Movement, scrolling, taps on the picture and hardware clicks stay quiet. An iPad's mouse drives it through
   pointer lock (above); its own Magic Keyboard trackpad too, as far as GameController reports one.
 - **System Keyboard in `TabletopDeck`** (`TabletopKeyboardStyle`, `vantage.tabletopKeyboardStyle`):
   defaults to **System Keyboard** on a portrait compact screen (portrait iPhone) and **Mac Keys**

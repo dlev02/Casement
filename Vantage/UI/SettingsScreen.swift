@@ -274,7 +274,7 @@ struct ControlSettings: View {
                         .accessibilityIdentifier("settings.haptics")
                         .settingsAnchor("Haptics")
                 } footer: {
-                    Text("Light taps for held keys, the on-screen Mac keyboard, dictation, moving the control strip and dropped connections.")
+                    Text("Light taps for trackpad clicks, held keys, the on-screen Mac keyboard, dictation, moving the control strip and dropped connections.")
                 }
             }
 

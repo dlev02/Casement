@@ -886,7 +886,8 @@ before showing a picture. A browser link opens directly in a browser and needs n
   new in Haptic? }` (SwiftUI `sensoryFeedback`); from a callback `Haptics.play(_:)` (e.g. a file
   received or sent: `Haptics.play(.success)`, a transfer failing: `.error`); from a UIKit view
   `ViewHaptics` (location-aware, `prepare()` on touch down). Never for pointer motion, scrolling,
-  typing, plain taps/clicks, or real mouse/trackpad clicks. Settings → Controls → Haptics
+  ordinary typing, taps on the picture, or real mouse/trackpad clicks. A one-finger tap to
+  click on the dedicated trackpad plays `.trackpadClick` (rigid, intensity 0.4). Settings → Controls → Haptics
   (`vantage.haptics`, on by default, shown on iPhone only); iPhone's System Haptics switch still
   wins. iPad has no Taptic Engine: the modifiers add nothing and no generators are made there;
   visionOS compiles them out. Debug: `-VantageForceHaptics 1` treats an iPad as capable,
