@@ -84,13 +84,19 @@ final class InputController {
     /// Worked out from both sizes on every use: the display size usually arrives after the
     /// view's first layout, and a rect stored at layout time kept the default display's shape.
     var pointerMapping: PointerMapping {
-        PointerMapping(displaySize: displayPointSize, viewSize: viewSize, area: pictureArea, alignsTop: pictureAlignsTop, panY: picturePanY)
+        PointerMapping(displaySize: displayPointSize, viewSize: viewSize, area: pictureArea,
+                       alignsTop: pictureAlignsTop, panY: picturePanY, focusRect: pictureFocusRect)
     }
     /// Where the layout puts the picture (`PictureLayout`), and how far it's moved up to keep the
     /// pointer above the keyboard; the view sets these as it lays the picture out.
     var pictureArea: CGRect?
     var pictureAlignsTop = false
     var picturePanY: CGFloat = 0
+    /// Optional normalized `[0, 1] × [0, 1]` focus rect (Prompt Loupe, manual zoom, or App Mode).
+    var pictureFocusRect: CGRect? {
+        didSet { if pictureFocusRect != oldValue { onFocusRectChange?() } }
+    }
+    var onFocusRectChange: (() -> Void)?
     /// What the keyboard and the controls leave in sight (`PictureLayout.visible`), set with the area.
     var pictureVisible: CGRect?
     /// Where the person put the picture with the minimap; nil while it follows the pointer

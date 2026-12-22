@@ -13,6 +13,9 @@ struct RemoteSessionScreen: View {
     /// Trackpad & Keyboard: the computer's input, with no picture.
     var inputOnly = false
     var window = false
+    /// When set on a desktop session, opens directly in native App Mode following this app.
+    var initialAppBundleID: String? = nil
+    var initialAppName: String? = nil
     @Environment(DeviceStore.self) private var store
     @State private var model: ScreenSessionModel?
 
@@ -22,8 +25,23 @@ struct RemoteSessionScreen: View {
         } else {
             placeholder.onAppear {
                 // Takes this computer's shared `FileLink`, so files keep moving after the screen closes.
-                model = ScreenSessionModel(device: device, store: store, fileLink: FileTransferCenter.shared.link(for: device),
-                                           inputOnly: inputOnly, window: window)
+                let created = ScreenSessionModel(device: device, store: store, fileLink: FileTransferCenter.shared.link(for: device),
+                                                 inputOnly: inputOnly, window: window,
+                                                 initialAppBundleID: initialAppBundleID, initialAppName: initialAppName)
+                #if os(iOS)
+                if !created.isWindowSession && !created.isInputOnly {
+                    VisibleSessionCover.setAppModeHandler(owner: ObjectIdentifier(created)) { [weak created] bundleID, appName in
+                        guard let created, !created.isWindowSession, !created.isInputOnly else { return false }
+                        if let bundleID {
+                            return created.switchToApp(bundleID: bundleID, name: appName)
+                        } else {
+                            created.exitAppMode()
+                            return true
+                        }
+                    }
+                }
+                #endif
+                model = created
             }
         }
     }
@@ -93,6 +111,9 @@ struct RemoteSessionLayout: View {
     /// argument domain (`-vantage.toolbarDock bottomLeft`), which outranks every write, so an
     /// `@AppStorage` strip could never move or collapse during such a launch.
     @State private var toolbarCollapsed = UserDefaults.standard.bool(forKey: "vantage.toolbarCollapsed")
+    /// Saved collapse state captured when App Mode temporarily auto-collapses the strip, so exiting
+    /// App Mode restores the user's prior state without overwriting `vantage.toolbarCollapsed`.
+    @State private var savedCollapsedBeforeAppMode: Bool?
     @State private var toolbarDock = ToolbarDock(rawValue: UserDefaults.standard.string(forKey: "vantage.toolbarDock") ?? "") ?? .bottomLeft
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -195,6 +216,14 @@ struct RemoteSessionLayout: View {
             model?.performWindowButtonAction(action)
         }
         picture.pictureLayout = pictureLayout
+        picture.pictureFocusRect = model.activePictureFocusRect
+        picture.isSelectingManualFocus = model.promptLoupe.isSelectingManualArea
+        picture.onManualFocusTap = model.promptLoupe.isSelectingManualArea ? { [weak model] displayPoint in
+            model?.applyManualFocus(at: displayPoint)
+        } : nil
+        picture.onGestureActiveChange = { [weak model] active in
+            model?.setGestureActive(active)
+        }
         #endif
         return picture
     }
@@ -209,7 +238,7 @@ struct RemoteSessionLayout: View {
                 .overlay { pictureCover }
                 .overlay { AgentPointers(agents: model.agents, mapping: model.input.pointerMapping, displayID: session.activeConfig?.display.id) }
                 .overlay {
-                    if let bubble = model.trafficLightsBubble {
+                    if let bubble = model.trafficLightsBubble, !model.promptLoupe.isActive {
                         TrafficLightsBubble(state: bubble) { action in
                             model.performWindowButtonAction(action)
                         }
@@ -335,14 +364,28 @@ struct RemoteSessionLayout: View {
                             .padding(.top, 12)
                             .transition(bannerTransition)
                     }
-                    if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically {
+                    if model.isLive, let status = shownHostStatus, !model.isUnlockingAutomatically,
+                       !model.promptLoupe.isActive, !model.promptLoupe.isSelectingManualArea {
                         HostStatusBanner(status: status, host: host, offer: model.unlockOffer,
                                          typingState: model.screenSharingTyping, onUnlock: { model.typePassword() },
-                                         onEscape: model.canSendEscapeToHiddenWindow ? { model.sendEscapeToHiddenWindow() } : nil)
+                                         onEscape: model.canSendEscapeToHiddenWindow ? { model.sendEscapeToHiddenWindow() } : nil,
+                                         onFocusPrompt: (model.promptLoupe.hasActivePrompt && status.isSecureInputActive && !status.isScreenLocked && externalScreen == nil) ? { model.focusActivePrompt() } : nil)
                             .padding(.top, 12)
                             .padding(.horizontal, 12)
                             .transition(bannerTransition)
                     }
+                    #if os(iOS)
+                    if model.isLive, model.promptLoupe.isSelectingManualArea {
+                        ManualFocusBanner(onCancel: { model.cancelManualFocus() })
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                    } else if model.isLive, model.promptLoupe.hasActivePrompt,
+                              !model.promptLoupe.isActive, shownHostStatus == nil {
+                        PromptFocusPill(totalCount: model.promptLoupe.totalCount, onFocus: { model.focusActivePrompt() })
+                            .padding(.top, 12)
+                            .transition(bannerTransition)
+                    }
+                    #endif
                     if model.agents.isBannerShown && model.isConnected && !showsAgentBannerOnDeck {
                         AgentBanner(agents: model.agents, host: host)
                             .padding(.top, 8)
@@ -364,6 +407,11 @@ struct RemoteSessionLayout: View {
                             .transition(bannerTransition)
                     } else if let screenSharingTyping = model.screenSharingTyping, shownHostStatus == nil {
                         ScreenSharingTypingBadge(state: screenSharingTyping)
+                            .padding(.top, 8)
+                            .transition(bannerTransition)
+                    }
+                    if let appModeNotice = model.appModeNotice.value {
+                        MacAudioNotice(message: appModeNotice, symbol: "app.dashed")
                             .padding(.top, 8)
                             .transition(bannerTransition)
                     }
@@ -425,6 +473,26 @@ struct RemoteSessionLayout: View {
             }
             #else
             #if os(iOS)
+            if model.isLive, model.isAppMode,
+               let state = model.appFocusSnapshot?.state,
+               state == .noWindow || state == .notInstalled {
+                AppModeStatusCard(
+                    appName: model.activeAppDisplayName ?? "App",
+                    deviceName: device.name,
+                    state: state,
+                    onReopen: { model.reopenActiveApp() },
+                    onFullDesktop: { model.exitAppMode() }
+                )
+                .padding(24)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+            }
+            if model.isLive, model.promptLoupe.isActive, !model.isSelectingText, externalScreen == nil {
+                PromptLoupeBar(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, max(16, tabletop != nil ? 12 : screenInsets.bottom) + belowPicture)
+                    .padding(.horizontal, 16)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
             if model.apps.isRailOpen { appsRailDismissLayer }
             if showsFloatingSessionPanel { sessionPanelDismissLayer }
             if model.isLive, !model.isChoosingWindow, let tabletop, !model.isInputOnly {
@@ -470,6 +538,7 @@ struct RemoteSessionLayout: View {
         #endif
         .animation(.smooth(duration: 0.35), value: model.isLive)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.isSelectingText)
+        .modifier(SessionOverlayAnimations(model: model, reduceMotion: reduceMotion))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: model.logInOffer.offer)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3), value: ScreenSharingLogIn.shared.progress(for: device.id))
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.35), value: model.screenNote)
@@ -542,7 +611,21 @@ struct RemoteSessionLayout: View {
             model.panelNativeScaleChanged(scale)
         }
         #endif
-        .onChange(of: toolbarCollapsed) { _, value in UserDefaults.standard.set(value, forKey: "vantage.toolbarCollapsed") }
+        .onChange(of: model.appModeAutoCollapseRequest) { _, _ in
+            if savedCollapsedBeforeAppMode == nil {
+                savedCollapsedBeforeAppMode = toolbarCollapsed
+            }
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.08)) {
+                toolbarCollapsed = true
+            }
+        }
+        .onChange(of: model.isAppModeActive) { _, active in
+            guard !active, let prior = savedCollapsedBeforeAppMode else { return }
+            savedCollapsedBeforeAppMode = nil
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.08)) {
+                toolbarCollapsed = prior
+            }
+        }
         .onChange(of: toolbarDock) { _, value in UserDefaults.standard.set(value.rawValue, forKey: "vantage.toolbarDock") }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
         .onChange(of: model.isEnded) { _, ended in
@@ -666,8 +749,7 @@ struct RemoteSessionLayout: View {
                 .presentationDragIndicator(.visible)
         }
         #endif
-        .alert("Couldn't Type the Password", isPresented: Binding(get: { model.screenSharingError != nil },
-                                                                set: { if !$0 { model.screenSharingError = nil } })) {
+        .alert("Couldn't Type the Password", isPresented: screenSharingErrorPresented) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.screenSharingError ?? "")
@@ -675,7 +757,12 @@ struct RemoteSessionLayout: View {
         .task(id: screenSize != nil) {
             if let viewport = measuredViewport { model.start(viewport: viewport, panelNativeScale: effectivePanelNativeScale) }
         }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            #if os(iOS)
+            VisibleSessionCover.clearAppModeHandler(owner: ObjectIdentifier(model))
+            #endif
+            model.stop()
+        }
     }
 
     /// The screen's size and safe area, read from a view that always takes exactly the space it's
@@ -685,6 +772,10 @@ struct RemoteSessionLayout: View {
     /// first touch of a new install's first session clicked well outside the picture. The picture
     /// fills the whole screen, under the safe area, so the viewport the host fits to is that size
     /// too (an iPhone Duo's side bar and camera make the insets uneven).
+    private var screenSharingErrorPresented: Binding<Bool> {
+        Binding(get: { model.screenSharingError != nil }, set: { if !$0 { model.screenSharingError = nil } })
+    }
+
     private var screenGeometry: some View {
         Color.clear
             .onGeometryChange(for: EdgeInsets.self) { proxy in
@@ -723,9 +814,17 @@ struct RemoteSessionLayout: View {
         controlStrip(entries: model.stripEntries)
     }
 
+    private var toolbarCollapsedBinding: Binding<Bool> {
+        Binding(get: { toolbarCollapsed }, set: { value in
+            savedCollapsedBeforeAppMode = nil
+            toolbarCollapsed = value
+            UserDefaults.standard.set(value, forKey: "vantage.toolbarCollapsed")
+        })
+    }
+
     private func controlStrip(entries: [StripEntry], showsCollapseButton: Bool = true) -> some View {
         ControlStrip(
-            isCollapsed: $toolbarCollapsed,
+            isCollapsed: toolbarCollapsedBinding,
             dock: $toolbarDock,
             stickyModifiers: $model.stickyModifiers,
             touchMode: $model.touchMode,
@@ -938,6 +1037,7 @@ struct RemoteSessionLayout: View {
         model.isLive && tabletop == nil && !model.isInputOnly && externalScreen == nil
             && (!model.areControlsHidden || model.dictation.isActive)
             && !showsSessionSheet && !model.isSelectingText
+            && !model.promptLoupe.isActive && !model.promptLoupe.isSelectingManualArea
         #endif
     }
 
@@ -1168,6 +1268,20 @@ struct RemoteSessionLayout: View {
                          },
                          onHide: { model.apps.hide($0) },
                          onQuit: { model.apps.quit($0) },
+                         isPinned: { app in
+                             guard let bundleID = app.bundleID else { return false }
+                             return PinnedAppsStore.shared.isPinned(deviceID: device.id, bundleID: bundleID)
+                         },
+                         onPin: model.canPinApps ? { app in
+                             guard let bundleID = app.bundleID else { return }
+                             if model.pinApp(bundleID: bundleID, name: app.name, iconID: app.iconID) != nil {
+                                 Haptics.play(.success)
+                             }
+                         } : nil,
+                         onUnpin: model.canPinApps ? { app in
+                             guard let bundleID = app.bundleID else { return }
+                             model.unpinApp(bundleID: bundleID)
+                         } : nil,
                          onDismiss: { model.apps.isRailOpen = false },
                          onClosed: { railPresented = false })
                     .frame(width: placement.frame.width, height: placement.frame.height)
@@ -1229,7 +1343,9 @@ struct RemoteSessionLayout: View {
                          if keyboardDownForPanel { keyboardDownForPanel = false } else { showKeyboard.toggle() }
                      },
                      onToggleControlsCollapsed: {
-                         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) { toolbarCollapsed.toggle() }
+                         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0)) {
+                             toolbarCollapsedBinding.wrappedValue.toggle()
+                         }
                      })
     }
 
@@ -1572,7 +1688,7 @@ struct RemoteSessionLayout: View {
         switch action {
         case .collapseControls:
             withAnimation(animation) {
-                if model.areControlsHidden { model.areControlsHidden = false } else { toolbarCollapsed.toggle() }
+                if model.areControlsHidden { model.areControlsHidden = false } else { toolbarCollapsedBinding.wrappedValue.toggle() }
             }
         case .hideControls:
             withAnimation(animation) { model.areControlsHidden.toggle() }
@@ -1581,6 +1697,18 @@ struct RemoteSessionLayout: View {
         case .none, .rightClick, .middleClick:
             break // handled where the pointer is
         }
+    }
+}
+
+private struct SessionOverlayAnimations: ViewModifier {
+    let model: ScreenSessionModel
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.promptLoupe.isActive)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.22), value: model.promptLoupe.isSelectingManualArea)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.appFocusSnapshot?.state)
     }
 }
 

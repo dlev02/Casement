@@ -289,16 +289,43 @@ private struct ExternalLockCover: View {
     }
 }
 
-/// Takes the external display's scene for Casement; every other scene is SwiftUI's own.
+/// Takes the external display's scene and Home Screen Quick Actions for Casement; every other scene
+/// keeps SwiftUI's own lifecycle while warm Quick Actions route through `MainWindowSceneDelegate`.
+final class MainWindowSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(ClientAppDelegate.handle(shortcutItem: shortcutItem))
+    }
+}
+
 final class ClientAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem {
+            Self.handle(shortcutItem: shortcut)
+        }
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
             ExternalDisplay.log.notice("Taking the connected display's scene")
             configuration.delegateClass = ExternalDisplaySceneDelegate.self
+        } else if connectingSceneSession.role == .windowApplication {
+            configuration.delegateClass = MainWindowSceneDelegate.self
         }
         return configuration
+    }
+
+    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(Self.handle(shortcutItem: shortcutItem))
+    }
+
+    @discardableResult
+    static func handle(shortcutItem: UIApplicationShortcutItem) -> Bool {
+        guard shortcutItem.type == PinnedAppsCatalog.quickActionType,
+              let raw = shortcutItem.userInfo?[PinnedAppsCatalog.quickActionPinIDKey] as? String,
+              let pinID = UUID(uuidString: raw) else { return false }
+        PendingConnection.shared.destination = .pinnedApp(pinID)
+        return true
     }
 }
 #endif

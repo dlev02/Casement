@@ -9,8 +9,11 @@ struct DeviceListScreen: View {
     @Binding var selectedDevice: SavedDevice?
     @Environment(\.scenePhase) private var scenePhase
     @State private var availability = HostAvailabilityStore()
+    @State private var homeScreenPin: PinnedMacApp?
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
+    private let pinnedApps = PinnedAppsStore.shared
     @State private var listWidth: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -42,12 +45,24 @@ struct DeviceListScreen: View {
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .top) { TailscaleBanner() }
             .deviceActionPresentations(actions)
+            #if os(iOS)
+            .sheet(item: $homeScreenPin) { pin in
+                AddAppToHomeScreenSheet(pin: pin)
+            }
+            #endif
             .whatsNewPresentation(actions: actions, sessionIsOpen: selectedDevice != nil)
             .task {
                 if selectedDevice == nil, let host = ClientOptions.takeAutoConnectHost() {
                     let device = ClientOptions.savedDevice(host, in: store.devices)
                     #if os(iOS)
-                    if ClientOptions.autoConnectWindow { actions.windowDevice = device }
+                    if let bundleID = ClientOptions.autoConnectAppBundleID, let device {
+                        if let pin = pinnedApps.pin(deviceID: device.id, deviceName: device.name, bundleID: bundleID,
+                                                    appName: bundleID.components(separatedBy: ".").last ?? bundleID) {
+                            PendingConnection.shared.destination = .pinnedApp(pin.id)
+                        } else {
+                            selectedDevice = device
+                        }
+                    } else if ClientOptions.autoConnectWindow { actions.windowDevice = device }
                     else if ClientOptions.autoConnectInputOnly { actions.inputOnlyDevice = device }
                     else { selectedDevice = device }
                     #else
@@ -81,6 +96,15 @@ struct DeviceListScreen: View {
 
     private var listView: some View {
         List {
+            #if os(iOS)
+            if !pinnedApps.pins.isEmpty && store.searchText.isEmpty {
+                Section("Pinned Apps") {
+                    pinnedAppsShelf
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+            }
+            #endif
             let devices = store.sortedDevices
             ForEach(devices) { device in
                 DeviceListItem(device: device, isFirst: device.id == devices.first?.id, isLast: device.id == devices.last?.id,
@@ -114,34 +138,118 @@ struct DeviceListScreen: View {
 
     private var gridView: some View {
         ScrollView {
-            LazyVGrid(columns: [gridColumn], spacing: gridColumn.spacing ?? 16) {
-                ForEach(store.sortedDevices) { device in
-                    DeviceCard(device: device, showsPicture: showsPictures, availability: status(of: device),
-                               isStale: availability.stale.contains(device.id),
-                               files: transfers.files(for: device.id),
-                               onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
-                               onSendFiles: { actions.sendFiles(to: device) },
-                               onSendPhotos: {
-                                   #if os(iOS)
-                                   actions.sendPhotos(to: device)
-                                   #endif
-                               },
-                               dropFiles: { transfers.link(for: device).files })
-                    .contextMenu { DeviceMenu(device: device, actions: actions) }
+            VStack(alignment: .leading, spacing: 20) {
+                #if os(iOS)
+                if !pinnedApps.pins.isEmpty && store.searchText.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Pinned Apps")
+                            .font(.headline)
+                            .padding(.horizontal, isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
+                        pinnedAppsShelf
+                            .padding(.horizontal, isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
+                    }
+                    .padding(.top, 12)
                 }
-                if store.searchText.isEmpty {
-                    AddComputerTile(actions: actions, showsPicture: showsPictures)
+                #endif
+                LazyVGrid(columns: [gridColumn], spacing: gridColumn.spacing ?? 16) {
+                    ForEach(store.sortedDevices) { device in
+                        DeviceCard(device: device, showsPicture: showsPictures, availability: status(of: device),
+                                   isStale: availability.stale.contains(device.id),
+                                   files: transfers.files(for: device.id),
+                                   onOpen: { selectedDevice = device }, onShowTransfers: { actions.transfersDevice = device },
+                                   onSendFiles: { actions.sendFiles(to: device) },
+                                   onSendPhotos: {
+                                       #if os(iOS)
+                                       actions.sendPhotos(to: device)
+                                       #endif
+                                   },
+                                   dropFiles: { transfers.link(for: device).files })
+                        .contextMenu { DeviceMenu(device: device, actions: actions) }
+                    }
+                    if store.searchText.isEmpty {
+                        AddComputerTile(actions: actions, showsPicture: showsPictures)
+                    }
                 }
+                .padding(isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
+                #if os(visionOS)
+                .padding(.horizontal, 8) // line the cards up with the window's toolbar and list insets
+                #endif
             }
-            .padding(isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
-            #if os(visionOS)
-            .padding(.horizontal, 8) // line the cards up with the window's toolbar and list insets
-            #endif
         }
         #if os(iOS)
         .background(Color(uiColor: .systemGroupedBackground))
         #endif
     }
+
+    #if os(iOS)
+    private var pinnedAppsShelf: some View {
+        let _ = pinnedApps.iconRevision
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(pinnedApps.pins) { pin in
+                    Button {
+                        PendingConnection.shared.destination = .pinnedApp(pin.id)
+                    } label: {
+                        VStack(spacing: 6) {
+                            pinnedAppIcon(for: pin.id, size: 56)
+                            Text(pin.appName)
+                                .font(.caption.weight(.medium))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(pin.deviceName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(minWidth: 76, maxWidth: dynamicTypeSize.isAccessibilitySize ? 180 : 104)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 4)
+                        .contentShape(.rect(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button { PendingConnection.shared.destination = .pinnedApp(pin.id) } label: {
+                            Label("Open", systemImage: "play.fill")
+                        }
+                        Button { homeScreenPin = pin } label: {
+                            Label("Add to Home Screen…", systemImage: "plus.square.on.square")
+                        }
+                        Divider()
+                        Button(role: .destructive) { pinnedApps.unpin(pin.id) } label: {
+                            Label("Unpin", systemImage: "pin.slash")
+                        }
+                    }
+                    .accessibilityLabel("\(pin.appName) on \(pin.deviceName)")
+                    .accessibilityIdentifier("deviceList.pinnedApp.\(pin.appName)")
+                }
+            }
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    @ViewBuilder private func pinnedAppIcon(for pinID: UUID, size: CGFloat) -> some View {
+        if let cgImage = pinnedApps.iconImage(for: pinID) {
+            Image(decorative: cgImage, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: size * 0.22, style: .continuous))
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                .fill(Color.accentColor.opacity(0.14))
+                .frame(width: size, height: size)
+                .overlay {
+                    Image(systemName: "app.fill")
+                        .font(.system(size: size * 0.48))
+                        .foregroundStyle(Color.accentColor)
+                }
+        }
+    }
+    #endif
 
     /// An upright phone shows one picture card across, big enough to read the name and see the
     /// picture (two across cut "Studio MacBook Pro" to "Studio MacB…"); a sideways phone fits two
@@ -358,12 +466,12 @@ private struct DeviceActionPresentations: ViewModifier {
             }
             #if os(iOS)
             // From UIKit, so an iPad's mouse can drive the computer through pointer lock (`SessionCover`).
-            .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false) { device in
+            .sessionCover(item: $actions.inputOnlyDevice, offersExternalDisplay: false, sessionKind: .trackpad) { device in
                 RemoteSessionScreen(device: device, inputOnly: true)
                     .environment(store)
                     .environment(reachability)
             }
-            .sessionCover(item: $actions.windowDevice, offersExternalDisplay: false) { device in
+            .sessionCover(item: $actions.windowDevice, offersExternalDisplay: false, sessionKind: .window) { device in
                 RemoteSessionScreen(device: device, window: true)
                     .environment(store)
                     .environment(reachability)

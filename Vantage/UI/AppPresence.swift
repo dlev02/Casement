@@ -178,7 +178,7 @@ final class AppPresence {
     /// on unlock, `followLock`).
     private func followConnectionRequests() {
         _ = withObservationTracking {
-            PendingConnection.shared.requestedMacID
+            PendingConnection.shared.destination
         } onChange: {
             Task { @MainActor in
                 AppPresence.shared.followConnectionRequests()
@@ -190,7 +190,7 @@ final class AppPresence {
     /// Once the pairing link's sheet has gone (Pair dismisses it), so the session under it isn't
     /// closed mid-animation.
     private func openRequestedComputer() {
-        guard PendingConnection.shared.requestedMacID != nil, !lock.isLocked else { return }
+        guard PendingConnection.shared.destination != nil, !lock.isLocked else { return }
         if pairingController != nil {
             opensAfterPairingSheet = true
             return

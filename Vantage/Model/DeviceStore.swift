@@ -45,6 +45,9 @@ final class DeviceStore {
     /// Macs removed here, so a copy syncing back from iCloud doesn't resurrect them.
     private var tombstones: [UUID: Date] = [:]
     private let tombstonesKey = "vantage.deletedDevices"
+    /// False if decoding the persisted device list failed, so we never prune pinned apps from an
+    /// incomplete or unreadable catalog.
+    private var didLoadAuthoritatively = true
     let cloud = CloudSync.shared
 
     init() {
@@ -114,6 +117,7 @@ final class DeviceStore {
             // Secrets this device kept under the old entry's id move to the one both now share.
             DeviceSecrets.fillIn(replacement.new, from: replacement.old)
             ComputerCoverStore.shared.move(from: replacement.old.id, to: replacement.new.id)
+            PinnedAppsStore.shared.migrateDevice(from: replacement.old.id, to: replacement.new.id, deviceName: replacement.new.name)
         }
         if result.devices != devices {
             devices = result.devices
@@ -202,6 +206,7 @@ final class DeviceStore {
     private func forgetOnThisDevice(_ id: UUID) {
         LastScreenStore.shared.remove(id)
         ComputerCoverStore.shared.remove(id)
+        PinnedAppsStore.shared.removePins(for: id)
         ConnectionHistory.remove(id)
         ConnectAtLaunch.set(false, for: id)
     }
@@ -385,8 +390,12 @@ final class DeviceStore {
                 if let id = UUID(uuidString: entry.key) { result[id] = Date(timeIntervalSince1970: entry.value) }
             }
         }
-        guard let data = defaults.data(forKey: defaultsKey),
-              var decoded = try? JSONDecoder().decode([SavedDevice].self, from: data) else {
+        guard let data = defaults.data(forKey: defaultsKey) else {
+            _ = ControlStripLayout.upgradeSavedLayouts(defaults: defaults, perMac: [])
+            return
+        }
+        guard var decoded = try? JSONDecoder().decode([SavedDevice].self, from: data) else {
+            didLoadAuthoritatively = false
             _ = ControlStripLayout.upgradeSavedLayouts(defaults: defaults, perMac: [])
             return
         }
@@ -418,6 +427,15 @@ final class DeviceStore {
         let previous = Set(DeviceCatalog.load().map(\.id))
         let macs = catalogMacs
         DeviceCatalog.save(macs)
+        let validIDs = Set(macs.map(\.id))
+        var canPrunePins = didLoadAuthoritatively
+        #if DEBUG
+        if ClientOptions.readOnlyDevices { canPrunePins = false }
+        #endif
+        if canPrunePins {
+            PinnedAppsStore.shared.prune(validDeviceIDs: validIDs)
+        }
+        PinnedAppsStore.shared.updateDeviceNames(Dictionary(uniqueKeysWithValues: macs.map { ($0.id, $0.name) }))
         WidgetCenter.shared.reloadTimelines(ofKind: DeviceCatalog.widgetKind)
         #if !os(visionOS) // no Control Center controls on visionOS
         ControlCenter.shared.reloadControls(ofKind: DeviceCatalog.controlKind)

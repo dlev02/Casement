@@ -26,6 +26,8 @@ struct SessionPanel: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var expanded: Set<MoreGroup> = []
+    @State private var isShowingAppSwitcher = false
+    @State private var pinForHomeScreen: PinnedMacApp?
     /// For the toggles' haptics: which way the last one went, and a count so two the same way both play.
     @State private var switched = ModifierTap()
 
@@ -72,6 +74,9 @@ struct SessionPanel: View {
         .accessibilityLabel("Session")
         .accessibilityIdentifier("session.panel")
         .accessibilityAction(.escape) { close() }
+        .sheet(item: $pinForHomeScreen) { pin in
+            AddAppToHomeScreenSheet(pin: pin)
+        }
     }
 
     private var content: some View {
@@ -84,11 +89,91 @@ struct SessionPanel: View {
 
     private var belowHeader: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if model.isAppMode { appModeControls }
             toggles
             if isOnDeck { keyboardStyleSection }
             if !model.isInputOnly { display }
             more
         }
+    }
+
+    private var appModeControls: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(get: { model.isPeekingMenuBar }, set: { _ in withAnimation(motion) { model.togglePeekMenuBar() } })) {
+                Label("Peek Menu Bar", systemImage: "menubar.rectangle")
+            }
+            .accessibilityIdentifier("session.appMode.peekMenuBar")
+
+            layout {
+                Button {
+                    withAnimation(motion) { isShowingAppSwitcher.toggle() }
+                } label: {
+                    Label("Switch App", systemImage: "square.grid.2x2")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.onCard)
+                .accessibilityIdentifier("session.appMode.switchApp")
+
+                Button {
+                    close()
+                    model.exitAppMode()
+                } label: {
+                    Label("Full Desktop", systemImage: "macwindow")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.onCard)
+                .accessibilityIdentifier("session.appMode.exit")
+            }
+
+            if isShowingAppSwitcher {
+                appSwitcherList
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    @ViewBuilder private var appSwitcherList: some View {
+        let pinned = PinnedAppsStore.shared.pins(for: model.device.id)
+        let running = model.apps.apps.filter { $0.bundleID != nil && $0.bundleID != model.activeAppModeBundleID }
+        let otherPinned = pinned.filter { $0.bundleID != model.activeAppModeBundleID }
+        let pinnedBundles = Set(otherPinned.map(\.bundleID))
+        let otherRunning = running.filter { !pinnedBundles.contains($0.bundleID ?? "") }
+
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(otherPinned) { pin in
+                Button {
+                    isShowingAppSwitcher = false
+                    close()
+                    model.switchToApp(bundleID: pin.bundleID, name: pin.appName)
+                } label: {
+                    Label(pin.appName, systemImage: "pin.fill")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(otherRunning) { app in
+                if let bundleID = app.bundleID {
+                    Button {
+                        isShowingAppSwitcher = false
+                        close()
+                        model.switchToApp(bundleID: bundleID, name: app.name)
+                    } label: {
+                        HStack(spacing: 10) {
+                            AppIconImage(apps: model.apps, app: app, size: 22)
+                            Text(app.name)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
     }
 
     private var effectiveKeyboardStyle: TabletopKeyboardStyle {
@@ -118,10 +203,29 @@ struct SessionPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(model.session.selectedWindow.map { "\($0.app) on \(model.device.name)" } ?? model.device.name)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
+                    if model.isAppMode, let appName = model.activeAppDisplayName {
+                        HStack(spacing: 10) {
+                            if let bundleID = model.activeAppModeBundleID,
+                               let running = model.apps.apps.first(where: { $0.bundleID == bundleID }) {
+                                AppIconImage(apps: model.apps, app: running, size: 28)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(appName)
+                                    .font(.title3.weight(.semibold))
+                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                    .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                                    .accessibilityAddTraits(.isHeader)
+                                Text("on \(model.device.name)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Text(model.session.selectedWindow.map { "\($0.app) on \(model.device.name)" } ?? model.device.name)
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Spacer(minLength: 8)
                     Button(action: close) {
                         Image(systemName: "xmark")
@@ -315,9 +419,13 @@ struct SessionPanel: View {
 
             let apps = model.appsAction
             if apps.isFillAvailable {
-                Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
+                let inAppMode = model.isAppModeActive
+                Toggle(isOn: Binding(get: { inAppMode ? true : apps.fillsWindows },
+                                     set: { _ in guard !inAppMode else { return }; apps.onToggleFill() })) {
                     Label("Fill Windows", systemImage: "macwindow")
                 }
+                .disabled(inAppMode)
+                .accessibilityHint(inAppMode ? "Always on in App Mode." : "")
                 .accessibilityIdentifier("session.menu.fillWindows")
             }
         }
@@ -414,6 +522,23 @@ struct SessionPanel: View {
                             model.toggleAppsRail()
                         }
                     }
+                    if model.canPinApps, let front = model.frontApp, let bundleID = front.bundleID, !bundleID.isEmpty, !host.isWindows {
+                        if let existingPin = PinnedAppsStore.shared.pin(deviceID: model.device.id, bundleID: bundleID) {
+                            row("Add \(front.name) to Home Screen…", symbol: "plus.square.on.square",
+                                identifier: "session.panel.addToHomeScreen") {
+                                pinForHomeScreen = existingPin
+                            }
+                            row("Unpin \(front.name)", symbol: "pin.slash", identifier: "session.panel.unpinFrontApp") {
+                                model.unpinApp(bundleID: bundleID)
+                            }
+                        } else {
+                            row("Pin \(front.name)", symbol: "pin", identifier: "session.panel.pinFrontApp") {
+                                if model.pinApp(bundleID: bundleID, name: front.name, iconID: front.iconID) != nil {
+                                    Haptics.play(.success)
+                                }
+                            }
+                        }
+                    }
                     if model.isSiriAvailable {
                         row("Siri", symbol: StripItem.siri.symbol, identifier: "session.menu.siri") {
                             close()
@@ -469,6 +594,12 @@ struct SessionPanel: View {
                     symbol: isControlsCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical") {
                     close()
                     onToggleControlsCollapsed()
+                }
+                if model.offersZoomToArea {
+                    row("Zoom to Area", symbol: "plus.magnifyingglass", identifier: "session.panel.zoomToArea") {
+                        close()
+                        model.beginManualFocus()
+                    }
                 }
             }
         }

@@ -255,8 +255,8 @@ struct FirstRunPresentation: ViewModifier {
                 if !isEmpty { firstRun.computersArrived() }
             }
             // A widget, Siri or a link never waits for the greeting.
-            .onChange(of: pending.requestedMacID) { _, id in
-                if id != nil, firstRun.phase == .greeting { firstRun.greetingEnded() }
+            .onChange(of: pending.destination) { _, destination in
+                if destination != nil, firstRun.phase == .greeting { firstRun.greetingEnded() }
             }
     }
 
@@ -276,7 +276,7 @@ struct FirstRunPresentation: ViewModifier {
     }
 
     private var arrivingWithRequest: Bool {
-        pending.requestedMacID != nil || !SharedFileInbox.shared.pending.isEmpty || ClientOptions.autoConnectHost != nil
+        pending.destination != nil || !SharedFileInbox.shared.pending.isEmpty || ClientOptions.autoConnectHost != nil
     }
 
     private func openPendingDevice() {

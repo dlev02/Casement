@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var lock = AppLock.shared
     @State private var tailscaleAccount = TailscaleAccount()
     @State private var selectedDevice: SavedDevice?
+    @State private var pendingInitialApp: (deviceID: UUID, bundleID: String, appName: String)?
     @AppStorage("vantage.appearance") private var appearance = AppAppearance.automatic
     /// The app lock also decides whether Macs are listed in Spotlight.
     @AppStorage(MacSpotlight.appLockKey) private var requireBiometrics = false
@@ -60,10 +61,14 @@ struct ContentView: View {
         .sessionCover(item: $selectedDevice) { device in
             // The session stays up under the lock, as on the Mac: `AppPresence`'s curtain covers it
             // (and takes every touch and key) until Face ID clears, then it's there, already connected.
-            RemoteSessionScreen(device: device)
+            let initialApp = pendingInitialApp?.deviceID == device.id ? pendingInitialApp : nil
+            RemoteSessionScreen(device: device, initialAppBundleID: initialApp?.bundleID, initialAppName: initialApp?.appName)
                 .environment(store)
                 .environment(reachability)
                 .preferredColorScheme(appearance == .automatic ? nil : (appearance == .light ? .light : .dark))
+        }
+        .onChange(of: selectedDevice) { _, newValue in
+            if newValue == nil { pendingInitialApp = nil }
         }
         #endif
         #if os(iOS)
@@ -92,8 +97,11 @@ struct ContentView: View {
             // window while a session is up, and SwiftUI holds its `onChange` actions until it's back.
             let presence = AppPresence.shared
             presence.openRequested = {
-                openRequestedConnection(pending.requestedMacID)
+                openRequestedConnection(pending.destination)
                 openSessionForSharedFiles()
+            }
+            VisibleSessionCover.onAppModeHandlerInstalled = {
+                openRequestedConnection(pending.destination)
             }
             presence.pairingSheet = { link in
                 AnyView(AddDeviceSheet(pairingLink: link).environment(store)
@@ -132,16 +140,23 @@ struct ContentView: View {
             } else if let link = PairingLink(url: url) {
                 // The Camera app read Casement Host's pairing code: Add Computer, filled in from it.
                 PairingLinkInbox.shared.opened = link
+            } else if let pinID = PinnedAppsCatalog.pinID(from: url) {
+                #if os(iOS)
+                pending.destination = .pinnedApp(pinID)
+                #else
+                _ = pinID
+                Log(.client).notice("ignoring pinned app URL on this platform: App Mode is available on iPhone and iPad")
+                #endif
             } else if let id = DeviceCatalog.macID(from: url) {
-                pending.requestedMacID = id
+                pending.destination = .desktop(id)
             }
         }
         // `initial: true` catches a request that arrived before this view existed — a cold
-        // launch from Siri, a shortcut, or the Control Center control sets the slot first.
-        .onChange(of: pending.requestedMacID, initial: true) { _, id in openRequestedConnection(id) }
+        // launch from Siri, a shortcut, Quick Action, or the Control Center control sets the slot first.
+        .onChange(of: pending.destination, initial: true) { _, destination in openRequestedConnection(destination) }
         .onChange(of: lock.isLocked) { _, locked in
             if !locked {
-                openRequestedConnection(pending.requestedMacID)
+                openRequestedConnection(pending.destination)
                 openSessionForSharedFiles()
             }
         }
@@ -164,35 +179,76 @@ struct ContentView: View {
             // iPhone and iPad: `AppPresence` shows the link's Add Computer over whatever is in front.
     }
 
-    /// Siri, Shortcuts, Spotlight, controls, and widgets all land here. If the app is locked the
-    /// request waits until Face ID clears it, so a Home Screen tap can't skip the lock.
-    private func openRequestedConnection(_ id: UUID?) {
-        guard let id, !lock.isLocked else { return }
-        // Handled either way from here: a Mac that no longer exists (a stale widget or link) is
-        // dropped rather than left to fire later, and a session that's already open stays put
-        // (unless it's to start over: its identity was just replaced from a pairing link).
-        pending.requestedMacID = nil
-        let restarts = pending.restartsOpenSession
-        pending.restartsOpenSession = false
-        guard let device = store.devices.first(where: { $0.id == id }) else { return }
-        #if os(iOS)
-        if VisibleSessionCover.deviceID == id {
-            if restarts { VisibleSessionCover.reopenForANewStart() }
+    /// Siri, Shortcuts, Spotlight, Quick Actions, controls, and widgets all land here. If the app
+    /// is locked the request waits until Face ID clears it, so a Home Screen tap can't skip the lock.
+    private func openRequestedConnection(_ destination: PendingConnection.Destination?) {
+        guard let destination, !lock.isLocked else { return }
+
+        let targetDevice: SavedDevice?
+        let targetApp: (bundleID: String, appName: String)?
+        switch destination {
+        case .desktop(let id):
+            targetDevice = store.devices.first { $0.id == id }
+            targetApp = nil
+        case .pinnedApp(let pinID):
+            #if os(iOS)
+            guard let pin = PinnedAppsStore.shared.pin(withID: pinID) else {
+                pending.destination = nil
+                return
+            }
+            targetDevice = store.devices.first { $0.id == pin.deviceID }
+            targetApp = (pin.bundleID, pin.appName)
+            #else
+            _ = pinID
+            pending.destination = nil
+            Log(.client).notice("ignoring pinned app request on this platform: App Mode is available on iPhone and iPad")
+            return
+            #endif
+        }
+        guard let device = targetDevice else {
+            pending.destination = nil
             return
         }
+
+        let restarts = pending.restartsOpenSession
+        #if os(iOS)
+        if VisibleSessionCover.deviceID == device.id {
+            if restarts {
+                pending.destination = nil
+                pending.restartsOpenSession = false
+                pendingInitialApp = targetApp.map { (device.id, $0.bundleID, $0.appName) }
+                VisibleSessionCover.reopenForANewStart()
+                return
+            }
+            if VisibleSessionCover.sessionKind == .screen {
+                if let handler = VisibleSessionCover.switchAppMode {
+                    if handler(targetApp?.bundleID, targetApp?.appName) {
+                        pending.destination = nil
+                        pending.restartsOpenSession = false
+                        return
+                    }
+                    // Handler declined: fall through to replace the cover.
+                } else {
+                    // Screen cover is still mounting its model; retain `pending.destination`
+                    // until `VisibleSessionCover.onAppModeHandlerInstalled` fires.
+                    return
+                }
+            }
+            // Incompatible cover (Trackpad & Keyboard or Window session) for the same Mac:
+            // dismiss and replace it instead of swallowing the request.
+        }
         #endif
-        guard selectedDevice?.id != id else { return }
-        // A link's Pair, a widget or Siri chose a computer during the welcome or setup: that's the
-        // setup done, as its own Connect would be. The session shows once the flow has gone.
+
+        pending.destination = nil
+        pending.restartsOpenSession = false
         let firstRun = FirstRun.shared
         if firstRun.phase != nil || firstRun.isShowingSetup {
             firstRun.finish()
-            if SetupMemory.load().computerID == id { SetupMemory.forget() }
+            if SetupMemory.load().computerID == device.id { SetupMemory.forget() }
         }
+        pendingInitialApp = targetApp.map { (device.id, $0.bundleID, $0.appName) }
         selectedDevice = device
         #if os(iOS)
-        // Another computer's session (or Trackpad & Keyboard) is up: SwiftUI doesn't update this list
-        // under it, so close that one and the list presents this choice once it's back.
         VisibleSessionCover.closeForAnotherChoice()
         #endif
     }

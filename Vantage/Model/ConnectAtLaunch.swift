@@ -33,10 +33,15 @@ enum ConnectAtLaunch {
     /// leaves out a computer this device can't open (on the Mac, the Mac itself).
     static func requestOnce(skipping: (UUID) -> Bool = { _ in false }) async {
         guard let id = take(), !skipping(id) else { return }
-        try? await Task.sleep(for: .milliseconds(500))
+        do {
+            try await Task.sleep(for: .milliseconds(500))
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
         let pending = PendingConnection.shared
-        guard pending.requestedMacID == nil, SharedFileInbox.shared.pending.isEmpty else { return }
-        pending.requestedMacID = id
+        guard !pending.hasReceivedRequest, pending.destination == nil, SharedFileInbox.shared.pending.isEmpty else { return }
+        pending.destination = .desktop(id)
     }
 
     /// The computer to open for this launch, the first time it's asked for; nil afterwards, and

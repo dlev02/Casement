@@ -215,8 +215,17 @@ _Avoid_: app shortcuts bar, touch bar
 The row above an iPhone's software keyboard in a session: esc, ⌃ ⌥ ⇧ ⌘, the app keys, and Hide Keyboard. The control strip steps aside while it's up. Code name: `AppKeysRow(style: .keyboard)`, `KeyRowAccessory`.
 _Avoid_: accessory bar, toolbar
 
+**Prompt Loupe**:
+A closer view of a permission or password prompt on the Mac's screen. Casement Host reports its location without reading its text.
+
+**App Mode**:
+A screen session that follows an app on the Mac. The device still receives the desktop picture. Open a Window uses a separate window session.
+
+**Pinned app**:
+A Mac app saved to Casement's Home screen, widgets, Quick Actions, and Shortcuts for one-tap launch into App Mode. Code: `PinnedMacApp`, `PinnedAppsCatalog`, `PinnedAppsStore`.
+
 **Fill Windows**:
-A per-computer choice that makes each window you bring forward on the Mac fill its screen (below the menu bar, clear of the Dock), so a phone always shows one big window. Casement Host puts the windows back when it's turned off or the session ends. Not full screen. Code name: `SavedDevice.fillWindows`, `WindowAssist`.
+A per-computer choice that makes each window you bring forward on the Mac fill its screen (below the menu bar, clear of the Dock and, on wider displays, the Stage Manager strip), so a phone always shows one big window. Casement Host puts the windows back when it's turned off or the session ends. Not full screen. Code name: `SavedDevice.fillWindows`, `WindowAssist`.
 _Avoid_: maximize, zoom, full screen
 
 **Mac Audio / PC Audio**:

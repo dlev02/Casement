@@ -411,7 +411,7 @@ private struct WhatsNewPresentation: ViewModifier {
     private var isFirstRunActive: Bool { firstRun.phase != nil || firstRun.isShowingSetup }
 
     private var mustStepAside: Bool {
-        var busy = sessionIsOpen || isFirstRunActive || pending.requestedMacID != nil
+        var busy = sessionIsOpen || isFirstRunActive || pending.destination != nil
             || !sharedFiles.offered.isEmpty || !sharedFiles.pending.isEmpty
         #if os(iOS)
         // A pairing link's sheet opens over this one (`AppPresence`), and would close with it.

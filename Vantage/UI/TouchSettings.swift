@@ -10,6 +10,7 @@ struct TouchSettingsSections: View {
     @AppStorage(PointerPreferences.directTouchOneFingerScrollKey) private var directTouchOneFingerScroll = true
     @AppStorage(PointerPreferences.macTouchKey) private var macTouch = true
     @AppStorage(ScreenSessionModel.threeFingerSwipesKey) private var threeFingerSwipes = true
+    @AppStorage(PromptLoupe.autoZoomKey) private var autoZoomPrompts = true
     @AppStorage(TouchAndHold.defaultsKey) private var touchAndHold = TouchAndHold.drag
     @AppStorage(ScreenSessionModel.trackpadSensitivityKey) private var sensitivity = InputController.defaultTrackpadSensitivity
     @AppStorage(ScrollSpeed.defaultsKey) private var scrollSpeed = ScrollSpeed.standard
@@ -46,6 +47,9 @@ struct TouchSettingsSections: View {
             Toggle("Three-Finger Swipes", isOn: $threeFingerSwipes)
                 .accessibilityIdentifier("settings.threeFingerSwipes")
                 .settingsAnchor("Three-Finger Swipes")
+            Toggle("Auto-Zoom Permission Prompts", isOn: $autoZoomPrompts)
+                .accessibilityIdentifier("settings.autoZoomPrompts")
+                .settingsAnchor("Auto-Zoom Permission Prompts")
         } header: {
             Text("Touch")
         } footer: {

@@ -7,6 +7,7 @@ struct VantageWidgetBundle: WidgetBundle {
     var body: some Widget {
         ConnectWidget()
         ConnectControl()
+        PinnedAppWidget()
     }
 }
 

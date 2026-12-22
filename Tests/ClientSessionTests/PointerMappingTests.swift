@@ -194,4 +194,71 @@ struct PointerMappingTests {
         // Keyboard down.
         #expect(PicturePan.resolve(picture: picture, pointerY: 20, visible: nil, current: -222, manual: -222, pointerMoved: false) == (0, nil))
     }
+
+    // MARK: PictureFocus (`focusRect`)
+
+    @Test func focusRectZoomsAndRoundTripsCoordinates() throws {
+        let display = CGSize(width: 1200, height: 800)
+        let view = CGSize(width: 1200, height: 800)
+        let focus = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        let mapping = PointerMapping(displaySize: display, viewSize: view, focusRect: focus)
+
+        #expect(abs(mapping.pictureScale - 2.0) < 0.001)
+        #expect(abs(mapping.videoRect.minX - (-600)) < 0.001)
+        #expect(abs(mapping.videoRect.minY - (-400)) < 0.001)
+        #expect(abs(mapping.videoRect.width - 2400) < 0.001)
+        #expect(abs(mapping.videoRect.height - 1600) < 0.001)
+
+        // Center of view maps to center of display.
+        let centerDisplay = try #require(mapping.displayPoint(forViewPoint: CGPoint(x: 600, y: 400)))
+        #expect(abs(centerDisplay.x - 600) < 0.001 && abs(centerDisplay.y - 400) < 0.001)
+
+        // Inverse matches.
+        let roundTrip = mapping.viewPoint(forDisplayPoint: CGPoint(x: 420, y: 310))
+        let back = try #require(mapping.displayPoint(forViewPoint: roundTrip))
+        #expect(abs(back.x - 420) < 0.001 && abs(back.y - 310) < 0.001)
+    }
+
+    @Test func focusRectDisablesEdgeSnapOnCroppedInteriorEdges() throws {
+        let display = CGSize(width: 1200, height: 800)
+        let view = CGSize(width: 1200, height: 800)
+        let focus = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        let mapping = PointerMapping(displaySize: display, viewSize: view, focusRect: focus)
+
+        // Top-left of the zoomed view is display (300, 200), NOT snapped to (0, 0).
+        let topLeft = try #require(mapping.displayPoint(forViewPoint: CGPoint(x: 0.5, y: 0.5)))
+        #expect(topLeft.x > 290 && topLeft.y > 190)
+
+        // Bottom-right of the zoomed view is display (900, 600), NOT snapped to (1199, 799).
+        let bottomRight = try #require(mapping.displayPoint(forViewPoint: CGPoint(x: 1199.5, y: 799.5)))
+        #expect(bottomRight.x < 910 && bottomRight.y < 610)
+    }
+
+    @Test func normalizedFocusRectClampsAndRespectsScaleBounds() {
+        let display = CGSize(width: 1440, height: 900)
+        let viewport = CGSize(width: 1210, height: 834)
+        let baseline = Geometry.aspectFit(display, in: viewport).width / display.width
+
+        // Tiny prompt near top-left edge gets clamped and stays <= maxScale.
+        let tiny = PointerMapping.normalizedFocusRect(
+            around: CGRect(x: 0.01, y: 0.01, width: 0.06, height: 0.08),
+            displaySize: display,
+            viewportSize: viewport,
+            marginRatio: 0.22,
+            minScale: 1.4,
+            maxScale: 2.4
+        )
+        #expect(tiny.minX >= 0 && tiny.minY >= 0 && tiny.maxX <= 1 && tiny.maxY <= 1)
+        let tinyMapping = PointerMapping(displaySize: display, viewSize: viewport, focusRect: tiny)
+        let tinyFactor = tinyMapping.pictureScale / baseline
+        #expect(tinyFactor <= 2.41 && tinyFactor >= 1.39)
+
+        // Medium prompt near bottom-right stays clamped inside [0, 1] × [0, 1].
+        let corner = PointerMapping.normalizedFocusRect(
+            around: CGRect(x: 0.85, y: 0.85, width: 0.14, height: 0.14),
+            displaySize: display,
+            viewportSize: viewport
+        )
+        #expect(corner.minX >= 0 && corner.minY >= 0 && corner.maxX <= 1.0001 && corner.maxY <= 1.0001)
+    }
 }

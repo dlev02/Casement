@@ -85,6 +85,9 @@ struct AppsRail: View {
     let onPick: (RunningApp) -> Void
     let onHide: (RunningApp) -> Void
     let onQuit: (RunningApp) -> Void
+    var isPinned: (RunningApp) -> Bool = { _ in false }
+    var onPin: ((RunningApp) -> Void)?
+    var onUnpin: ((RunningApp) -> Void)?
     let onDismiss: () -> Void
     let onClosed: () -> Void
 
@@ -174,6 +177,14 @@ struct AppsRail: View {
         .animation(!isInView(index, in: size) ? nil
                    : reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: expanded ? 0.07 : 0.12), value: expanded)
         .contextMenu {
+            if let bundleID = app.bundleID, !bundleID.isEmpty, (isPinned(app) ? onUnpin != nil : onPin != nil) {
+                if isPinned(app), let onUnpin {
+                    Button { onUnpin(app) } label: { Label("Unpin from Casement", systemImage: "pin.slash") }
+                } else if let onPin {
+                    Button { onPin(app) } label: { Label("Pin to Casement", systemImage: "pin") }
+                }
+                Divider()
+            }
             Button { onHide(app) } label: { Label("Hide \(app.name)", systemImage: "eye.slash") }
             Button(role: .destructive) { onQuit(app) } label: { Label("Quit \(app.name)", systemImage: "xmark") }
         }

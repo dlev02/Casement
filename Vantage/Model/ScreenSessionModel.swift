@@ -1,6 +1,12 @@
 import Accessibility
+#if canImport(AppKit)
+import AppKit
+#endif
 import Foundation
 import os
+#if canImport(UIKit)
+import UIKit
+#endif
 #if os(iOS)
 import GameController
 #endif
@@ -9,6 +15,9 @@ import VisionKit
 #endif
 import Observation
 import VantageCore
+#if canImport(VantageShared)
+import VantageShared
+#endif
 import os
 
 /// What a screen session reads and records about its saved computer. `DeviceStore` is the app's;
@@ -111,6 +120,45 @@ final class ScreenSessionModel {
     let apps = RemoteApps()
     /// Agents at work on the computer, for the banner and its approvals.
     let agents = AgentActivity()
+    /// Permission/password prompt loupe and one-tap manual area zoom.
+    let promptLoupe = PromptLoupe()
+    /// What the user asked to open in App Mode (may be set before connecting or checking host
+    /// capabilities). Distinct from `isAppModeActive`, which requires confirmed host support.
+    private(set) var requestedAppBundleID: String?
+    private(set) var requestedAppName: String?
+    /// Active App Mode bundle ID only while App Mode is actually supported and active.
+    var activeAppModeBundleID: String? { isAppModeActive ? requestedAppBundleID : nil }
+    var activeAppModeName: String? { isAppModeActive ? requestedAppName : nil }
+    /// Latest App Mode geometry and state from the Mac host.
+    private(set) var appFocusSnapshot: AppFocusSnapshot?
+    /// Cached physical Mac menu-bar height (in points), kept separate from `appFocusSnapshot`
+    /// across app switches and `.launching` states so switching apps never bounces display height.
+    @ObservationIgnored private var lastMeasuredMenuBarHeight: Double?
+    /// Temporarily reveals the Mac's menu bar while in App Mode.
+    var isPeekingMenuBar = false
+    /// Whether this connected session can run native App Mode and pin Mac apps.
+    var canOfferAppMode: Bool {
+        !isWindowSession && !isInputOnly && hostPlatform == .macOS && isConnected
+            && session.hostOffersApps && session.hostOffersAppMode
+    }
+    /// Whether pinning Mac apps to Casement should be offered on this connection.
+    var canPinApps: Bool { isAppsAvailable && session.hostOffersApps && session.hostOffersAppMode }
+    /// Whether this session is currently running in native App Mode.
+    var isAppModeActive: Bool { requestedAppBundleID != nil && canOfferAppMode }
+    /// Alias kept for existing callers; strictly requires verified host support.
+    var isAppMode: Bool { isAppModeActive }
+    /// Actionable notice when App Mode cannot run on this host (older Mac host or Windows PC).
+    let appModeNotice = TimedNotice<String>()
+    /// Tracks active remote gestures / Native Touch fingers reported by `RemoteInteractionView`.
+    private(set) var isGestureActive = false
+    /// Tracks bundle IDs awaiting a high-res (512 px) icon fetch after pinning.
+    @ObservationIgnored private var pendingPinIconBundleIDs: Set<String> = []
+    /// Tracks whether we already sent `.open` for the current App Mode target on this connection.
+    @ObservationIgnored private var openedAppBundleOnConnection: String?
+    /// Tracks whether App Mode auto-collapsed the control strip once live (without overwriting saved desktop defaults).
+    @ObservationIgnored private var didAutoCollapseForAppMode = false
+    /// Set by `RemoteSessionLayout` when App Mode goes live to collapse the strip for this session only.
+    var appModeAutoCollapseRequest = 0
 
     private(set) var phase: Phase = .idle
     /// Disconnect was chosen (or confirmed): the screen closes.
@@ -167,13 +215,17 @@ final class ScreenSessionModel {
     }
     private nonisolated struct PasswordTarget: Equatable, Sendable {
         let revision: UInt64
+        let promptTargetRevision: UInt64
         let host: String
         let port: UInt16
         let hostKey: Data?
         let focus: PasswordFocus
+        let promptID: String?
     }
     @ObservationIgnored private var sheetTarget: PasswordTarget?
     @ObservationIgnored private var activeTarget: PasswordTarget?
+    @ObservationIgnored private var pendingPressReturnOverride: Bool?
+    @ObservationIgnored private var pendingFromLoupe = false
     @ObservationIgnored private var sendingPasswordStroke = false
     var isPickingFiles = false
     var isPickingPhotos = false
@@ -356,6 +408,8 @@ final class ScreenSessionModel {
     /// in a computer's menu).
     let isInputOnly: Bool
     let isWindowSession: Bool
+    let initialAppBundleID: String?
+    let initialAppName: String?
     var isChoosingWindow: Bool { isWindowSession && isConnected && session.selectedWindow == nil }
     var windowIsViewOnly: Bool { isWindowSession && session.activeConfig?.windowControl == false }
     var windowTitle: String {
@@ -370,6 +424,7 @@ final class ScreenSessionModel {
     init(device: SavedDevice, store: any ScreenSessionStore, fileLink: FileLink? = nil,
          session: ClientSession = ClientSession(), viewport: Viewport = Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
          inputOnly: Bool = false, window: Bool = false,
+         initialAppBundleID: String? = nil, initialAppName: String? = nil,
          pictureInPicture: PictureInPictureController = PictureInPictureController()) {
         isWindowSession = window
         #if os(macOS)
@@ -377,6 +432,10 @@ final class ScreenSessionModel {
         areControlsHidden = window
         #endif
         self.isInputOnly = inputOnly && !window
+        self.initialAppBundleID = (!window && !inputOnly) ? initialAppBundleID : nil
+        self.initialAppName = (!window && !inputOnly) ? initialAppName : nil
+        self.requestedAppBundleID = self.initialAppBundleID
+        self.requestedAppName = self.initialAppName
         self.device = device
         self.store = store
         self.fileLink = fileLink
@@ -441,6 +500,9 @@ final class ScreenSessionModel {
             if windowIsViewOnly {
                 unavailable.formUnion(Set(StripItem.allCases).subtracting([.sendFile, .macAudio, .selectText, .disconnect]))
             }
+        }
+        if isAppMode {
+            unavailable.formUnion([.missionControl, .applicationWindows, .showDesktop, .siri, .spotlight])
         }
         if !offersSelectText { unavailable.insert(.selectText) } // no picture here, or no Live Text
         return unavailable
@@ -556,7 +618,12 @@ final class ScreenSessionModel {
         phase = .stopped
         ActiveSessionTracker.shared.end(ObjectIdentifier(self))
         endSelectText(returningToSession: false)
-        // While the picture is still there.
+        promptLoupe.reset()
+        pendingPinIconBundleIDs.removeAll()
+        lastMeasuredMenuBarHeight = nil
+        appFocusSnapshot = nil
+        isGestureActive = false
+        // Before the picture is still there.
         lastScreen?.finish()
         lastScreen = nil
         // Before the watchers go: a clip being prepared, recorded or transcribed is dropped (and
@@ -595,6 +662,7 @@ final class ScreenSessionModel {
         pastePermissionNote.clear()
         receivedNotice.clear()
         macAudioNotice.clear()
+        appModeNotice.clear()
         wakeRequest.clear()
         #if os(macOS)
         fullScreenNotice.clear()
@@ -671,6 +739,7 @@ final class ScreenSessionModel {
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
         cancelPendingClipboardSend(flushHeldInput: false)
+        promptLoupe.cancelManualFocus()
         input.cancelPendingMoves()
         if releasingOnHost, session.state == .connected {
             sendHostCommand(.releaseAllInput)
@@ -971,9 +1040,17 @@ final class ScreenSessionModel {
     /// This computer's Display Size (Default until chosen).
     var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
 
-    /// The viewport the computer is asked to fit: this device's, scaled by Display Size.
+    /// The viewport the computer is asked to fit: this device's, scaled by Display Size FIRST. In
+    /// native App Mode, adds the cached physical Mac menu bar height afterwards so Display Size
+    /// scaling never distorts the Mac's menu bar height.
     var requestedViewport: Viewport {
-        isWindowSession ? viewport : displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
+        if isWindowSession { return viewport }
+        var scaled = displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
+        if isAppModeActive {
+            let menuBar = lastMeasuredMenuBarHeight ?? 32
+            scaled.heightPoints += max(0, menuBar)
+        }
+        return scaled
     }
 
     /// Display Size offers itself while the computer fits its display to this device.
@@ -1367,12 +1444,29 @@ final class ScreenSessionModel {
         let saved = savedDevice
         guard focus != .blocked, saved.host == device.host, saved.port == device.port,
               saved.hostPublicKey == nil || saved.hostPublicKey == session.hostPublicKey else { return nil }
-        return PasswordTarget(revision: session.inputTargetRevision, host: saved.host,
-                              port: saved.port, hostKey: saved.hostPublicKey, focus: focus)
+        return PasswordTarget(revision: session.inputTargetRevision,
+                              promptTargetRevision: session.promptTargetRevision,
+                              host: saved.host,
+                              port: saved.port, hostKey: saved.hostPublicKey, focus: focus,
+                              promptID: promptLoupe.activePrompt?.id)
+    }
+
+    private func handlePromptTargetChange() {
+        let latest = passwordTarget
+        if let active = activeTarget, latest != active {
+            cancelPasswordEntry()
+        }
+        if let sheet = sheetTarget, latest != sheet {
+            passwordPrompt = nil
+            pendingPressReturnOverride = nil
+            pendingFromLoupe = false
+        }
     }
 
     private func cancelPasswordEntry() {
         activeTarget = nil
+        pendingPressReturnOverride = nil
+        pendingFromLoupe = false
         screenSharingTask?.cancel()
         screenSharingTask = nil
         screenSharingTyping = nil
@@ -1381,38 +1475,73 @@ final class ScreenSessionModel {
         autoUnlock.ended()
     }
 
-    /// Look up presence while deciding which button or sheet to show. Only fetch the
-    /// actual password for the approved action, and never reroute it after a prompt.
-    func typePassword() {
-        guard let target = passwordTarget else { return }
-        requestPassword(at: target, justEntered: false)
+    private var canFillPasswordFromLoupe: Bool {
+        session.hostStatus?.isSecureInputActive == true
+            && session.hostStatus?.isScreenLocked != true
     }
 
-    private func requestPassword(at target: PasswordTarget, justEntered: Bool) {
+    /// Look up presence while deciding which button or sheet to show. Only fetch the
+    /// actual password for the approved action, and never reroute it after a prompt.
+    func typePassword(pressReturnOverride: Bool? = nil, fromLoupe: Bool = false) {
+        if fromLoupe, !canFillPasswordFromLoupe {
+            cancelPasswordEntry()
+            return
+        }
+        guard let target = passwordTarget else { return }
+        requestPassword(at: target, justEntered: false, pressReturnOverride: pressReturnOverride, fromLoupe: fromLoupe)
+    }
+
+    private func requestPassword(at target: PasswordTarget, justEntered: Bool,
+                                 pressReturnOverride: Bool? = nil, fromLoupe: Bool = false) {
+        if fromLoupe, !canFillPasswordFromLoupe {
+            cancelPasswordEntry()
+            return
+        }
         guard target == passwordTarget, confirmationTask == nil, screenSharingTyping != .typing else { return }
         refreshSavedSignIn()
         let decision = TypePasswordDecision.decide(host: host, hasPassword: hasSavedPassword,
                                                    hasAccountName: hasSavedAccountName, status: session.hostStatus)
+        if fromLoupe {
+            switch decision {
+            case .ask, .screenSharing:
+                break
+            case .nothing, .type, .lockScreen:
+                // Never let Prompt Loupe fall through to ordinary `.type` or lock-screen entry.
+                cancelPasswordEntry()
+                return
+            }
+        }
         switch decision {
         case .nothing: return
         case .ask(let prompt):
             sheetTarget = target
+            pendingPressReturnOverride = pressReturnOverride
+            pendingFromLoupe = fromLoupe
             passwordPrompt = prompt
         case .type, .screenSharing, .lockScreen:
             cancelPasswordEntry()
             activeTarget = target
+            pendingPressReturnOverride = pressReturnOverride
+            pendingFromLoupe = fromLoupe
             if justEntered {
-                enterPassword(decision, at: target)
+                enterPassword(decision, at: target, pressReturnOverride: pressReturnOverride, fromLoupe: fromLoupe)
             } else {
-                confirmThenType(decision, at: target)
+                confirmThenType(decision, at: target, pressReturnOverride: pressReturnOverride, fromLoupe: fromLoupe)
             }
         }
     }
 
-    private func enterPassword(_ decision: TypePasswordDecision, at target: PasswordTarget) {
+    private func enterPassword(_ decision: TypePasswordDecision, at target: PasswordTarget,
+                               pressReturnOverride: Bool? = nil, fromLoupe: Bool = false) {
+        let enforcedLoupe = fromLoupe || pendingFromLoupe
+        if enforcedLoupe, (!canFillPasswordFromLoupe || decision != .screenSharing) {
+            cancelPasswordEntry()
+            return
+        }
         guard target == passwordTarget, activeTarget == target else { cancelPasswordEntry(); return }
+        let pressReturn = pressReturnOverride ?? pendingPressReturnOverride
         if decision == .screenSharing {
-            typeThroughScreenSharing(at: target)
+            typeThroughScreenSharing(at: target, pressReturnOverride: pressReturn)
             return
         }
         guard let password = DeviceSecrets.password(for: savedDevice) else {
@@ -1424,8 +1553,10 @@ final class ScreenSessionModel {
         switch decision {
         case .type:
             activeTarget = nil
+            pendingPressReturnOverride = nil
+            pendingFromLoupe = false
             input.typeCharacters(password)
-            if TypePasswordSettings.pressesReturn {
+            if pressReturn ?? TypePasswordSettings.pressesReturn {
                 input.tapChord(keyCode: 0x24, modifiers: [])
             }
         case .lockScreen: typeAtLockScreen(password, target: target)
@@ -1437,7 +1568,8 @@ final class ScreenSessionModel {
         session.hostStatus?.isScreenLocked == true ? "Unlock \(device.name)" : "Type your password on \(device.name)"
     }
 
-    private func confirmThenType(_ decision: TypePasswordDecision, at target: PasswordTarget) {
+    private func confirmThenType(_ decision: TypePasswordDecision, at target: PasswordTarget,
+                                 pressReturnOverride: Bool? = nil, fromLoupe: Bool = false) {
         confirmationTask = Task { [weak self, reason = confirmationReason] in
             let outcome = await PasswordConfirmation.confirm(reason)
             guard let self, !Task.isCancelled else { return }
@@ -1447,7 +1579,7 @@ final class ScreenSessionModel {
                 cancelPasswordEntry()
                 return
             }
-            enterPassword(decision, at: target)
+            enterPassword(decision, at: target, pressReturnOverride: pressReturnOverride, fromLoupe: fromLoupe)
         }
     }
 
@@ -1525,10 +1657,15 @@ final class ScreenSessionModel {
         } catch {
             return error.localizedDescription
         }
+        let savedOverride = pendingPressReturnOverride
+        let savedFromLoupe = pendingFromLoupe
+        pendingPressReturnOverride = nil
+        pendingFromLoupe = false
         passwordPrompt = nil
         refreshSavedSignIn()
         if target == passwordTarget {
-            requestPassword(at: target, justEntered: password?.isEmpty == false)
+            requestPassword(at: target, justEntered: password?.isEmpty == false,
+                            pressReturnOverride: savedOverride, fromLoupe: savedFromLoupe)
         } else {
             screenSharingError = "The input field changed. Select it again to type the password."
         }
@@ -1566,11 +1703,11 @@ final class ScreenSessionModel {
     }
 
     /// Keep the same secure prompt selected from approval through the last keystroke.
-    private func typeThroughScreenSharing(at target: PasswordTarget) {
+    private func typeThroughScreenSharing(at target: PasswordTarget, pressReturnOverride: Bool? = nil) {
         stickyModifiers = []
         screenSharingTyping = .typing
         let atLockScreen = target.focus == .lockScreen
-        let pressReturn = atLockScreen || TypePasswordSettings.pressesReturn
+        let pressReturn = pressReturnOverride ?? (atLockScreen || TypePasswordSettings.pressesReturn)
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
                 try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn) { [weak self] in
@@ -1785,7 +1922,31 @@ final class ScreenSessionModel {
 
     /// The picture is on a connected display (`SessionOnExternalDisplay`): this device is the
     /// deck, with no picture of its own to freeze.
-    var isPictureOnExternalDisplay = false
+    var isPictureOnExternalDisplay = false {
+        didSet {
+            guard isPictureOnExternalDisplay != oldValue else { return }
+            if isPictureOnExternalDisplay {
+                promptLoupe.reset()
+                input.pictureFocusRect = nil
+            }
+        }
+    }
+
+    /// Whether manual Zoom to Area is offered right now.
+    var offersZoomToArea: Bool { !isInputOnly && !isWindowSession && !isPictureOnExternalDisplay }
+
+    /// Whether Prompt Loupe should hold off auto-zooming (active gesture, sheet, panel, etc.).
+    var isLoupeBusy: Bool {
+        isGestureActive || isShowingSessionPanel || isShowingConnection || isEditingControls
+            || isSelectingText || isShowingTransfers || isShowingDictationHistory
+            || isPickingFiles || isPickingPhotos || passwordPrompt != nil
+            || shortcutEditor != nil || dictation.isActive || apps.isRailOpen
+            || isShowingAppKeys || isPictureOnExternalDisplay
+    }
+
+    func setGestureActive(_ active: Bool) {
+        if isGestureActive != active { isGestureActive = active }
+    }
 
     // MARK: Picture in Picture
 
@@ -1995,9 +2156,10 @@ final class ScreenSessionModel {
     // MARK: Apps, windows and text fields
 
     /// Something on screen shows the computer's apps: the strip's Apps or App Keys item, the open
-    /// rail, or the app keys (by the strip, or above the keyboard), which follow the front app.
+    /// rail, App Mode (so the switcher knows running apps and icons), or the app keys (by the strip,
+    /// or above the keyboard), which follow the front app.
     var showsAppsList: Bool {
-        apps.isRailOpen || isShowingAppKeys || isKeyboardUp
+        isAppMode || apps.isRailOpen || isShowingAppKeys || isKeyboardUp
             || ((stripItems.contains(.apps) || stripItems.contains(.appKeys)) && !areControlsHidden)
     }
 
@@ -2079,11 +2241,15 @@ final class ScreenSessionModel {
     }
 
     /// An app chosen in the rail comes forward on the computer, and the rail closes: the picture
-    /// is what the person wanted to get back to.
+    /// is what the person wanted to get back to. In App Mode, switching routes through `switchToApp`.
     func bringForward(_ app: RunningApp) {
         textFocusKeyboard.clearPress()
-        apps.activate(app)
         apps.isRailOpen = false
+        if isAppModeActive, let bundleID = app.bundleID, !bundleID.isEmpty {
+            switchToApp(bundleID: bundleID, name: app.name)
+        } else {
+            apps.activate(app)
+        }
     }
 
     /// This computer's Fill Windows choice (iPhone and iPad only: the Mac and Vision Pro have room
@@ -2144,41 +2310,239 @@ final class ScreenSessionModel {
     var wantsWindowButtons: Bool {
         #if os(iOS)
         session.capabilities?.windowButtons == true && touchMode == .direct && !isInputOnly && !isWindowSession
+            && !promptLoupe.isActive
         #else
         false
         #endif
     }
 
+    /// Whether this session asks the host for permission/password prompt bounding boxes.
+    var wantsPromptFocus: Bool {
+        #if os(iOS)
+        session.capabilities?.promptFocus == true && !isInputOnly && !isWindowSession && !isPictureOnExternalDisplay
+        #else
+        false
+        #endif
+    }
+
+    /// Unified normalized `[0, 1] × [0, 1]` focus rect driving `PointerMapping` and `RemoteInteractionView`.
+    /// Priority: Prompt Loupe / manual zoom > App Mode (when ready and not peeking menu bar) > full desktop.
+    var activePictureFocusRect: CGRect? {
+        #if os(iOS)
+        guard !isPictureOnExternalDisplay else { return nil }
+        let displaySize = session.activeConfig.map { CGSize(width: $0.display.pointWidth, height: $0.display.pointHeight) } ?? input.displayPointSize
+        let viewSize = input.viewSize.width > 0 && input.viewSize.height > 0 ? input.viewSize : CGSize(width: viewport.widthPoints, height: viewport.heightPoints)
+        if let loupeRect = promptLoupe.focusRect(displaySize: displaySize, viewportSize: viewSize) {
+            return loupeRect
+        }
+        if isAppModeActive, !isPeekingMenuBar, let focus = appFocusSnapshot, focus.state == .ready,
+           let x = focus.x, let y = focus.y, let w = focus.width, let h = focus.height {
+            return PointerMapping.sanitizedFocusRect(CGRect(x: x, y: y, width: w, height: h))
+        }
+        return nil
+        #else
+        return nil
+        #endif
+    }
+
+    func dismissPromptLoupe() {
+        promptLoupe.dismiss()
+    }
+
+    func focusActivePrompt() {
+        guard !isPictureOnExternalDisplay else { return }
+        isShowingSessionPanel = false
+        isShowingAppKeys = false
+        apps.isRailOpen = false
+        promptLoupe.focusNow()
+    }
+
+    func beginManualFocus() {
+        guard offersZoomToArea else { return }
+        isShowingSessionPanel = false
+        isShowingAppKeys = false
+        apps.isRailOpen = false
+        promptLoupe.beginManualFocus()
+    }
+
+    func cancelManualFocus() {
+        promptLoupe.cancelManualFocus()
+    }
+
+    func applyManualFocus(at displayPoint: CGPoint) {
+        let displaySize = session.activeConfig.map { CGSize(width: $0.display.pointWidth, height: $0.display.pointHeight) } ?? input.displayPointSize
+        let viewSize = input.viewSize.width > 0 && input.viewSize.height > 0 ? input.viewSize : CGSize(width: viewport.widthPoints, height: viewport.heightPoints)
+        promptLoupe.applyManualFocus(at: displayPoint, displaySize: displaySize, viewportSize: viewSize)
+    }
+
+    // MARK: Native App Mode & Pinned Apps
+
+    /// Display name for the active App Mode target (falls back to running app list or bundle ID).
+    var activeAppDisplayName: String? {
+        guard let bundleID = requestedAppBundleID, isAppModeActive else { return nil }
+        if let name = requestedAppName, !name.isEmpty { return name }
+        if let running = apps.apps.first(where: { $0.bundleID == bundleID }) { return running.name }
+        if let pin = PinnedAppsStore.shared.pin(deviceID: device.id, bundleID: bundleID) { return pin.appName }
+        return bundleID.components(separatedBy: ".").last ?? bundleID
+    }
+
+    /// Switches this desktop session into (or to another app in) App Mode without reconnecting.
+    /// Keeps the existing fitted display during in-place App Mode <-> Full Desktop switches.
+    @discardableResult
+    func switchToApp(bundleID: String, name: String?) -> Bool {
+        guard !isWindowSession, !isInputOnly else { return false }
+        if isConnected && !canOfferAppMode {
+            fallbackFromUnsupportedAppMode()
+            return false
+        }
+        let wasAppMode = isAppModeActive
+        requestedAppBundleID = bundleID
+        requestedAppName = name
+        isPeekingMenuBar = false
+        appFocusSnapshot = nil
+        promptLoupe.dismiss()
+        if !wasAppMode {
+            didAutoCollapseForAppMode = false
+        }
+        reconcileConnectionAndAppMode()
+        if !wasAppMode, isLive, isAppModeActive {
+            didAutoCollapseForAppMode = true
+            appModeAutoCollapseRequest &+= 1
+        }
+        return true
+    }
+
+    func reopenActiveApp() {
+        guard isAppModeActive, let bundleID = requestedAppBundleID else { return }
+        apps.openBundle(bundleID: bundleID)
+    }
+
+    func exitAppMode() {
+        guard requestedAppBundleID != nil else { return }
+        requestedAppBundleID = nil
+        requestedAppName = nil
+        appFocusSnapshot = nil
+        isPeekingMenuBar = false
+        openedAppBundleOnConnection = nil
+        didAutoCollapseForAppMode = false
+        sendWindowOptions(force: true)
+    }
+
+    func togglePeekMenuBar() {
+        guard isAppModeActive else { return }
+        isPeekingMenuBar.toggle()
+    }
+
+    /// Clears a requested App Mode target when the connected host lacks `appMode` (or is a PC),
+    /// falls back cleanly to Full Desktop, and shows an actionable notice.
+    private func fallbackFromUnsupportedAppMode() {
+        guard requestedAppBundleID != nil else { return }
+        requestedAppBundleID = nil
+        requestedAppName = nil
+        openedAppBundleOnConnection = nil
+        appFocusSnapshot = nil
+        isPeekingMenuBar = false
+        didAutoCollapseForAppMode = false
+        let message = hostPlatform == .macOS
+            ? "Update Casement Host on \(device.name) to open apps in App Mode."
+            : "App Mode is only available on a Mac."
+        appModeNotice.show(message, for: .seconds(usesVoiceOver ? 10 : 6))
+        AccessibilityNotification.Announcement(message).post()
+    }
+
+    /// Single deterministic connection reconciliation path for capabilities, `WindowOptions`,
+    /// and App Mode `.open` dispatch. Marks `openedAppBundleOnConnection` only after `openBundle`
+    /// confirms dispatch.
+    private func reconcileConnectionAndAppMode() {
+        apps.setAvailable(isConnected && session.hostOffersApps)
+        agents.setAvailable(isConnected && session.hostOffersAgents)
+        guard isConnected else { return }
+        if requestedAppBundleID != nil && !canOfferAppMode {
+            fallbackFromUnsupportedAppMode()
+        }
+        sendWindowOptions(force: true)
+        if isAppModeActive, session.hostOffersApps, session.hostOffersAppMode,
+           let bundleID = requestedAppBundleID, openedAppBundleOnConnection != bundleID {
+            if apps.openBundle(bundleID: bundleID) {
+                openedAppBundleOnConnection = bundleID
+            }
+        }
+    }
+
+    /// Pins a Mac app to Casement's Home screen, Widgets, Shortcuts, and Quick Actions, and asks
+    /// the host for a crisp 512 px icon in the background.
+    @discardableResult
+    func pinApp(bundleID: String, name: String, iconID: String? = nil) -> PinnedMacApp? {
+        guard canPinApps else { return nil }
+        var initialPNG: Data?
+        if let iconID, let cgImage = RemoteApps.icons.image(for: iconID) {
+            initialPNG = Self.pngData(from: cgImage)
+        }
+        let pin = PinnedAppsStore.shared.pin(deviceID: device.id, deviceName: savedDevice.name,
+                                             bundleID: bundleID, appName: name, iconPNG: initialPNG)
+        if pin != nil, isConnected, session.hostOffersApps, session.hostOffersAppMode {
+            pendingPinIconBundleIDs.insert(bundleID)
+            apps.requestHighResIcon(bundleID: bundleID, pixels: 512)
+        }
+        return pin
+    }
+
+    func unpinApp(bundleID: String) {
+        pendingPinIconBundleIDs.remove(bundleID)
+        PinnedAppsStore.shared.unpin(deviceID: device.id, bundleID: bundleID)
+    }
+
+    private static func pngData(from image: CGImage) -> Data? {
+        #if canImport(UIKit)
+        return UIImage(cgImage: image).pngData()
+        #elseif canImport(AppKit)
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        #else
+        return nil
+        #endif
+    }
+
     /// What this session asks of the computer's windows: Fill Windows, focus reports for
     /// the keyboard (iPhone and iPad, where there is a software keyboard to show), whether a
-    /// Mac draws its pointer into the picture, and traffic-light buttons in Direct Touch.
+    /// Mac draws its pointer into the picture, traffic-light buttons in Direct Touch, prompt
+    /// focus for Prompt Loupe, and App Mode tracking.
     var windowOptions: WindowOptions {
         let showsCursor = session.capabilities?.cursorVisibility == true ? wantsPointerVisible : nil
         let reportButtons = session.capabilities?.windowButtons == true ? wantsWindowButtons : nil
+        let reportPrompts = session.capabilities?.promptFocus == true ? wantsPromptFocus : nil
+        let supportsAppMode = session.capabilities?.appMode == true && hostPlatform == .macOS
+            && session.hostOffersApps
+        let focusedBundle: String? = supportsAppMode ? (activeAppModeBundleID ?? "") : nil
+        let ignoreStage: Bool? = supportsAppMode ? isAppModeActive : nil
         #if os(iOS)
-        return WindowOptions(fillWindows: wantsFillWindows, reportTextFocus: keyboardForTextFields && !isInputOnly,
-                             showsCursor: showsCursor, reportWindowButtons: reportButtons)
+        let fill = isAppModeActive && supportsAppMode ? true : wantsFillWindows
+        return WindowOptions(fillWindows: fill, reportTextFocus: keyboardForTextFields && !isInputOnly,
+                             showsCursor: showsCursor, reportWindowButtons: reportButtons,
+                             ignoreStageManager: ignoreStage, focusedAppBundleID: focusedBundle,
+                             reportPromptFocus: reportPrompts)
         #else
-        return WindowOptions(fillWindows: false, reportTextFocus: false, showsCursor: showsCursor,
-                             reportWindowButtons: reportButtons)
+        return WindowOptions(fillWindows: isAppMode && supportsAppMode, reportTextFocus: false, showsCursor: showsCursor,
+                             reportWindowButtons: reportButtons, ignoreStageManager: ignoreStage,
+                             focusedAppBundleID: focusedBundle, reportPromptFocus: reportPrompts)
         #endif
     }
 
     /// Tells the computer at each connection and on each change; a host that can't do any of it
     /// never hears it, and a connection that asks for nothing a host doesn't already do sends nothing.
-    private func sendWindowOptions() {
+    private func sendWindowOptions(force: Bool = false) {
         guard isConnected, session.hostOffersWindowOptions else { return }
         let options = windowOptions
-        guard options != sentWindowOptions, sentWindowOptions != nil || !Self.asksNothing(options) else { return }
+        guard force || (options != sentWindowOptions && (sentWindowOptions != nil || !Self.asksNothing(options))) else { return }
         sentWindowOptions = options
         session.send(.windowOptions(options))
     }
 
     /// What every host does before it hears from a device: no Fill Windows, no focus reports,
-    /// the pointer in the picture, and no traffic-light button reports.
+    /// the pointer in the picture, no traffic-light buttons, no prompt focus, and no App Mode.
     private static func asksNothing(_ options: WindowOptions) -> Bool {
         options.fillWindows != true && options.reportTextFocus != true && options.showsCursor != false
-            && options.reportWindowButtons != true
+            && options.reportWindowButtons != true && options.reportPromptFocus != true
+            && options.ignoreStageManager != true && (options.focusedAppBundleID ?? "").isEmpty
     }
 
     func dismissTrafficLightsBubble() {
@@ -2208,6 +2572,13 @@ final class ScreenSessionModel {
 
     private func noteShortcutForKeyboard(expectsTextInput: Bool) {
         #if os(iOS)
+        // Suppress automatic software keyboard during loupe-assisted password prompt focus
+        // (explicit keyboard taps still open the keyboard as usual).
+        if expectsTextInput,
+           promptLoupe.isActive || (promptLoupe.activePrompt?.acceptsPassword == true && session.hostStatus?.isSecureInputActive == true) {
+            Self.log.info("shortcut keyboard suppressed during prompt loupe")
+            return
+        }
         let hardwareKeyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
         let canType = session.hostStatus?.isScreenLocked != true && session.hostStatus?.isSecureInputActive != true
         let action = textFocusKeyboard.noteShortcut(at: .now, expectsTextInput: expectsTextInput && canType,
@@ -2222,6 +2593,44 @@ final class ScreenSessionModel {
     }
 
     private func appsMessage(_ message: Message) {
+        if case .promptFocus(let snapshot) = message {
+            guard wantsPromptFocus, !isAppLockedProvider() else {
+                promptLoupe.reset()
+                return
+            }
+            if let activeID = session.activeConfig?.display.id, snapshot.displayID != activeID { return }
+            let previousID = promptLoupe.activePrompt?.id
+            promptLoupe.setSnapshot(snapshot)
+            if let prompt = snapshot.prompts.first, prompt.id != previousID {
+                let announcement = prompt.acceptsPassword && session.hostStatus?.isSecureInputActive == true
+                    ? "Password prompt detected"
+                    : "Permission prompt detected"
+                AccessibilityNotification.Announcement(announcement).post()
+            }
+            return
+        }
+        if case .appFocus(let snapshot) = message {
+            guard isAppModeActive, session.hostOffersApps, session.hostOffersAppMode,
+                  snapshot.bundleID == requestedAppBundleID, !isAppLockedProvider() else { return }
+            if let activeID = session.activeConfig?.display.id, snapshot.displayID != activeID { return }
+            let previousState = appFocusSnapshot?.state
+            appFocusSnapshot = snapshot
+            if let menuBar = snapshot.menuBarHeight, menuBar > 0, menuBar <= 120 {
+                lastMeasuredMenuBarHeight = menuBar
+            }
+            if previousState != snapshot.state {
+                let appName = activeAppDisplayName ?? "App"
+                switch snapshot.state {
+                case .notInstalled:
+                    AccessibilityNotification.Announcement("\(appName) isn’t installed on \(device.name)").post()
+                case .noWindow:
+                    AccessibilityNotification.Announcement("\(appName) has no open window").post()
+                default:
+                    break
+                }
+            }
+            return
+        }
         if case .windowButtons(let snapshot) = message {
             guard wantsWindowButtons, !isAppLockedProvider() else {
                 windowButtonsSnapshot = nil
@@ -2249,6 +2658,13 @@ final class ScreenSessionModel {
             return
         }
         #if os(iOS)
+        // Suppress automatic software keyboard during loupe-assisted password prompt focus
+        // (explicit keyboard taps still open the keyboard as usual).
+        if focus.isTextField,
+           promptLoupe.isActive || (promptLoupe.activePrompt?.acceptsPassword == true && session.hostStatus?.isSecureInputActive == true) {
+            Self.log.info("text focus true suppressed during prompt loupe")
+            return
+        }
         let hardwareKeyboard = GCKeyboard.coalesced != nil && !ClientOptions.ignoresHardwareKeyboard
         let action = textFocusKeyboard.focusChanged(isTextField: focus.isTextField, at: .now,
                                                     isEnabled: keyboardForTextFields && !isInputOnly,
@@ -2441,7 +2857,19 @@ final class ScreenSessionModel {
             session.send(message)
         }
         session.onApps = { [weak self] message in self?.appsMessage(message) }
+        session.onPromptTargetChange = { [weak self] in self?.handlePromptTargetChange() }
         apps.send = { [weak self] message in self?.session.send(message) }
+        apps.onIconPNG = { [weak self] iconID, png in
+            guard let self else { return }
+            if self.pendingPinIconBundleIDs.remove(iconID) != nil {
+                PinnedAppsStore.shared.updateIcon(png, deviceID: self.device.id, bundleID: iconID)
+            } else if let matching = self.apps.apps.first(where: { $0.iconID == iconID }),
+                      let bundleID = matching.bundleID,
+                      let pin = PinnedAppsStore.shared.pin(deviceID: self.device.id, bundleID: bundleID),
+                      PinnedAppsStore.shared.iconPNG(for: pin.id) == nil {
+                PinnedAppsStore.shared.updateIcon(png, for: pin.id)
+            }
+        }
         session.onAgents = { [agents] state in agents.apply(state) }
         agents.send = { [weak self] message in self?.session.send(message) }
         dictation.send = { [weak self] message in self?.session.send(message) }
@@ -2604,6 +3032,27 @@ final class ScreenSessionModel {
                 model.windowButtonsSnapshot = nil
                 model.trafficLightsBubble = nil
             }
+            if let snapshot = model.promptLoupe.snapshot, display != snapshot.displayID {
+                model.promptLoupe.reset()
+            }
+            model.appFocusSnapshot = nil
+            model.lastMeasuredMenuBarHeight = nil
+            if model.isAppModeActive { model.sendWindowOptions(force: true) }
+        }
+        watch({ $0.promptLoupe.activePrompt?.id }) { model, _ in
+            model.handlePromptTargetChange()
+        }
+        watch({ $0.session.promptTargetRevision }) { model, _ in
+            model.handlePromptTargetChange()
+        }
+        watch({ $0.isLoupeBusy }, initial: true) { model, busy in
+            model.promptLoupe.setBusy(busy)
+        }
+        watch({ $0.isLive && $0.isAppModeActive }) { model, liveApp in
+            if liveApp, !model.didAutoCollapseForAppMode {
+                model.didAutoCollapseForAppMode = true
+                model.appModeAutoCollapseRequest &+= 1
+            }
         }
         watch({ $0.wantsWindowButtons }) { model, wants in
             if !wants {
@@ -2621,7 +3070,11 @@ final class ScreenSessionModel {
             if locked {
                 model.windowButtonsSnapshot = nil
                 model.trafficLightsBubble = nil
+                model.promptLoupe.reset()
                 model.liveMic.stopForBackgroundOrLock()
+            } else if model.isConnected {
+                // Re-send windowOptions after unlock so snapshots dropped while locked are re-emitted.
+                model.sendWindowOptions(force: true)
             }
             if locked, model.isInBackground, !model.didEnterBackgroundFallback {
                 model.didEnterBackgroundFallback = true
@@ -2630,7 +3083,8 @@ final class ScreenSessionModel {
             }
             model.updatePictureInPictureEligibility()
         }
-        watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, on in model.apps.setAvailable(on) }
+        watch({ $0.isConnected && $0.session.hostOffersApps }, initial: true) { model, _ in model.reconcileConnectionAndAppMode() }
+        watch({ $0.isConnected && $0.session.hostOffersAppMode }, initial: true) { model, _ in model.reconcileConnectionAndAppMode() }
         watch({ $0.isConnected && $0.session.hostOffersAgents }, initial: true) { model, on in model.agents.setAvailable(on) }
         watch({ $0.showsAppsList }, initial: true) { model, wanted in model.apps.setWanted(wanted) }
         watch({ $0.windowOptions }) { model, _ in model.sendWindowOptions() }
@@ -2711,8 +3165,8 @@ final class ScreenSessionModel {
                                      earlier: { [device] in Self.earlierDeparture(of: device.id) })
         if state == .connected {
             ScreenSharingLogIn.shared.cancelSessionRequest(for: device.id)
+            openedAppBundleOnConnection = nil
             sentWindowOptions = nil
-            sendWindowOptions()
             store.markConnected(device)
             ConnectionHistory.recordConnection(for: device.id, route: connectionRoute, pairedBy: session.pairedBy)
             // Hosts before the platform field are all Macs.
@@ -2724,6 +3178,7 @@ final class ScreenSessionModel {
             }
             if let model = session.hostModel { store.recordModel(model, for: device.id) }
             if let natural = session.capabilities?.naturalScroll { store.adoptHostNaturalScroll(natural, for: device.id) }
+            reconcileConnectionAndAppMode()
             #if os(macOS)
             checkForThisMac()
             #endif
@@ -2739,6 +3194,12 @@ final class ScreenSessionModel {
         } else {
             windowButtonsSnapshot = nil
             trafficLightsBubble = nil
+            promptLoupe.reset()
+            appFocusSnapshot = nil
+            lastMeasuredMenuBarHeight = nil
+            pendingPinIconBundleIDs.removeAll()
+            openedAppBundleOnConnection = nil
+            reconcileConnectionAndAppMode()
             cancelPendingClipboardSend(flushHeldInput: false)
             cancelPasswordEntry()
             announce(state)
@@ -2960,7 +3421,10 @@ final class ScreenSessionModel {
     private func watchDefaults() {
         guard defaultsObserver == nil else { return }
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readPreferences() }
+            MainActor.assumeIsolated {
+                self?.readPreferences()
+                self?.promptLoupe.refreshPreferenceFromDefaults()
+            }
         }
     }
 

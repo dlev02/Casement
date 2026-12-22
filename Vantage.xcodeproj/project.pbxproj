@@ -111,6 +111,8 @@
 				ConnectWidgetView.swift,
 				DeviceCatalog.swift,
 				MacEntity.swift,
+				PinnedAppsCatalog.swift,
+				PinnedMacAppEntity.swift,
 			);
 			target = F10000000000000000000006 /* VantageWatch */;
 		};
