@@ -21,6 +21,7 @@ final class PinnedAppsStore {
     /// Bumped whenever an icon is saved/removed so views redraw the updated icon.
     private(set) var iconRevision = 0
     @ObservationIgnored private var decodedIcons: [UUID: CGImage] = [:]
+    @ObservationIgnored private var artworks: [UUID: MacAppIconArtwork] = [:]
     @ObservationIgnored private var cachedIconPNGs: [UUID: Data] = [:]
     @ObservationIgnored private let baseURLs: [URL]?
     /// Serial off-main-actor queue so file writes never block UI rendering.
@@ -74,6 +75,7 @@ final class PinnedAppsStore {
         guard let index = pins.firstIndex(where: { $0.id == id }) else { return }
         pins.remove(at: index)
         decodedIcons[id] = nil
+        artworks[id] = nil
         cachedIconPNGs[id] = nil
         let dirs = baseURLs
         writeQueue.async {
@@ -133,6 +135,7 @@ final class PinnedAppsStore {
         let dirs = baseURLs
         for item in removed {
             decodedIcons[item.id] = nil
+            artworks[item.id] = nil
             cachedIconPNGs[item.id] = nil
         }
         let removedIDs = removed.map(\.id)
@@ -150,6 +153,7 @@ final class PinnedAppsStore {
         let dirs = baseURLs
         for item in removed {
             decodedIcons[item.id] = nil
+            artworks[item.id] = nil
             cachedIconPNGs[item.id] = nil
         }
         let removedIDs = removed.map(\.id)
@@ -169,6 +173,22 @@ final class PinnedAppsStore {
         return image
     }
 
+    /// The icon ready to draw (`MacAppIcon`), its tile found once. Redraws when the icon changes.
+    func artwork(for pinID: UUID) -> MacAppIconArtwork? {
+        _ = iconRevision
+        if let cached = artworks[pinID] { return cached }
+        guard let image = iconImage(for: pinID) else { return nil }
+        let artwork = MacAppIconArtwork(image)
+        artworks[pinID] = artwork
+        return artwork
+    }
+
+    /// Whether the stored icon is missing or only the Apps rail's small one.
+    func needsSharpIcon(for pinID: UUID) -> Bool {
+        _ = iconRevision
+        return (iconImage(for: pinID)?.width ?? 0) < MacAppIconArtwork.sharpWidth
+    }
+
     func iconPNG(for pinID: UUID) -> Data? {
         if let cached = cachedIconPNGs[pinID] { return cached }
         guard let data = PinnedAppsCatalog.loadIconPNG(for: pinID, baseURLs: baseURLs) else { return nil }
@@ -184,6 +204,7 @@ final class PinnedAppsStore {
             return false
         }
         decodedIcons[pinID] = image
+        artworks[pinID] = nil
         cachedIconPNGs[pinID] = png
         let dirs = baseURLs
         writeQueue.async {

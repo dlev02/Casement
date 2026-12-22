@@ -23,6 +23,11 @@ public nonisolated struct PinnedMacApp: Codable, Identifiable, Hashable, Sendabl
     }
 }
 
+public nonisolated extension Collection where Element == PinnedMacApp {
+    /// The pins are on more than one computer, so each one says which.
+    var spanSeveralComputers: Bool { Set(map(\.deviceID)).count > 1 }
+}
+
 /// Shared persistence for pinned Mac apps and their PNG icons across the app and widget extension.
 /// Mirrors `DeviceCatalog`: App Group container first (when entitled and not macOS), falling back
 /// to the process's own Application Support directory.

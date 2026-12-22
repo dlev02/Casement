@@ -1,6 +1,5 @@
 import AppIntents
 import SwiftUI
-import UIKit
 import WidgetKit
 
 /// A Home Screen widget launching pinned Mac apps straight into Casement's native App Mode
@@ -82,24 +81,17 @@ private struct PinnedAppWidgetView: View {
             }
         }
         .containerBackground(for: .widget) {
-            LinearGradient(colors: [Color(red: 0.08, green: 0.09, blue: 0.16), Color(red: 0.03, green: 0.04, blue: 0.08)],
+            // Near-black with a little of the accent's plum: any app's icon stands out on it.
+            LinearGradient(colors: [Color(red: 0.17, green: 0.12, blue: 0.20), Color(red: 0.08, green: 0.06, blue: 0.10)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
 
     private func small(_ pin: PinnedMacApp) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            icon(for: pin.id, size: 46)
+            icon(for: pin.id, size: 48)
             Spacer(minLength: 8)
-            Text(pin.appName)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            Text(pin.deviceName)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.7))
-                .lineLimit(1)
+            names(pin, font: .headline, lines: 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(PinnedAppsCatalog.appURL(for: pin.id))
@@ -108,23 +100,38 @@ private struct PinnedAppWidgetView: View {
     @ViewBuilder private var medium: some View {
         if pins.isEmpty {
             emptyState(title: "No pinned apps", subtitle: "Pin a Mac app in Casement")
+        } else if pins.count == 1, let pin = pins.first {
+            Link(destination: PinnedAppsCatalog.appURL(for: pin.id)) {
+                HStack(spacing: 16) {
+                    icon(for: pin.id, size: 76)
+                    names(pin, font: .title2.weight(.semibold), lines: 2)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(.rect)
+            }
+        } else if pins.count == 2 {
+            HStack(spacing: 10) {
+                ForEach(pins) { pin in
+                    Link(destination: PinnedAppsCatalog.appURL(for: pin.id)) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            icon(for: pin.id, size: 48)
+                            Spacer(minLength: 8)
+                            names(pin, font: .headline, lines: 2)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(12)
+                        .background(.white.opacity(0.1), in: .rect(cornerRadius: 16, style: .continuous))
+                    }
+                }
+            }
         } else {
-            let shown = Array(pins.prefix(4))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(shown) { pin in
+                ForEach(pins.prefix(4)) { pin in
                     Link(destination: PinnedAppsCatalog.appURL(for: pin.id)) {
                         HStack(spacing: 8) {
-                            icon(for: pin.id, size: 32)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(pin.appName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Text(pin.deviceName)
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.68))
-                                    .lineLimit(1)
-                            }
+                            icon(for: pin.id, size: 34)
+                            names(pin, font: .subheadline.weight(.semibold), lines: 1)
                             Spacer(minLength: 0)
                         }
                         .padding(8)
@@ -134,6 +141,26 @@ private struct PinnedAppWidgetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// The app's name, and its computer's when the pins are on more than one.
+    private func names(_ pin: PinnedMacApp, font: Font, lines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(pin.appName)
+                .font(font)
+                .foregroundStyle(.white)
+                .lineLimit(lines)
+                .minimumScaleFactor(0.8)
+            if pins.spanSeveralComputers {
+                Text(pin.deviceName)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(pin.appName) on \(pin.deviceName)")
     }
 
     private func emptyState(title: String, subtitle: String) -> some View {
@@ -153,22 +180,8 @@ private struct PinnedAppWidgetView: View {
         .widgetURL(URL(string: "vantage://")!)
     }
 
-    @ViewBuilder private func icon(for pinID: UUID, size: CGFloat) -> some View {
-        if let data = PinnedAppsCatalog.loadIconPNG(for: pinID), let image = UIImage(data: data) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .clipShape(.rect(cornerRadius: size * 0.22, style: .continuous))
-        } else {
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .fill(.white.opacity(0.18))
-                .frame(width: size, height: size)
-                .overlay {
-                    Image(systemName: "app.fill")
-                        .font(.system(size: size * 0.5))
-                        .foregroundStyle(.white)
-                }
-        }
+    private func icon(for pinID: UUID, size: CGFloat) -> some View {
+        let image = PinnedAppsCatalog.loadIconPNG(for: pinID).flatMap(PinnedAppsCatalog.validatedIconImage)
+        return MacAppIcon(artwork: image.map(MacAppIconArtwork.init), size: size)
     }
 }

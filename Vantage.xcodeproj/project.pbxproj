@@ -110,6 +110,8 @@
 				ConnectToRecentMacIntent.swift,
 				ConnectWidgetView.swift,
 				DeviceCatalog.swift,
+				MacAppIcon.swift,
+				MacAppIconArtwork.swift,
 				MacEntity.swift,
 				PinnedAppsCatalog.swift,
 				PinnedMacAppEntity.swift,

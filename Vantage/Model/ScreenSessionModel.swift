@@ -2480,11 +2480,18 @@ final class ScreenSessionModel {
         }
         let pin = PinnedAppsStore.shared.pin(deviceID: device.id, deviceName: savedDevice.name,
                                              bundleID: bundleID, appName: name, iconPNG: initialPNG)
-        if pin != nil, isConnected, session.hostOffersApps, session.hostOffersAppMode {
-            pendingPinIconBundleIDs.insert(bundleID)
-            apps.requestHighResIcon(bundleID: bundleID, pixels: 512)
-        }
+        if pin != nil { requestSharpPinIcon(bundleID: bundleID) }
         return pin
+    }
+
+    /// Asks the computer for a pinned app's 512 px icon, which replaces the stored one when it
+    /// arrives. False when this session can't ask.
+    @discardableResult
+    func requestSharpPinIcon(bundleID: String) -> Bool {
+        guard canPinApps, isConnected else { return false }
+        pendingPinIconBundleIDs.insert(bundleID)
+        apps.requestHighResIcon(bundleID: bundleID, pixels: 512)
+        return true
     }
 
     func unpinApp(bundleID: String) {

@@ -35,56 +35,78 @@ struct PromptLoupeBar: View {
         let shape: AnyShape = vertical
             ? AnyShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             : AnyShape(Capsule())
-        layout {
-            if model.promptLoupe.totalCount > 1, model.promptLoupe.isZoomed {
-                Text("1 of \(model.promptLoupe.totalCount)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(.primary.opacity(0.1), in: .capsule)
-                    .accessibilityLabel("Prompt 1 of \(model.promptLoupe.totalCount)")
-            }
-
-            if showsPasswordActions {
-                if let typing = model.screenSharingTyping {
-                    typingProgress(typing)
-                } else {
-                    Button {
-                        model.typePassword(pressReturnOverride: false, fromLoupe: true)
-                    } label: {
-                        Label("Fill Password", systemImage: fillSymbol)
-                    }
-                    .font(.callout.weight(.semibold))
-                    .buttonStyle(.onCardProminent)
-                    .prominentFill()
-                    .accessibilityIdentifier("session.loupe.fillPassword")
-
-                    Button("Fill & Return") {
-                        model.typePassword(pressReturnOverride: true, fromLoupe: true)
-                    }
-                    .font(.callout.weight(.medium))
-                    .buttonStyle(.onCard)
-                    .accessibilityIdentifier("session.loupe.fillAndReturn")
-                }
+        Group {
+            if vertical {
+                layout { controls() }
             } else {
-                Label(model.promptLoupe.isManualZoom ? "Zoomed" : "Prompt", systemImage: "plus.magnifyingglass")
-                    .font(.callout.weight(.medium))
-                    .padding(.leading, vertical ? 0 : 4)
+                // An upright iPhone has no room for every label beside both password buttons.
+                ViewThatFits(in: .horizontal) {
+                    layout { controls() }
+                    layout { controls(hasShortZoomOut: true) }
+                    layout { controls(hasShortZoomOut: true, showsCount: false) }
+                }
+                .lineLimit(1)
             }
-
-            Button("Done") {
-                model.dismissPromptLoupe()
-            }
-            .font(.callout.weight(.semibold))
-            .buttonStyle(.onCard)
-            .accessibilityIdentifier("session.loupe.done")
         }
         .padding(.horizontal, vertical ? 14 : 10)
         .padding(.vertical, vertical ? 12 : 7)
         .glassEffect(.regular.interactive(), in: shape)
+        .environment(\.colorScheme, .dark) // white labels stay readable over a white window
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: model.screenSharingTyping)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.loupe.bar")
+    }
+
+    @ViewBuilder private func controls(hasShortZoomOut: Bool = false, showsCount: Bool = true) -> some View {
+        let count = model.promptLoupe.totalCount
+        if showsCount, count > 1, model.promptLoupe.isZoomed {
+            Text(count == 1 ? "1 prompt" : "\(count) prompts")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.primary.opacity(0.1), in: .capsule)
+        }
+
+        if showsPasswordActions {
+            if let typing = model.screenSharingTyping {
+                typingProgress(typing)
+            } else {
+                Button {
+                    model.typePassword(pressReturnOverride: false, fromLoupe: true)
+                } label: {
+                    Label("Fill Password", systemImage: fillSymbol)
+                }
+                .font(.callout.weight(.semibold))
+                .buttonStyle(.onCardProminent)
+                .prominentFill()
+                .accessibilityIdentifier("session.loupe.fillPassword")
+
+                Button("Fill & Return") {
+                    model.typePassword(pressReturnOverride: true, fromLoupe: true)
+                }
+                .font(.callout.weight(.medium))
+                .buttonStyle(.onCard)
+                .accessibilityIdentifier("session.loupe.fillAndReturn")
+            }
+        } else {
+            Label(model.promptLoupe.isManualZoom ? "Zoomed" : "Prompt", systemImage: "plus.magnifyingglass")
+                .font(.callout.weight(.medium))
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 4)
+        }
+
+        Button {
+            model.dismissPromptLoupe()
+        } label: {
+            if hasShortZoomOut {
+                Image(systemName: "minus.magnifyingglass")
+            } else {
+                Text("Zoom Out")
+            }
+        }
+        .font(.callout.weight(.semibold))
+        .buttonStyle(.onCard)
+        .accessibilityLabel("Zoom Out")
+        .accessibilityIdentifier("session.loupe.done")
     }
 
     private func typingProgress(_ state: ScreenSharingTypingState) -> some View {

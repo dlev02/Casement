@@ -13,7 +13,6 @@ struct DeviceListScreen: View {
     @AppStorage("vantage.availabilityChecks") private var availabilityChecks = true
     private let pinnedApps = PinnedAppsStore.shared
     @State private var listWidth: CGFloat = 0
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -97,10 +96,10 @@ struct DeviceListScreen: View {
     private var listView: some View {
         List {
             #if os(iOS)
-            if !pinnedApps.pins.isEmpty && store.searchText.isEmpty {
-                Section("Pinned Apps") {
-                    pinnedAppsShelf
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            if showsPinnedApps {
+                Section {
+                    pinnedAppsDock(inset: 0)
+                        .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
             }
@@ -138,17 +137,11 @@ struct DeviceListScreen: View {
 
     private var gridView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: gridInset) {
                 #if os(iOS)
-                if !pinnedApps.pins.isEmpty && store.searchText.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Pinned Apps")
-                            .font(.headline)
-                            .padding(.horizontal, isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
-                        pinnedAppsShelf
-                            .padding(.horizontal, isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
-                    }
-                    .padding(.top, 12)
+                if showsPinnedApps {
+                    pinnedAppsDock(inset: gridInset)
+                        .padding(.top, gridInset)
                 }
                 #endif
                 LazyVGrid(columns: [gridColumn], spacing: gridColumn.spacing ?? 16) {
@@ -170,7 +163,8 @@ struct DeviceListScreen: View {
                         AddComputerTile(actions: actions, showsPicture: showsPictures)
                     }
                 }
-                .padding(isRegularWidth ? (hasFewComputers ? 24 : 20) : 16)
+                .padding([.horizontal, .bottom], gridInset)
+                .padding(.top, showsPinnedApps ? 0 : gridInset)
                 #if os(visionOS)
                 .padding(.horizontal, 8) // line the cards up with the window's toolbar and list insets
                 #endif
@@ -182,72 +176,72 @@ struct DeviceListScreen: View {
     }
 
     #if os(iOS)
-    private var pinnedAppsShelf: some View {
-        let _ = pinnedApps.iconRevision
+    /// The pinned apps as a small Dock: icons alone on one tray, a line between computers when the
+    /// pins are on several. A long one scrolls to the screen's edges past `inset`.
+    private func pinnedAppsDock(inset: CGFloat) -> some View {
+        let groups = pinsByComputer
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(pinnedApps.pins) { pin in
-                    Button {
-                        PendingConnection.shared.destination = .pinnedApp(pin.id)
-                    } label: {
-                        VStack(spacing: 6) {
-                            pinnedAppIcon(for: pin.id, size: 56)
-                            Text(pin.appName)
-                                .font(.caption.weight(.medium))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(pin.deviceName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(minWidth: 76, maxWidth: dynamicTypeSize.isAccessibilitySize ? 180 : 104)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 4)
-                        .contentShape(.rect(cornerRadius: 14, style: .continuous))
+            HStack(spacing: 12) {
+                ForEach(Array(groups.enumerated()), id: \.element.first?.deviceID) { index, pins in
+                    if index > 0 {
+                        Capsule()
+                            .fill(Color(uiColor: .separator))
+                            .frame(width: 1, height: 36)
+                            .accessibilityHidden(true)
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button { PendingConnection.shared.destination = .pinnedApp(pin.id) } label: {
-                            Label("Open", systemImage: "play.fill")
-                        }
-                        Button { homeScreenPin = pin } label: {
-                            Label("Add to Home Screen…", systemImage: "plus.square.on.square")
-                        }
-                        Divider()
-                        Button(role: .destructive) { pinnedApps.unpin(pin.id) } label: {
-                            Label("Unpin", systemImage: "pin.slash")
-                        }
-                    }
-                    .accessibilityLabel("\(pin.appName) on \(pin.deviceName)")
-                    .accessibilityIdentifier("deviceList.pinnedApp.\(pin.appName)")
+                    ForEach(pins) { dockIcon($0) }
                 }
             }
+            .padding(PinnedAppsDock.padding)
+            .background(Color.computerCardBackground, in: .rect(cornerRadius: 20, style: .continuous))
         }
+        .contentMargins(.horizontal, inset, for: .scrollContent)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollClipDisabled() // a lifted icon's shadow, and in the list a long Dock's end
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pinned Apps")
+        .accessibilityIdentifier("deviceList.pinnedApps")
     }
-    #endif
 
-    #if os(iOS)
-    @ViewBuilder private func pinnedAppIcon(for pinID: UUID, size: CGFloat) -> some View {
-        if let cgImage = pinnedApps.iconImage(for: pinID) {
-            Image(decorative: cgImage, scale: 1)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .clipShape(.rect(cornerRadius: size * 0.22, style: .continuous))
-        } else {
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .fill(Color.accentColor.opacity(0.14))
-                .frame(width: size, height: size)
-                .overlay {
-                    Image(systemName: "app.fill")
-                        .font(.system(size: size * 0.48))
-                        .foregroundStyle(Color.accentColor)
-                }
+    /// Each computer's pins together, computers and pins in the order they were pinned.
+    private var pinsByComputer: [[PinnedMacApp]] {
+        var order: [UUID] = []
+        for pin in pinnedApps.pins where !order.contains(pin.deviceID) { order.append(pin.deviceID) }
+        return order.map(pinnedApps.pins(for:))
+    }
+
+    private func dockIcon(_ pin: PinnedMacApp) -> some View {
+        let icon = MacAppIcon(artwork: pinnedApps.artwork(for: pin.id), size: PinnedAppsDock.iconSize, name: pin.appName)
+        let shape = RoundedRectangle(cornerRadius: PinnedAppsDock.iconSize * MacAppIconArtwork.cornerRatio, style: .continuous)
+        return Button {
+            PendingConnection.shared.destination = .pinnedApp(pin.id)
+        } label: {
+            icon
+                .contentShape(shape)
+                .contentShape([.hoverEffect, .contextMenuPreview], shape)
+                .hoverEffect(.lift)
         }
+        .buttonStyle(.plain)
+        .contextMenu {
+            // The menu names what the icon stands for, and which computer it's on.
+            Section("\(pin.appName) on \(pin.deviceName)") {
+                Button { PendingConnection.shared.destination = .pinnedApp(pin.id) } label: {
+                    Label("Open", systemImage: "play.fill")
+                }
+                Button { homeScreenPin = pin } label: {
+                    Label("Add to Home Screen…", systemImage: "plus.square.on.square")
+                }
+            }
+            Button(role: .destructive) { pinnedApps.unpin(pin.id) } label: {
+                Label("Unpin", systemImage: "pin.slash")
+            }
+        }
+        .accessibilityLabel("\(pin.appName) on \(pin.deviceName)")
+        .accessibilityShowsLargeContentViewer {
+            icon
+            Text(pin.appName)
+        }
+        .accessibilityIdentifier("deviceList.pinnedApp.\(pin.appName)")
     }
     #endif
 
@@ -270,6 +264,17 @@ struct DeviceListScreen: View {
 
     /// One or two computers in the grid (as searched), which then get the larger cards.
     private var hasFewComputers: Bool { store.sortedDevices.count <= 2 }
+
+    /// The one left edge on this screen: the large title, the pinned apps and the cards all start here.
+    private var gridInset: CGFloat { isRegularWidth ? 20 : 16 }
+
+    private var showsPinnedApps: Bool {
+        #if os(iOS)
+        !pinnedApps.pins.isEmpty && store.searchText.isEmpty
+        #else
+        false
+        #endif
+    }
 
     private var isRegularWidth: Bool {
         #if os(iOS)
@@ -857,6 +862,15 @@ struct DropTargetHint: View {
             .accessibilityLabel("Drop to send to \(macName)")
     }
 }
+
+#if os(iOS)
+/// The pinned apps' tray. An icon's own corner (about 12 pt) plus the padding makes 20 pt, the
+/// computers' cards' corner, so the two curves share a centre.
+private enum PinnedAppsDock {
+    static let iconSize: CGFloat = 52
+    static let padding: CGFloat = 8
+}
+#endif
 
 /// A computer in the grid: the card opens the session; while files move with it a line at the
 /// bottom shows them. Content on the grouped background, not glass (glass is for controls).

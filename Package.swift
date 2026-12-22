@@ -12,8 +12,8 @@ let package = Package(
     targets: [
         .target(name: "VantageShared", path: "Shared",
                 exclude: ["ConnectToRecentMacIntent.swift", "ConnectWidgetView.swift", "MacEntity.swift",
-                          "PinnedMacAppEntity.swift", "WatchBridgeProtocol.swift"],
-                sources: ["DeviceCatalog.swift", "PinnedAppsCatalog.swift"]),
+                          "MacAppIcon.swift", "PinnedMacAppEntity.swift", "WatchBridgeProtocol.swift"],
+                sources: ["DeviceCatalog.swift", "MacAppIconArtwork.swift", "PinnedAppsCatalog.swift"]),
         .target(name: "VantageClientLogic", dependencies: [.product(name: "VantageCore", package: "VantageCore"), "VantageShared"],
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
                     "Input/RemoteInteractionView.swift", "Mac/MacWindowLaunch.swift",
