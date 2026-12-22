@@ -4,7 +4,9 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
 
 - **In the app**: About links Website, Source Code and Privacy Policy (`AppInfo`
   `websiteURL`/`githubURL`/`privacyURL`; the repo has been public since 2026-10-11), and Report a
-  Problem has its own row in Settings (Help › Report a Problem… on a Mac). The
+  Problem has its own row in Settings (Help › Report a Problem… on a Mac). What's New (Settings ›
+  What's New, Help › What's New on a Mac, and a sheet once after an update) links the GitHub release
+  notes and source. The
   Ko-fi donation link lives only on GitHub: App Review guideline 3.1.1 rejects in-app links that
   take money outside in-app purchase, so never add it to the app.
 - **User-facing text** (rule in the project guide, "User-facing text moves with the behaviour"): a
@@ -12,6 +14,20 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   Store text in the same change. The App Store text of a version already submitted stays as
   submitted; a change after it goes into the next version's `metadata/version/<version>/en-US.json`
   (copy the last one to start it) and its What's New.
+- **What's New** (the in-app update log, `Vantage/Model/WhatsNew.swift`): before every App Store
+  release, and every TestFlight release with user-facing changes, add or update the release in
+  `WhatsNewCatalog.releases` (newest first) and bump its `id`. The `id` decides who sees the sheet:
+  an existing install sees the newest release once for each new `id`, and a fresh install records it
+  as seen when its welcome finishes. So a new version gets a new `id` (`1.8`), and a TestFlight
+  build that adds to a version testers already saw gets one too (`1.7-2`); a typo fix keeps the `id`.
+  - Group entries into **New**, **Improved** and **Fixed**, each with an SF Symbol that exists on
+    iOS 26 and macOS 26. A `platforms` value hides an entry where the feature isn't there.
+  - Write short, plain-English summaries, and say where to find the feature or turn it on or off
+    ("Settings › Connection › Picture in Picture"). Check the path against the code.
+  - Credit a contributor by GitHub handle, with a link to the issue or pull request.
+  - No screenshots needed. Never a Ko-fi or other donation link, never an AI attribution.
+  - List only what ships in that build: leave out a pull request that isn't merged.
+  - Check it with `-VantageWhatsNew` ([client.md](client.md), What's New).
 - **App Store readiness**: `Vantage/PrivacyInfo.xcprivacy` declares UserDefaults (CA92.1), file
   timestamps (C617.1, 3B52.1: `FileTransferEngine`'s partials and user-picked files), disk space
   (E174.1: the free-space check before a receive), and system boot time (35F9.1: uptime clocks for
@@ -24,7 +40,8 @@ Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout
   notarized Developer ID download.
 - **Releases and versions**: version numbers live only in the pbxproj (`MARKETING_VERSION` and
   `CURRENT_PROJECT_VERSION` per target; the client and widget share one pair, the host has its
-  own) and a bump is its own commit ("Set build N for the App Store"). The client ships through
+  own) and a bump is its own commit ("Set build N for the App Store"). What's New above has its
+  release and new `id` before the build is archived. The client ships through
   App Store Connect (one universal record for iOS, macOS and visionOS; TestFlight first): the
   listing, review notes, privacy answers, screenshot sets and the `asc` metadata files are in
   `docs/app-store/` (`README.md` is the index; `python3 -I docs/app-store/check-lengths.py`

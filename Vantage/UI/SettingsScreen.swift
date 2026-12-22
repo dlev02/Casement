@@ -32,6 +32,7 @@ struct SettingsScreen: View {
                     SetUpComputerRow(action: setUpComputer)
                     pageRow(.help)
                     pageRow(.report)
+                    pageRow(.whatsNew)
                     pageRow(.about)
                 }
                 #endif
@@ -698,7 +699,7 @@ struct AboutScreen: View {
 
 /// A List on iOS and visionOS; a grouped Form on the Mac, where a List's section footers stay
 /// on one line and rows lose their boxes.
-private struct SettingsContainer<Content: View>: View {
+struct SettingsContainer<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -893,6 +894,8 @@ struct HelpScreen: View {
         FAQSection("About Casement", [
             FAQEntry("Is Casement free?",
                      "Yes. Casement and Casement Host are free and open source, with no ads, subscriptions, or in-app purchases. The source code is on GitHub."),
+            FAQEntry("What changed in the last update?",
+                     "Settings → What's New (on a Mac, Help → What's New) lists what's new, improved and fixed in each version. After an update, Casement also shows the newest one once."),
             FAQEntry("Where can I get help or report a bug?",
                      "Settings → Report a Problem (on a Mac, Help → Report a Problem…; after a failed connection, the Report a Problem… button on its card). Say what happened, then share the report it makes, or choose Open an Issue and attach the report there. The report holds Casement's recent log, versions and settings, with names and addresses taken out; Show Report shows every line before you send it, and nothing leaves this device until you do. For connection problems, mention whether Tailscale shows both devices as connected."),
         ]),

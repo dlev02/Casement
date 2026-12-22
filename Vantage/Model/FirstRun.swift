@@ -94,6 +94,9 @@ final class FirstRun {
 
     /// The flow is over: the first session is opening, or the person chose Later.
     func finish() {
+        // Someone new starts at this release, rather than being told what changed in it. Set Up a
+        // Computer reopened later (no phase) says nothing about that.
+        if phase != nil { WhatsNewStore.recordFreshInstall(WhatsNewCatalog.current, in: defaults) }
         defaults.set(true, forKey: Self.welcomedKey)
         defaults.removeObject(forKey: Self.inSetupKey)
         phase = nil

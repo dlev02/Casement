@@ -150,7 +150,10 @@ test-first work or a regression test for every fix.
   `Vantage/UI/SettingsScreen.swift`) and Settings search (`SettingsSearch.swift`), `README.md`
   (Casement Host for Mac's Help and FAQ link opens it), `PRIVACY.md` and `TERMS.md` for new data,
   secrets or destinations, Casement Host for Windows' Help page (`Pages/HelpPage.xaml`) and
-  `WindowsHost/README.md`, and the App Store text for the next version (releases.md). Check menu
+  `WindowsHost/README.md`, and the App Store text for the next version (releases.md). Before every
+  App Store release, and every TestFlight release with user-facing changes, add or update the
+  release in `Vantage/Model/WhatsNew.swift` (`WhatsNewCatalog.releases`, newest first) and bump its
+  `id`, so people who update see it once; the style is under What's New in releases.md. Check menu
   paths and setting names against the code, not against other docs. `scripts/lint.sh` checks that
   links and pictures in the user-facing documents exist; the words are on you.
 - **Never name Claude in the repository's history**: no `claude/…` branches (a merge commit then

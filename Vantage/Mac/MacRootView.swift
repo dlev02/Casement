@@ -35,6 +35,7 @@ struct MacRootView: View {
         .searchable(text: $store.searchText, placement: .sidebar, prompt: "Search")
         .focusedSceneValue(\.selectedMac, selectedDevice)
         .deviceActionPresentations(actions)
+        .whatsNewPresentation(actions: actions)
         .firstRunPresentation { MacWindowRouter.shared.connect(to: $0) }
         // A file opened in Casement waits for a yes before it goes anywhere.
         .modifier(SharedFileConfirmation(destination: MacWindowRouter.shared.sharedFilesDestination,
@@ -559,6 +560,17 @@ struct MacHelpWindow: View {
     var body: some View {
         NavigationStack { HelpScreen() }
             .frame(minWidth: 460, idealWidth: 560, minHeight: 420, idealHeight: 640)
+            .macWindowRoot()
+    }
+}
+
+/// Help › What's New: every release's notes in a window of their own.
+struct MacWhatsNewWindow: View {
+    static let sceneID = "whats-new"
+
+    var body: some View {
+        NavigationStack { UpdateLogView() }
+            .frame(minWidth: 460, idealWidth: 560, minHeight: 420, idealHeight: 680)
             .macWindowRoot()
     }
 }

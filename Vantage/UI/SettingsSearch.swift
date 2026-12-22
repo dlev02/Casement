@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One page of Settings, as the front page lists it.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance, controls, dictation, externalDisplay, connection, privacy, help, report, about
+    case appearance, controls, dictation, externalDisplay, connection, privacy, help, report, whatsNew, about
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: "Privacy & Security"
         case .help: "Help & FAQ"
         case .report: "Report a Problem"
+        case .whatsNew: "What's New"
         case .about: "About Casement"
         }
     }
@@ -35,6 +36,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: String(localized: "Privacy & Security")
         case .help: String(localized: "Help & FAQ")
         case .report: String(localized: "Report a Problem")
+        case .whatsNew: String(localized: "What's New")
         case .about: String(localized: "About Casement")
         }
     }
@@ -49,6 +51,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: "hand.raised"
         case .help: "questionmark.circle"
         case .report: "exclamationmark.bubble"
+        case .whatsNew: "sparkles"
         case .about: "info.circle"
         }
     }
@@ -70,6 +73,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: SecuritySettings()
         case .help: HelpScreen()
         case .report: ReportProblemScreen()
+        case .whatsNew: UpdateLogView()
         case .about: AboutScreen()
         }
     }
@@ -361,6 +365,7 @@ extension SettingsSearchItem {
         items += [
             .init("Set Up a Computer", .help, keywords: "setup install casement host pair first"),
             .init("Report a Problem", .report, keywords: "bug feedback logs report send"),
+            .init("What's New", .whatsNew, keywords: "update log changelog release notes version history updates"),
             .init("About Casement", .about, keywords: "version website source code privacy policy"),
         ]
         #endif

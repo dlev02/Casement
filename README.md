@@ -142,7 +142,7 @@ The first time Casement opens, it walks you through these steps and checks each 
    - **Add Manually…** takes the computer's Tailscale IP address or MagicDNS name.
 4. **Pair.** Choose **Pair a Device** in Casement Host’s menu on a Mac and scan its pairing QR code with your iPhone or iPad (or, on a Mac or Vision Pro, Copy Link and paste it in Add Computer); or type the six digits into Casement over Tailscale (on Windows, **Show Pairing Code** in its panel). A code lasts 10 minutes and works once. After that, the device connects straight away.
 
-The in-app **Help & FAQ** (Settings › Help & FAQ, or Help › Casement Help on a Mac) covers controls, files, dictation, locked Macs, and restarts in more detail.
+The in-app **Help & FAQ** (Settings › Help & FAQ, or Help › Casement Help on a Mac) covers controls, files, dictation, locked Macs, and restarts in more detail. **What’s New** (Settings › What’s New, or Help › What’s New on a Mac) lists what changed in each version.
 
 ## Troubleshooting
 

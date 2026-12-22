@@ -82,7 +82,7 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   Spotlight/Mission Control/Application Windows/Show Desktop/App Switcher (⌘Tab)/Sleep Display/Lock
   (PC ▸ Start/Search/Task View/Switch Apps/Show Desktop/Task Manager/… for a PC)
   Screen/Wake Display, Customize Control Strip…, Disconnect ⌃⌥⌘W); View adds Hide/Show Control Strip ⌃⌥⌘C,
-  Actual Size ⌃⌥⌘0, Full Screen ⌃⌥⌘F, Sort Macs By; Help › Casement Help, Set Up a Computer…. Session shortcuts all
+  Actual Size ⌃⌥⌘0, Full Screen ⌃⌥⌘F, Sort Macs By; Help › Casement Help, Set Up a Computer…, What's New, Report a Problem…. Session shortcuts all
   hold ⌃⌥⌘, the one chord a capturing session leaves to Vantage. Items read
   `@FocusedValue(\.screenSession)`, the front window's `ScreenSessionModel` (published with
   `focusedSceneValue`, since its AppKit view holds focus; the Session and View items are `View`s
@@ -188,6 +188,12 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   mouse settings apply). Help swaps the touch answers for Mac ones (`HelpScreen.controllingTheMac`).
   About isn't a tab: Casement › About Casement (`CommandGroup(replacing: .appInfo)`) opens
   `Window("About Casement")` (`MacAboutWindow`) showing `AboutScreen`.
+- **What's New** (2026-12-21): Help › What's New opens `Window("What's New", id: "whats-new")`
+  (`MacWhatsNewWindow`) with the whole update log; Settings has no tab for it. After an update the
+  newest release opens once as a sheet on the main window, unless a session window is open (then the
+  next launch without one). Return is Continue, Escape closes it. A Mac sheet pushes nothing, so its
+  More rows open the What's New, Help and Report a Problem windows. The rest is in
+  [client.md](client.md), What's New. Compiled only; not yet looked at in a signed Mac build.
 - **Sheets** (`SheetStack`, `UI/SheetStack.swift`, 2026-12-02): a `NavigationStack` in a Mac sheet
   keeps room for a Back button even at its root, which pushed every sheet's title about 18 pt in
   past the form below it. Add Computer, Edit Computer, Add from Tailscale (once signed in; the

@@ -13,6 +13,7 @@ struct VantageApp: App {
     #endif
 
     init() {
+        WhatsNewStore.captureLaunchBaseline() // before anything below saves a setting
         ClientDiagnostics.start() // the log file and MetricKit, before anything else logs
         #if os(macOS)
         // View › Enter Full Screen is Vantage's own (with ⌃⌥⌘F, which a session leaves to
@@ -102,6 +103,13 @@ struct VantageApp: App {
         }
         .defaultSize(width: 560, height: 640)
         .commandsRemoved() // opened from Help › Vantage Help
+
+        Window("What's New", id: MacWhatsNewWindow.sceneID) {
+            MacWhatsNewWindow()
+        }
+        .defaultSize(width: 560, height: 680)
+        .restorationBehavior(.disabled)
+        .commandsRemoved() // opened from Help › What's New
 
         Window("Report a Problem", id: MacReportWindow.sceneID) {
             MacReportWindow()
