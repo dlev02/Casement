@@ -8,6 +8,20 @@ import VantageCore
 @MainActor struct CustomShortcutTests {
     private let safari = ShortcutScope.app(bundleID: "com.apple.Safari", name: "Safari")
 
+    @Test func skydiveSendsTheLauncherChordForEachPlatform() throws {
+        for platform in [HostPlatform.macOS, .windows] {
+            let preset = try #require(CustomShortcut.suggestedPresets(for: platform).first { $0.name == "Skydive" })
+            let saved = try JSONDecoder().decode(CustomShortcut.self, from: JSONEncoder().encode(preset))
+            let input = InputController()
+            var sent: [KeyEvent] = []
+            input.send = { if case .keyEvent(let event) = $0 { sent.append(event) } }
+            input.tapChord(keyCode: saved.keyCode, modifiers: saved.modifiers)
+            let modifiers: KeyModifiers = platform == .windows ? .control : .command
+            #expect(sent == [KeyEvent(keyCode: 0x31, isDown: true, modifiers: modifiers),
+                             KeyEvent(keyCode: 0x31, isDown: false, modifiers: modifiers)])
+        }
+    }
+
     @Test func encodesModifiersByNameAndRoundTrips() throws {
         let shortcut = CustomShortcut(name: "Reopen Tab", symbol: "arrow.uturn.backward", keyCode: 0x11,
                                       modifiers: [.shift, .command, .function], scope: safari)

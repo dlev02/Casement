@@ -110,7 +110,7 @@ nonisolated enum WhatsNewCatalog {
                         symbolName: "waveform.circle", platforms: [.iOS]),
                     WhatsNewEntry(
                         id: "1.7-skydive-shortcut", title: "Skydive Shortcut Preset",
-                        detail: "Add a ready-made Skydive shortcut (⌃Space, editable if you remapped it) in Settings › Controls › Shortcuts. It shows up in App Keys and can be pinned to your control strip in Settings › Controls › Customize Control Strip.",
+                        detail: "Add a ready-made Skydive shortcut (⌘Space on Mac, Ctrl+Space on Windows) in Settings › Controls › Shortcuts. It shows up in App Keys and can be pinned to your control strip in Settings › Controls › Customize Control Strip.",
                         symbolName: "waveform"),
                     WhatsNewEntry(
                         id: "1.7-window-buttons", title: "Enlarged Mac Window Buttons",
