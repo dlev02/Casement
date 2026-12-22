@@ -285,8 +285,9 @@ no host dictation engines and exposes no saved-password action.
   exposed by `coreaudiod` before reporting `.ready`. `VirtualMicOutput`
   enforces a single writer lease per host (`.busy` for a second session, pushing refreshed
   `.liveMicStatus` to subscribed desktop sessions when the lease is released without auto-resuming),
-  with a strict SPSC lock-free ring buffer (refreshing `lastWriteNanos` only when frames actually
-  fit) and immediate silence on underrun, stop, timeout (> 500 ms), screen lock, disconnect, or
+  with a strict SPSC lock-free ring buffer (`LiveMicRingBuffer`: refreshing `lastWriteNanos` only
+  when frames actually fit, and discarding stale frames from the consumer side so a ring that filled
+  while Core Audio stalled takes new audio again) and immediate silence on underrun, stop, timeout (> 500 ms), screen lock, disconnect, or
   teardown. Non-RT counters (`packetsReceived`, `framesWritten`, `droppedFrames`, `peakLevel`,
   `ioCallbacks`, `underruns`) log once on the first received packet and as a summary on stop with
   zero RT logging. On the client, `LiveMicController` waits for `.liveMicStatus(.active, streamID:)`

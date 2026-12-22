@@ -34,7 +34,7 @@ let package = Package(
                           "Engine/FrameSource.swift", "Engine/MonotonicClock.swift", "Engine/WindowSession.swift",
                           "Engine/VideoEncoder.swift", "Engine/AdaptiveController.swift", "Engine/StillFrameEncoder.swift",
                           "Engine/AudioSource.swift", "Engine/SyntheticAudioSource.swift", "Engine/AudioEncoder.swift",
-                          "Dictation/DictationClip.swift", "Sharing/GuestSecurity.swift"]),
+                          "Dictation/DictationClip.swift", "Audio/LiveMicRingBuffer.swift", "Sharing/GuestSecurity.swift"]),
         // Host dictation (WAV, MacWhisper `mw` and SpeechAnalyzer runners).
         .target(name: "VantageHostDictation", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/Dictation", sources: ["HostTranscriber.swift", "WAVFile.swift"]),
