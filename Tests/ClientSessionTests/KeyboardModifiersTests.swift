@@ -36,10 +36,10 @@ import VantageCore
         let reported: KeyModifiers = []
         for usage in KeyboardModifiers.staleModifierUsages(in: heldKeyUsages, reportedFlags: reported) {
             heldKeyUsages.remove(usage)
-            input.key(hidUsage: usage, isDown: false, modifiers: input.keyRemap.modifiers(reported))
+            input.key(hidUsage: usage, isDown: false, modifiers: input.keyboardModifiers(reported))
         }
         input.scroll(deltaX: 0, deltaY: -1, phase: .none, continuous: false,
-                     modifiers: input.keyRemap.modifiers(keyboard.pointer(reported)))
+                     modifiers: input.keyboardModifiers(keyboard.pointer(reported)))
 
         #expect(heldKeyUsages.isEmpty)
         #expect(messages.count == 2)

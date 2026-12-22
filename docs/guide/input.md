@@ -288,7 +288,16 @@ the grant and target after any Accessibility call that can block.
   removes it, and sends a key-up so stuck physical modifiers clear on both Mac and Windows hosts
   without touching `stickyModifiers`. `pressesBegan` processes modifier keys before other keys
   and `pressesEnded` reverses that order; `UIApplication.willResignActiveNotification` and
-  `releaseHeldKeys()` always reset `keyboardModifiers` even when `heldKeyUsages` is already empty.
+  `releaseHeldKeys()` always reset `keyboardModifiers` and release remapped keys even when
+  `heldKeyUsages` is already empty.
+- **⌥Tab and ⌥Space Send ⌘Tab and ⌘Space** (`OptionTabCommand`, `KeyRemap.optionTabSendsCommand`,
+  `SavedDevice.optionTabSendsCommand`): opt-in per Mac in Edit Computer (default off; ignored on PCs,
+  nil platforms, and the Mac client). On a hardware keyboard, `⌥Tab` presses left ⌘ and holds it
+  across repeated `Tab`, `⇧Tab`, Grave, Escape, and arrow keys until Option releases; any unrelated
+  key drops synthetic ⌘ immediately and sends Option+key instead. `⌥Space` releases synthetic ⌘ when
+  Space comes up so ⌘ never leaks onto later keys while Option remains held. Physical ⌘ held with
+  Option prevents synthesizing or releasing physical ⌘, and multiple Option keys are tracked so the
+  second Option never leaks while ⌘ is held.
 - **Your own shortcuts** (`CustomShortcut`, `ShortcutLibrary`, `ShortcutNotation`, `ShortcutKey` in
   `Model/CustomShortcut.swift`; Settings → Controls → Shortcuts, `ShortcutsSettings`/`ShortcutEditor`
   in `UI/ShortcutsSettings.swift`): a name, an optional SF Symbol, a macOS virtual key code and

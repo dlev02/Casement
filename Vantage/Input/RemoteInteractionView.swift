@@ -23,9 +23,9 @@ final class RemoteInteractionView: UIView {
     /// The keyboard's modifiers as UIKit reported them (`KeyboardModifiers`).
     private var keyboardModifiers = KeyboardModifiers()
     private var stickyModifiers: KeyModifiers = []
-    /// The keyboard's modifiers as the host should see them ("⌘ acts as Ctrl" on a PC), plus the
-    /// strip's, which are sent as labelled.
-    private func sent(_ keyboard: KeyModifiers) -> KeyModifiers { input.keyRemap.modifiers(keyboard).union(stickyModifiers) }
+    /// The keyboard's modifiers as the host should see them ("⌘ acts as Ctrl" on a PC,
+    /// "⌥Tab sends ⌘Tab" on a Mac), plus the strip's, which are sent as labelled.
+    private func sent(_ keyboard: KeyModifiers) -> KeyModifiers { input.keyboardModifiers(keyboard).union(stickyModifiers) }
     /// Releases any physical modifier still tracked as held when UIKit stops reporting its flag.
     private func reconcileStaleModifiers(against reported: KeyModifiers) {
         let stale = KeyboardModifiers.staleModifierUsages(in: heldKeyUsages, reportedFlags: reported)
@@ -1535,6 +1535,7 @@ final class RemoteInteractionView: UIView {
         for usage in heldKeyUsages.sorted() { input.key(hidUsage: usage, isDown: false, modifiers: []) }
         heldKeyUsages.removeAll()
         keyboardModifiers.reset()
+        input.releaseRemappedKeys()
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

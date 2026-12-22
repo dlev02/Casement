@@ -399,8 +399,11 @@ final class ScreenSessionModel {
     var hostPlatform: HostPlatform { session.hostPlatform ?? savedDevice.platform }
     /// "Mac" or "PC", for everything the session says about the computer.
     var host: HostNoun { HostNoun(hostPlatform) }
-    /// "⌘ acts as Ctrl" for a PC; nothing for a Mac.
-    var keyRemap: KeyRemap { KeyRemap.forHost(hostPlatform, commandSendsControl: savedDevice.commandSendsControl) }
+    /// "⌘ acts as Ctrl" for a PC; "⌥Tab and ⌥Space send ⌘Tab and ⌘Space" for a Mac, when turned on.
+    var keyRemap: KeyRemap {
+        KeyRemap.forHost(hostPlatform, commandSendsControl: savedDevice.commandSendsControl,
+                         optionTabSendsCommand: savedDevice.optionTabSendsCommand)
+    }
     /// This computer's saved Natural Scrolling (an edit mid-session applies).
     var naturalScroll: Bool { savedDevice.naturalScroll }
     /// Effective Tracking Speed: this computer's override, else the global Controls setting.

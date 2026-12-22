@@ -425,8 +425,12 @@ extension SettingsSearchItem {
         #if os(macOS)
         []
         #else
-        [.init("Select Text", elsewhere: "In \(session) and the control strip",
-               keywords: "copy text live text ocr recognize serial number read words picture")]
+        [
+            .init("Select Text", elsewhere: "In \(session) and the control strip",
+                  keywords: "copy text live text ocr recognize serial number read words picture"),
+            .init("⌥Tab and ⌥Space Send ⌘Tab and ⌘Space", elsewhere: "In Edit Computer, for a Mac",
+                  keywords: "option tab space command app switcher spotlight shortcut"),
+        ]
         #endif
     }
 }

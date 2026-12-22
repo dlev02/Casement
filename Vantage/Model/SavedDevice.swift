@@ -121,6 +121,10 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// does on a Mac (`KeyRemap`). Nil means on for a PC; a Mac ignores it. Optional so devices
     /// saved by earlier builds decode.
     var commandSendsControl: Bool?
+    /// On a Mac, ⌥Tab and ⌥Space on this device's keyboard send ⌘Tab and ⌘Space, which iPadOS
+    /// keeps for itself (`KeyRemap.optionTabSendsCommand`). Nil means off; a PC ignores it.
+    /// Optional so devices saved by earlier builds decode.
+    var optionTabSendsCommand: Bool?
     /// The host's Ed25519 public key as verified on the first connection (the pairing). Every
     /// later connection must present the same key, or Casement refuses to sign in. Optional so
     /// devices saved by earlier builds decode; nil until the first connection with a host that
@@ -186,9 +190,11 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// The keyboard remapping this device's sessions use.
-    var keyRemap: KeyRemap { KeyRemap.forHost(platform, commandSendsControl: commandSendsControl) }
+    var keyRemap: KeyRemap {
+        KeyRemap.forHost(platform, commandSendsControl: commandSendsControl, optionTabSendsCommand: optionTabSendsCommand)
+    }
 
-    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil, trackpadSensitivity: Double? = nil, scrollSpeed: Double? = nil) {
+    init(id: UUID = UUID(), name: String, host: String, port: UInt16 = VantageProtocol.defaultPort, os: String = "macOS", lastConnected: Date? = nil, connectionCount: Int = 0, preferredCodec: VideoCodec? = nil, naturalScroll: Bool = true, naturalScrollChosen: Bool? = nil, useVirtualDisplay: Bool? = nil, updatedAt: Date? = nil, homeAddress: String? = nil, controlStrip: ControlStripLayout? = nil, playMacAudio: Bool? = nil, commandSendsControl: Bool? = nil, optionTabSendsCommand: Bool? = nil, hostPublicKey: Data? = nil, privateAddress: String? = nil, model: String? = nil, cover: ComputerCover? = nil, trackpadSensitivity: Double? = nil, scrollSpeed: Double? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -205,6 +211,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
         self.controlStrip = controlStrip
         self.playMacAudio = playMacAudio
         self.commandSendsControl = commandSendsControl
+        self.optionTabSendsCommand = optionTabSendsCommand
         self.hostPublicKey = hostPublicKey
         self.privateAddress = privateAddress
         self.model = model

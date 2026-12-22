@@ -1035,6 +1035,8 @@ extension HelpScreen {
     private static let controllingTheMac: [FAQEntry] = touchEntries + [
                 FAQEntry("How does it work on Apple Vision Pro?",
                          "Each Mac opens in its own window that keeps the Mac's shape as you resize it, with the controls in a bar underneath. Look at something and pinch to click, pinch and drag to drag, and pinch and hold to right-click. A paired keyboard or trackpad works as it does on iPad."),
+                FAQEntry("How do I send ⌘Tab or ⌘Space from a keyboard?",
+                         "iPadOS keeps ⌘Tab and ⌘Space for itself. In a Mac's Edit Computer settings, turn on ⌥Tab and ⌥Space Send ⌘Tab and ⌘Space so Option stands in for ⌘ with Tab or Space on a hardware keyboard. Option with any other key stays Option."),
                 FAQEntry("Unicode Text or Keystrokes for the keyboard?",
                          "Unicode Text sends exactly the characters you type, including emoji, accents, and dictation. Keystrokes sends real key presses using a US layout, which terminals, games, and virtual machines need. Hardware keyboards always send keystrokes."),
                 FAQEntry("Why can't I type into a password box?",
