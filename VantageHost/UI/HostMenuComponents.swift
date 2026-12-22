@@ -57,7 +57,8 @@ struct SettingsIcon: View {
     }
 }
 
-/// A row: icon, title (and an optional line under it), then a value and/or chevron.
+/// A row: icon, title (and an optional line under it), then a value and/or chevron. When the title
+/// doesn't fit beside its value or action, that moves under the text and the title wraps.
 struct SettingsRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
@@ -77,34 +78,62 @@ struct SettingsRow<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            SettingsIcon(symbol: symbol, color: color)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                SettingsIcon(symbol: symbol, color: color)
+                // Only the title decides whether the row fits; a long subtitle wraps beside the action.
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).lineLimit(1)
+                    subtitleText.frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
+                .layoutPriority(1)
+                Spacer(minLength: 8)
+                trailingContent
+                chevronGlyph
             }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            trailing
-                .foregroundStyle(.secondary)
-                .fixedSize()
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+            HStack(alignment: .top, spacing: 10) {
+                SettingsIcon(symbol: symbol, color: color)
+                VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).fixedSize(horizontal: false, vertical: true)
+                        subtitleText
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    trailingContent
+                }
+                chevronGlyph
             }
         }
+        .multilineTextAlignment(.leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: MenuMetrics.rowHeight)
         .contentShape(.rect)
+    }
+
+    @ViewBuilder
+    private var subtitleText: some View {
+        if let subtitle {
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var trailingContent: some View {
+        trailing
+            .foregroundStyle(.secondary)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private var chevronGlyph: some View {
+        if chevron {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
     }
 }
 

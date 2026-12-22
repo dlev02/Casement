@@ -31,7 +31,8 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   with Copy (an iPad without a Tailscale key can't list the tailnet, so it adds the Mac by name)
   above the code. Then a Needs Attention section only when something does (permissions, Tailscale, a failed
   listener, pairing paused or locked by wrong codes, whose Allow is Allow Pairing Again; the row's action is
-  a small glass capsule, `RowAction`; subtitles fit on one line, as a row there doesn't grow past two),
+  a small glass capsule, `RowAction`; a `SettingsRow` never truncates its title: when the title doesn't
+  fit beside the action, as with Restore Display, the action moves under the text and the title wraps),
   Devices (a "Paired with ⟨name⟩" row for 8 s; each connected device as a `ConnectedDeviceRow` with
   its frames a second and bit rate, Send Files (when its file channel is up) and a Disconnect
   button always in view, with no "Connected" badge (being listed says so); Disconnect sends
