@@ -427,7 +427,7 @@ struct DictationSettings: View {
             } header: {
                 Text("Live Mic")
             } footer: {
-                Text("Live Mic starts when an app on the Mac listens to Casement Microphone, and stops when it's done.")
+                Text("Live Mic starts when an app uses Casement Microphone on a Mac or a recognized virtual microphone on a PC. It stops when the last app finishes.")
             }
         }
         .macGroupedForm()
@@ -1068,7 +1068,7 @@ extension HelpScreen {
                 FAQEntry("Can I dictate to the Mac?",
                          "Yes. Tap the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the Mac picks which in Casement Host Settings → Dictation; otherwise this device transcribes on its own, with Apple's speech recognition or, on iPhone, iPad and Mac, with Parakeet if you download it in Settings → Dictation (handy for a PC, which has no engine of its own). The microphone button on the dictation panel mutes and unmutes without losing your words, the language button picks what you're speaking (remembered on this device), and Undo, right after Send, takes the text back off the computer and back into the panel to fix. Choose the Mac or this device with Transcribe in Settings → Dictation. Audio is only used for that one transcript and isn't kept."),
                 FAQEntry("Can I use this device's microphone live in apps on my Mac or PC?",
-                         "Yes. In a desktop session, open the session panel (⋯) and tap Live Mic. On a Mac, your microphone streams live into Casement Microphone—install it once in Casement Host Settings → Dictation, then choose it in the app, or turn on Switch Default Input While Connected there. Live Mic also starts by itself when an app on the Mac listens to Casement Microphone, and stops when it's done; turn that off with Auto-Start Live Mic in Settings → Dictation. If you press Stop, it stays off until an app starts listening again. On a Windows PC, pick a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) in Casement Host Settings to receive the audio. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
+                         "Yes. In a desktop session, open the session panel (⋯) and tap Live Mic. On a Mac, your microphone streams live into Casement Microphone—install it once in Casement Host Settings → Dictation, then choose it in the app, or turn on Switch Default Input While Connected there. On a PC, choose a virtual cable in Casement Host Settings → General → Live microphone, then choose its other end as the microphone in your app. Live Mic can start and stop automatically when apps use Casement Microphone, VB-CABLE or Steam Streaming Microphone. Turn that off with Auto-Start Live Mic in Settings → Dictation. If you press Stop, it stays off until an app starts listening again. While Live Mic is active, a pill with a level meter, Mute, and Stop stays at the top of the screen. Live Mic stops automatically if you leave Casement, enter Picture in Picture, lock the app, start dictation, or disconnect."),
                 dictationHistoryEntry,
     ]
     #endif

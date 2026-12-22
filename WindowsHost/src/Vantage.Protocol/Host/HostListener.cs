@@ -193,6 +193,10 @@ public sealed class HostListener : IAsyncDisposable
     public Task DisconnectAsync(Guid sessionId, string reason) =>
         _sessions.TryGetValue(sessionId, out var session) ? session.DisconnectAsync(reason) : Task.CompletedTask;
 
+    // Hold through the admission response. Two simultaneous handshakes must not both
+    // see an empty screen or displace the same previous owner.
+    internal SemaphoreSlim ScreenAdmission { get; } = new(1, 1);
+
     /// <summary>How long a new screen session waits for the ones it displaces to finish tearing down.</summary>
     internal static readonly TimeSpan HandOffWait = TimeSpan.FromSeconds(4);
 
@@ -209,12 +213,13 @@ public sealed class HostListener : IAsyncDisposable
         var displaced = _sessions.Values
             // The same device's older session goes too: one left behind by a quit or relaunched
             // app would otherwise linger as a second device and keep holding Curtain.
-            .Where(s => !ReferenceEquals(s, incoming) && s.State == SessionState.Streaming)
+            .Where(s => !ReferenceEquals(s, incoming) && s.OwnsScreen)
             .ToList();
         if (displaced.Count == 0) return;
         var started = Environment.Time.GetTimestamp();
         _log.LogInformation("handing the screen to {Client}: ending {Count} older session(s)", name, displaced.Count);
-        await Task.WhenAll(displaced.Select(s => s.DisconnectAsync($"Now on {name}.", name, model))).ConfigureAwait(false);
+        await Task.WhenAll(displaced.Where(s => s.State == SessionState.Streaming)
+                                    .Select(s => s.DisconnectAsync($"Now on {name}.", name, model))).ConfigureAwait(false);
         try
         {
             await Task.WhenAll(displaced.Select(s => s.Over)).WaitAsync(HandOffWait, Environment.Time).ConfigureAwait(false);

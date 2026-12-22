@@ -14,6 +14,15 @@ public sealed class LiveMicAndInputOnlyTests
         private Guid? _holder;
         private Guid? _streamId;
 
+        public void ListeningChanged(bool listening)
+        {
+            lock (_lock)
+            {
+                foreach (var (id, callback) in _subscribers)
+                    callback(Status(id) with { HostListening = listening });
+            }
+        }
+
         public readonly List<LiveMicAudio> Written = [];
         public readonly List<Guid> EndedHolders = [];
         public int ActiveSubscribers { get { lock (_lock) return _subscribers.Count; } }
@@ -164,6 +173,9 @@ public sealed class LiveMicAndInputOnlyTests
         Assert.Equal(LiveMicState.Ready, initial.State);
         Assert.Equal(1, liveMic.ActiveSubscribers);
 
+        liveMic.ListeningChanged(true);
+        Assert.True((await Loopback.Next<LiveMicStatus>(conn)).HostListening);
+
         // Select display so status monitoring starts for lock transitions.
         await conn.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
         await Loopback.Next<VideoFrame>(conn);
@@ -173,6 +185,11 @@ public sealed class LiveMicAndInputOnlyTests
         await conn.SendAsync(new LiveMicControl { Action = LiveMicAction.Start, StreamId = streamId, SampleRate = 48_000, Channels = 1 });
         var active = await Loopback.Next<LiveMicStatus>(conn);
         Assert.Equal((LiveMicState.Active, streamId), (active.State, active.StreamId));
+
+        liveMic.ListeningChanged(false);
+        var quiet = await Loopback.Next<LiveMicStatus>(conn);
+        Assert.Equal((LiveMicState.Active, streamId), (quiet.State, quiet.StreamId));
+        Assert.False(quiet.HostListening);
 
         // Another holder sees Busy and cannot steal the lease.
         var otherHolder = Guid.NewGuid();
@@ -185,6 +202,11 @@ public sealed class LiveMicAndInputOnlyTests
         while ((await Loopback.Next<Pong>(conn)).EchoNanos != 1) { }
         Assert.Single(liveMic.Written);
         Assert.Equal(streamId, liveMic.Written[0].StreamId);
+
+        // A subsequent socket read must not overwrite a queued packet's retained PCM slice.
+        await conn.SendAsync(new Ping { SentAtNanos = 2 });
+        await Loopback.Next<Pong>(conn);
+        Assert.Equal(pcm, liveMic.Written[0].Pcm16.ToArray());
 
         // Lock stops active live mic and notifies Unavailable.
         status.SetLocked(true);
@@ -365,7 +387,7 @@ public sealed class LiveMicAndInputOnlyTests
     {
         public bool IsAvailable => true;
         public int CancelCalls;
-        public void SendTouch(ReadOnlySpan<TouchPoint> contacts) { }
+        public bool SendTouch(ReadOnlySpan<TouchPoint> contacts) => false;
         public void CancelAll() => CancelCalls++;
         public void Dispose() { }
     }

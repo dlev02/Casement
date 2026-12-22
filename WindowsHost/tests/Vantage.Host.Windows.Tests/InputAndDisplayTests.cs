@@ -1,8 +1,36 @@
 using Vantage.Host.Windows.Capture;
 using Vantage.Host.Windows.Input;
 using Vantage.Protocol.Host;
+using Vantage.Protocol.Input;
+using Vantage.Protocol.Messages;
 
 namespace Vantage.Host.Windows.Tests;
+
+public class TouchSnapshotTests
+{
+    [Fact]
+    public void FullDeviceReleasesMissingFingersBeforeNewDownsAndUsesLastAcceptedLiftPosition()
+    {
+        var active = Enumerable.Range(0, TouchEvent.MaxContacts).ToDictionary(i => (byte)i, i => (i, i));
+        TouchPoint[] plan = new TouchPoint[TouchEvent.MaxContacts];
+        TouchPoint[] snapshot =
+        [
+            new(10, TouchPhase.Down, 80, 80),
+            new(9, TouchPhase.Move, 90, 90),
+            new(9, TouchPhase.Up, 100, 100),
+            new(12, TouchPhase.Move, 120, 120),
+        ];
+        var count = WindowsTouchInjector.Plan(active, snapshot, plan, out var split);
+        Assert.True(split);
+        Assert.Equal(10, count);
+        Assert.Equal(new TouchPoint(9, TouchPhase.Up, 9, 9), plan.Single(c => c.Id == 9));
+        Assert.All(plan.Where(c => c.Id != 9), c => Assert.Equal(TouchPhase.Cancel, c.Phase));
+        active.Clear();
+        Assert.Equal(1, WindowsTouchInjector.Plan(active, snapshot, plan, out split));
+        Assert.False(split);
+        Assert.Equal(snapshot[0], plan[0]);
+    }
+}
 
 public class AbsoluteCoordinatesTests
 {

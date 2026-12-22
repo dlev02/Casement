@@ -101,7 +101,7 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   `disconnect` with `movedToName`/`movedToModel` (the new device's `Hello.clientName` and
   `deviceModel`) and torn down, and the new session waits for that (≤ 4 s) before it lists displays
   and answers (Mac `ScreenHandoff` in `HostSession.handshake`, PC `HostListener.TakeOverScreenAsync`).
-  A Mac keeps each closing session in the handoff until it releases capture, input and display
+  Both hosts keep each closing session in the handoff until it releases capture, input and display
   ownership. A third connection waits for both earlier sessions, even if the middle one was
   still waiting. A warm virtual display can survive for the usual reconnect grace period.
   Availability checks and files-only sessions never claim, so they displace nothing and are never

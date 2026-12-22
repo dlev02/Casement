@@ -41,7 +41,8 @@ public interface ITouchInjector : IDisposable
     bool IsAvailable { get; }
 
     /// <summary>Injects one touch frame containing every active, lifting, or cancelling contact.</summary>
-    void SendTouch(ReadOnlySpan<TouchPoint> contacts);
+    /// <returns>Whether any contact remains down after injection.</returns>
+    bool SendTouch(ReadOnlySpan<TouchPoint> contacts);
 
     /// <summary>Cancels any fingers still down (session end, disconnect, or <c>releaseAllInput</c>).</summary>
     void CancelAll();

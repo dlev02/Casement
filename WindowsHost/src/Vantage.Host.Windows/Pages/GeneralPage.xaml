@@ -93,7 +93,7 @@
 
             <tk:SettingsCard
                 x:Name="LiveMicCard"
-                Description="Virtual audio output for your device's microphone."
+                Description="Choose the cable input here and its output as the microphone in your app. Recognized cables support Auto-Start Live Mic."
                 Header="Live microphone">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE720;" />

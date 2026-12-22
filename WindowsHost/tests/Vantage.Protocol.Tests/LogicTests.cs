@@ -331,17 +331,25 @@ public class InputTranslatorTests
             Contacts = [new TouchContact(1, TouchPhase.Down, 0, 0)],
             Modifiers = KeyModifiers.Shift,
         });
+        translator.Touch(new TouchEvent
+        {
+            Contacts = [new TouchContact(1, TouchPhase.Move, 1, 2)],
+            Modifiers = KeyModifiers.Control,
+        });
+        Assert.Equal(["key 2A down", "key 2A up", "key 1D down"], _sent);
+        translator.Touch(new TouchEvent { Contacts = [] });
         translator.ReleaseAll();
         Assert.Equal(1, cancelled);
-        Assert.Equal(["key 2A down", "key 2A up"], _sent);
+        Assert.Equal(["key 2A down", "key 2A up", "key 1D down", "key 1D up"], _sent);
     }
 
     private sealed class TouchRecorder(List<string> frames, Action onCancel) : ITouchInjector
     {
         public bool IsAvailable => true;
-        public void SendTouch(ReadOnlySpan<TouchPoint> contacts)
+        public bool SendTouch(ReadOnlySpan<TouchPoint> contacts)
         {
             foreach (var c in contacts) frames.Add($"{c.Id}:{c.Phase}@{c.X},{c.Y}");
+            return contacts[0].Phase is TouchPhase.Down or TouchPhase.Move;
         }
         public void CancelAll() => onCancel();
         public void Dispose() { }

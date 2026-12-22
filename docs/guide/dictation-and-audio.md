@@ -307,12 +307,14 @@ no host dictation engines and exposes no saved-password action.
   **Listening** (2026-12-21): `VirtualMicMonitor` (host, one serial queue) watches
   `kAudioDevicePropertyDeviceIsRunningSomewhere` on the public input while a device that can use Live
   Mic is connected, and `LiveMicStatus.hostListening` says so in the first status and on each change
-  (nil means "doesn't say": older hosts, PCs, answers about one stream). The feed device has its own
+  (nil means "doesn't say" for older hosts, unmatched cables and individual stream replies).
+  [Windows](windows-host.md) reports the same flag for recognized VB-CABLE and Steam Streaming
+  Microphone pairs using capture session state, leaving the default input alone. On Mac the feed device has its own
   running count, so Casement's writing never reads as listening (checked with a probe against the
   installed driver). A stop counts after 0.5 s, for apps that reopen their input. The client starts
   Live Mic on true and stops it on false only if it started it; Stop, or a refusal other than busy,
   holds until the next false (`suppressedForCurrentListeningBurst`, kept through a reconnect); a
-  denied microphone never starts or shows a notice. **Switch Default Input While Connected** (host
+  denied microphone never starts or shows a notice. **Switch Default Input While Connected** (Mac host
   Settings → Dictation, `liveMic.autoSwitchDefaultInput`, off): `DefaultInputSwitch` saves the current
   input's UID (`liveMic.previousDefaultInputUID`), switches once per connection, and restores it when
   the last such session ends, the switch goes off, the driver is uninstalled, the host quits, or at

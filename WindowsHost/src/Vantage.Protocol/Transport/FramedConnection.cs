@@ -678,7 +678,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     /// <summary>Binary kinds whose decoded object retains a slice of the payload buffer rather than copying out fields.</summary>
     private static bool RetainsPayloadBuffer(MessageKind kind) => kind is
         MessageKind.VideoFrame or MessageKind.StillFrame or MessageKind.AudioPacket
-        or MessageKind.MicAudio or MessageKind.FileChunkToClient or MessageKind.FileChunkToHost;
+        or MessageKind.MicAudio or MessageKind.LiveMicAudio or MessageKind.FileChunkToClient or MessageKind.FileChunkToHost;
 
     private void Finish(Exception? error)
     {

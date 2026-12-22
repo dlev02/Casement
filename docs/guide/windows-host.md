@@ -100,9 +100,11 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   timeout acts only when it was armed for the encode still in flight and that encode's deadline
   has passed; one already queued behind the answer that finished its encode does nothing. A forced
   keyframe that comes back skipped makes the next encode an IDR again. **Encoder failures**
-  (issue #48, the Mac's rules in `connection.md`): four encodes in a row that came to nothing (a
-  stall, or `EncodeAsync` throwing; any answer starts the count over) and the pipeline stops
-  encoding and reports `EncoderFailedException` once, as the encoder's own `OnError` does. The
+  (issue #48, see `connection.md`). Before the first picture, the pipeline replaces an encoder
+  after one second without input readiness or output, or four failed, skipped or undecodable
+  encodes in a row. After startup, it tolerates three consecutive stalls or `EncodeAsync` errors.
+  On failure the pipeline stops encoding and reports `EncoderFailedException` once, as the
+  encoder's own `OnError` does. The
   session tears that capture down and calls `CaptureSupervisor.EncoderFailed`, which makes a new
   one after 0.5, 1, 2, then 4 s; an encoder that can't be made (`Create` throwing anything but an
   `IOException`, wrapped in `EncoderFailedException` and reported as `StartFailed(encoder: true)`)
@@ -144,7 +146,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   creates a `PT_TOUCH` synthetic pointer device (`CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput`,
   up to 10 contacts) and `SessionAdmission` advertises `HostCapabilities.Touch = true` when available,
   giving native Windows multi-touch scrolling, pinch-to-zoom, touch hold right-click, and automatic
-  cursor suppression (`CURSOR_SUPPRESSED`). `SessionAdmission` also advertises `CursorVisibility = true`,
+  cursor suppression (`CURSOR_SUPPRESSED`). Each event is a complete snapshot. Lifts use the last
+  accepted position, missing IDs cancel, and a full device frees old contacts before adding new
+  ones. Windows timestamps injected frames itself. The decoder accepts optional `TouchTiming` but
+  the host leaves `touchTimestamps` unset. `SessionAdmission` also advertises `CursorVisibility = true`,
   applying `WindowOptions.ShowsCursor` live to `WgcCaptureStream.SetCursorVisible` and suppressed
   `CursorPosition` updates. Needs verification on a real Windows PC.
 - **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `HostSessionCore` wraps the input
@@ -508,7 +513,8 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   at 60 Hz beats 2048 × 1536 on the 240 Hz monitor. `DisplayScales.Choose` reads its 1024 × 720-point
   floor as long × short side (portrait virtual displays). `Host/DisplayChoice` (one per session) owns display choice and fitting: `Wanted(select)`
   remembers whether the device wants the display fitted, `ChooseAsync(select)` (with capture
-  stopped) lists the displays, fits or restores the mode as wanted, waits ≤ 1 s for the new size
+  stopped) reuses a nonempty handshake list once within one second on the same desktop revision
+  (refreshes, missing selections and retries list again), fits or restores the mode as wanted, waits ≤ 1 s for the new size
   so `streamConfig` reports the new mode, then `LayoutSettle` (1200 ms) more so windows and the
   taskbar have redrawn at the new mode and scale before capture starts (the device used to watch
   the desktop rearrange itself), and picks the display (by id, else the main one);
@@ -522,8 +528,9 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   dropped connection's reconnect doesn't switch the PC back and forth. A goodbye, `restoreDisplays`
   and listener stop restore at once; another device asking during a grace ends it first. A screen
   session from another device takes the screen (`HostListener.TakeOverScreenAsync`, One screen at a
-  time in [connection.md](connection.md)): the displaced session's goodbye restores its mode before
-  the new device fits its own, so `Busy` no longer comes up between two devices. Casement's
+  time in [connection.md](connection.md)). Screen admissions run one at a time and wait for closing
+  owners too. The displaced session's goodbye restores its mode before the new device fits its
+  own, so `Busy` no longer comes up between two devices. Casement
   closes the screen with `disconnect` (`ClientSession.disconnect(endingSession: true)`), so a
   deliberate close restores at once (~15 ms, the mode back ~1 s later) while a drop or the app going
   to the background holds it. A restore Windows refuses (`DISP_CHANGE_FAILED` while a UAC prompt or
@@ -610,7 +617,17 @@ Automation focus events for text fields.
 in a PC's menu and Info sheet just as it does for a Mac, gated on
 `HostCapabilities.inputOnlySessions`. **Live Mic** in the session panel is capability-gated on
 `HostCapabilities.liveMic`; on Windows, a host streams incoming 48 kHz mono PCM into a virtual
-audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings.
+audio cable selected in General → Live microphone. `LiveMicMonitor` matches a unique active VB-CABLE
+(CABLE Input → CABLE Output) or Steam Streaming Microphone (Speakers → Microphone) pair by full
+friendly names. On an MTA it checks a fresh `IAudioSessionManager2` session snapshot on the capture
+endpoint every 250 ms while subscribed, with 500 ms of inactivity before stopping. It checks
+pairing again every three seconds. The first status includes existing capture activity. Unknown
+or ambiguous pairs are manual only (`hostListening` omitted, with a final false if previously true).
+No audio is read and the Windows default input never changes. Only the render thread discards
+stale frames. Rejected writes leave the last accepted timestamp alone. The session logs the first
+packet and aggregate counts on stop, outside the render loop. A silent WASAPI probe on Windows
+verified Steam capture start, an already-open input on join, debounced stop and no self-trigger
+from rendering. VB-CABLE and calls in conferencing apps still need a live check.
 **Window sessions** use purpose byte 3. The Windows codec mirrors the optional negotiation
 fields, `windowRequest` (85), `windowList` (86), stream flags and pause state for wire parity.
 Windows admission refuses this hello before authentication. No Windows host advertises the

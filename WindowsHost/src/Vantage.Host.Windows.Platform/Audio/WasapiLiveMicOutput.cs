@@ -27,7 +27,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     public const int OutputSampleRate = 48_000;
     private const int RingCapacity = 24_000; // 500 ms at 48 kHz
     private const int MaxBufferedFrames = 7_680; // 160 ms jitter cushion
-    private const long StaleTimeoutTicks = 500; // 500 ms checked via Stopwatch frequency
+    private const long StaleTimeoutMs = 500; // 500 ms checked via Stopwatch frequency
     private const long BufferDuration100ns = 200_000; // 20 ms
     private const string MissingCableMessage = "Choose a virtual audio cable in Casement Host Settings on this PC.";
     private const string BusyMessage = "Another device is using Live Mic right now.";
@@ -51,7 +51,9 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     private readonly ILogger _log;
     private readonly Lock _lock = new();
     private readonly Dictionary<Guid, Action<LiveMicStatus>> _subscribers = [];
-    private readonly float[] _scratch = new float[12_288];
+    private readonly float[] _scratch = new float[LiveMicAudio.MaxPcmBytes / 2 * 3];
+    private CancellationTokenSource? _monitor;
+    private LiveMicStatus? _monitoredStatus;
     private Lease? _lease;
     private RenderSession? _render;
     private float _prevSample16k;
@@ -70,7 +72,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     {
         try
         {
-            return Mta.Run(EnumerateRenderEndpoints);
+            return Mta.Run(() => EnumerateEndpoints(Wasapi.eRender));
         }
         catch (Exception ex) when (ex is COMException or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -91,16 +93,19 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     /// <inheritdoc />
     public LiveMicStatus Status(Guid holder)
     {
-        Lease? active;
-        lock (_lock) active = _lease;
-        if (active is { } current)
+        lock (_lock)
         {
-            return current.Holder == holder
-                ? new LiveMicStatus { State = LiveMicState.Active, StreamId = current.StreamId }
-                : new LiveMicStatus { State = LiveMicState.Busy, Message = BusyMessage };
+            if (_lease is { } current)
+                return LeasedStatus(current, holder, _monitoredStatus?.HostListening);
+            if (_monitoredStatus is { } status) return status;
         }
         return IdleStatus(_getDeviceId());
     }
+
+    private static LiveMicStatus LeasedStatus(Lease lease, Guid holder, bool? listening) =>
+        lease.Holder == holder
+            ? new LiveMicStatus { State = LiveMicState.Active, StreamId = lease.StreamId, HostListening = listening }
+            : new LiveMicStatus { State = LiveMicState.Busy, Message = BusyMessage, HostListening = listening };
 
     /// <inheritdoc />
     public LiveMicStatus Start(Guid streamId, Guid holder)
@@ -140,7 +145,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
             }
             _prevSample16k = 0;
             _hasPrevSample16k = false;
-            var ring = new LiveMicRingBuffer(RingCapacity, MaxBufferedFrames, StaleTimeoutTicks);
+            var ring = new LiveMicRingBuffer(RingCapacity, MaxBufferedFrames, StaleTimeoutMs);
             ring.SetActive(true);
             newRender = new RenderSession(this, deviceId, streamId, ring, _log);
             _lease = new Lease(holder, streamId, deviceId);
@@ -161,6 +166,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
                 }
             }
             newRender.Dispose();
+            _log.LogWarning("live mic open failed: {Error}", failure);
             return new LiveMicStatus { State = LiveMicState.Unavailable, StreamId = streamId, Message = failure };
         }
 
@@ -213,7 +219,11 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
             if (_render is null || _lease is not { } active || active.Holder != holder || active.StreamId != audio.StreamId)
                 return;
             var count = ConvertTo48kFloat(audio.Pcm16.Span, audio.SampleRate);
-            if (count > 0) _render.Ring.Push(_scratch.AsSpan(0, count));
+            var ring = _render.Ring;
+            ring.Push(_scratch.AsSpan(0, count), Stopwatch.GetTimestamp());
+            if (ring.Packets == 1)
+                _log.LogInformation("live mic first packet: {Rate} Hz, {Frames} output frames, peak {Peak:F3}",
+                                    audio.SampleRate, count, ring.Peak);
         }
     }
 
@@ -221,24 +231,19 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     public void Stop(Guid? streamId, Guid holder)
     {
         RenderSession? detached = null;
-        List<Action<LiveMicStatus>> notify = [];
+        List<(Guid Id, Action<LiveMicStatus> Callback)> notify = [];
         lock (_lock)
         {
             if (_lease is not { } active || active.Holder != holder) return;
             if (streamId is { } expected && active.StreamId != expected) return;
-            _log.LogInformation("live mic stopped (stream {StreamId})", active.StreamId);
             detached = DetachRenderLocked();
             foreach (var (id, callback) in _subscribers)
             {
-                if (id != holder) notify.Add(callback);
+                if (id != holder) notify.Add((id, callback));
             }
         }
         detached?.Dispose();
-        if (notify.Count > 0)
-        {
-            var refreshed = IdleStatus(_getDeviceId());
-            foreach (var callback in notify) callback(refreshed);
-        }
+        foreach (var (id, callback) in notify) callback(Status(id));
     }
 
     /// <inheritdoc />
@@ -251,48 +256,104 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     /// <inheritdoc />
     public void Subscribe(Guid holder, Action<LiveMicStatus> onChange)
     {
-        lock (_lock) _subscribers[holder] = onChange;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            _subscribers[holder] = onChange;
+            if (_subscribers.Count != 1) return;
+        }
+        RestartMonitor();
     }
 
     /// <inheritdoc />
     public void Unsubscribe(Guid holder)
     {
-        lock (_lock) _subscribers.Remove(holder);
+        lock (_lock)
+        {
+            _subscribers.Remove(holder);
+            if (_subscribers.Count == 0) StopMonitorLocked();
+        }
     }
 
-    /// <summary>
-    /// Tears down an active render stream if <c>LiveMicDeviceId</c> changed and broadcasts the
-    /// refreshed <see cref="LiveMicStatus"/> to every subscriber.
-    /// </summary>
+    private void StopMonitorLocked()
+    {
+        _monitor?.Cancel();
+        _monitor?.Dispose();
+        _monitor = null;
+        _monitoredStatus = null;
+    }
+
+    private void RestartMonitor()
+    {
+        CancellationToken token;
+        string? deviceId;
+        lock (_lock)
+        {
+            StopMonitorLocked();
+            deviceId = _getDeviceId();
+            if (_disposed || _subscribers.Count == 0 || string.IsNullOrWhiteSpace(deviceId)) return;
+            _monitor = new CancellationTokenSource();
+            token = _monitor.Token;
+        }
+
+        // Include an already-open microphone in the first status. No COM calls under the audio lock.
+        var monitor = new LiveMicMonitor(deviceId);
+        Mta.Run(monitor.Sample);
+        lock (_lock)
+        {
+            if (token.IsCancellationRequested) return;
+            _monitoredStatus = Snapshot(monitor);
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(monitor.IntervalMs, token).ConfigureAwait(false);
+                    using var com = Mta.Enter();
+                    if (!monitor.Sample()) continue;
+                    lock (_lock)
+                    {
+                        if (token.IsCancellationRequested) return;
+                        var wasListening = _monitoredStatus?.HostListening == true;
+                        var idle = Snapshot(monitor);
+                        _monitoredStatus = idle;
+                        BroadcastLocked(wasListening && idle.HostListening is null ? idle with { HostListening = false } : idle);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        });
+    }
+
+    private static LiveMicStatus Snapshot(LiveMicMonitor monitor) =>
+        monitor.Available
+            ? new LiveMicStatus { State = LiveMicState.Ready, HostListening = monitor.Listening }
+            : new LiveMicStatus { State = LiveMicState.Unavailable, Message = UnavailableMessage };
+
+    // Subscribers only enqueue on their session queues. Serialize changes with lease transitions.
+    private void BroadcastLocked(LiveMicStatus idle)
+    {
+        foreach (var (id, callback) in _subscribers)
+            callback(_lease is { } active ? LeasedStatus(active, id, idle.HostListening) : idle);
+    }
+
+    /// <summary>Stop sending to a replaced cable, then discover the new pair for connected clients.</summary>
     public void NotifyConfigurationChanged()
     {
         var currentDeviceId = _getDeviceId();
         RenderSession? detached = null;
-        List<(Guid Id, Action<LiveMicStatus> Callback)> subscribers;
         lock (_lock)
         {
             if (_lease is { } active && !string.Equals(active.DeviceId, currentDeviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                _log.LogInformation("live mic device changed; stopping active stream {StreamId}", active.StreamId);
                 detached = DetachRenderLocked();
-            }
-            subscribers = [.. _subscribers.Select(pair => (pair.Key, pair.Value))];
+            if (_monitoredStatus is { HostListening: true } old) BroadcastLocked(old with { HostListening = false });
+            StopMonitorLocked();
         }
         detached?.Dispose();
-        if (subscribers.Count == 0) return;
-
-        Lease? stillActive;
-        lock (_lock) stillActive = _lease;
-        var idle = stillActive is null ? IdleStatus(currentDeviceId) : null;
-        foreach (var (id, callback) in subscribers)
-        {
-            var status = stillActive is { } active
-                ? active.Holder == id
-                    ? new LiveMicStatus { State = LiveMicState.Active, StreamId = active.StreamId }
-                    : new LiveMicStatus { State = LiveMicState.Busy, Message = BusyMessage }
-                : idle!;
-            callback(status);
-        }
+        RestartMonitor();
+        lock (_lock) BroadcastLocked(_monitoredStatus ?? new LiveMicStatus { State = LiveMicState.DriverMissing, Message = MissingCableMessage });
     }
 
     /// <inheritdoc />
@@ -303,6 +364,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
         {
             _disposed = true;
             detached = DetachRenderLocked();
+            StopMonitorLocked();
             _subscribers.Clear();
         }
         detached?.Dispose();
@@ -326,22 +388,19 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
         lock (_lock)
         {
             if (!ReferenceEquals(_render, session)) return;
-            session.Ring.SetActive(false);
-            _prevSample16k = 0;
-            _hasPrevSample16k = false;
-            streamId = _lease?.StreamId ?? session.StreamId;
-            _render = null;
-            _lease = null;
+            streamId = session.StreamId;
+            DetachRenderLocked();
             notify = [.. _subscribers.Values];
         }
+        session.Dispose();
         _log.LogWarning("live mic stream {StreamId} lost its audio device: {Reason}", streamId, reason);
         var status = new LiveMicStatus { State = LiveMicState.Unavailable, StreamId = streamId, Message = UnavailableMessage };
         foreach (var callback in notify) callback(status);
         // Publish a refreshed streamless status too if the endpoint comes right back so the UI isn't stuck disabled.
-        var refreshed = IdleStatus(_getDeviceId());
-        if (refreshed.State == LiveMicState.Ready)
+        lock (_lock)
         {
-            foreach (var callback in notify) callback(refreshed);
+            if (_lease is null && _monitoredStatus is { State: LiveMicState.Ready } refreshed)
+                BroadcastLocked(refreshed);
         }
     }
 
@@ -415,14 +474,14 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
         }
     }
 
-    private static unsafe IReadOnlyList<AudioRenderEndpoint> EnumerateRenderEndpoints()
+    internal static List<AudioRenderEndpoint> EnumerateEndpoints(int flow)
     {
         var enumerator = Wasapi.CreateEnumerator();
         nint collection = 0;
         var endpoints = new List<AudioRenderEndpoint>();
         try
         {
-            if (Wasapi.EnumAudioEndpoints(enumerator, Wasapi.eRender, Wasapi.DEVICE_STATE_ACTIVE, out collection) < 0 || collection == 0)
+            if (Wasapi.EnumAudioEndpoints(enumerator, flow, Wasapi.DEVICE_STATE_ACTIVE, out collection) < 0 || collection == 0)
                 return endpoints;
             if (Wasapi.GetDeviceCount(collection, out var count) < 0)
                 return endpoints;
@@ -500,6 +559,8 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
                 if (!_readyDisposed) _ready.Set();
             }
             _thread.Join(TimeSpan.FromSeconds(2));
+            _log.LogInformation("live mic stopped: {Packets} packets, {Written} frames written, {Dropped} dropped, peak {Peak:F3}, {Callbacks} renders, {Underruns} underruns",
+                                Ring.Packets, Ring.Written, Ring.Dropped, Ring.Peak, Ring.Callbacks, Ring.Underruns);
         }
 
         private unsafe void Run()
@@ -576,24 +637,14 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
                     var available = bufferFrames > padding ? bufferFrames - padding : 0;
                     if (available == 0) continue;
                     Wasapi.Check(Wasapi.RenderGetBuffer(render, available, out var data), "IAudioRenderClient::GetBuffer");
-                    Ring.Render((float*)data, (int)available, channels);
+                    Ring.Render(new Span<float>((void*)data, (int)available * channels), channels, Stopwatch.GetTimestamp());
                     Wasapi.Check(Wasapi.RenderReleaseBuffer(render, available, 0), "IAudioRenderClient::ReleaseBuffer");
                 }
             }
             catch (Exception error)
             {
-                if (!_started.TrySetResult(UnavailableMessage))
-                {
-                    if (!_stopping)
-                    {
-                        var reason = error.Message;
-                        _ = Task.Run(() => _owner.OnRenderFailed(this, reason));
-                    }
-                }
-                else
-                {
-                    _log.LogWarning("live mic open failed: {Error}", error.Message);
-                }
+                if (!_started.TrySetResult(UnavailableMessage) && !_stopping)
+                    _ = Task.Run(() => _owner.OnRenderFailed(this, error.Message));
             }
             finally
             {
@@ -641,7 +692,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
     /// producer of <c>_writeIndex</c>) and the WASAPI render thread (sole consumer of
     /// <c>_readIndex</c>). Zero allocations, zero locks, zero logging in <see cref="Render"/>.
     /// </summary>
-    private sealed unsafe class LiveMicRingBuffer
+    internal sealed class LiveMicRingBuffer
     {
         private readonly float[] _storage;
         private readonly int _capacity;
@@ -651,6 +702,15 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
         private long _writeIndex;
         private int _active;
         private long _lastWriteTimestamp;
+        private long _discarded;
+        private long _rejected;
+
+        public long Packets { get; private set; }
+        public long Written { get; private set; }
+        public long Dropped => _rejected + _discarded;
+        public float Peak { get; private set; }
+        public long Callbacks { get; private set; }
+        public long Underruns { get; private set; }
 
         public LiveMicRingBuffer(int capacity, int maxBufferedFrames, long staleTimeoutMs)
         {
@@ -662,7 +722,7 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
 
         public void SetActive(bool active) => Volatile.Write(ref _active, active ? 1 : 0);
 
-        public void Push(ReadOnlySpan<float> samples)
+        public void Push(ReadOnlySpan<float> samples, long now)
         {
             if (samples.IsEmpty) return;
             var r = Interlocked.Read(ref _readIndex);
@@ -670,39 +730,42 @@ public sealed class WasapiLiveMicOutput : ILiveMicOutput, IDisposable
             var available = Math.Max(0L, w - r);
             var free = (int)Math.Max(0L, (_capacity - 1) - available);
             var count = Math.Min(samples.Length, free);
+            Packets++;
+            Written += count;
+            _rejected += samples.Length - count;
+            if (count == 0) return;
             for (var i = 0; i < count; i++)
+            {
+                Peak = Math.Max(Peak, Math.Abs(samples[i]));
                 _storage[(int)((w + i) % _capacity)] = samples[i];
-            if (count > 0) Interlocked.Exchange(ref _writeIndex, w + count);
-            var now = Stopwatch.GetTimestamp();
-            Interlocked.Exchange(ref _lastWriteTimestamp, now == 0 ? 1 : now);
+            }
+            // Publish the timestamp before the samples. A rejected packet never refreshes old audio.
+            Volatile.Write(ref _lastWriteTimestamp, now);
+            Volatile.Write(ref _writeIndex, w + count);
         }
 
-        public void Render(float* output, int frames, int channels)
+        public void Render(Span<float> outSpan, int channels, long now)
         {
-            if (frames <= 0 || channels <= 0) return;
-            var total = frames * channels;
-            var outSpan = new Span<float>(output, total);
-            if (Volatile.Read(ref _active) == 0)
-            {
-                outSpan.Clear();
-                return;
-            }
-            var lastWrite = Interlocked.Read(ref _lastWriteTimestamp);
-            var now = Stopwatch.GetTimestamp();
-            if (lastWrite == 0 || unchecked(now - lastWrite) > _staleTimeoutTimestamp)
-            {
-                outSpan.Clear();
-                return;
-            }
-
+            Callbacks++;
+            var frames = outSpan.Length / channels;
             var r = _readIndex;
-            var w = Interlocked.Read(ref _writeIndex);
-            var available = Math.Max(0L, w - r);
+            var w = Volatile.Read(ref _writeIndex);
+            var available = w - r;
+            if (Volatile.Read(ref _active) == 0 || now - Volatile.Read(ref _lastWriteTimestamp) > _staleTimeoutTimestamp)
+            {
+                // Only the consumer advances the read head. Free even a completely full stalled ring.
+                _discarded += available;
+                Volatile.Write(ref _readIndex, w);
+                outSpan.Clear();
+                return;
+            }
             if (available > _maxBufferedFrames)
             {
+                _discarded += available - _maxBufferedFrames;
                 r = w - _maxBufferedFrames;
                 available = _maxBufferedFrames;
             }
+            if (available < frames) Underruns++;
             var toCopy = (int)Math.Min(frames, available);
             if (channels == 1)
             {

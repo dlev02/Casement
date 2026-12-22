@@ -52,9 +52,11 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
     /// and returns the display to stream (<c>display(id)</c>: that one; <c>fitViewport</c>: the main
     /// one, else the first). Throws <see cref="CaptureUnavailableException"/> when there is none.
     /// </summary>
-    public async Task<DisplayInfo> ChooseAsync(SelectDisplay select)
+    public async Task<DisplayInfo> ChooseAsync(SelectDisplay select, IReadOnlyList<DisplayInfo>? initial = null)
     {
-        var displays = await screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
+        var displays = initial is { Count: > 0 } && (select.Selection is not DisplaySelection.Display specific ||
+                                                     initial.Any(d => d.Id == specific.Id))
+            ? initial : await screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
         displays = await FitAsync(select, displays).ConfigureAwait(false);
         return select.Selection switch
         {
