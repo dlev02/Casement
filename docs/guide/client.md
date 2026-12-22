@@ -629,7 +629,9 @@ before showing a picture. A browser link opens directly in a browser and needs n
   corner as in landscape. Sideways (`landscapePictureArea`), `CameraSide.pictureInsets` keeps the
   full Dynamic Island inset on the camera side, `24 pt` on the open side (`pictureOpenSideMargin`),
   and corner-safe top (`>= 10 pt`) and bottom (`max(min(bottom, 21), 12)`) margins so no corner is
-  clipped; uneven Duo insets stay as they are. The picture sits in the middle of its area, as a
+  clipped. On Duo the outer panel reports a one-sided 84 pt inset even upright. The picture
+  and full-screen trackpad extend under that side. The floating strip and deck header keep the
+  inset at the end with the corner camera (from the active occlusion regions). The picture sits in the middle of its area, as a
   video does, so a wide computer's empty space is shared above and below (2026-11-29; it
   used to sit under the camera with all of it below, where taps clicked the Dock: Outside the picture
   in input.md). While something covers the lower half (the keyboard, the session panel's sheet, the

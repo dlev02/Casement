@@ -71,6 +71,7 @@ struct RemoteSessionLayout: View {
     /// initial connect sends the real viewport instead of a hardcoded iPad size.
     @State private var screenSize: CGSize?
     @State private var screenInsets = EdgeInsets()
+    @State private var cameraAtBottom = false
     /// An iPhone Duo set up like a laptop: the picture above the fold, keyboard and trackpad below.
     @State private var foldedLikeALaptop: TabletopLayout?
     @AppStorage(TabletopDeckMode.enabledKey) private var tabletopEnabled = true
@@ -291,6 +292,14 @@ struct RemoteSessionLayout: View {
                 } action: { layout in
                     withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.4)) { foldedLikeALaptop = layout }
                 }
+                .onGeometryChange(for: Bool.self) { proxy in
+                    if #available(iOS 27.1, *) {
+                        return proxy.reservedRegions(kind: .occlusion).contains {
+                            $0.isActive && $0.frame.midY > proxy.size.height / 2
+                        }
+                    }
+                    return false
+                } action: { cameraAtBottom = $0 }
             #elseif !os(visionOS) // the window's glass frames the picture there
             Color.black.ignoresSafeArea()
             #endif
@@ -894,7 +903,7 @@ struct RemoteSessionLayout: View {
     /// keeps 44 pt to stay below iPadOS window-management gestures.
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
-        let horizontal = phoneLandscapeInsets
+        let horizontal = controlInsets(atTop: toolbarDock.isTop)
         let margins = SessionChromeLayout.toolbarMargins(isPhone: isPhone,
                                                          safeLeading: horizontal.leading,
                                                          safeTrailing: horizontal.trailing)
@@ -1268,6 +1277,14 @@ struct RemoteSessionLayout: View {
     private var phoneLandscapeInsets: EdgeInsets {
         guard isPhone, verticalSizeClass == .compact else { return screenInsets }
         return CameraSide.insets(screenInsets, camera: CameraSide(effectiveInterfaceOrientation, layoutDirection: layoutDirection))
+    }
+
+    /// Clear a corner camera only on its end of the display. Full-height panels
+    /// still use the entire safe area, and regular phones keep their mirrored insets.
+    private func controlInsets(atTop: Bool) -> EdgeInsets {
+        let insets = phoneLandscapeInsets
+        let cameraAtTop = !cameraAtBottom
+        return isPhone && atTop != cameraAtTop ? CameraSide.panelInsets(insets) : insets
     }
 
     /// While the panel floats, a tap on the picture closes it rather than clicking the computer.
