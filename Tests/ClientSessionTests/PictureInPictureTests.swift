@@ -367,7 +367,7 @@ struct PictureInPictureTests {
         model.start(viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2))
         try await waitUntil("connected") { model.isConnected }
         model.video.onFirstFrame?(model.pictureEpoch)
-        try await waitUntil("first frame") { model.hasPicture }
+        try await waitUntil("first frame") { model.hasPicture && pip.isEligibleForSession }
 
         pip.handleWillStart()
         pip.handleDidStart()
@@ -403,7 +403,7 @@ struct PictureInPictureTests {
         model.start(viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2))
         try await waitUntil("connected") { model.isConnected }
         model.video.onFirstFrame?(model.pictureEpoch)
-        try await waitUntil("first frame") { model.hasPicture }
+        try await waitUntil("first frame") { model.hasPicture && pip.isEligibleForSession }
 
         pip.handleWillStart()
         model.resume()
@@ -421,6 +421,49 @@ struct PictureInPictureTests {
         #expect(model.session.state == .connected)
         #expect(!model.session.isHeldInBackground)
         #expect(host.receivedPauses.isEmpty)
+    }
+
+    /// Manual PiP from the session panel survives incidental activations (Control Center), then
+    /// ends once the person leaves Casement and comes back (rechecking if AVKit missed the stop).
+    @Test @MainActor func manualPiPSurvivesControlCenterAndRechecksAfterReturn() async throws {
+        let host = try await PiPMockHost()
+        defer { host.stop() }
+        let (model, pip) = makePiPModel(host: host)
+        defer { model.stop() }
+        pip.returnCheckDelay = .milliseconds(40)
+        var stopCalls = 0
+        pip.startHandler = { true }
+        pip.stopHandler = { stopCalls += 1 }
+
+        model.start(viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2))
+        try await waitUntil("connected") { model.isConnected }
+        model.video.onFirstFrame?(model.pictureEpoch)
+        try await waitUntil("first frame") { model.hasPicture && pip.isEligibleForSession }
+
+        #expect(pip.start())
+        pip.handleWillStart()
+        pip.handleDidStart()
+        #expect(pip.state == .active)
+
+        // Control Center open/close fires resume() without leave(): manual PiP stays floating.
+        model.resume()
+        #expect(stopCalls == 0)
+        #expect(pip.state == .active)
+
+        // Leaving and coming back ends it, and if AVKit stays active the delayed recheck retries.
+        model.leave(beginBackgroundTime: nil)
+        model.resume()
+        #expect(stopCalls == 1)
+
+        // Simulate AVKit starting late right after returning: the delayed recheck stops it.
+        pip.handleDidStop()
+        model.leave(beginBackgroundTime: nil)
+        model.resume()
+        pip.handleWillStart()
+        pip.handleDidStart()
+        try await waitUntil("delayed recheck stops late PiP") { stopCalls == 2 }
+        pip.handleDidStop()
+        #expect(pip.state == .inline)
     }
 
     @Test @MainActor func pipPauseControlAndOverlappingRestoreRequests() async throws {

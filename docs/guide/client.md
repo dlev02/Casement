@@ -191,9 +191,14 @@ before showing a picture. A browser link opens directly in a browser and needs n
   `requiresLinearPlayback = true`, ignores `didTransitionToRenderSize` (never resizes the Mac's
   virtual display), requests a keyframe on start/restore/resume so an idle desktop is never blank,
   and never dismisses `SessionCover` (restore calls its completion handler once against the live
-  inline surface). Coming back to Casement by any route ends PiP (`ScreenSessionModel.resume`):
+  inline surface). Coming back to Casement from the background — or letting go of a swipe-up that
+  began automatic PiP — ends PiP (`ScreenSessionModel.resume` → `PictureInPictureController.returnedToApp`):
   AVKit ends it only from the floating window's own buttons, and while it lasts the session behind
-  it shows an empty picture. `AudioSessionCoordinator` serializes `AVAudioSession` claims independently across
+  it shows an empty picture. Manual PiP started from the session panel stays floating across
+  incidental activations (like Control Center) until the person leaves Casement and comes back.
+  Because iOS can ignore a stop while the app is still opening, returning from the background
+  checks once more after 1 s (longer than AVKit's ~0.55 s close animation), and `handleDidStop`
+  requests a keyframe once the layer is back inline. `AudioSessionCoordinator` serializes `AVAudioSession` claims independently across
   Mac audio playback, PiP, and the microphone so turning Mac audio off never deactivates PiP and
   dictation restores `.playback` when it finishes. Leaving the foreground still runs input and
   security cleanup immediately (releasing held keys/buttons, stopping dictation for review, exiting
