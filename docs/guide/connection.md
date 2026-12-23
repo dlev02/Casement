@@ -521,6 +521,17 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   sends `disconnect` (`disconnect(endingSession: true)`), so a PC puts its mode back at once; a
   dropped connection or the app going to the background doesn't, and the PC holds the fitted mode
   for a reconnect (`DisplayHolds`, [windows-host.md](windows-host.md)).
+- **Reconnecting** (`ClientSession`): a connection that lasted over 10 s (`healthyAfter`) is tried
+  again after 200 ms; every later attempt, and one that ended early, waits 1.6ⁿ s up to 15 s, so a
+  host that accepts and drops is never retried in a loop. `NetworkPathWatch` (one `NWPathMonitor`
+  for the app, no view needed) reports a different interface, gateway or Tailscale address, not
+  every path update. On a change with a usable network, a session waiting to reconnect tries at
+  once, at most every 2 s; a change inside those 2 s is answered when they end, since Tailscale
+  comes up a moment after Wi-Fi. A connected session is never dropped for the change alone: it
+  pings, and closes only when no byte at all arrives in about 2 s (`receivedByteCount`; TCP's
+  keepalive would take 11 s). While the host is still answering a stream request it waits longer,
+  because older hosts answer pings after their display work. Held in the background, nothing is
+  checked. Tests: `ReconnectSpeedTests`.
 - **Local Tailscale detection** (`VantageNetwork.localTailscaleStatus`, `LocalTailscaleStatus`,
   `TailscaleReachability`): commercial WireGuard VPNs (Windscribe, Mullvad), Cloudflare WARP and
   cellular carriers also hand out `100.64.0.0/10` IPv4 addresses, and enabling another VPN on
@@ -812,7 +823,8 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   "The Mac's Display Is Asleep") with Try Again or Wake beside Cancel; the lock
   banner hides only while asleep. `ClientSession`
   resets its reconnect backoff only once the host answers the stream request or the connection
-  lasted 10 s, and idle video never triggers a reconnect. Debug: host `--display-asleep` (with
+  lasted 10 s, and idle video never triggers a reconnect. How soon it tries again is under
+  Reconnecting, below. Debug: host `--display-asleep` (with
   `--synthetic-capture`: the pretend display, `FakeDisplay`, starts asleep; sleep and wake
   commands flip it, and its capture stops when it sleeps as ScreenCaptureKit's does; a synthetic
   host never reads the real Mac's display power, so a test host on a Mac whose screen is off still

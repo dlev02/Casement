@@ -185,6 +185,18 @@ final class ClientSession {
     }
     /// Wait before reconnect attempt `n` (tests shorten it).
     var reconnectDelay: (Int) -> Duration = { attempt in .seconds(min(pow(1.6, Double(attempt)), 15)) }
+    /// How long a connection must last before its end counts as a passing drop: the backoff starts
+    /// over and the first attempt goes out after `quickReconnectDelay` (tests shorten both).
+    var healthyAfter: Duration = .seconds(10)
+    var quickReconnectDelay: Duration = .milliseconds(200)
+    /// The least time between two reconnects a changing network may trigger (tests shorten it).
+    var pathRetrySpacing: Duration = .seconds(2)
+    /// How long the computer may stay silent after the network changed before the route is taken
+    /// for dead (tests shorten it).
+    var routeCheckLimit: Duration = .seconds(2)
+    private var lastPathRetry: ContinuousClock.Instant?
+    private var pathRetry: Task<Void, Never>?
+    private var routeCheck: Task<Void, Never>?
     private var connectionTask: Task<Void, Never>?
     private var connectionID = UUID()
     /// The `connectionID` whose handshake succeeded, even before `state` flips to `.connected`
@@ -255,7 +267,7 @@ final class ClientSession {
     /// False for Macs and hosts that don't say.
     var hostBlocksAdminApps: Bool { capabilities?.canControlAdminApps == false }
 
-    @ObservationIgnored private var frameRateObservers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
     init(identity: DeviceIdentity? = nil, files: FileTransferController? = nil) {
         let identity = identity ?? ClientIdentity.current
@@ -268,15 +280,20 @@ final class ClientSession {
             let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.frameRateMayHaveChanged() }
             }
-            frameRateObservers.append(observer)
+            observers.append(observer)
         }
+        NetworkPathWatch.start()
+        observers.append(NotificationCenter.default.addObserver(forName: NetworkPathWatch.changed, object: nil, queue: .main) { [weak self] note in
+            let isUsable = note.userInfo?[NetworkPathWatch.usableKey] as? Bool ?? false
+            MainActor.assumeIsolated { self?.networkPathChanged(isUsable: isUsable) }
+        })
     }
 
     isolated deinit {
-        for observer in frameRateObservers {
+        for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
-        frameRateObservers.removeAll()
+        observers.removeAll()
     }
 
     /// Moves files to `link` (the Mac's shared one) before connecting.
@@ -354,6 +371,78 @@ final class ClientSession {
             connect(to: device, viewport: viewport, pairingCode: pairingCode, inputOnly: isInputOnly)
         default: break
         }
+    }
+
+    // MARK: A changing network
+
+    /// This device's network changed (`NetworkPathWatch`). A session waiting to reconnect tries at
+    /// once; a connected one checks that its route still carries anything. The connection is never
+    /// dropped for the change alone: Tailscale often carries it across without a gap.
+    func networkPathChanged(isUsable: Bool) {
+        routeCheck?.cancel()
+        routeCheck = nil
+        guard isUsable else { return }
+        switch state {
+        case .connected where !isHeldInBackground: checkRoute()
+        default: retryAfterPathChange()
+        }
+    }
+
+    /// Waiting to reconnect, or trying on a route the change may have replaced. Not a first
+    /// connection, and not one that already reached the computer (`.authenticating`).
+    private var isRetryableOnPathChange: Bool {
+        state == .reconnecting || state == .connecting && hasConnected
+    }
+
+    /// At most one reconnect per `pathRetrySpacing`, so a flapping network can't spin. A change
+    /// inside that time is answered when it ends: Wi-Fi comes up a moment before Tailscale does,
+    /// and only the second change makes the computer reachable.
+    private func retryAfterPathChange() {
+        guard isRetryableOnPathChange, pathRetry == nil else { return }
+        let wait = lastPathRetry.map { pathRetrySpacing - $0.duration(to: .now) } ?? .zero
+        guard wait > .zero else { return reconnectForPathChange() }
+        pathRetry = Task { [weak self] in
+            do { try await Task.sleep(for: wait) } catch { return }
+            guard let self else { return }
+            self.pathRetry = nil
+            self.reconnectForPathChange()
+        }
+    }
+
+    private func reconnectForPathChange() {
+        guard isRetryableOnPathChange, let device else { return }
+        lastPathRetry = .now
+        log.info("the network changed; reconnecting now")
+        connect(to: device, viewport: viewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+    }
+
+    /// Pings the computer and lets go of the connection when nothing at all comes back, instead of
+    /// waiting about 11 s for TCP to notice. Any byte counts, so a large keyframe still arriving
+    /// over a slow link isn't taken for silence.
+    private func checkRoute() {
+        guard let channel else { return }
+        let generation = holdGeneration
+        routeCheck = Task { [weak self, limit = routeCheckLimit] in
+            // What was already on its way when the route changed lands first and proves nothing.
+            do { try await Task.sleep(for: limit / 8) } catch { return }
+            let received = channel.receivedByteCount
+            self?.ping()
+            // A computer changing its display may answer nothing until that is done.
+            for _ in 0 ..< 5 {
+                do { try await Task.sleep(for: limit) } catch { return }
+                guard let self, self.channel === channel, self.holdGeneration == generation, self.state == .connected,
+                      !self.isHeldInBackground, channel.receivedByteCount == received else { return }
+                if !self.isStreamSettingUp { break }
+            }
+            guard let self else { return }
+            self.log.notice("nothing from the computer since the network changed; reconnecting")
+            await channel.close()
+        }
+    }
+
+    /// The computer was asked for a stream and hasn't said anything about it yet.
+    private var isStreamSettingUp: Bool {
+        fitRequestedViewport != nil || lastRequest != nil && activeConfig == nil && hostStatus == nil
     }
 
     /// Release capture and held input while backgrounded; preserve the user's session intent.
@@ -508,6 +597,10 @@ final class ClientSession {
         }
         authenticatedConnectionID = nil
         connectionID = UUID()
+        pathRetry?.cancel()
+        pathRetry = nil
+        routeCheck?.cancel()
+        routeCheck = nil
         connectionTask?.cancel()
         connectionTask = nil
         holdGeneration &+= 1
@@ -1061,7 +1154,10 @@ final class ClientSession {
                 log.info("away: the held connection dropped; reconnecting on return")
                 return
             }
-            if let connectedAt, ContinuousClock.now - connectedAt > .seconds(10) { reconnectAttempts = 0 }
+            // A session that had been running is most likely back at once. One that keeps ending
+            // early waits longer each time, or an older host that accepts and drops would spin.
+            let wasHealthy = connectedAt.map { $0.duration(to: .now) > healthyAfter } == true
+            if wasHealthy { reconnectAttempts = 0 }
             reconnectAttempts += 1
             guard reconnectAttempts <= 40 else {
                 log.error("gave up reconnecting after 40 attempts")
@@ -1070,7 +1166,7 @@ final class ClientSession {
                 return
             }
             state = .reconnecting
-            let delay = reconnectDelay(reconnectAttempts)
+            let delay = wasHealthy ? quickReconnectDelay : reconnectDelay(reconnectAttempts)
             log.info("reconnecting: attempt \(self.reconnectAttempts) of 40 in \(Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18, format: .fixed(precision: 1)) s")
             do { try await Task.sleep(for: delay) }
             catch { return }
