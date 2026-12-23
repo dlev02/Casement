@@ -486,18 +486,32 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   GDI source, even if another monitor became primary. A missing held target retries capture.
   No driver or a refused initial fit falls back to the monitor's own modes.
 
-  **Turn off PC monitors while using the virtual display** (off by default, read on the next
-  new virtual session) snapshots and validates the active paths and modes before Add. If valid,
-  only the virtual path is applied, with its source at the origin. Rotation keeps the original
-  snapshot. Release replays it and checks targets, source modes, rotation and refresh before
-  removing the driver monitor. If verification fails it tries again after removal. Access denied
-  retries every two seconds while the host runs and immediately on reconnect. If restoration
-  remains unverified, the replacement fit stops before taking another snapshot.
-  With no usable snapshot, monitors stay on. This is not a privacy control. A crash loses the
-  in-memory snapshot. Recovery then relies on driver removal and Windows' remembered layout.
-  A disabled watchdog or another application pinging SudoVDA can prevent removal.
-  **Virtual-only mode has not been tested live on Windows yet.** Check normal
-  and forced exit, lock/UAC, sleep, hotplug, HDR, scaling and refresh locally before remote use.
+  **Extended mode** (default) keeps PC monitors on. Before Add, `VirtualDisplayWindowMover`
+  records visible app windows' workspace placements, monitor names, origins and scales in memory.
+  After making the virtual monitor primary and scaling it, the host fits normal rectangles to its
+  work area at the new DPI. Maximized windows get a normal placement first, then maximize again.
+  Cross-queue requests use `WPF_ASYNCWINDOWPLACEMENT`. Elevated apps may refuse them. Owned,
+  tool, no-activate, shell, unframed overlay, cloaked and host windows are skipped. Minimized apps
+  stay minimized. The existing 500 ms desktop poll checks a newly foregrounded window, including
+  one restored from the taskbar, without installing hooks or repeatedly pulling back moved windows.
+  Rotation keeps the original placements. After removal, the host replays them for surviving
+  visible windows on the same desktop whose process, thread and source monitor still match.
+  A crash loses these placements. Check maximized Chromium windows, mixed DPI and rotation on Windows.
+
+  **Turn off PC monitors while using the virtual display** (opt-in, read on a new fit) leaves
+  window migration to Windows. Snapshot and validate active paths and modes before Add. Set the
+  virtual mode, apply only its path at the origin in one topology change (skip extended MakeMain),
+  then scale the resulting source. With no usable snapshot the PC monitors stay on.
+  Rotation retains the original snapshot. Try a strict restore before removal. On failure (including
+  error 31), remove the virtual monitor and check for automatic restoration for up to 300 ms before
+  one `SDC_ALLOW_CHANGES` fallback. Check target identities, rotation, resolution, position and
+  reported refresh within 0.5 Hz. Access denied retries every two seconds and on reconnect.
+  Stop a replacement fit if the original layout remains unverified.
+
+  The first live virtual-only test recovered 4K, 240 Hz, HDR and scaling despite two strict restore
+  failures. The revised switch and recovery still need live verification. A crash loses the snapshot.
+  Recovery relies on Windows and driver removal. A disabled watchdog or another application pinging
+  SudoVDA can leave PC screens dark. Check forced exit, lock/UAC, sleep and hotplug locally.
 
   Install: Settings › Display ›
   Virtual display (shown when Setup put a package in `VirtualDisplay\` beside the host, or it is

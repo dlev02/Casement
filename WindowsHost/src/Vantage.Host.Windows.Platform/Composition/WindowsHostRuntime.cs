@@ -106,7 +106,11 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             DisplayFitter = Own(new VirtualDisplayFitter(modes, () => Settings.Current.AllowDisplayFitting, () => VirtualDisplayDriver.Open(displayLog),
                                                          new VirtualDisplayTopology(displayLog), TimeProvider.System, logging,
                                                          () => Gpu.GpuDevice.PreferredEncodeAdapterLuid(displayLog),
-                                                         () => Settings.Current.VirtualDisplayOnly));
+                                                         () => Settings.Current.VirtualDisplayOnly)
+            {
+                WindowMover = new VirtualDisplayWindowMover(),
+            });
+            if (status is SessionStatusMonitor desktop) desktop.ForegroundObserved = DisplayFitter.OnForeground;
         }
         Curtain = options.Synthetic ? null : Own(new Desktop.ScreenCurtain(Window, logging));
 

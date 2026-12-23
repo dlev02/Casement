@@ -46,6 +46,14 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     private readonly Func<bool>? _exclusive;
     private IDisplayLayout? _layout;
     private ITimer? _restoreRetry;
+    internal VirtualDisplayWindowMover? WindowMover { get; init; }
+
+    internal void OnForeground(nint window)
+    {
+        if (!_lock.TryEnter()) return; // the next desktop poll will try again
+        try { WindowMover?.Foreground(window); }
+        finally { _lock.Exit(); }
+    }
 
     private sealed record Hold(Guid Owner, VirtualDisplaySpec Spec, VirtualDisplayTarget Target);
 
@@ -131,9 +139,8 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                     if (same.Spec == spec && display.IsMain && display.PixelWidth == spec.Width && display.PixelHeight == spec.Height
                         && string.Equals(source, $@"\\.\DISPLAY{display.Id}", StringComparison.OrdinalIgnoreCase))
                         return DisplayFitResult.Unchanged;
-                    if (!_topology.Show(source, same.Target, spec)) return DisplayFitResult.Failed;
-                    if (_layout is not null && !_layout.ShowOnly(same.Target))
-                        _log.LogWarning("couldn't confirm virtual-only mode after refitting");
+                    if (!_topology.Show(source, same.Target, spec, _layout)) return DisplayFitResult.Failed;
+                    WindowMover?.MoveTo(_topology.FindSource(same.Target));
                     _hold = same with { Spec = spec };
                     return DisplayFitResult.Changed;
                 }
@@ -150,19 +157,21 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                 layout = _topology.Snapshot();
                 if (layout is null) _log.LogWarning("no monitor layout to restore; leaving PC monitors on");
             }
-            if (Show(driver, spec) is not { } target)
+            else if (_hold is null) WindowMover?.Begin();
+            if (Show(driver, spec, layout) is not { } target)
             {
                 if (_hold is not null) return DisplayFitResult.Unchanged; // the display it has stays
+                WindowMover?.Restore();
                 _log.LogWarning("no virtual display for {Spec}; fitting the monitor's own modes instead", spec);
                 return _modes.Fit(owner, display, viewport);
             }
             // A device that was on the monitor's modes (no driver then) gets them back now.
             _modes.Restore(owner);
             _layout = layout;
-            if (layout is not null && !layout.ShowOnly(target))
-                _log.LogWarning("couldn't confirm virtual-only mode; PC monitors may still be on");
             if (_hold is { } previous && previous.Spec.MonitorId != spec.MonitorId) RemoveLocked(driver, previous);
             _hold = new Hold(owner, spec, target);
+            // Removing the old target invalidates monitor handles. Refit on the final desktop.
+            if (layout is null) WindowMover?.MoveTo(_topology.FindSource(target));
             return DisplayFitResult.Changed;
         }
     }
@@ -233,7 +242,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     }
 
     /// <summary>Adds the monitor, waits for it, and shows it as the main display. Null when any step failed (and the monitor is gone again).</summary>
-    private VirtualDisplayTarget? Show(IVirtualDisplayDriver driver, VirtualDisplaySpec spec)
+    private VirtualDisplayTarget? Show(IVirtualDisplayDriver driver, VirtualDisplaySpec spec, IDisplayLayout? layout)
     {
         VirtualDisplayTarget target;
         try
@@ -252,7 +261,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         string? gdiName;
         while ((gdiName = _topology.FindSource(target)) is null && _time.GetElapsedTime(started) < AppearLimit)
             Thread.Sleep(50);
-        if (gdiName is null || !_topology.Show(gdiName, target, spec))
+        if (gdiName is null || !_topology.Show(gdiName, target, spec, layout))
         {
             _log.LogError("the virtual display for {Spec} {Problem}; removing it", spec, gdiName is null ? "never came on" : "couldn't be made the main display");
             driver.Remove(spec.MonitorId);
@@ -271,8 +280,9 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
 
     private bool ReleaseLocked(Hold hold)
     {
-        var restored = _layout?.Restore() ?? true;
+        var restored = _layout?.Restore(afterRemoval: false) ?? true;
         if (_driver is { } driver) RemoveLocked(driver, hold);
+        WindowMover?.Restore();
         if (!restored) restored = RetryRestore(_layout);
         else _layout = null;
         _hold = null;
@@ -295,7 +305,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         lock (_lock)
         {
             if (_layout is null || _layout != pending) return false;
-            var restored = _layout.Restore();
+            var restored = _layout.Restore(afterRemoval: true);
             if (!restored && _layout.AccessDenied)
             {
                 _restoreRetry ??= _time.CreateTimer(_ => RetryRestore(pending), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
@@ -324,6 +334,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             _driver.Dispose();
             _driver = null;
             _driverChecked = false;
+            WindowMover?.Restore();
             RetryRestore(_layout);
         }
     }

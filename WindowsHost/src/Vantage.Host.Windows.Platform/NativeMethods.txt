@@ -150,3 +150,16 @@ DuplicateTokenEx
 SetTokenInformation
 CreateProcessAsUserW
 GetNamedPipeClientProcessId
+
+// Virtual display window placement
+EnumWindows
+IsWindow
+IsWindowVisible
+IsIconic
+GetWindow
+GetWindowLongW
+GetClassNameW
+GetWindowPlacement
+SetWindowPlacement
+MonitorFromWindow
+DwmGetWindowAttribute

@@ -1,3 +1,4 @@
+using System.Drawing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Vantage.Host.Windows.Capture.VirtualDisplay;
@@ -111,6 +112,18 @@ public class VirtualDisplayTests
         time.Advance(TimeSpan.FromSeconds(5));
         Assert.Equal(3, driver.Pings); // none once it's gone
         Assert.False(fitter.Restore(device));
+    }
+
+    [Fact]
+    public void WindowPlacementScalesFromNegativeMonitorOriginsAndFitsTheWorkArea()
+    {
+        var work = new Rectangle(0, 0, 2420, 1572);
+        var origin = new Point(-3840, -240);
+        Assert.Equal(new Rectangle(200, 100, 1600, 1200),
+            VirtualDisplayWindowMover.Fit(new Rectangle(-3690, -165, 1200, 900), origin, work, 2.0 / 1.5));
+        Assert.Equal(work, VirtualDisplayWindowMover.Fit(new Rectangle(-3850, -280, 3840, 2160), origin, work, 1));
+        Assert.Equal(new Rectangle(1620, 972, 800, 600),
+            VirtualDisplayWindowMover.Fit(new Rectangle(-850, 1200, 800, 600), origin, work, 1));
     }
 
     [Fact]
@@ -288,7 +301,7 @@ public class VirtualDisplayTests
             return true;
         }
 
-        public bool Restore()
+        public bool Restore(bool afterRemoval)
         {
             LayoutEvents?.Add("restore");
             return !AccessDenied && !RefuseRestore;
@@ -301,8 +314,9 @@ public class VirtualDisplayTests
             return null;
         }
 
-        public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
+        public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout)
         {
+            layout?.ShowOnly(target);
             OnShow?.Invoke();
             Calls.Add($"show {gdiName} {spec}");
             return true;

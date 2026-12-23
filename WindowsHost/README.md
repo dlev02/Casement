@@ -133,7 +133,9 @@ From version 1.23, Casement on iPhone and iPad supports **Native Touch** (multi-
 
 When your copy includes the virtual display driver (Settings › Display › Virtual display › Install…, which Windows
 asks permission for once), a device set to match its screen gets a display of its own size, edge to
-edge. PC monitors stay on by default. To bring windows onto the device, enable **Turn off PC monitors
+edge. Casement brings open app windows onto your device and puts them back when you disconnect.
+Administrator apps may stay on the PC. PC monitors stay on by default. To let Windows move
+the desktop instead, enable **Turn off PC monitors
 while using the virtual display** in Display before connecting. Disconnecting restores the monitors.
 Test locally first. If the host crashes and another app keeps the driver active, monitors may stay dark.
 Without a driver, the PC's main display switches to

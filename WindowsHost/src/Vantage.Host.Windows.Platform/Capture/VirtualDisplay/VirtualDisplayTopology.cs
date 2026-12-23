@@ -21,13 +21,13 @@ public interface IVirtualDisplayTopology
     /// makes it the main display (the taskbar and new windows go to it). Nothing is saved: when the
     /// monitor goes, Windows puts back the arrangement it keeps for the displays left.
     /// </summary>
-    bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec);
+    bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout);
 }
 
 public interface IDisplayLayout
 {
     bool ShowOnly(VirtualDisplayTarget target);
-    bool Restore();
+    bool Restore(bool afterRemoval);
     bool AccessDenied { get; }
 }
 
@@ -61,10 +61,20 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
     }
 
     /// <inheritdoc />
-    public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
+    public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout)
     {
         if (!SetMode(gdiName, spec)) return false;
-        if (!MakeMain(target)) return false;
+        // Exclusive activation puts the sole source at the origin. Making it primary
+        // in an extended desktop first would force every application to lay out twice.
+        if (layout is null)
+        {
+            if (!MakeMain(target)) return false;
+        }
+        else if (!layout.ShowOnly(target))
+        {
+            log.LogWarning("couldn't confirm virtual-only mode; PC monitors may still be on");
+        }
+        gdiName = FindSource(target) ?? gdiName;
         if (DisplayScales.Read(gdiName) is { } now && now.Percent != Math.Min(spec.ScalePercent, now.MaximumPercent)
             && !DisplayScales.SetPercent(gdiName, now, spec.ScalePercent))
             log.LogWarning("{Display} refused {Percent}%; leaving {Current}%", gdiName, spec.ScalePercent, now.Percent);
@@ -173,20 +183,33 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
 
         public bool AccessDenied { get; private set; }
 
-        public bool Restore()
+        public bool Restore(bool afterRemoval)
         {
-            if (Restored()) return true;
-            var result = Apply(paths, modes);
-            if (result == (int)WIN32_ERROR.ERROR_ACCESS_DENIED)
-            {
-                AccessDenied = true;
-                return false;
-            }
+            var waitForMonitor = afterRemoval && !AccessDenied;
             AccessDenied = false;
-            if (result == 0 && Restored()) return true;
-            log.LogWarning("couldn't verify the original monitor layout");
+            if (Restored()) return true;
+            // DisplayPort link training can outlast Remove. Give automatic recovery
+            // a chance before asking Windows to reconcile the saved timings.
+            if (waitForMonitor)
+            {
+                for (var i = 0; i < 6; i++)
+                {
+                    Thread.Sleep(50);
+                    if (Restored()) return true;
+                }
+            }
+            var result = Apply(paths, modes, allowChanges: afterRemoval);
+            AccessDenied = result == (int)WIN32_ERROR.ERROR_ACCESS_DENIED;
+            if (AccessDenied) return false;
+            if (Restored()) return true;
+            if (afterRemoval) log.LogWarning("couldn't verify the original monitor layout after removal ({Error})", result);
+            else log.LogDebug("monitor layout pending virtual display removal ({Error})", result);
             return false;
         }
+
+        private static bool SameRefresh(DISPLAYCONFIG_RATIONAL a, DISPLAYCONFIG_RATIONAL b) =>
+            a.Denominator == 0 || b.Denominator == 0 || a.Numerator == 0 || b.Numerator == 0 ||
+            Math.Abs((double)a.Numerator / a.Denominator - (double)b.Numerator / b.Denominator) < 0.5;
 
         private bool Restored()
         {
@@ -199,24 +222,20 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
                 if (!now.Paths.Any(path => path.targetInfo.id == saved.targetInfo.id &&
                     path.targetInfo.adapterId.Equals(saved.targetInfo.adapterId) &&
                     path.targetInfo.rotation == saved.targetInfo.rotation &&
-                    path.targetInfo.refreshRate.Equals(saved.targetInfo.refreshRate) &&
+                    SameRefresh(path.targetInfo.refreshRate, saved.targetInfo.refreshRate) &&
                     path.sourceInfo.Anonymous.modeInfoIdx < now.Modes.Length &&
-                    now.Modes[path.sourceInfo.Anonymous.modeInfoIdx].Anonymous.sourceMode.Equals(expected))) return false;
+                    now.Modes[path.sourceInfo.Anonymous.modeInfoIdx].Anonymous.sourceMode is var actual &&
+                    actual.width == expected.width && actual.height == expected.height && actual.position.Equals(expected.position))) return false;
             }
             return true;
         }
 
-        private int Apply(DISPLAYCONFIG_PATH_INFO[] selected, DISPLAYCONFIG_MODE_INFO[] selectedModes)
+        private static int Apply(DISPLAYCONFIG_PATH_INFO[] selected, DISPLAYCONFIG_MODE_INFO[] selectedModes, bool allowChanges = false)
         {
             fixed (DISPLAYCONFIG_PATH_INFO* p = selected)
             fixed (DISPLAYCONFIG_MODE_INFO* m = selectedModes)
-            {
-                var result = SetDisplayConfig((uint)selected.Length, p, (uint)selectedModes.Length, m,
-                                              SdcApply | SdcUseSuppliedDisplayConfig);
-                if (result != 0 && result != (int)WIN32_ERROR.ERROR_ACCESS_DENIED)
-                    log.LogWarning("Windows refused the display layout ({Error})", result);
-                return result;
-            }
+                return SetDisplayConfig((uint)selected.Length, p, (uint)selectedModes.Length, m,
+                                        SdcApply | SdcUseSuppliedDisplayConfig | (allowChanges ? SdcAllowChanges : 0));
         }
     }
 

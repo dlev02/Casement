@@ -109,7 +109,7 @@ How Casement signs its build, best first:
 - `VirtualDisplayTopology`: finds the new monitor's `\\.\DISPLAYn` through `QueryDisplayConfig`,
   sets its mode (`ChangeDisplaySettingsEx(CDS_FULLSCREEN)`, never saved), makes it main by moving
   every source so it sits at 0, 0 (`SetDisplayConfig` without `SDC_SAVE_TO_DATABASE`), and sets
-  its scale. By default physical monitors keep their windows. The [Windows guide](../guide/windows-host.md) covers virtual-only mode.
+  its scale. The [Windows guide](../guide/windows-host.md) covers window placement and virtual-only mode.
 - `VirtualDisplayFitter` (`IDisplayFitter`): adds, waits ≤ 5 s for Windows to turn the monitor on,
   shows it, then removes the previous one (a rotation is make-before-break); the same shape is
   `Unchanged`; another device is `Busy`; restore removes it, and Windows puts back the arrangement
