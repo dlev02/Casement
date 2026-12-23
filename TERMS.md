@@ -33,7 +33,7 @@ Casement is free, and every feature is available without paying. Donations throu
 
 ## Trademarks
 
-Apple, Mac, macOS, iPhone, iPad, Apple Vision Pro, and App Store are trademarks of Apple Inc. Windows is a trademark of Microsoft Corporation. Tailscale is a trademark of Tailscale Inc. Casement isn't affiliated with or endorsed by any of them.
+Apple, Mac, macOS, iPhone, iPad, iPadOS, Apple Watch, watchOS, Apple Vision Pro, visionOS, and App Store are trademarks of Apple Inc. Windows is a trademark of Microsoft Corporation. Tailscale is a trademark of Tailscale Inc. Casement isn't affiliated with or endorsed by any of them.
 
 ## Changes
 

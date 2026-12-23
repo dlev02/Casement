@@ -10,9 +10,12 @@ Thanks for your interest in Casement. Bug reports, ideas, and pull requests are 
 
 1. Read [`CLAUDE.md`](CLAUDE.md) and the guide in [`docs/guide`](docs/guide) for the area you're changing. Together they're the engineering guide for the whole project: architecture, conventions, debug flags, and the decisions behind them. The research notes in [`docs/research`](docs/research/README.md) back the trickier parts.
 2. Keep each pull request to one change, and describe what it does for someone using the app.
-3. Run `scripts/install-git-hooks.sh` once, so each commit and push is checked against the repo's rules, and read [`CODING_STANDARDS.md`](CODING_STANDARDS.md), the standard reviews hold a change to. Run `scripts/check.sh` before you open it. It runs both Swift test suites and builds the host and the iOS and macOS clients. If you touched `WindowsHost/`, also run `dotnet test --solution Vantage.Windows.slnx` from that folder.
+3. Run `scripts/install-git-hooks.sh` once, so each commit and push is checked against the repo's rules, and read [`CODING_STANDARDS.md`](CODING_STANDARDS.md), the standard reviews hold a change to. Run `scripts/check.sh` before you open it (it runs both Swift test suites and builds the host, iOS, visionOS when available, and macOS clients). Also run the check for any extra area you touch:
+   - `WindowsHost/`: `dotnet test --solution Vantage.Windows.slnx` from `WindowsHost/`.
+   - `GuestRelay/` or the browser viewer: `node Tests/GuestHandshake/viewer.mjs` and `dotnet build GuestRelay/GuestRelay.csproj --configuration Release`.
+   - `CasementMic/`: `make all && make test-asan && make test-tsan` from `CasementMic/`.
 4. If you change a wire message, update both the Swift and the C# golden vectors (see "Golden vectors" in [`docs/guide/windows-host.md`](docs/guide/windows-host.md)).
-5. Casement spans the Mac host, Windows host, iPad, iPhone, Mac client, visionOS, and external displays (1×, 2×, and 3× scales). Check shared client or model changes against all of them and mention in your pull request which combinations you tested.
+5. Casement spans the Mac host (plus `CasementMic/`), Windows host, iPad, iPhone, Apple Watch (`VantageWatch/`), Mac client, visionOS, and external displays (1×, 2×, and 3× scales). Check shared client or model changes against all of them and mention in your pull request which combinations you tested.
 6. For keyboard, pointer, or modifier changes, check both client and host state on Mac and Windows, including missing key-up events and interrupted system shortcuts.
 7. New toggles that remap or intercept existing shortcuts should default to off (opt-in) unless the original shortcut can never reach the remote computer cleanly without breaking normal usage.
 8. If you open multiple related pull requests, keep them either independent or cleanly stacked on the same base rather than duplicating helper files with different behavior.

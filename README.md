@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>A free, private remote desktop for your Mac and PC.</b><br>
-  Control them from an iPad, iPhone, Mac, or Apple Vision Pro, over Tailscale, your home network or your own VPN.<br>
+  Control them from an iPad, iPhone, Mac, or Apple Vision Pro (with quick controls on Apple Watch), over Tailscale, your home network, or your own VPN.<br>
   No account, no Casement-hosted server, no tracking.
 </p>
 
@@ -21,33 +21,112 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/ipad-session.png" width="480" alt="Casement on iPad controlling a Mac, with the session panel and control strip open">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ipad-session-dark.png">
+    <img src="docs/images/ipad-session-light.png" width="760" alt="Casement on a landscape iPad controlling a Mac, with the session panel, Display Size, Dictate, Picture in Picture, and floating control strip open">
+  </picture>
 </p>
 
 <table>
   <tr>
-    <td width="24%" valign="top"><img src="docs/images/iphone-devices.png" alt="Casement on iPad listing Macs and a PC, with last screen, route symbols, and status dots"></td>
-    <td width="38%" valign="top"><img src="docs/images/mac-client.png" alt="Casement for Mac with its sidebar of computers"></td>
-    <td width="38%" valign="top"><img src="docs/images/mac-pc-session.png" alt="Casement for Mac controlling a Windows PC, with Start and Task Manager in the control strip"></td>
+    <td width="76%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/ipad-devices-dark.png">
+        <img src="docs/images/ipad-devices-light.png" alt="Casement on landscape iPad showing computers with a Last Screen thumbnail and drawn Covers">
+      </picture>
+    </td>
+    <td width="24%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/iphone-devices-dark.png">
+        <img src="docs/images/iphone-devices-light.png" alt="Casement on iPhone listing Macs and a PC with Covers, Last Screen, route symbols, and live availability dots">
+      </picture>
+    </td>
   </tr>
   <tr>
-    <td align="center">iPad</td>
+    <td align="center">iPad (Last Screen &amp; Covers)</td>
+    <td align="center">iPhone</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="46%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-client-dark.png">
+        <img src="docs/images/mac-client-light.png" alt="Casement for Mac showing the sidebar of available computers, Aurora cover, and Connect, Open a Window, and Send Files actions">
+      </picture>
+    </td>
+    <td width="54%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-mac-session-dark.png">
+        <img src="docs/images/mac-mac-session-light.png" alt="Casement for Mac controlling another Mac in its own window with the toolbar and floating control strip">
+      </picture>
+    </td>
+  </tr>
+  <tr>
     <td align="center">Mac</td>
+    <td align="center">A Mac controlling a Mac</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-pc-session-dark.png">
+        <img src="docs/images/mac-pc-session-light.png" alt="Casement for Mac controlling a Windows PC with Start, Task View, and Task Manager in the control strip">
+      </picture>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/vision-session.png" alt="Casement on Apple Vision Pro showing a spatial Mac window with the floating control strip ornament">
+    </td>
+  </tr>
+  <tr>
     <td align="center">A Mac controlling a PC</td>
+    <td align="center">Apple Vision Pro</td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/images/iphone-duo-laptop.png" width="480" alt="Casement on a half-folded iPhone Duo: a Mac's screen on the upper half and a full keyboard with the control strip on the lower half">
+  <img src="docs/images/iphone-duo-laptop.png" width="440" alt="Casement on a half-folded iPhone Duo: a Mac's screen on the upper half and a full keyboard with the control strip on the lower half">
   <br>
   <sub>Half fold an iPhone Duo and it becomes a laptop: your Mac on top, a keyboard or trackpad below.</sub>
 </p>
 
-<sub>Screenshots show made-up desktops streamed from a test host.</sub>
+<details>
+  <summary>More screenshots (iPhone session, iPad with Windows, Covers picker, iPhone Duo open flat &amp; desk setup)</summary>
+  <br>
+  <table>
+    <tr>
+      <td width="50%" valign="top"><img src="docs/images/iphone-session.png" alt="Casement on a landscape iPhone controlling a Mac with modifier keys and the floating control strip"></td>
+      <td width="50%" valign="top"><img src="docs/images/ipad-pc-session.png" alt="Casement on landscape iPad controlling a Windows PC with Start, Task View, and Task Manager"></td>
+    </tr>
+    <tr>
+      <td align="center">iPhone controlling a Mac</td>
+      <td align="center">iPad controlling a PC</td>
+    </tr>
+    <tr>
+      <td width="50%" valign="top"><img src="docs/images/ipad-covers.png" alt="Cover picker on iPad showing Last Screen, Photo, and six drawn covers: Aurora, Dusk, Atelier, Contours, Prism, and Minimal"></td>
+      <td width="50%" valign="top"><img src="docs/images/iphone-duo-open.png" alt="Casement on an open-flat iPhone Duo displaying a Mac desktop across the full inner screen"></td>
+    </tr>
+    <tr>
+      <td align="center">Computer Covers</td>
+      <td align="center">iPhone Duo (open flat)</td>
+    </tr>
+  </table>
+  <p align="center">
+    <img src="docs/images/iphone-duo-desk-setup.png" width="680" alt="Casement on an unfolded iPhone Duo on a stand with a compact Mac keyboard and wireless mouse">
+    <br>
+    <sub>iPhone Duo on a stand with a compact keyboard and mouse</sub>
+  </p>
+</details>
+
+<br>
+<sub>Screenshots show made-up desktops streamed from a test host and adapt automatically to Light and Dark mode.</sub>
 
 ## Getting Casement
 
-Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Try beta builds for iPhone, iPad, Mac, and Apple Vision Pro through [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.4](docs/releases/1.4.md).
+Casement is free and open source. The native Mac client is [on the Mac App Store](https://apps.apple.com/app/id6821765234). Beta builds for iPhone, iPad, Mac, and Apple Vision Pro (with the Apple Watch app included on iOS) are on [TestFlight](https://testflight.apple.com/join/mctmTwrV). [What’s new in 1.6](docs/releases/1.6.md) · [1.7 draft](docs/releases/1.7.md).
 
 **Casement Host** is the small app that runs on the computer you want to control. Download it from [Releases](https://github.com/dlev02/Casement/releases/latest). [What’s new in Host 1.24](docs/releases/host-1.24.md):
 
@@ -68,17 +147,18 @@ Casement will stay free, with no ads, subscriptions, or in-app purchases. Publis
 ### See your screen
 - **Sharp and fast.** Hardware HEVC or H.264 encoding with low-latency settings, colour-accurate from end to end. Up to 120 frames a second on ProMotion screens (iPhone Pro, iPad Pro, MacBook Pro) and 90 on Apple Vision Pro in Fluid and Balanced; Sharp Text stays at 60.
 - **Quality per computer.** Pick **Fluid** for smooth motion, **Balanced** (the default) to adapt and sharpen text once the screen settles, or **Sharp Text** for crisp detail. Once a Mac's screen stops moving in Balanced or Sharp Text, Casement Host sends a full-colour still so small text and icons stay clean.
-- **Fit the display.** Casement Host on a Mac creates its own display shaped like your iPad or iPhone (**Virtual Display**, no BetterDisplay needed); a PC switches its display to the resolution closest to your screen's shape (**Fit Display**). Both are on until you turn them off for a computer. While fitted, **Display Size** switches between **Larger Text**, **Default**, and **More Space**.
-- **External displays and Trackpad & Keyboard.** Plug an iPhone or iPad into a monitor or TV, or choose one in Screen Mirroring, and the computer fills that display at its own shape while your device becomes its trackpad and keyboard (the **deck**). Or open a Mac or PC from the list as **Trackpad & Keyboard** with no picture at all—handy as a companion input device on iPhone while watching on iPad. In **Both**, the trackpad fills the width above the keyboard, even on a landscape iPad. Collapse the controls in **Trackpad** mode for more space. On iPhone you can feel a light click when you tap the pad. Portrait iPhone defaults to **System Keyboard** (the native iOS keyboard with QuickPath swipe typing, autocorrect, and Casement's modifier and shortcut row), while wider decks default to **Mac Keys** (**PC Keys** on Windows). With System Keyboard on iPad, Escape and the modifier keys lead the controls at the top. Tap the selected **Keyboard** or **Both** button again for a popover, hold either button, or switch styles in the session panel.
+- **Fit the display.** On a Mac, Casement Host creates its own display shaped like your iPad or iPhone (**Virtual Display**, no BetterDisplay needed). On a PC, **Fit Display** switches to the closest matching resolution. Both are on by default. While fitted, **Display Size** switches between **Larger Text**, **Default**, and **More Space** (at Default, an iPad with More Space gets exact physical pixels).
+- **Picture in Picture.** On iPhone and iPad, keep a live floating window of your computer open when you switch apps. It starts automatically when leaving Casement (Settings › Connection › Picture in Picture) or from the session panel, and stops immediately when App Lock engages.
+- **External displays and Trackpad & Keyboard.** Plug an iPhone or iPad into a monitor or TV (or pick one in Screen Mirroring) and the computer fills that screen while your device becomes its trackpad and keyboard (the **deck**). You can also open a Mac or PC from the list as **Trackpad & Keyboard** with no video—handy on an iPhone while watching on an iPad. Portrait iPhone defaults to the native **System Keyboard** (swipe typing, autocorrect, and Casement's modifier row); wider decks default to **Mac Keys** (**PC Keys** on Windows). Tap the selected **Keyboard** or **Both** button again, touch and hold it, or open the session panel to switch.
 
 ### Control it naturally
-- **iPhone and iPad.** **Direct Touch** (the default) or **Trackpad** (with one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes for Spaces and Mission Control or Windows desktops and Task View, momentum scrolling, Apple Pencil, and hardware keyboards, mice, and trackpads). Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27 or a Windows PC, **Native Touch** passes your fingers through in Direct Touch as real multi-touch input to scroll, pinch, drag title bars, and touch and hold for menus.
-- **Built for iPhone.** The screen gets the space above a compact strip, shifts up under the camera when the keyboard or a panel opens, and puts a **key row** above the software keyboard (esc, ⌃ ⌥ ⇧ ⌘, the front app's keys, and a small screen map to pan without closing the keyboard). Half fold an iPhone Duo to use it like a laptop.
-- **Mac and Apple Vision Pro.** On a Mac, each computer opens in its own window with your keyboard shortcuts passed through and true full screen. On Apple Vision Pro, look and pinch in windows that keep the computer's shape.
-- **Apple Watch.** Wake, unlock, lock, and sleep any of your saved Macs or PCs from your wrist using the bundled watchOS companion app, relayed through Casement on your iPhone.
-- **Control strip and session panel.** Rearrange the floating **control strip** per computer, drag it to any corner, or collapse it. On iPhone and iPad, its `⋯` button opens the **session panel**: connection status and figures, quick toggles for sound, microphone, touch mode, Curtain, keyboard, and Disconnect, plus Display, Quality, and the rest one tap down (Mac and Vision Pro use the **session menu**).
-- **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** shows shortcuts for the app in front on the Mac and follows as you switch, alongside shortcuts you make yourself in Settings › Controls › Shortcuts (synced through iCloud and available on the control strip).
-- **Fill Windows and the keyboard for text fields.** **Fill Windows** sizes each Mac window you bring forward to fill the screen between the menu bar and the Dock, then puts them back when you turn it off or disconnect. Tap into a text field on a Mac and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
+- **iPhone and iPad.** Defaults to **Direct Touch**, with **Trackpad** mode a tap away. Supports one-finger scrolling in Direct Touch, two- and three-finger clicks, three-finger swipes (Spaces/Mission Control on Mac, virtual desktops/Task View on Windows), momentum scrolling, Apple Pencil (with **Hover Moves Pointer** in Settings › Controls › Apple Pencil), and hardware keyboards, mice, and trackpads. Push the pointer into a screen edge or corner to trigger the Mac's Dock, menu bar, and hot corners. On a Mac running macOS 27 or a PC with Casement Host 1.23+, **Native Touch** sends your fingers as real multi-touch input to scroll, pinch, drag title bars, and touch and hold for menus. In Direct Touch on a Mac (Host 1.22+), tap near a window's traffic lights to open an enlarged floating bubble for Close, Minimize, and Zoom.
+- **Built for iPhone.** The screen sits above a compact control strip, shifts under the camera when the keyboard or a panel opens, and puts a **key row** above the software keyboard (esc, ⌃ ⌥ ⇧ ⌘, the front app's keys, and a minimap). Half fold an iPhone Duo to use it like a laptop.
+- **Mac and Apple Vision Pro.** On a Mac, each computer opens in its own window with your keyboard shortcuts passed through and true full screen. On Apple Vision Pro, look and pinch in windows that keep the computer's shape. On iPhone, iPad, and Vision Pro, turn on **⌥Tab and ⌥Space Send ⌘Tab and ⌘Space** in Edit Computer for a Mac so hardware keyboards bypass iPadOS shortcuts. Override pointer and scroll speeds per computer in Edit Computer › Controls › Speeds.
+- **Apple Watch.** Wake, unlock, lock, and sleep any saved Mac or PC from your wrist, relayed through Casement on your iPhone.
+- **Control strip and session panel.** Rearrange the floating **control strip** per computer, drag it to any corner, or collapse it. On iPhone and iPad, `⋯` opens the **session panel** with connection status and figures, quick toggles for sound, **Dictate**, **Live Mic**, touch mode, **Curtain**, keyboard, **Picture in Picture**, and a red **Disconnect** button, plus Display, Quality, and the rest one tap down (Mac and Vision Pro use the **Session menu**).
+- **Apps rail, App Keys, and your own shortcuts.** On iPhone and iPad with a Mac, the **Apps rail** lists every open app so you can switch, hide, or quit it. **App Keys** follows the front app on the Mac alongside shortcuts you create in Settings › Controls › Shortcuts (synced via iCloud and pinnable to the control strip), including the built-in **Skydive** preset (`⌘Space` on Mac, `Ctrl+Space` on Windows).
+- **Fill Windows and the keyboard for text fields.** **Fill Windows** resizes each Mac window you bring forward to fill the space between the menu bar and the Dock, then restores them when turned off or on disconnect. Tap into a Mac text field and the on-screen keyboard opens automatically when no hardware keyboard is attached (Settings › Controls › Show Keyboard for Text Fields).
 
 ### Individual Mac windows
 Choose **Open a Window…** from a paired Mac's menu, Info, or **File → Open a Window…** (⌃⌥⌘O) on a Mac. Search by app or window name. On a Mac, press Return to open your selection or ⌘R to refresh. During a live session the traffic lights belong to the remote app. Move the pointer to the bottom edge for controls. Drag the computer name to move the local window or use the red **Disconnect** icon to leave the remote window open. A full desktop can stay open on another device. Windows PCs keep their full-desktop sessions.
@@ -94,24 +174,24 @@ Choose **Share a Window…** from Casement Host's menu on the Mac. Select a wind
 Guests start in **View Only** every time. Compare the six digits with your guest before choosing **Allow Clicks…**. A guest can then press supported controls in the foreground window. Keyboard input, desktop access, audio, files and clipboard stay off. **Stop Sharing** or close the sharing panel to end the link. Minimize the panel to keep sharing.
 
 ### Files, sound, dictation, and clipboard
-- **Move files both ways.** Drop files onto the screen, share them from another app, or send them from the list without opening the screen. Transfers travel on their own file channel, resume where they stopped after a dropped connection, and keep going after you disconnect.
-- **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** to your device with low latency (Opus). It's on until you turn it off for a computer.
-- **Dictate and Live Mic.** Speak and Casement types for you, transcribed on your device (Apple speech recognition or an optional Parakeet download) or on the Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Mute and unmute mid-sentence, switch languages, undo right after sending, and copy or resend from **Dictation History** (your last 30 dictations, kept on that device only). Or open **Live Mic** in the session panel to stream your microphone straight into Casement Microphone on a Mac, or into a virtual audio cable (such as VB-Cable or Steam Streaming Microphone) selected in Casement Host Settings on a Windows PC. **Auto-Start Live Mic** starts streaming when an app uses Casement Microphone on Mac or a recognized VB-CABLE or Steam Streaming Microphone input on Windows. On Mac, Casement Host can also make it the default input while you're connected.
-- **Share the clipboard.** Text, rich text, and images. What you copy on the computer arrives on your device automatically, except items a password manager marks as private. Coming back from another app on iPhone or iPad with something copied offers a quick button to send or paste it; on a Mac, ⌘V sends your clipboard as it pastes.
+- **Move files and photos both ways.** Drop files onto the screen, share them from another app, pick **Send Files…** or **Send Photos…** (straight from Photos, keeping original names and formats), or send from the computer list without opening the screen. Transfers use their own channel, resume after a dropped connection, and continue after you disconnect.
+- **Hear your Mac or PC.** Stream **Mac Audio** or **PC Audio** with low latency (Opus). On by default until you mute or turn it off for a computer.
+- **Dictate and Live Mic.** Tap **Dictate** to speak and type into your computer—transcribed on your device (Apple speech recognition or an optional Parakeet download) or on a Mac with [MacWhisper](https://goodsnooze.gumroad.com/l/macwhisper) or Casement Host's built-in Parakeet model. Pause and resume mid-sentence, switch languages, undo right after sending, and view your last 30 dictations in **Dictation History** (stored on that device only). Or open **Live Mic** in the session panel to stream your microphone straight into **Casement Microphone** on a Mac (with optional **Switch Default Input While Connected** in Casement Host › Settings › Dictation), or into a virtual audio cable selected in **Settings › General › Live microphone** on Windows. **Auto-Start Live Mic** (Host 1.23+, Settings › Dictation) starts and stops automatically when an app uses Casement Microphone on Mac or VB-CABLE / Steam Streaming Microphone on Windows.
+- **Clearer clipboard and Paste menu.** Text, rich text, and images sync from your computer automatically (skipping items marked private). The **Clipboard** button lets you choose **Paste from Mac** (or **PC**), **Paste from This Device**, or **Send Clipboard** without pasting. Returning from another app on iPhone or iPad with something copied offers a quick button to send it; on a Mac, ⌘V sends your clipboard as it pastes.
 - **Select Text.** On iPhone, iPad, and Apple Vision Pro, freeze the computer's picture and select text it won't let you select, like a serial number in a dialog or words in a picture, then copy, look up, or translate it. Live Text reads it on your device; nothing is sent anywhere.
 
 ### Your computer list and connections
 - **Last screen and covers.** Each computer's card shows its **last screen** as this device last saw it (kept on that device only, never synced, hidden in the app switcher), or a **cover** you pick: one of six drawn designs (tinted with the accent colour if you like) or a photo from that device.
 - **Info and Check Connection.** Open **Info** (Get Info on a Mac) for live status, route, encryption, pairing method, identity, and quick actions. **Check Connection** tries every way of reaching the computer at once (Local Network, Private Address, Tailscale, and Screen Sharing on a Mac) with round-trip times and a one-line summary.
 - **Connecting card and one screen at a time.** While connecting, one card tracks each step and says plainly if a computer isn't answering. A computer shows its screen to one device at a time: opening it on another device moves the screen there ("Now on ⟨device⟩") until **Use Here** takes it back, without interrupting file transfers or Trackpad & Keyboard.
-- **Stay Connected After Leaving.** Switching to another app on iPhone or iPad keeps the session alive for about 25 seconds (as long as iOS allows), pausing video and sound on a Mac so returning picks up where you left off.
+- **Stay Connected After Leaving.** When Picture in Picture is off, switching apps on iPhone or iPad keeps the session alive for about 25 seconds (as long as iOS allows), pausing video and sound so returning picks up where you left off.
 - **Fit right in.** Siri and Shortcuts ("Connect to Studio in Casement"), Spotlight, Home Screen widgets, a Control Center control, Face ID / Touch ID / Optic ID app lock, iCloud sync for saved computers, passwords, and shortcuts, and **Report a Problem** (which prepares one inspectable text file of recent logs and settings—names and addresses left out—that leaves your device only if you send it).
 
 ### Privacy, locking, and restarts
 - **Private by default.** Native sessions travel directly between your paired devices, inside Tailscale's encrypted tunnel or, on your home network or your own VPN, encrypted end to end by Casement itself. There is no Casement account, no Casement-hosted server, and no tracking. Optional browser window sharing on a Mac uses a self-hosted HTTPS server you run and trust. See the [privacy policy](PRIVACY.md).
 - **Pairing.** Each device has its own key and pairs once: scan a Mac's **pairing QR code** (or paste its pairing link), type a six-digit **pairing code** over Tailscale, or let a Mac and device on the same Apple Account pair automatically through iCloud Keychain (**Apple Account pairing**).
 - **Curtain.** Blacks out the computer's own displays and ignores its keyboard and mouse while you work from afar, on a Mac or a PC.
-- **Locked computers and restarts.** Save a Mac's account password (typed through Screen Sharing) or a PC's PIN or password (typed through Casement Host Service when **Control administrator prompts and apps** is on), and Casement unlocks a locked computer automatically when you connect, or on demand with **Type Password**. Casement Host can also hold an accidental restart while a device is connected, and **Restart Safely** skips FileVault's unlock screen for a planned Mac restart.
+- **Locked computers and restarts.** Save a Mac's account password (typed through Screen Sharing) or a PC's PIN or password (typed through Casement Host Service when **Control administrator prompts and apps** is on) to unlock automatically when you connect or on demand with **Type Password**. Turn off **Press Return After Typing Passwords** (Settings › Privacy & Security) when you need to click a button in a macOS Keychain prompt—lock screens still submit automatically. Casement Host can also hold an accidental restart while a device is connected, and **Restart Safely** skips FileVault's unlock screen for a planned Mac restart.
 
 ### Agents (Mac)
 - **Off by default, local to that Mac only.** Turn on **Let agents use this Mac** in Casement Host › Settings › Agents to let agents running on that Mac—tools that speak MCP—see the screen, read UI elements, click, type, and open apps through a local endpoint on `127.0.0.1` only (never reachable over the network).
@@ -122,11 +202,12 @@ Guests start in **View Only** every time. Compare the six digits with your guest
 
 | | Requirement | Notes |
 | --- | --- | --- |
-| **Casement** for iPad and iPhone | iPadOS or iOS 26 | Universal app with widgets and Siri |
+| **Casement** for iPad and iPhone | iPadOS or iOS 26 | Universal app with Picture in Picture, widgets, and Siri |
+| **Casement** for Apple Watch | watchOS 26 | Companion app (wake, unlock, lock, sleep), relayed through iPhone |
 | **Casement** for Mac | macOS 26 | Native, sandboxed, one window per computer |
 | **Casement** for Apple Vision Pro | visionOS 26 | Native, one window per computer |
-| **Casement Host** for Mac | macOS 26 | Menu-bar app. Needs Screen Recording and Accessibility |
-| **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sends sound and fits its display to your device from version 1.3 |
+| **Casement Host** for Mac | macOS 26 | Menu-bar app. Needs Screen Recording and Accessibility; optional Casement Microphone |
+| **Casement Host** for Windows | Windows 10 (2004) or Windows 11 | Tray app. Sound, Fit Display, Native Touch, and Live Mic via virtual cable (Host 1.23+) |
 
 Both devices need [Tailscale](https://tailscale.com), signed in to the same tailnet, unless you connect on your home network or over your own VPN (Local and VPN Connections in Casement Host for Mac). Casement Host listens on TCP port 47820 to Tailscale addresses and, with Local and VPN Connections on, private ones. It never accepts inbound connections from the internet. Separate opt-in browser window sharing on a Mac opens an outbound HTTPS connection to a self-hosted sharing server you enter. Casement has its own protocol and connects to Casement Host (with Apple's Screen Sharing used only to type saved Mac passwords).
 
@@ -182,7 +263,7 @@ The Windows host is C# on .NET 10. It builds and tests on a Mac, while the tray 
 scripts/check.sh    # both Swift test suites, the host, and the iOS and macOS clients
 ```
 
-Or run the pieces: `xcrun swift test --package-path Packages/VantageCore` (protocol, identity, transport, file transfer), `xcrun swift test` (the real client session code against a loopback host), and `cd WindowsHost && dotnet test --solution Vantage.Windows.slnx`. Golden wire vectors keep the Swift and C# sides byte-compatible.
+Or run the pieces: `xcrun swift test --package-path Packages/VantageCore` (protocol, identity, transport, file transfer), `xcrun swift test` (the real client session code against a loopback host), `node Tests/GuestHandshake/viewer.mjs` (browser guest handshake), and `cd WindowsHost && dotnet test --solution Vantage.Windows.slnx`. Golden wire vectors keep the Swift and C# sides byte-compatible.
 
 To try the whole video path without granting any permissions, start a synthetic host (debug builds only). It streams a test pattern and never touches your real screen, input, or clipboard:
 
@@ -211,11 +292,13 @@ Client:        AVSampleBufferDisplayLayer ←── VantageCore ←────�
 | Path | What's there |
 | --- | --- |
 | [`Vantage/`](Vantage) | The client for iPhone, iPad, Mac, and Vision Pro (SwiftUI, plus AppKit and UIKit for input) |
+| [`VantageWatch/`](VantageWatch) | The Apple Watch companion app (relayed through the iPhone via WatchConnectivity) |
 | [`VantageHost/`](VantageHost) | The Mac host: capture, encoding, input, audio, dictation, files, and the menu-bar app |
+| [`CasementMic/`](CasementMic/README.md) | Optional CoreAudio loopback driver (**Casement Microphone**) for Live Mic on macOS |
 | [`Packages/VantageCore/`](Packages/VantageCore) | Shared Swift package: wire protocol, transport, identity, file transfer |
 | [`WindowsHost/`](WindowsHost) | The Windows host in C#, with a synthetic host for testing from a Mac |
 | [`GuestRelay/`](GuestRelay/README.md) | Optional self-hosted HTTPS relay and browser viewer for Share a Window… on a Mac |
-| [`VantageWidgets/`](VantageWidgets), [`Shared/`](Shared) | Widgets and the code they share with the app |
+| [`VantageWidgets/`](VantageWidgets), [`Shared/`](Shared) | Widgets, Watch bridge protocol, and code shared with the app |
 | [`docs/research/`](docs/research/README.md) | Engineering notes behind the harder decisions, with sources |
 | [`CLAUDE.md`](CLAUDE.md), [`docs/guide/`](docs/guide) | The engineering guide: architecture, conventions, debug flags, and gotchas, one guide per area |
 
