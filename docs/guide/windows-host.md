@@ -13,9 +13,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - `src/Vantage.Protocol` (cross-platform, builds and tests on the Mac): `Wire/`, `Messages/`
   (records with the Swift key names, a source-generated JSON context, converters for
   `DisplaySelection` `_0`, `KeyModifiers` as a number, 2001-based dates, uppercase UUIDs),
-  `Transport/FramedConnection` (one writer; control lane, then a video lane that refuses whole
-  P-frames past 2 queued frames or 2 MB and announces when it drains so the session forces an
-  IDR, then a bulk lane for chunks and clipboard; keepalive 5/2/3), `Auth/` (NSec Ed25519, the
+  `Transport/FramedConnection` (one writer; control lane, then a video lane, then a bulk lane for
+  chunks and clipboard; keepalive 5/2/3. The video lane has two limits: at 2 queued frames or 1 MB
+  the pipeline stops encoding (`IsVideoBacklogged`), and past 4 or 2 MB a whole P-frame is refused,
+  so the two encodes that can be in flight still fit when they come out; it announces when it has
+  drained. `SizeSendBuffer` keeps a screen session's send buffer at 100 ms of the current bitrate,
+  never under two round trips or the backlog Windows says TCP needs (`SIO_IDEAL_SEND_BACKLOG_QUERY`),
+  between 256 KB and 1 MB; a file channel stays at 1 MB), `Auth/` (NSec Ed25519, the
   111-byte transcript, fingerprints, `PairingCodes`, file-backed trust and identity stores over
   `IProtectedStorage`), `Files/` (`FileTransferEngine`, `FileNames` with the Windows rules,
   `AttachTokenRegistry`), `Video/` (Annex-B ↔ AVCC/HVCC, parameter sets and IDR detection for
@@ -84,11 +88,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   never over a due keyframe or a frame that replaced an earlier unobserved parked frame), latest
   frame wins with up to 2 encodes in flight for async hardware encoders (1 for software/sync) paced
   non-blockingly via `IVideoEncoder.CanAcceptInput`/`InputReady`, keyframes when due
-  (start, `requestKeyframe`, a dropped P-frame, output that didn't parse; dependent P-frames
-  arriving while a keyframe is due are dropped and disposed) and only once the lane
-  has drained, Annex-B → AVCC/HVCC with the parameter sets pulled out, `videoConfig` before an IDR
-  whose sets changed, no frame before the first `videoConfig`, and P-frames dropped while the lane
-  is backed up. `videoFrame.sequence` carries on across captures (`NextSequence`). The encoder's
+  (start, `requestKeyframe`, a P-frame the lane refused, output that didn't parse; dependent P-frames
+  arriving while a keyframe is due are dropped and disposed), Annex-B → AVCC/HVCC with the parameter sets pulled out, `videoConfig` before an IDR
+  whose sets changed, and no frame before the first `videoConfig`. While the lane is backed up
+  nothing new is encoded: the newest frame waits and goes out as an ordinary P-frame once the lane has
+  drained, at the cost of one bitrate cut per backlog. Being behind doesn't call for a keyframe, which
+  would only add to it; losing an encoded P-frame does. `videoFrame.sequence` carries on across captures (`NextSequence`). The encoder's
   one-callback-per-encode rule is no longer load-bearing: an encode with no word back within 1 s
   (`EncodeStallLimit`, on the session's `TimeProvider`) is given up on and a keyframe forced, so a
   lost callback can't leave one frame "in flight" and the picture frozen for good (the Mac host had

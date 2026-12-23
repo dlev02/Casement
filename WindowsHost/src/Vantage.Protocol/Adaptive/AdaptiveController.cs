@@ -148,7 +148,10 @@ public sealed class AdaptiveController
         return Adjust(loss: feedback.FramesDropped > 0 || feedback.QueueDepth > 1 || rttCongestion, holdProbe: rttHoldProbe);
     }
 
-    /// <summary>The host's own send backlog made it drop a frame: treated as loss (spec §9.1).</summary>
+    /// <summary>The lowest round trip lately, so without what's queued on the way; NaN until one is reported.</summary>
+    public double BaselineRttMillis => _baselineRttMs;
+
+    /// <summary>The host's own send backlog held frames back or dropped one: treated as loss (spec §9.1).</summary>
     public int? NoteBacklog() => Adjust(loss: true);
 
     private int? Adjust(bool loss, bool holdProbe = false)

@@ -10,9 +10,9 @@ namespace Vantage.Protocol.Host;
 /// <summary>
 /// Captured frame → <c>videoConfig</c>/<c>videoFrame</c> on the wire, for one capture of one screen
 /// session: idle suppression, adaptive frame rate and max QP, latest frame wins with up to two encodes in
-/// flight, a keyframe when one is due (stream start, <c>requestKeyframe</c>, a dropped frame, bad
-/// output) and only once the lane has drained, Annex-B → AVCC/HVCC with the parameter sets pulled
-/// out, <c>videoConfig</c> before an IDR whose sets changed, waiting for an IDR before any frame,
+/// flight, no new encode while the lane is backed up (the newest frame waits, as a P-frame), a
+/// keyframe when one is due (stream start, <c>requestKeyframe</c>, a dropped frame, bad output),
+/// Annex-B → AVCC/HVCC with the parameter sets pulled out, <c>videoConfig</c> before an IDR whose sets changed, waiting for an IDR before any frame,
 /// P-frames dropped under backpressure, and the idle sharpening pass: once the picture has held
 /// still for <see cref="IdleSharpenDelay"/>, the last frame is encoded once more under the preset's
 /// <see cref="AdaptiveController.IdleMaxQP"/>, so text left soft by motion's ceiling sharpens when
@@ -64,6 +64,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
     private bool _sharpenDue; // the idle timer fired while an encode was in flight: sharpen once idle
     private bool _needsKeyframe = true;
     private bool _dropUntilKeyframe = true;
+    private bool _backlogNoted; // this backlog has cost its bitrate cut; LaneDrainedAsync ends it
     private bool _configSent;
     private byte[][]? _lastParameterSets;
     private ulong _sequence;
@@ -137,6 +138,9 @@ internal sealed class VideoPipeline : IAsyncDisposable
     /// <summary>The adaptive controller's current target.</summary>
     public int BitrateKbps => _adaptive.BitrateKbps;
 
+    /// <summary>The link's round trip without queueing, NaN until the device has reported one.</summary>
+    public double BaselineRttMillis => _adaptive.BaselineRttMillis;
+
     /// <summary>
     /// Called on the queue with a <see cref="StreamStats"/> whenever the bitrate moves (frames lost,
     /// the lane backed up, a quality change moved its floor), measured against the stream's starting
@@ -196,15 +200,22 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
         if (_lane.TryMarkBacklogged())
         {
-            if (!_needsKeyframe)
-            {
-                RequireKeyframe();
-                if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
-            }
+            NoteBacklog();
             _pendingEncode = true; // LaneDrainedAsync brings it back
             return;
         }
         await EncodeLatestAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The link is behind: one bitrate cut per backlog. Nothing encoded is lost by waiting, so no
+    /// keyframe is due; a keyframe here would only add to what the link is already behind on.
+    /// </summary>
+    private void NoteBacklog()
+    {
+        if (_backlogNoted) return;
+        _backlogNoted = true;
+        if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
     }
 
     /// <summary>The client (or the session) needs an IDR. A static screen sends no new frames, so the last one is re-encoded now.</summary>
@@ -219,9 +230,10 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
     }
 
-    /// <summary>The video lane emptied after refusing a frame: a due IDR can go now.</summary>
+    /// <summary>The video lane emptied after a backlog: what waited can go now.</summary>
     public async Task LaneDrainedAsync()
     {
+        _backlogNoted = false;
         if (WantsEncodeNow && CanStartEncode) await EncodeLatestAsync().ConfigureAwait(false);
         else ArmReadinessWatchdogIfNeeded();
     }
@@ -289,9 +301,9 @@ internal sealed class VideoPipeline : IAsyncDisposable
     }
 
     /// <summary>
-    /// Encodes the newest frame (forcing an IDR when one is due). A due IDR waits while the video lane
-    /// is backed up. <paramref name="sharpening"/>: the idle pass, under the preset's idle ceiling;
-    /// every other encode puts the mode's ceiling back first and arms the idle timer again.
+    /// Encodes the newest frame (forcing an IDR when one is due), unless the video lane is backed up:
+    /// then it waits for the lane to drain. <paramref name="sharpening"/>: the idle pass, under the
+    /// preset's idle ceiling; every other encode puts the mode's ceiling back first and arms the idle timer again.
     /// </summary>
     private async Task EncodeLatestAsync(bool sharpening = false)
     {
@@ -310,11 +322,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         _readinessDeadline = null;
         if (_lane.TryMarkBacklogged())
         {
-            if (!_needsKeyframe && !sharpening)
-            {
-                RequireKeyframe();
-                if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
-            }
+            if (!sharpening) NoteBacklog();
             _pendingEncode = true; // LaneDrainedAsync brings it back
             return;
         }
@@ -616,7 +624,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
                 return output.IsKeyframe;
             }
             RequireKeyframe();
-            if (_adaptive.NoteBacklog() is { } preBitrate) SetBitrate(preBitrate);
+            NoteBacklog();
             return false;
         }
 
@@ -707,7 +715,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
         }
         // The link is behind: this P-frame is gone, so the picture needs an IDR once it catches up.
         RequireKeyframe();
-        if (_adaptive.NoteBacklog() is { } bitrate) SetBitrate(bitrate);
+        NoteBacklog();
         return false;
     }
 

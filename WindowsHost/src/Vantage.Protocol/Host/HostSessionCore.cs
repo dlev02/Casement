@@ -519,6 +519,7 @@ public sealed class HostSessionCore
                 break;
             case QualityFeedback feedback:
                 _video?.ApplyFeedback(feedback);
+                SizeSendBuffer(); // the round trip, or what TCP needs queued, may have moved
                 break;
             case RequestKeyframe:
                 await RequestKeyframeAsync().ConfigureAwait(false);
@@ -891,7 +892,11 @@ public sealed class HostSessionCore
             }
             video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
                                       error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
-            video.BitrateChanged = stats => _connection.Post(stats);
+            video.BitrateChanged = stats =>
+            {
+                _connection.Post(stats);
+                SizeSendBuffer();
+            };
             video.FirstFrameSent = _supervisor.EncoderWorked;
             video.Start();
         }
@@ -902,6 +907,7 @@ public sealed class HostSessionCore
         }
         _capture = capture;
         _video = video;
+        SizeSendBuffer();
         Display = chosen;
 
         // The input sink (and whatever it holds) survives capture restarts. It glides after an
@@ -1024,6 +1030,12 @@ public sealed class HostSessionCore
         }
         await ApplyAsync(_supervisor.FrameArrived()).ConfigureAwait(false);
         await video.IngestAsync(frame).ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps no more picture in the send buffer than the link needs, so a slow moment doesn't play out as old frames.</summary>
+    private void SizeSendBuffer()
+    {
+        if (_video is { } video) _connection.SizeSendBuffer(video.BitrateKbps, video.BaselineRttMillis);
     }
 
     private Task RequestKeyframeAsync() => _video?.RequestKeyframeAsync() ?? Task.CompletedTask;

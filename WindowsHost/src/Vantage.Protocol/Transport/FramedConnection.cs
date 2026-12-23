@@ -27,6 +27,16 @@ public sealed record FramedConnectionOptions
     public int MaxQueuedVideoBytes { get; init; } = 2 * 1024 * 1024;
 
     /// <summary>
+    /// Video frames queued at which no new encode starts (<see cref="IVideoLane.TryMarkBacklogged"/>).
+    /// Below <see cref="MaxQueuedVideoFrames"/> by the encoder's two frames in flight, so those still
+    /// fit when they come out and the picture needs no keyframe to catch up.
+    /// </summary>
+    public int EncodeStopVideoFrames { get; init; } = 2;
+
+    /// <summary>Queued video bytes at which no new encode starts.</summary>
+    public int EncodeStopVideoBytes { get; init; } = 1024 * 1024;
+
+    /// <summary>
     /// <c>audioPacket</c>s queued (not yet written) above which new ones are refused: 50 is half a
     /// second, past which the client's jitter buffer would cut the backlog anyway.
     /// </summary>
@@ -53,7 +63,8 @@ public sealed record UndecodableMessage(MessageKind MessageKind, Exception Error
 /// One framed TCP connection (Swift <c>MessageChannel</c>): exact reads of header then payload;
 /// one writer task that writes whole frames in order from three lanes — control first, then
 /// video, then bulk — so a 256 KiB file chunk or a keyframe never interleaves with another frame
-/// and a pong never waits behind a queue of video. The video lane is bounded: past
+/// and a pong never waits behind a queue of video. The video lane is bounded: at
+/// <see cref="FramedConnectionOptions.EncodeStopVideoFrames"/> frames the pipeline stops encoding, and past
 /// <see cref="FramedConnectionOptions.MaxQueuedVideoFrames"/> frames or
 /// <see cref="FramedConnectionOptions.MaxQueuedVideoBytes"/> bytes, new droppable frames (P-frames)
 /// are refused whole, and the sender forces an IDR once the lane drains. Audio packets ride the
@@ -65,6 +76,8 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
 {
     /// <summary>Socket send/receive buffer target (1 MiB) to absorb 4K IDR bursts without kernel backpressure stalls.</summary>
     public const int SocketBufferBytes = 1024 * 1024;
+    /// <summary>The smallest send buffer <see cref="SizeSendBuffer"/> sets.</summary>
+    public const int MinSendBufferBytes = 256 * 1024;
     /// <summary>Userspace read buffer (64 KiB) so small input/control bursts drain in a single syscall.</summary>
     private const int ReadBufferBytes = 64 * 1024;
     /// <summary>Maximum coalesced small-frame write batch (64 KiB).</summary>
@@ -83,6 +96,8 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _videoBytes;
+    private int _videoFrames; // in _video, not counting a videoConfig
+    private int _sendBufferBytes = SocketBufferBytes;
     private int _audioPackets;
     private bool _wakeSignaled;
     private bool _started;
@@ -130,10 +145,10 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         get { lock (_lock) return _video.Count; }
     }
 
-    /// <summary>The video lane is at or over its limits: a droppable frame would be refused now.</summary>
+    /// <inheritdoc />
     public bool IsVideoBacklogged
     {
-        get { lock (_lock) return VideoFullLocked(); }
+        get { lock (_lock) return VideoBackloggedLocked(); }
     }
 
     /// <inheritdoc />
@@ -141,13 +156,13 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     {
         lock (_lock)
         {
-            if (_isClosed || !VideoFullLocked()) return false;
+            if (_isClosed || !VideoBackloggedLocked()) return false;
             _videoDropped = true;
             return true;
         }
     }
 
-    /// <summary>Raised (writer thread) when the video lane empties after it refused a frame.</summary>
+    /// <summary>Raised (writer thread) when the video lane empties after it refused a frame or held an encode back.</summary>
     public event Action? VideoDrained;
 
     private bool _videoDropped;
@@ -178,6 +193,58 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         catch (SocketException)
         {
             // Older platforms: plain keepalive still helps.
+        }
+    }
+
+    /// <summary>
+    /// Sizes the send buffer for a live stream (screen sessions; a file channel keeps
+    /// <see cref="SocketBufferBytes"/>): 1 MiB at 10 Mbit/s is most of a second of old picture, sent
+    /// before anything newer once the link slows down. Call it again as the bitrate moves.
+    /// </summary>
+    /// <param name="bitrateKbps">The stream's bitrate.</param>
+    /// <param name="roundTripMillis">The link's round trip without queueing, or NaN while unknown.</param>
+    public void SizeSendBuffer(int bitrateKbps, double roundTripMillis)
+    {
+        try
+        {
+            var bytes = SendBufferBytesFor(bitrateKbps, roundTripMillis, IdealSendBacklog());
+            if (bytes == _sendBufferBytes) return;
+            _socket.SendBufferSize = bytes;
+            _sendBufferBytes = bytes;
+        }
+        catch (Exception error) when (error is SocketException or ObjectDisposedException)
+        {
+            // Closing, or a platform that won't: the buffer stays as it is.
+        }
+    }
+
+    /// <summary>
+    /// 100 ms of the bitrate, or two round trips when that is more (less would cap a long-distance
+    /// link's throughput), never under what TCP says it needs to keep the link full
+    /// (<paramref name="idealBacklog"/>); in 64 KiB steps from <see cref="MinSendBufferBytes"/> to
+    /// <see cref="SocketBufferBytes"/>.
+    /// </summary>
+    public static int SendBufferBytesFor(int bitrateKbps, double roundTripMillis, long idealBacklog)
+    {
+        const long step = 64 * 1024;
+        var millis = double.IsFinite(roundTripMillis) ? Math.Max(100, roundTripMillis * 2) : 100;
+        var wanted = Math.Max((long)(bitrateKbps * millis / 8), idealBacklog); // kbit/s × ms = bits
+        return (int)Math.Clamp((wanted + step - 1) / step * step, MinSendBufferBytes, SocketBufferBytes);
+    }
+
+    /// <summary><c>SIO_IDEAL_SEND_BACKLOG_QUERY</c>: the bytes Windows wants queued to keep this connection's window full; 0 elsewhere.</summary>
+    private long IdealSendBacklog()
+    {
+        const int idealSendBacklogQuery = 0x4004747B;
+        if (!OperatingSystem.IsWindows()) return 0;
+        try
+        {
+            var answer = new byte[4];
+            return _socket.IOControl(idealSendBacklogQuery, null, answer) == answer.Length ? BitConverter.ToUInt32(answer) : 0;
+        }
+        catch (SocketException)
+        {
+            return 0;
         }
     }
 
@@ -267,7 +334,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             }
         }
         var pooled = MessageCodec.EncodeFramePooled(message);
-        return EnqueueVideo(new Outbound(pooled, null, IsVideo: true, Droppable: droppable, null, null));
+        return EnqueueVideo(new Outbound(pooled, null, IsVideo: true, Droppable: droppable, null, null, IsFrame: message is VideoFrame));
     }
 
     /// <inheritdoc />
@@ -289,7 +356,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             }
         }
         frame.WriteWireHeaders(preFramed.Span);
-        return EnqueueVideo(new Outbound(preFramed, null, IsVideo: true, Droppable: droppable, null, null));
+        return EnqueueVideo(new Outbound(preFramed, null, IsVideo: true, Droppable: droppable, null, null, IsFrame: true));
     }
 
     /// <summary>
@@ -344,6 +411,9 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
     private bool VideoFullLocked() =>
         _video.Count >= _options.MaxQueuedVideoFrames || _videoBytes >= _options.MaxQueuedVideoBytes;
 
+    private bool VideoBackloggedLocked() =>
+        _videoFrames >= _options.EncodeStopVideoFrames || _videoBytes >= _options.EncodeStopVideoBytes || VideoFullLocked();
+
     private bool EnqueueVideo(Outbound outbound)
     {
         List<Outbound>? dropped = null;
@@ -371,6 +441,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
                     if (existing.Droppable)
                     {
                         _videoBytes -= existing.Length;
+                        if (existing.IsFrame) _videoFrames--;
                         (dropped ??= []).Add(existing);
                     }
                     else
@@ -381,6 +452,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             }
             _video.Enqueue(outbound);
             _videoBytes += outbound.Length;
+            if (outbound.IsFrame) _videoFrames++;
             SignalWriterLocked();
         }
         if (dropped is not null)
@@ -434,6 +506,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         {
             var next = _video.Dequeue();
             _videoBytes -= next.Length;
+            if (next.IsFrame) _videoFrames--;
             return next;
         }
         return _bulk.Count > 0 ? _bulk.Dequeue() : null;
@@ -693,6 +766,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
             _video.Clear();
             _bulk.Clear();
             _videoBytes = 0;
+            _videoFrames = 0;
             _audioPackets = 0;
         }
         _closing.Cancel();
@@ -718,7 +792,7 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         outbound.Completion?.Invoke(error);
     }
 
-    private sealed class Outbound(PooledBuffer? pooled, byte[]? raw, bool IsVideo, bool Droppable, TaskCompletionSource? done, Action<Exception?>? completion, bool IsAudio = false)
+    private sealed class Outbound(PooledBuffer? pooled, byte[]? raw, bool IsVideo, bool Droppable, TaskCompletionSource? done, Action<Exception?>? completion, bool IsAudio = false, bool IsFrame = false)
     {
         public PooledBuffer? Pooled { get; } = pooled;
         public byte[]? Raw { get; } = raw;
@@ -727,6 +801,8 @@ public sealed class FramedConnection : IAsyncDisposable, IVideoLane
         public TaskCompletionSource? Done { get; } = done;
         public Action<Exception?>? Completion { get; } = completion;
         public bool IsAudio { get; } = IsAudio;
+        /// <summary>A <c>videoFrame</c>, not the <c>videoConfig</c> ahead of one.</summary>
+        public bool IsFrame { get; } = IsFrame;
 
         public int Length => Pooled?.Length ?? Raw!.Length;
         public ReadOnlyMemory<byte> Memory => Pooled is not null ? Pooled.Memory : Raw!;
