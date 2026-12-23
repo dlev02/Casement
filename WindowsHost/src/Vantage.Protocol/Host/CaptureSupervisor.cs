@@ -91,7 +91,9 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     private DateTimeOffset _nextRetry;
     private bool _retrying;
     private bool _screenUnavailable;
-    private bool _displayAsleep;
+    // The input-while-asleep rule is asked from the input lane, off the session's queue.
+    private volatile bool _displayAsleep;
+    private readonly Lock _sleepLock = new();
     private DateTimeOffset? _sleptAt;
     private DateTimeOffset _lastWakeForInput = DateTimeOffset.MinValue;
     private int _encoderFailures; // in a row; EncoderWorked resets it
@@ -253,7 +255,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         if (desktopChanged && !displayAsleep && _wanted is not null && !_starting)
         {
             _displayAsleep = false;
-            _sleptAt = null;
+            lock (_sleepLock) _sleptAt = null;
             _retrying = _lostAt is not null;
             steps.AddRange(BeginStart(RestartTargets(), "desktop changed"));
             return steps;
@@ -277,19 +279,22 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
             return steps;
         }
         log.LogInformation("display woke");
-        _sleptAt = null;
+        lock (_sleepLock) _sleptAt = null;
         if (_capturing) steps.Add(new CaptureStep.ForceKeyframe());
         else steps.AddRange(BeginStart(RestartTargets(), "display woke"));
         return steps;
     }
 
     /// <summary>The client sent Sleep Display (the session turns the display off itself).</summary>
-    public void SleepAsked() => _sleptAt = time.GetUtcNow();
+    public void SleepAsked()
+    {
+        lock (_sleepLock) _sleptAt = time.GetUtcNow();
+    }
 
     /// <summary>The client sent Wake Display, which doubles as Retry when capture is down.</summary>
     public IReadOnlyList<CaptureStep> WakeAsked()
     {
-        _sleptAt = null;
+        lock (_sleepLock) _sleptAt = null;
         var steps = new List<CaptureStep> { new CaptureStep.WakeDisplay() };
         // A silent frame pool can still look live to us. An explicit retry on an
         // awake screen starts a fresh capture, even if the old one once sent a frame.
@@ -314,19 +319,20 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     /// <summary>
     /// Whether input may reach the screen. While the display is asleep only releases go through;
     /// anything else wakes the display (at most once a second, <paramref name="wakeDisplay"/>) and
-    /// is dropped, except in the 2 s after a Sleep Display command.
+    /// is dropped, except in the 2 s after a Sleep Display command. Any thread, unlike the rest.
     /// </summary>
     public bool AdmitsInput(bool isRelease, out bool wakeDisplay)
     {
         wakeDisplay = false;
         if (!_displayAsleep || isRelease) return true;
         var now = time.GetUtcNow();
-        if (_sleptAt is { } slept && now - slept < SleepCommandGrace) return false;
-        if (now - _lastWakeForInput >= WakeForInputInterval)
+        lock (_sleepLock)
         {
+            if (_sleptAt is { } slept && now - slept < SleepCommandGrace) return false;
+            if (now - _lastWakeForInput < WakeForInputInterval) return false;
             _lastWakeForInput = now;
-            wakeDisplay = true;
         }
+        wakeDisplay = true;
         return false;
     }
 

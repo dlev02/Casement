@@ -10,7 +10,10 @@ namespace Vantage.Protocol.Transport;
 /// </summary>
 public interface IVideoLane
 {
-    /// <summary>The lane is at or over its limits: a droppable frame would be refused now.</summary>
+    /// <summary>
+    /// Enough is queued that starting another encode would only add delay. Frames already being
+    /// encoded still fit: a P-frame is refused only past a higher limit.
+    /// </summary>
     bool IsVideoBacklogged { get; }
 
     /// <summary>

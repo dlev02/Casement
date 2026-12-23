@@ -37,7 +37,9 @@ public enum SessionState
 /// attach token and releases all input; an attached file channel carries on.
 /// </summary>
 /// <remarks>
-/// State changes run one at a time on the session's own queue (like the Mac's actor). The platform
+/// State changes run one at a time on the session's own queue (like the Mac's actor). Input runs on
+/// a queue of its own (<see cref="InputLane"/>) and pings are answered by the receive loop itself, so
+/// neither waits for an encoder or a stream being set up. The platform
 /// never talks to a session directly; it sees <see cref="SessionSnapshot"/>s through the listener.
 /// </remarks>
 public sealed class HostSessionCore
@@ -63,9 +65,10 @@ public sealed class HostSessionCore
     private readonly CancellationTokenSource _ended = new();
     private readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Hello? _hello;
+    private volatile bool _connectionLost; // found out while handling a message: handle no more
     private volatile bool _saidGoodbye; // the device's disconnect, or the host ending the session on purpose
     private PeerIdentity? _peer;
-    private bool _peerLookedUp;
+    private readonly Lazy<Task> _peerLookup; // whois, once per session, started when first wanted
     private bool _clientTakesFiles;
     private FileTransferEngine? _fileEngine;
 
@@ -76,6 +79,12 @@ public sealed class HostSessionCore
     private readonly ITimer _ticker;
     private bool _tickerRunning;
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
+    private SelectDisplay? _askedAtSignIn; // Authenticate.SelectDisplay, until the receive loop starts on it
+    private readonly Lock _frameLock = new(); // the frame kept while a stream is set up, from the capture's thread
+    private bool _holdsFrames;
+    private ICapturedFrame? _heldFrame;
+    private int _heldGeneration;
+    private int _stoppedGeneration;
     private int _captureGeneration; // frames and stops can both arrive after a replacement starts
     private int _desktopRevision;
     private IReadOnlyList<DisplayInfo>? _initialDisplays;
@@ -83,28 +92,20 @@ public sealed class HostSessionCore
     // Remains set through teardown until SessionEnded removes this session from the listener.
     internal bool OwnsScreen { get; private set; }
     private ICaptureStream? _capture;
-    private VideoPipeline? _video; // frames from _capture to the wire; made and dropped with it
+    private volatile VideoPipeline? _video; // frames from _capture to the wire; made and dropped with it
     private ulong _nextSequence; // videoFrame numbering continues across captures
     private DateTimeOffset? _captureFailsUntil;
     private bool _monitoring;
-    private IInputSink? _input;
-    private DateTimeOffset? _textSettleUntil;
-    private readonly Queue<IMessage> _deferredInput = new();
-    private readonly RepeatSuppressor _touchBlockSuppressor = new();
-    private bool _deferredHasPointerButton;
-    private readonly ITimer _settleTimer;
-    private bool _settleArmed;
-    private readonly Lock _pointerLock = new();
-    private readonly PointerMoveCoalescer _moveCoalescer = new();
+    private InputLane? _input; // from admission to teardown, for a session that takes input
     private IDisposable? _clipboardWatch;
     /// <summary>The clipboard as the session started has gone to the device (once; capture restarts don't resend it).</summary>
     private bool _sentInitialClipboard;
-    private IDisposable? _cursorWatch;
+    private volatile IDisposable? _cursorWatch;
     private bool _showsCursor = true;
     private CursorState? _lastCursorState;
     private IDisposable? _statusWatch;
     private IDisposable? _keepAwake;
-    private HostStatus? _lastStatus;
+    private volatile HostStatus? _lastStatus; // read by the input lane
 
     // The sound device can take time to open. Serialize its requests independently
     // so video setup and input never sit behind it. Only a request creates a queue.
@@ -130,7 +131,7 @@ public sealed class HostSessionCore
         _supervisor = new CaptureSupervisor(_env.Time, _log);
         _display = new DisplayChoice(Id, () => Fingerprint, listener.DisplayHolds, _env.Screen, _env.Time, _log);
         _ticker = _env.Time.CreateTimer(_ => _queue.Post(TickSupervisorAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _settleTimer = _env.Time.CreateTimer(_ => _queue.Post(FlushDeferredInput), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _peerLookup = new Lazy<Task>(() => Task.Run(LookUpPeerAsync));
         _connection.VideoDrained += () => _queue.Post(OnVideoDrained);
     }
 
@@ -234,14 +235,20 @@ public sealed class HostSessionCore
         }
         Fingerprint = admission.Fingerprint;
         ClientName = hello.ClientName;
-        if (!admission.IsLightweight) await LookUpPeerAsync(deadline).ConfigureAwait(false);
-        await _connection.SendAsync(admission.Challenge(_peer?.TailnetName)).ConfigureAwait(false);
+        // Whois costs a subprocess. A device already paired doesn't wait for it: its key says who it
+        // is, and the name follows when it is known. One about to pair is trusted under that name.
+        var knowsDevice = admission.IsLightweight || _env.Trust.IsTrusted(Fingerprint);
+        if (!admission.IsLightweight) _ = _peerLookup.Value;
+        if (!knowsDevice) await _peerLookup.Value.WaitAsync(deadline).ConfigureAwait(false);
+        var challenge = admission.Challenge(knowsDevice ? null : _peer?.TailnetName);
+        await _connection.SendAsync(challenge).ConfigureAwait(false);
 
         if (await _connection.ReceiveAsync(deadline).ConfigureAwait(false) is not Authenticate auth)
         {
             _log.LogInformation("handshake ended before authenticate");
             return false;
         }
+        if (!admission.IsLightweight && !challenge.IsPaired) await _peerLookup.Value.WaitAsync(deadline).ConfigureAwait(false);
         var verdict = admission.Judge(auth, _peer?.DeviceName);
         if (verdict.PairedNow) _listener.RaisePaired(Fingerprint, ClientName);
         if (verdict.Delay) await Task.Delay(TimeSpan.FromSeconds(1), _env.Time, CancellationToken.None).ConfigureAwait(false);
@@ -269,7 +276,8 @@ public sealed class HostSessionCore
             case SessionKind.InputOnly:
                 State = SessionState.InputOnly;
                 ConnectedAt = _env.Time.GetUtcNow();
-                _input = new MomentumInputSink(_env.CreateInputSink(), _env.Time, work => _queue.Post(work));
+                _input = NewInputLane();
+                _input.Open();
                 var inputCaps = admission.Accept(SessionKind.InputOnly, null, null);
                 await _connection.SendAsync(inputCaps).ConfigureAwait(false);
                 StartMonitoring();
@@ -283,6 +291,7 @@ public sealed class HostSessionCore
                 try
                 {
                     if (_connection.IsClosed) return false;
+                    _askedAtSignIn = auth.SelectDisplay;
                     await AdmitScreenAsync(hello, admission).ConfigureAwait(false);
                     return true;
                 }
@@ -302,13 +311,14 @@ public sealed class HostSessionCore
         _initialDisplays = displays;
         _listedAt = _env.Time.GetTimestamp();
         OwnsScreen = true;
+        _input = NewInputLane();
         _clientTakesFiles = admission.ClientTakesFiles;
         _clientTakesAudio = admission.ClientTakesAudio;
         _clientTakesLiveMic = admission.ClientTakesLiveMic && _env.LiveMic is not null;
         var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
         State = SessionState.Streaming;
         ConnectedAt = _env.Time.GetUtcNow();
-        var screenResult = admission.Accept(SessionKind.Screen, sessionToken, displays);
+        var screenResult = admission.Accept(SessionKind.Screen, sessionToken, displays, displaySelected: _askedAtSignIn is not null);
         await _connection.SendAsync(screenResult).ConfigureAwait(false);
         _log.LogInformation("client authenticated ({Capabilities})", DiagnosticLog.CapabilitiesSummary(screenResult.Capabilities, "screen"));
         // A curtain left up by a session that ended: this one takes it on and can lower it.
@@ -334,19 +344,29 @@ public sealed class HostSessionCore
         }
     }
 
-    /// <summary>Whois for the peer, once per session, within 2 s; the device name becomes <see cref="ClientName"/>.</summary>
-    private async Task LookUpPeerAsync(CancellationToken cancellationToken)
+    private InputLane NewInputLane() => new(_env, _listener.Paster, _supervisor, () => _lastStatus, NoteInput, _log);
+
+    /// <summary>On the input lane, for every pointer, touch, scroll and key.</summary>
+    private void NoteInput()
     {
-        if (_peerLookedUp || _env.Peers is not { } peers) return;
-        _peerLookedUp = true;
+        _video?.NoteInput();
+        if (_cursorWatch is not null) _env.Cursor?.NoteInput();
+    }
+
+    /// <summary>Whois for the peer, within 2 s; the device name becomes <see cref="ClientName"/>, wherever it shows by then. Never throws.</summary>
+    private async Task LookUpPeerAsync()
+    {
+        if (_env.Peers is not { } peers) return;
         try
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_ended.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(2));
             _peer = await peers.WhoisAsync(Peer, limit.Token).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(_peer?.DeviceName)) ClientName = _peer.DeviceName;
+            if (string.IsNullOrEmpty(_peer?.DeviceName) || _peer.DeviceName == ClientName) return;
+            ClientName = _peer.DeviceName;
+            if (State is SessionState.Streaming or SessionState.InputOnly) _listener.SessionChanged();
         }
-        catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception error)
         {
             _log.LogDebug("whois failed: {Error}", DiagnosticLog.SafeError(error));
         }
@@ -354,9 +374,36 @@ public sealed class HostSessionCore
 
     // MARK: Loops
 
+    /// <summary>Messages read from the device and not yet dealt with; past this the loop stops reading, as TCP would have it.</summary>
+    private const int MaxMessagesInHand = 256;
+
     private async Task ReceiveLoopAsync()
     {
+        var input = _input!;
         var undecodable = 0;
+        var inHand = new SemaphoreSlim(MaxMessagesInHand);
+        var clipboardInHand = new SemaphoreSlim(1); // tens of MB each
+        void Done() => inHand.Release();
+        void TakeHoldingInput(IMessage message)
+        {
+            // These change what input lands on, or whether it may: input sent before goes in
+            // first, and input sent after waits until they are done.
+            var (reached, release) = input.Hold();
+            _queue.Post(async () =>
+            {
+                await reached.ConfigureAwait(false);
+                await HandleOrLogAsync(message).ConfigureAwait(false);
+                release();
+                Done();
+            });
+        }
+        if (_askedAtSignIn is { } asked)
+        {
+            // As if the selectDisplay had been the first message.
+            _askedAtSignIn = null;
+            await inHand.WaitAsync().ConfigureAwait(false);
+            TakeHoldingInput(asked);
+        }
         while (await _connection.ReceiveAsync().ConfigureAwait(false) is { } message)
         {
             switch (message)
@@ -372,47 +419,68 @@ public sealed class HostSessionCore
                     continue;
                 case UndecodableMessage bad:
                     if (bad.MessageKind == MessageKind.TouchEvent && State == SessionState.Streaming)
-                        await _queue.RunAsync(() => HandleAsync(new TouchEvent { Contacts = [] })).ConfigureAwait(false);
+                        input.Take(new TouchEvent { Contacts = [] });
                     if (undecodable++ < 5) _log.LogError("dropping a {Kind} that didn't decode: {Error}", bad.MessageKind, DiagnosticLog.SafeError(bad.Error));
                     continue;
                 case PointerEvent move when PointerMoveCoalescer.IsCoalescable(move.Action):
-                    PointerEvent? flushed;
-                    bool merged;
-                    long generation;
-                    lock (_pointerLock) merged = _moveCoalescer.Enqueue(move, out flushed, out generation);
-                    if (flushed is not null)
-                    {
-                        var toFlush = flushed;
-                        var flushGen = generation;
-                        _queue.Post(() =>
-                        {
-                            InjectPointerMove(toFlush);
-                            FlushPendingPointerMove(flushGen);
-                        });
-                    }
-                    else if (!merged)
-                    {
-                        var flushGen = generation;
-                        _queue.Post(() => FlushPendingPointerMove(flushGen));
-                    }
+                    input.Move(move);
+                    continue;
+                case TouchEvent when State != SessionState.Streaming:
+                    continue; // an input-only session has no picture to touch
+                case AudioRequest audio:
+                    HandleAudio(audio.Enabled); // on its own queue, so sound opens while a display is being fitted
+                    continue;
+                case ClipboardPayload:
+                    await clipboardInHand.WaitAsync().ConfigureAwait(false);
+                    input.Take(message, () => clipboardInHand.Release());
                     continue;
             }
-            try
+            await inHand.WaitAsync().ConfigureAwait(false);
+            if (InputLane.Takes(message)) input.Take(message, Done);
+            else if (message is SelectDisplay or HostCommandMessage) TakeHoldingInput(message);
+            else
             {
-                await _queue.RunAsync(() => HandleAsync(message)).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            {
-                if (_connection.IsClosed)
+                _queue.Post(async () =>
                 {
-                    // Sending a response failed after FIN. The reader may already have queued
-                    // the goodbye behind this message. Don't execute any more input.
-                    while (_connection.TryReceive(out var pending))
-                        if (pending is DisconnectMessage) _saidGoodbye = true;
-                    return;
-                }
-                _log.LogError("handling {Kind} failed: {Error}", message.Kind, DiagnosticLog.SafeError(error));
+                    await HandleOrLogAsync(message).ConfigureAwait(false);
+                    Done();
+                });
             }
+        }
+    }
+
+    /// <summary>From the receive loop: the device wants the PC's sound, or no longer does.</summary>
+    private void HandleAudio(bool enabled)
+    {
+        // Never send audio kinds to a client that didn't ask for them.
+        if (State != SessionState.Streaming || !_clientTakesAudio) return;
+        if (enabled)
+        {
+            var audio = _audioQueue ??= new SerialQueue(_log);
+            audio.Post(() => StartAudioAsync(audio));
+        }
+        else _audioQueue?.Post(StopAudioAsync);
+    }
+
+    /// <summary>On the queue: one message. Never throws.</summary>
+    private async Task HandleOrLogAsync(IMessage message)
+    {
+        if (_connectionLost) return;
+        try
+        {
+            await HandleAsync(message).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            if (_connection.IsClosed)
+            {
+                // Sending a response failed after FIN. The receive loop still reads to the end, for a
+                // goodbye queued behind this message, but nothing more is handled.
+                _connectionLost = true;
+                _input?.Abandon();
+                return;
+            }
+            _log.LogError("handling {Kind} failed: {Error}", message.Kind, DiagnosticLog.SafeError(error));
         }
     }
 
@@ -438,8 +506,7 @@ public sealed class HostSessionCore
 
     private async Task HandleAsync(IMessage message)
     {
-        FlushPendingPointerMove();
-        if (State == SessionState.InputOnly && message is SelectDisplay or AudioRequest or CurtainRequest or TouchEvent
+        if (State == SessionState.InputOnly && message is SelectDisplay or CurtainRequest
             or LiveMicControl or LiveMicAudio or QualityFeedback or RequestKeyframe or ViewportChanged or WindowOptions)
         {
             return;
@@ -449,76 +516,12 @@ public sealed class HostSessionCore
             case SelectDisplay select:
                 await SelectDisplayAsync(select).ConfigureAwait(false);
                 break;
-            case PointerEvent pointer:
-                _video?.NoteInput();
-                if (_deferredInput.Count > 0 && (_deferredHasPointerButton || !PointerMoveCoalescer.IsCoalescable(pointer.Action)))
-                {
-                    if (!PointerMoveCoalescer.IsCoalescable(pointer.Action)) _deferredHasPointerButton = true;
-                    _deferredInput.Enqueue(pointer);
-                    break;
-                }
-                InjectPointer(pointer);
-                break;
-            case ScrollEvent scroll:
-                _video?.NoteInput();
-                if (_deferredInput.Count > 0)
-                {
-                    _deferredInput.Enqueue(scroll);
-                    break;
-                }
-                InjectScroll(scroll);
-                break;
-            case TouchEvent touch:
-                _video?.NoteInput();
-                if (_deferredInput.Count > 0)
-                {
-                    _deferredInput.Enqueue(touch);
-                    break;
-                }
-                InjectTouch(touch);
-                break;
             case WindowOptions options:
                 HandleWindowOptions(options);
                 break;
-            case KeyEvent key:
-                _video?.NoteInput();
-                if (_deferredInput.Count > 0)
-                {
-                    _deferredInput.Enqueue(key);
-                    break;
-                }
-                if (key.IsDown && _textSettleUntil is { } settleUntil)
-                {
-                    var remaining = settleUntil - _env.Time.GetUtcNow();
-                    if (remaining > TimeSpan.Zero)
-                    {
-                        // Wait off _queue via _settleTimer so capture, video, and pointer input never freeze.
-                        _deferredInput.Enqueue(key);
-                        ArmSettleTimer(remaining);
-                        break;
-                    }
-                    _textSettleUntil = null;
-                }
-                InjectKey(key);
-                break;
-            case TextInput text:
-                if (_deferredInput.Count > 0)
-                {
-                    _deferredInput.Enqueue(text);
-                    break;
-                }
-                InjectText(text);
-                break;
-            case ClipboardPayload clipboard:
-                if (_deferredInput.Count > 0)
-                {
-                    _deferredInput.Enqueue(clipboard);
-                    break;
-                }
-                ApplyClipboard(clipboard);
-                break;
             case QualityFeedback feedback:
                 _video?.ApplyFeedback(feedback);
+                SizeSendBuffer(); // the round trip, or what TCP needs queued, may have moved
                 break;
             case RequestKeyframe:
                 await RequestKeyframeAsync().ConfigureAwait(false);
@@ -531,15 +534,6 @@ public sealed class HostSessionCore
             case HostCommandMessage command:
                 await HandleCommandAsync(command.Command).ConfigureAwait(false);
                 break;
-            case AudioRequest request:
-                if (!_clientTakesAudio) break; // never send audio kinds to a client that didn't ask for them
-                if (request.Enabled)
-                {
-                    var audio = _audioQueue ??= new SerialQueue(_log);
-                    audio.Post(() => StartAudioAsync(audio));
-                }
-                else _audioQueue?.Post(StopAudioAsync);
-                break;
             case CurtainRequest request:
                 HandleCurtain(request.Enabled);
                 break;
@@ -551,68 +545,6 @@ public sealed class HostSessionCore
                 break;
             default:
                 break; // dictation, modifierState, …: never advertised, ignored
-        }
-    }
-
-    private void InjectPointerMove(PointerEvent pointer)
-    {
-        if (State is SessionState.Streaming or SessionState.InputOnly)
-        {
-            _video?.NoteInput();
-            if (_deferredHasPointerButton)
-            {
-                _deferredInput.Enqueue(pointer);
-                return;
-            }
-            if (AdmitsInput(false)) _input?.Pointer(pointer);
-        }
-    }
-
-    private void FlushPendingPointerMove(long? generation = null)
-    {
-        PointerEvent? pending;
-        lock (_pointerLock)
-            pending = generation is { } expected ? _moveCoalescer.TakeIfGeneration(expected) : _moveCoalescer.Take();
-        if (pending is null || State is not (SessionState.Streaming or SessionState.InputOnly)) return;
-        _video?.NoteInput();
-        if (_deferredHasPointerButton)
-        {
-            _deferredInput.Enqueue(pending);
-            return;
-        }
-        if (AdmitsInput(false)) _input?.Pointer(pending);
-    }
-
-    private void InjectPointer(PointerEvent pointer)
-    {
-        if (AdmitsInput(pointer.Action == PointerAction.Up)) _input?.Pointer(pointer);
-    }
-
-    private void InjectScroll(ScrollEvent scroll)
-    {
-        if (AdmitsInput(false)) _input?.Scroll(scroll);
-    }
-
-    private void InjectTouch(TouchEvent touch)
-    {
-        var lifting = touch.Contacts.All(c => c.Phase is TouchPhase.Up or TouchPhase.Cancel);
-        if (AdmitsInput(lifting))
-        {
-            if (_touchBlockSuppressor.TryRecover(out var prev, out var suppressed))
-                _log.LogInformation("touch input admitted again (was {Reason}, suppressed {Count})", prev, suppressed);
-            _input?.Touch(touch);
-        }
-        else
-        {
-            var reason = _lastStatus?.IsSecureInputActive == true ? "secureInput" : "displayAsleep";
-            if (_touchBlockSuppressor.ShouldLog(reason, _env.Time.GetUtcNow().ToUnixTimeMilliseconds(), out var suppressed))
-            {
-                if (suppressed > 0)
-                    _log.LogInformation("touch event blocked and cancelled ({Reason}, suppressed {Count})", reason, suppressed);
-                else
-                    _log.LogInformation("touch event blocked and cancelled ({Reason})", reason);
-            }
-            _input?.Touch(new TouchEvent { Contacts = [] }); // a blocked mixed frame may contain lifts
         }
     }
 
@@ -635,115 +567,6 @@ public sealed class HostSessionCore
         {
             _connection.Post(new CursorPosition { X = restored.X, Y = restored.Y, IsVisible = restored.IsVisible });
         }
-    }
-
-    private void ApplyClipboard(ClipboardPayload clipboard)
-    {
-        if (!clipboard.IsEmpty) _env.Clipboard.Apply(clipboard);
-    }
-
-    private void InjectKey(KeyEvent key)
-    {
-        if (AdmitsInput(!key.IsDown, isEscape: key.KeyCode == ScanCodes.Escape && key.Modifiers == 0)) _input?.Key(key);
-    }
-
-    private void InjectText(TextInput text)
-    {
-        if (AdmitsInput(false) && _input is { } input)
-        {
-            // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
-            // Chromium and Electron apps drop keys from a fast burst of typed text. A
-            // clipboard another app is holding falls back to typing, so nothing is lost.
-            var pasted = ClipboardPaster.ShouldPaste(text.Text) && _listener.Paster.Paste(text.Text, input);
-            if (!pasted) input.Text(text.Text);
-            _textSettleUntil = _env.Time.GetUtcNow() + (pasted ? PasteSettleDelay : TypeTextSettleDelay);
-        }
-    }
-
-    private void ArmSettleTimer(TimeSpan delay)
-    {
-        _settleArmed = true;
-        _settleTimer.Change(delay, Timeout.InfiniteTimeSpan);
-    }
-
-    private void ClearDeferredInput()
-    {
-        if (_deferredInput.Count > 0)
-        {
-            var droppedTouches = _deferredInput.Count(m => m is TouchEvent);
-            _log.LogInformation("cleared {Count} deferred input event(s) ({Touches} touch)", _deferredInput.Count, droppedTouches);
-        }
-        _deferredInput.Clear();
-        _deferredHasPointerButton = false;
-        _textSettleUntil = null;
-        if (_settleArmed)
-        {
-            _settleArmed = false;
-            _settleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        }
-    }
-
-    private void FlushDeferredInput()
-    {
-        _settleArmed = false;
-        if (State is not (SessionState.Streaming or SessionState.InputOnly))
-        {
-            if (_deferredInput.Count > 0)
-            {
-                var droppedTouches = _deferredInput.Count(m => m is TouchEvent);
-                _log.LogInformation("dropped {Count} deferred input event(s) after session left streaming ({Touches} touch)", _deferredInput.Count, droppedTouches);
-            }
-            _deferredInput.Clear();
-            _deferredHasPointerButton = false;
-            _textSettleUntil = null;
-            return;
-        }
-        if (_textSettleUntil is { } settleUntil)
-        {
-            var remaining = settleUntil - _env.Time.GetUtcNow();
-            if (remaining > TimeSpan.Zero)
-            {
-                ArmSettleTimer(remaining);
-                return;
-            }
-            _textSettleUntil = null;
-        }
-        while (_deferredInput.Count > 0)
-        {
-            var next = _deferredInput.Dequeue();
-            switch (next)
-            {
-                case KeyEvent key:
-                    InjectKey(key);
-                    break;
-                case TextInput text:
-                    InjectText(text);
-                    if (_deferredInput.Count > 0 && _textSettleUntil is { } nextUntil)
-                    {
-                        var rem = nextUntil - _env.Time.GetUtcNow();
-                        if (rem > TimeSpan.Zero)
-                        {
-                            ArmSettleTimer(rem);
-                            return;
-                        }
-                        _textSettleUntil = null;
-                    }
-                    break;
-                case PointerEvent pointer:
-                    InjectPointer(pointer);
-                    break;
-                case ScrollEvent scroll:
-                    InjectScroll(scroll);
-                    break;
-                case TouchEvent touch:
-                    InjectTouch(touch);
-                    break;
-                case ClipboardPayload clipboard:
-                    ApplyClipboard(clipboard);
-                    break;
-            }
-        }
-        _deferredHasPointerButton = false;
     }
 
     private void HandleCurtain(bool enabled)
@@ -846,7 +669,94 @@ public sealed class HostSessionCore
         if (revision != _desktopRevision || _env.Time.GetElapsedTime(_listedAt) > TimeSpan.FromSeconds(1))
             initial = null;
         _desktopRevision = revision;
-        var chosen = await _display.ChooseAsync(select, initial).ConfigureAwait(false);
+        var first = await _display.ChooseAsync(select, initial).ConfigureAwait(false);
+        StreamSetup? setup = null;
+        DisplayInfo chosen;
+        HoldFrames();
+        try
+        {
+            if (_display.IsSettling)
+            {
+                // The desktop is redrawing at a new mode, which takes longer than opening the capture
+                // and the encoder: do both now, and show nothing until it has finished.
+                if (first is not null) setup = await TryOpenEarlyAsync(select, first).ConfigureAwait(false);
+                chosen = await _display.SettleAsync(select).ConfigureAwait(false);
+                if (setup is not null && !StillFits(setup, first!, chosen))
+                {
+                    _log.LogInformation("the display went on changing after the stream was set up; setting it up again");
+                    await CloseAsync(setup).ConfigureAwait(false);
+                    setup = null;
+                }
+                if (setup is not null) await _display.WaitForRedrawAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                chosen = first!;
+            }
+            setup ??= await OpenAsync(select, chosen, tentative: false).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (setup is not null) await CloseAsync(setup).ConfigureAwait(false);
+            DropHeldFrame();
+            throw;
+        }
+        var (_, video, _, codec, fps, width, height, localCursor) = setup;
+        _capture = setup.Capture;
+        _video = video;
+        SizeSendBuffer();
+        Display = chosen;
+        _input?.SetDisplay(chosen);
+
+        StartClipboardWatch();
+
+        _cursorWatch?.Dispose();
+        _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
+
+        ReleaseFrames(); // onto the queue, so behind streamConfig
+        await _connection.SendAsync(new StreamConfig { Display = chosen, Codec = codec, Fps = fps, BitrateKbps = video.BitrateKbps }).ConfigureAwait(false);
+        _listener.SessionChanged();
+        _log.LogInformation("streaming display {Id} at {Width}x{Height} (encoded {EncodedWidth}x{EncodedHeight}, {Codec}), up to {Fps} fps (asked {Asked}, display {Refresh:0} Hz); stream setup took {Ms} ms",
+                            chosen.Id, chosen.PixelWidth, chosen.PixelHeight, width, height, codec, fps, select.TargetFPS, chosen.RefreshRate, (int)_env.Time.GetElapsedTime(began).TotalMilliseconds);
+        return (chosen, codec);
+    }
+
+    /// <summary>A capture with its encoder, running but not the session's yet.</summary>
+    private sealed record StreamSetup(ICaptureStream Capture, VideoPipeline Video, int Generation, VideoCodec Codec, int Fps, int Width, int Height, bool LocalCursor);
+
+    /// <summary>Opens the stream while the display is still settling; null (and why, in the log) when that has to wait until it has.</summary>
+    private async Task<StreamSetup?> TryOpenEarlyAsync(SelectDisplay select, DisplayInfo chosen)
+    {
+        try
+        {
+            return await OpenAsync(select, chosen, tentative: true).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _log.LogInformation("the stream couldn't be set up while the display changed ({Error}); trying again once it has", error.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether a stream opened on <paramref name="before"/> can carry on with the display as it settled:
+    /// the same pixels, and a capture that is still running and has shown some.
+    /// </summary>
+    private bool StillFits(StreamSetup setup, DisplayInfo before, DisplayInfo now)
+    {
+        if (now.Id != before.Id || now.PixelWidth != before.PixelWidth || now.PixelHeight != before.PixelHeight || now.RefreshRate != before.RefreshRate) return false;
+        lock (_frameLock) return _heldFrame is not null && _heldGeneration == setup.Generation && _stoppedGeneration != setup.Generation;
+    }
+
+    private async Task CloseAsync(StreamSetup setup)
+    {
+        await SafeDisposeAsync(setup.Video).ConfigureAwait(false); // the encoder, before the capture it reads from
+        await SafeDisposeAsync(setup.Capture).ConfigureAwait(false);
+    }
+
+    /// <summary>Starts a capture of <paramref name="chosen"/> and an encoder for it. Throws when either can't be had.</summary>
+    private async Task<StreamSetup> OpenAsync(SelectDisplay select, DisplayInfo chosen, bool tentative)
+    {
         // The display's own refresh rate (after any fitting) bounds it: a 60 Hz mode can't give 120 different frames.
         var fps = AdaptiveController.FpsCap(select.TargetFPS, chosen.RefreshRate);
         var hello = _hello!;
@@ -858,30 +768,32 @@ public sealed class HostSessionCore
         while (_display.CaptureSizedForOldMode(capture.FrameWidth, capture.FrameHeight, chosen))
         {
             await SafeDisposeAsync(capture).ConfigureAwait(false);
+            if (tentative && _display.HasSettled) throw new CaptureUnavailableException("capture is still sized for the old mode");
             await Task.Delay(TimeSpan.FromMilliseconds(100), _env.Time, CancellationToken.None).ConfigureAwait(false);
             capture = await StartCaptureAsync(request).ConfigureAwait(false);
         }
+        var generation = _captureGeneration;
         var (width, height) = VideoGeometry.EncodedSize(capture.FrameWidth, capture.FrameHeight, hello.MaxDecodeWidth, hello.MaxDecodeHeight);
         // Frames at 120 differ less than at 60, so the start bitrate is the 60 fps one; AIMD climbs from there.
         var adaptive = new AdaptiveController(AdaptiveController.StartBitrate(width * height, Math.Min(fps, 60)), _env.Time, select.Quality);
         var codec = ChooseCodec(select.PreferredCodec, _env.Encoders.SupportedCodecs, hello.SupportedCodecs);
-        VideoPipeline video;
         try
         {
+            VideoEncoderSettings Settings() => new(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP, tentative);
             IVideoEncoder encoder;
             try
             {
                 try
                 {
-                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                    encoder = _env.Encoders.Create(capture, Settings());
                 }
-                catch (CaptureUnavailableException error) when (codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
+                catch (CaptureUnavailableException error) when (!tentative && codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
                 {
                     // Advertised but refused on this capture's GPU (another adapter has the HEVC
                     // encoder, or the driver turned the settings down): H.264 still gets a picture.
                     _log.LogWarning("{Codec} encoder unavailable ({Error}); streaming H.264", codec, DiagnosticLog.SafeError(error));
                     codec = VideoCodec.H264;
-                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                    encoder = _env.Encoders.Create(capture, Settings());
                 }
             }
             catch (Exception error) when (error is not IOException and not EncoderFailedException)
@@ -889,37 +801,22 @@ public sealed class HostSessionCore
                 // Counted toward the supervisor's EncoderFailureLimit, unlike a missing display.
                 throw new EncoderFailedException("the video encoder couldn't be made: " + error.Message, error);
             }
-            video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
-                                      error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
-            video.BitrateChanged = stats => _connection.Post(stats);
+            var video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
+                                          error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
+            video.BitrateChanged = stats =>
+            {
+                _connection.Post(stats);
+                SizeSendBuffer();
+            };
             video.FirstFrameSent = _supervisor.EncoderWorked;
             video.Start();
+            return new StreamSetup(capture, video, generation, codec, fps, width, height, localCursor);
         }
         catch
         {
             await capture.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-        _capture = capture;
-        _video = video;
-        Display = chosen;
-
-        // The input sink (and whatever it holds) survives capture restarts. It glides after an
-        // iPad flick as the Mac host does, ticking on this session's queue; teardown's ReleaseAll
-        // and Dispose end the glide and its timer.
-        _input ??= new MomentumInputSink(_env.CreateInputSink(), _env.Time, work => _queue.Post(work));
-        _input.SetDisplay(chosen);
-
-        StartClipboardWatch();
-
-        _cursorWatch?.Dispose();
-        _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
-
-        await _connection.SendAsync(new StreamConfig { Display = chosen, Codec = codec, Fps = fps, BitrateKbps = video.BitrateKbps }).ConfigureAwait(false);
-        _listener.SessionChanged();
-        _log.LogInformation("streaming display {Id} at {Width}x{Height} (encoded {EncodedWidth}x{EncodedHeight}, {Codec}), up to {Fps} fps (asked {Asked}, display {Refresh:0} Hz); stream setup took {Ms} ms",
-                            chosen.Id, chosen.PixelWidth, chosen.PixelHeight, width, height, codec, fps, select.TargetFPS, chosen.RefreshRate, (int)_env.Time.GetElapsedTime(began).TotalMilliseconds);
-        return (chosen, codec);
     }
 
     /// <summary><c>restoreDisplays</c>: put the mode back now and stream the display as it is.</summary>
@@ -991,7 +888,57 @@ public sealed class HostSessionCore
 
     private void OnCapturedFrame(int generation, ICapturedFrame frame)
     {
+        ICapturedFrame? replaced;
+        lock (_frameLock)
+        {
+            if (!_holdsFrames)
+            {
+                Deliver(generation, frame);
+                return;
+            }
+            replaced = _heldFrame;
+            _heldFrame = frame;
+            _heldGeneration = generation;
+        }
+        replaced?.Dispose();
+    }
+
+    private void Deliver(int generation, ICapturedFrame frame)
+    {
         if (!_queue.Post(() => Ingest(generation, frame))) frame.Dispose();
+    }
+
+    /// <summary>
+    /// From here until <see cref="ReleaseFrames"/> only the newest captured frame is kept: the stream is
+    /// being set up, and until it is there is nothing to show frames on, or nothing finished to show.
+    /// </summary>
+    private void HoldFrames()
+    {
+        DropHeldFrame();
+        lock (_frameLock) _holdsFrames = true;
+    }
+
+    /// <summary>The stream is up: the kept frame goes first, then every one as it comes.</summary>
+    private void ReleaseFrames()
+    {
+        lock (_frameLock)
+        {
+            _holdsFrames = false;
+            if (_heldFrame is { } frame) Deliver(_heldGeneration, frame);
+            _heldFrame = null;
+        }
+    }
+
+    private void DropHeldFrame()
+    {
+        ICapturedFrame? held;
+        lock (_frameLock)
+        {
+            _holdsFrames = false;
+            held = _heldFrame;
+            _heldFrame = null;
+        }
+        held?.Dispose();
     }
 
     /// <summary>Starts a capture whose stop callback is ignored once a newer start has replaced it.</summary>
@@ -1004,6 +951,7 @@ public sealed class HostSessionCore
 
     private void OnCaptureStopped(int generation, string reason)
     {
+        lock (_frameLock) _stoppedGeneration = generation;
         _queue.Post(async () =>
         {
             // Only the capture that is current: a stop from a replaced one (posted before it was
@@ -1026,6 +974,12 @@ public sealed class HostSessionCore
         await video.IngestAsync(frame).ConfigureAwait(false);
     }
 
+    /// <summary>Keeps no more picture in the send buffer than the link needs, so a slow moment doesn't play out as old frames.</summary>
+    private void SizeSendBuffer()
+    {
+        if (_video is { } video) _connection.SizeSendBuffer(video.BitrateKbps, video.BaselineRttMillis);
+    }
+
     private Task RequestKeyframeAsync() => _video?.RequestKeyframeAsync() ?? Task.CompletedTask;
 
     private Task OnVideoDrained() => _video?.LaneDrainedAsync() ?? Task.CompletedTask;
@@ -1046,11 +1000,6 @@ public sealed class HostSessionCore
             case HostCommand.LockScreen:
                 _env.Power.LockScreen();
                 break;
-            case HostCommand.ReleaseAllInput:
-                ClearDeferredInput();
-                lock (_pointerLock) _ = _moveCoalescer.Take();
-                _input?.ReleaseAll();
-                break;
             case HostCommand.RefreshDisplays:
                 _initialDisplays = null;
                 var displays = await _env.Screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1059,6 +1008,8 @@ public sealed class HostSessionCore
             case HostCommand.RestoreDisplays:
                 await RestoreDisplaysAsync().ConfigureAwait(false);
                 break;
+            case HostCommand.ReleaseAllInput:
+                break; // the input lane's
             case HostCommand.OpenSiri:
                 break; // a Mac's; this host never advertises it
         }
@@ -1084,9 +1035,8 @@ public sealed class HostSessionCore
     private void SendStatus(bool force = false)
     {
         var status = CurrentStatus();
+        _input?.NoteSecureDesktop(status.IsSecureInputActive);
         if (!force && status == _lastStatus) return;
-        if (status.IsSecureInputActive && _lastStatus?.IsSecureInputActive != true)
-            _input?.ReleaseAll(); // stop momentum and release any buttons or modifiers already held
         _lastStatus = status;
         _connection.Post(status);
     }
@@ -1097,7 +1047,12 @@ public sealed class HostSessionCore
         if (_monitoring) return;
         _monitoring = true;
         _keepAwake = _env.Power.KeepAwake();
-        _statusWatch = _env.Status.Watch(() => _queue.Post(HostStatusChangedAsync));
+        _statusWatch = _env.Status.Watch(() =>
+        {
+            // Input stops at once; the rest waits its turn, which an encoder can be holding up.
+            _input?.NoteSecureDesktop(_env.Status.Current.IsSecureDesktop);
+            _queue.Post(HostStatusChangedAsync);
+        });
     }
 
     private async Task HostStatusChangedAsync()
@@ -1118,18 +1073,6 @@ public sealed class HostSessionCore
             (_lastStatus is { IsSecureInputActive: true } && !now.IsSecureDesktop && !now.IsScreenLocked) ||
             (wasLocked && !now.IsScreenLocked);
         await ApplyAsync(_supervisor.StatusChanged(now.IsDisplayAsleep, desktopChanged)).ConfigureAwait(false);
-    }
-
-    /// <summary>The supervisor's input-while-asleep rule; a wake it asks for happens here.</summary>
-    private bool AdmitsInput(bool isRelease, bool isEscape = false)
-    {
-        var admits = _supervisor.AdmitsInput(isRelease, out var wakeDisplay);
-        if (wakeDisplay) _env.Power.WakeDisplay();
-        // Never send a blind click, text or password into a window the PC
-        // explicitly says is unavailable. Always let releases through. Escape
-        // can cancel a hidden window, but cannot reach an inaccessible desktop.
-        if (!admits || isRelease || _lastStatus?.IsSecureInputActive != true) return admits;
-        return isEscape && _lastStatus.CanSendEscape == true && _env.Status.Current.CanSendEscape;
     }
 
     /// <summary>Wakes the display and waits (up to ~3 s) for it to be awake with displays listed.</summary>
@@ -1225,7 +1168,7 @@ public sealed class HostSessionCore
     internal async Task<FileTransferEngine?> AttachFileChannelAsync(FramedConnection channel)
     {
         // Files-only sessions skip whois at the handshake; the device's name is worth it here.
-        await LookUpPeerAsync(CancellationToken.None).ConfigureAwait(false);
+        await _peerLookup.Value.ConfigureAwait(false);
         FileTransferEngine? engine = null;
         await _queue.RunAsync(() =>
         {
@@ -1384,6 +1327,13 @@ public sealed class HostSessionCore
     private async Task TeardownAsync()
     {
         await _ended.CancelAsync().ConfigureAwait(false);
+        if (_input is { } input)
+        {
+            // What was sent before the end still goes in. Only input waiting for a stream being set
+            // up waits for the queue; otherwise held keys and buttons are up at once.
+            if (input.IsHeld) await _queue.RunAsync(() => Task.CompletedTask).ConfigureAwait(false);
+            await input.EndAsync().ConfigureAwait(false);
+        }
         await _queue.RunAsync(async () =>
         {
             if (State == SessionState.Closed) return;
@@ -1392,10 +1342,7 @@ public sealed class HostSessionCore
             State = SessionState.Closed;
             _listener.AttachTokens.Revoke(this);
             StopTicker();
-            ClearDeferredInput();
-            lock (_pointerLock) _ = _moveCoalescer.Take();
             _ticker.Dispose();
-            _settleTimer.Dispose();
             if (wasStreaming)
             {
                 if (_liveMicSubscribed)
@@ -1415,26 +1362,6 @@ public sealed class HostSessionCore
             }
             if (wasStreaming || wasInputOnly)
             {
-                if (_input is not null)
-                {
-                    try
-                    {
-                        // Dispose even if releasing failed: it stops a glide's timer for good.
-                        try
-                        {
-                            _input.ReleaseAll();
-                        }
-                        finally
-                        {
-                            _input.Dispose();
-                        }
-                    }
-                    catch (Exception error)
-                    {
-                        _log.LogError("releasing input failed: {Error}", DiagnosticLog.SafeError(error));
-                    }
-                    _input = null;
-                }
                 _clipboardWatch?.Dispose();
                 _cursorWatch?.Dispose();
                 _statusWatch?.Dispose();

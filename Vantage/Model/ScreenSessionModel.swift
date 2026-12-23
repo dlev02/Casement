@@ -1004,13 +1004,17 @@ final class ScreenSessionModel {
         clipboardWatch.cameBack(at: .now)
         offerClipboardIfDue()
         #endif
-        if session.resumeFromHold() {
-            pictureEpoch &+= 1
-            pictureWaitStartedAt = .now
-            pictureWaitReason = "resume"
-            pictureReadyLoggedEpoch = nil
-            video.resetFirstFrame(epoch: pictureEpoch, requiringNewConfig: false)
-            return
+        if session.isHeldInBackground {
+            // Arm the next picture epoch before releasing the hold so an immediate resumed frame
+            // isn't tagged with the old epoch and discarded while the connecting cover stays up.
+            if session.state == .connected {
+                pictureEpoch &+= 1
+                pictureWaitStartedAt = .now
+                pictureWaitReason = "resume"
+                pictureReadyLoggedEpoch = nil
+                video.resetFirstFrame(epoch: pictureEpoch, requiringNewConfig: false)
+            }
+            if session.resumeFromHold() { return }
         }
         if !pictureInPicture.isActiveOrStarting || !wasFloating { session.retryNow() }
     }

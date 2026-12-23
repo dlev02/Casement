@@ -43,6 +43,11 @@ struct StillFrameEncoderTests {
         }
     }
 
+    private static func encode(_ image: CGImage, maxBytes: Int = StillFrameEncoder.hardCap) -> StillFrameEncoder.Encoded? {
+        var photo = StillFrameEncoder.PhotoMemory()
+        return StillFrameEncoder.encode(image, maxBytes: maxBytes, photo: &photo)
+    }
+
     /// The component sampling factors in a JPEG's frame header: `0x11` each is 4:4:4.
     private static func samplingFactors(ofJPEG data: Data) -> [UInt8] {
         let bytes = [UInt8](data)
@@ -59,7 +64,7 @@ struct StillFrameEncoderTests {
     }
 
     @Test func aScreenOfInterfaceGoesAsLosslessPNG() throws {
-        let encoded = try #require(StillFrameEncoder.encode(Self.interface))
+        let encoded = try #require(Self.encode(Self.interface))
         #expect(encoded.format == .png && encoded.data.count <= StillFrameEncoder.pngTarget)
         let source = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
         let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -67,16 +72,29 @@ struct StillFrameEncoderTests {
     }
 
     @Test func aPhotoGoesAsAFullChromaJPEG() throws {
-        let encoded = try #require(StillFrameEncoder.encode(Self.photo))
+        let encoded = try #require(Self.encode(Self.photo))
         #expect(encoded.format == .jpeg)
         #expect(encoded.data.count <= StillFrameEncoder.hardCap)
         #expect(Self.samplingFactors(ofJPEG: encoded.data) == [0x11, 0x11, 0x11], "4:4:4, not 4:2:0")
     }
 
+    /// A photo skips its PNG only while it's still the photo: text must never stay a JPEG for long.
+    @Test func textGetsItsPNGBackAfterAPhoto() {
+        var photo = StillFrameEncoder.PhotoMemory()
+        #expect(StillFrameEncoder.encode(Self.photo, photo: &photo)?.format == .jpeg)
+        #expect(StillFrameEncoder.encode(Self.interface, photo: &photo)?.format == .jpeg) // straight to JPEG
+        var changed = photo
+        changed.screenChanged()
+        #expect(!changed.isSameScreen(as: photo))
+        #expect(StillFrameEncoder.encode(Self.interface, photo: &changed)?.format == .png)
+        let formats = (0 ..< StillFrameEncoder.PhotoMemory.probeEvery).map { _ in StillFrameEncoder.encode(Self.interface, photo: &photo)?.format }
+        #expect(formats.last == .png) // tried again even though nothing said the screen changed
+    }
+
     @Test func nothingIsSentOverTheLimit() {
-        #expect(StillFrameEncoder.encode(Self.interface, maxBytes: 1_000) == nil)
-        #expect(StillFrameEncoder.encode(Self.photo, maxBytes: 50_000) == nil)
-        #expect(StillFrameEncoder.encode(Self.interface, maxBytes: 0) == nil)
+        #expect(Self.encode(Self.interface, maxBytes: 1_000) == nil)
+        #expect(Self.encode(Self.photo, maxBytes: 50_000) == nil)
+        #expect(Self.encode(Self.interface, maxBytes: 0) == nil)
     }
 
     @Test func byteBudgetIsOneSixthSecondOfBitrateCappedAtHardCap() {

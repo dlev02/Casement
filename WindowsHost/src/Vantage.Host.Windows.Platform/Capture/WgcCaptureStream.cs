@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.Gpu;
@@ -5,6 +6,7 @@ using Vantage.Host.Windows.Interop;
 using Vantage.Protocol.Host;
 using Vantage.Protocol.Messages;
 using WinRT;
+using Direct3D11CaptureFrame = global::Windows.Graphics.Capture.Direct3D11CaptureFrame;
 using Direct3D11CaptureFramePool = global::Windows.Graphics.Capture.Direct3D11CaptureFramePool;
 using DirectXPixelFormat = global::Windows.Graphics.DirectX.DirectXPixelFormat;
 using GraphicsCaptureDirtyRegionMode = global::Windows.Graphics.Capture.GraphicsCaptureDirtyRegionMode;
@@ -17,7 +19,9 @@ namespace Vantage.Host.Windows.Capture;
 /// <summary>
 /// One Windows.Graphics.Capture session on one monitor (spec §7.2; plan §1 "Capture"): a
 /// free-threaded frame pool of 3 buffers on the monitor's GPU, cursor in the frames (unless the client draws it), no yellow
-/// border when borderless access was granted, <c>MinUpdateInterval</c> (24H2+) plus a throttle,
+/// border when borderless access was granted, <c>MinUpdateInterval</c> (24H2+) plus a throttle
+/// (the newest frame that came too early follows when its turn comes, so the last change of a burst
+/// is never lost),
 /// and <c>DirtyRegionMode.ReportOnly</c> (24H2+) for the dirty ratio; where Windows has no dirty
 /// regions (or with <c>--dirty-regions compare</c>) a <see cref="FrameComparer"/> estimates it on
 /// the GPU. Each frame is copied into a
@@ -29,6 +33,9 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
 {
     private const int PoolBuffers = 3;
     private static readonly long s_throttleSlackTicks = TimeSpan.FromMilliseconds(2).Ticks;
+
+    /// <summary>How long after its turn a held frame still waits for a newer one, so in steady motion the timer never wins.</summary>
+    private static readonly long s_heldGraceTicks = TimeSpan.FromMilliseconds(8).Ticks;
 
     private readonly Lock _gate = new();
     private readonly ILogger _log;
@@ -45,6 +52,11 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
     private readonly List<PixelRect> _dirtyScratch = new(16);
     private long _minIntervalTicks;
     private long _lastDeliveredTicks = long.MinValue;
+    private Direct3D11CaptureFrame? _held; // came before the interval was up; one of the pool's buffers
+    private long _heldSince; // Stopwatch's clock
+    private TimeSpan _heldWait; // from _heldSince to when _held goes
+    private readonly Timer _heldTimer;
+    private bool _nativeDirtyValid = true; // _dirtyScratch covers everything since the last delivered frame
     private bool _stopped;
     private bool _disposed;
     private int _framesSinceLog;
@@ -64,6 +76,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         FrameHeight = _size.Height;
         _textures = new TexturePool(gpu, _size.Width, _size.Height);
         _minIntervalTicks = IntervalTicks(fps);
+        _heldTimer = new Timer(_ => OnHeldFrameDue(), null, Timeout.Infinite, Timeout.Infinite);
 
         _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(gpu.WinRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, PoolBuffers, _size);
         _session = _pool.CreateCaptureSession(item);
@@ -168,6 +181,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
             if (_disposed) return ValueTask.CompletedTask;
             _disposed = true;
             _stopped = true;
+            DropHeldLocked();
         }
         Teardown();
         return ValueTask.CompletedTask;
@@ -205,85 +219,142 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         lock (_gate)
         {
             if (_stopped) return;
+            Direct3D11CaptureFrame? frame = null;
             try
             {
                 // Drain the frame pool to the latest frame so capture never falls behind on stale queued frames.
-                var frame = sender.TryGetNextFrame();
+                while (sender.TryGetNextFrame() is { } newer)
+                {
+                    frame?.Dispose();
+                    frame = newer;
+                    CollectNativeDirty(frame);
+                }
                 if (frame is null) return;
-                var collectNativeDirty = DirtyRegions == DirtyRegionSource.Native && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100);
-                var nativeDirtyValid = collectNativeDirty;
-                if (collectNativeDirty) _dirtyScratch.Clear();
-                try
+
+                var contentSize = frame.ContentSize;
+                if (contentSize.Width != _size.Width || contentSize.Height != _size.Height)
                 {
-                    while (true)
-                    {
-                        if (nativeDirtyValid && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
-                        {
-                            if (frame.DirtyRegionMode == GraphicsCaptureDirtyRegionMode.ReportOnly)
-                            {
-                                var regions = frame.DirtyRegions;
-                                for (var i = 0; i < regions.Count; i++)
-                                {
-                                    var r = regions[i];
-                                    _dirtyScratch.Add(new PixelRect(r.X, r.Y, r.Width, r.Height));
-                                }
-                            }
-                            else
-                            {
-                                nativeDirtyValid = false;
-                            }
-                        }
-                        var newer = sender.TryGetNextFrame();
-                        if (newer is null) break;
-                        frame.Dispose();
-                        frame = newer;
-                    }
-
-                    var contentSize = frame.ContentSize;
-                    if (contentSize.Width != _size.Width || contentSize.Height != _size.Height)
-                    {
-                        StopLocked($"the display changed size from {_size.Width}×{_size.Height} to {contentSize.Width}×{contentSize.Height}");
-                        return;
-                    }
-
-                    var time = frame.SystemRelativeTime.Ticks; // QPC-based, the same clock as HostClock
-                    var interval = Interlocked.Read(ref _minIntervalTicks);
-                    if (_lastDeliveredTicks != long.MinValue && time - _lastDeliveredTicks < interval - s_throttleSlackTicks) return;
-
-                    var dirty = nativeDirtyValid
-                        ? DirtyRegionMath.Ratio(_dirtyScratch, _size.Width, _size.Height, _includesCursor)
-                        : 1.0;
-
-                    var target = _textures.Rent();
-                    FrameEstimate? estimate;
-                    try
-                    {
-                        using var source = GpuDevice.TextureFromSurface(frame.Surface);
-                        using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
-                        // Own slot read non-blockingly when the core asks (with delayed fallback for adaptation).
-                        estimate = _comparer?.Compare(target);
-                    }
-                    catch
-                    {
-                        _textures.Return(target);
-                        throw;
-                    }
-                    _lastDeliveredTicks = time;
-                    var captured = new CapturedTexture(Gpu, target, _textures, (ulong)time * 100, dirty, estimate);
-                    if (++_framesSinceLog == 1) _log.LogDebug("first frame from {Name}", Display.Name);
-                    _onFrame(captured);
+                    StopLocked($"the display changed size from {_size.Width}×{_size.Height} to {contentSize.Width}×{contentSize.Height}");
+                    return;
                 }
-                finally
+
+                DropHeldLocked(); // this one is newer
+                var time = frame.SystemRelativeTime.Ticks; // QPC-based, the same clock as HostClock
+                var interval = Interlocked.Read(ref _minIntervalTicks);
+                if (_lastDeliveredTicks != long.MinValue && time - _lastDeliveredTicks < interval - s_throttleSlackTicks)
                 {
-                    frame.Dispose();
+                    _held = frame;
+                    frame = null;
+                    _heldSince = Stopwatch.GetTimestamp();
+                    _heldWait = TimeSpan.FromTicks(Math.Max(0, _lastDeliveredTicks + interval + s_heldGraceTicks - time));
+                    _heldTimer.Change(_heldWait, Timeout.InfiniteTimeSpan);
+                    return;
                 }
+                DeliverLocked(frame, time);
             }
             catch (Exception ex)
             {
-                if (Gpu.IsLost) StopLocked($"the GPU device was lost ({Gpu.Device.DeviceRemovedReason})");
-                else _log.LogWarning(ex, "dropping a captured frame");
+                FrameFailedLocked(ex);
+            }
+            finally
+            {
+                frame?.Dispose();
             }
         }
+    }
+
+    /// <summary>Nothing newer came since the held frame, so it's the last of a burst: it goes now.</summary>
+    private void OnHeldFrameDue()
+    {
+        lock (_gate)
+        {
+            if (_stopped || _held is not { } frame) return;
+            var remaining = _heldWait - Stopwatch.GetElapsedTime(_heldSince);
+            if (remaining > TimeSpan.Zero)
+            {
+                // This callback was for an earlier held frame, already queued when that one was
+                // replaced. Rounded up: the timer drops fractions of a millisecond.
+                _heldTimer.Change((long)Math.Ceiling(remaining.TotalMilliseconds), Timeout.Infinite);
+                return;
+            }
+            _held = null;
+            try
+            {
+                // Counted from when its turn came, so the frames after it keep the same pace.
+                DeliverLocked(frame, _lastDeliveredTicks + Interlocked.Read(ref _minIntervalTicks));
+            }
+            catch (Exception ex)
+            {
+                FrameFailedLocked(ex);
+            }
+            finally
+            {
+                frame.Dispose();
+            }
+        }
+    }
+
+    private void DropHeldLocked()
+    {
+        if (_held is not { } frame) return;
+        _held = null;
+        try { frame.Dispose(); }
+        catch (Exception ex) { _log.LogDebug("returning a held frame: {Message}", ex.Message); }
+    }
+
+    /// <summary>Adds the frame's dirty rectangles to those of the frames skipped since the last delivered one.</summary>
+    private void CollectNativeDirty(Direct3D11CaptureFrame frame)
+    {
+        if (!_nativeDirtyValid || DirtyRegions != DirtyRegionSource.Native || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)) return;
+        if (frame.DirtyRegionMode != GraphicsCaptureDirtyRegionMode.ReportOnly)
+        {
+            _nativeDirtyValid = false;
+            return;
+        }
+        var regions = frame.DirtyRegions;
+        for (var i = 0; i < regions.Count; i++)
+        {
+            var r = regions[i];
+            _dirtyScratch.Add(new PixelRect(r.X, r.Y, r.Width, r.Height));
+        }
+    }
+
+    /// <param name="frame">The frame to copy and hand on; the caller disposes it.</param>
+    /// <param name="pacedAt">What the next frame's interval counts from.</param>
+    private void DeliverLocked(Direct3D11CaptureFrame frame, long pacedAt)
+    {
+        var dirty = _nativeDirtyValid && DirtyRegions == DirtyRegionSource.Native
+            ? DirtyRegionMath.Ratio(_dirtyScratch, _size.Width, _size.Height, _includesCursor)
+            : 1.0;
+
+        var target = _textures.Rent();
+        FrameEstimate? estimate;
+        try
+        {
+            using var source = GpuDevice.TextureFromSurface(frame.Surface);
+            using (Gpu.LockContext()) Gpu.Context.CopyResource(target, source);
+            // Own slot read non-blockingly when the core asks (with delayed fallback for adaptation).
+            estimate = _comparer?.Compare(target);
+        }
+        catch
+        {
+            _textures.Return(target);
+            throw;
+        }
+        _lastDeliveredTicks = pacedAt;
+        _dirtyScratch.Clear();
+        _nativeDirtyValid = true;
+        var captured = new CapturedTexture(Gpu, target, _textures, (ulong)frame.SystemRelativeTime.Ticks * 100, dirty, estimate);
+        if (++_framesSinceLog == 1) _log.LogDebug("first frame from {Name}", Display.Name);
+        _onFrame(captured);
+    }
+
+    private void FrameFailedLocked(Exception ex)
+    {
+        _dirtyScratch.Clear();
+        _nativeDirtyValid = false; // what the lost frame changed isn't known: the next one counts as all changed
+        if (Gpu.IsLost) StopLocked($"the GPU device was lost ({Gpu.Device.DeviceRemovedReason})");
+        else _log.LogWarning(ex, "dropping a captured frame");
     }
 
     private void OnItemClosed(GraphicsCaptureItem sender, object args)
@@ -295,6 +366,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
     {
         if (_stopped) return;
         _stopped = true;
+        DropHeldLocked();
         _log.LogInformation("capture of {Name} stopped: {Reason}", Display.Name, reason);
         // Callbacks and teardown off the WGC thread: disposing the pool from its own event deadlocks.
         ThreadPool.QueueUserWorkItem(_ =>
@@ -321,6 +393,7 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         {
             _log.LogDebug("capture teardown: {Message}", ex.Message);
         }
+        _heldTimer.Dispose();
         lock (_gate)
         {
             _comparer?.Dispose();

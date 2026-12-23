@@ -151,7 +151,8 @@ internal sealed class TestClient
 
     public async Task<(FramedConnection Connection, Challenge Challenge, AuthResult Result)> ConnectAsync(
         int port, string? code = null, bool probe = false, bool filesOnly = false, bool files = true, ushort version = 2, string host = "127.0.0.1",
-        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null, bool liveMic = false, bool inputOnly = false)
+        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null, bool liveMic = false, bool inputOnly = false,
+        SelectDisplay? select = null)
     {
         var connection = await FramedConnection.ConnectAsync(host, port);
         var clientNonce = legacyTranscript ? null : AuthTranscript.RandomNonce();
@@ -195,7 +196,7 @@ internal sealed class TestClient
             var purpose = signedPurpose ?? (probe ? AuthPurpose.Probe : filesOnly ? AuthPurpose.Files : AuthPurpose.Screen);
             signature = s_ed25519.Sign(Seed, AuthTranscript.ClientBytes(clientNonce, challenge.Nonce, challenge.HostPublicKey, PublicKey, purpose));
         }
-        await connection.SendAsync(new Authenticate { Signature = signature, PairingCode = challenge.IsPaired ? null : code });
+        await connection.SendAsync(new Authenticate { Signature = signature, PairingCode = challenge.IsPaired ? null : code, SelectDisplay = select });
         var result = await Loopback.Next<AuthResult>(connection);
         return (connection, challenge, result);
     }
@@ -203,6 +204,27 @@ internal sealed class TestClient
 
 public class HostListenerTests
 {
+    /// <summary>A stream asked for with the sign-in starts without a <c>selectDisplay</c>; only a screen session's does.</summary>
+    [Fact]
+    public async Task AStreamAskedForWithTheSignInStartsAtOnce()
+    {
+        await using var host = new TestHost();
+        var client = new TestClient();
+        await client.ConnectAsync(host.Port, "246810");
+        var select = new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto };
+
+        var (connection, _, result) = await client.ConnectAsync(host.Port, select: select);
+        Assert.True(result.DisplaySelected);
+        await Loopback.Next<StreamConfig>(connection);
+        await Loopback.Next<VideoFrame>(connection);
+        await connection.SendAsync(new DisconnectMessage { Reason = "closed" });
+
+        var (_, _, files) = await client.ConnectAsync(host.Port, filesOnly: true, select: select);
+        Assert.Null(files.DisplaySelected);
+        var (_, _, plain) = await client.ConnectAsync(host.Port);
+        Assert.Null(plain.DisplaySelected);
+    }
+
     [Fact]
     public async Task PairingRequiredThenPairedThenRemembered()
     {
@@ -423,10 +445,8 @@ public class HostListenerTests
         const string dictation = "A dictation of more than sixteen units, pasted whole.";
         await connection.SendAsync(new TextInput { Text = "short typed text" }); // exactly 16
         await connection.SendAsync(new TextInput { Text = dictation });
-        await connection.SendAsync(new Ping { SentAtNanos = 7 });
-        while ((await Next<Pong>()).EchoNanos != 7)
-        {
-        }
+        await connection.SendAsync(new HostCommandMessage { Command = HostCommand.RefreshDisplays }); // waits for the input before it
+        await Next<DisplayList>();
 
         Assert.Equal(["short typed text"], host.Input.Texts);
         lock (host.Input.Events)
@@ -484,10 +504,8 @@ public class HostListenerTests
         // Choosing the display again restarts capture; the clipboard isn't sent again.
         await connection.SendAsync(select);
         await Next<StreamConfig>();
-        await connection.SendAsync(new Ping { SentAtNanos = 11 });
-        while ((await Next<Pong>()).EchoNanos != 11)
-        {
-        }
+        await connection.SendAsync(new HostCommandMessage { Command = HostCommand.RefreshDisplays });
+        await Next<DisplayList>();
         Assert.Equal(["caption", "second"], heard.Select(p => p.Text));
         Assert.All(heard, p => Assert.Null(p.ImagePNG));
         connection.Close();
@@ -521,8 +539,7 @@ public class HostListenerTests
         await connection.SendAsync(escape with { Modifiers = KeyModifiers.Command });
         await connection.SendAsync(escape);
         await connection.SendAsync(release);
-        await connection.SendAsync(new Ping { SentAtNanos = 12 });
-        Assert.Equal(12ul, (await Loopback.Next<Pong>(connection)).EchoNanos);
+        await Loopback.HandledAsync(connection);
         lock (host.Input.Events)
         {
             Assert.Empty(host.Input.Texts);
@@ -812,6 +829,73 @@ public class HostListenerTests
         var goodbye = await Loopback.Next<DisconnectMessage>(connection, TimeSpan.FromSeconds(20));
         Assert.Equal(CaptureSupervisor.EncoderGaveUpReason, goodbye.Reason);
         Assert.Equal(CaptureSupervisor.EncoderFailureLimit, encoders.Made);
+    }
+
+    /// <summary>
+    /// An encoder that sits on a frame holds the session's queue up, never the person: input still
+    /// lands and pings are still answered. Behind a <c>selectDisplay</c> being set up it waits instead.
+    /// </summary>
+    [Fact]
+    public async Task InputAndPingsDoNotWaitForTheEncoder()
+    {
+        var encoders = new StuckEncoderFactory();
+        await using var host = new TestHost(encoders: encoders);
+        var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
+        await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
+        await encoders.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await connection.SendAsync(new KeyEvent { KeyCode = 0x00, IsDown = true });
+        await connection.SendAsync(new Ping { SentAtNanos = 41 });
+        Assert.Equal(41UL, (await Loopback.Next<Pong>(connection, TimeSpan.FromSeconds(5))).EchoNanos);
+        await WaitForKeysAsync(1);
+
+        await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 60, Quality = QualityPreset.Auto });
+        await connection.SendAsync(new KeyEvent { KeyCode = 0x00, IsDown = false });
+        await connection.SendAsync(new Ping { SentAtNanos = 42 });
+        Assert.Equal(42UL, (await Loopback.Next<Pong>(connection, TimeSpan.FromSeconds(5))).EchoNanos);
+        await Task.Delay(50);
+        lock (host.Input.Events) Assert.Single(host.Input.Events.OfType<KeyEvent>());
+
+        encoders.Gate.SetResult();
+        await WaitForKeysAsync(2);
+        connection.Close();
+
+        async Task WaitForKeysAsync(int count)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                lock (host.Input.Events)
+                    if (host.Input.Events.OfType<KeyEvent>().Count() >= count) return;
+                await Task.Delay(10);
+            }
+            Assert.Fail($"{count} key events never arrived");
+        }
+    }
+
+    /// <summary>Encoders that keep every frame until the gate opens.</summary>
+    private sealed class StuckEncoderFactory : IVideoEncoderFactory
+    {
+        public readonly TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlyList<VideoCodec> SupportedCodecs => [VideoCodec.H264];
+        public IVideoEncoder Create(ICaptureStream source, VideoEncoderSettings settings) => new Stuck(this);
+
+        private sealed class Stuck(StuckEncoderFactory factory) : IVideoEncoder
+        {
+            public void Start(IEncodedFrameSink sink) { }
+
+            public async ValueTask EncodeAsync(ICapturedFrame frame, bool forceKeyframe, long encodeId, CancellationToken cancellationToken)
+            {
+                factory.Reached.TrySetResult();
+                await factory.Gate.Task;
+            }
+
+            public void SetBitrate(int kbps) { }
+            public void SetFrameRate(int fps) { }
+            public void SetMaxQP(int maxQP) { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>Encoders that take every frame and answer each with an error.</summary>

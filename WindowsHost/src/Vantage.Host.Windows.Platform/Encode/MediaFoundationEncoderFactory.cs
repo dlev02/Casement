@@ -39,7 +39,7 @@ public sealed class MediaFoundationEncoderFactory : IVideoEncoderFactory
     /// <summary>
     /// <c>[Hevc, H264]</c> (the Mac's order) while the PC has an HEVC encoder MFT the preference
     /// allows, else <c>[H264]</c>; just the <c>--codec</c> one when forced. Probed once, on first use
-    /// (the first session), and HEVC is dropped after it fails on the capture GPU, so later sessions
+    /// (the runtime asks as it starts), and HEVC is dropped after it fails on the capture GPU, so later sessions
     /// don't ask for it again.
     /// </summary>
     public IReadOnlyList<VideoCodec> SupportedCodecs => _tuning.Codec is { } forced
@@ -70,6 +70,7 @@ public sealed class MediaFoundationEncoderFactory : IVideoEncoderFactory
             {
                 if (_tuning.Preference == EncoderPreference.HardwareOnly)
                     throw new CaptureUnavailableException($"hardware {codec} encoding failed: {ex.Message}", ex);
+                if (settings.Tentative) throw new CaptureUnavailableException($"hardware {codec} encoding failed while the display was changing: {ex.Message}", ex);
                 lock (_lock) _hardwareFailedOn.Add(key);
                 hardwareError = ex;
             }
@@ -92,7 +93,7 @@ public sealed class MediaFoundationEncoderFactory : IVideoEncoderFactory
         }
         catch (Exception ex)
         {
-            if (settings.Codec == VideoCodec.Hevc) _hevcRefused = true;
+            if (settings.Codec == VideoCodec.Hevc && !settings.Tentative) _hevcRefused = true;
             throw new CaptureUnavailableException($"no {codec} encoder could be made: {ex.Message}", ex);
         }
     }

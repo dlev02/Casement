@@ -16,7 +16,7 @@ namespace Vantage.Protocol.Host;
 /// interface as a JSONL log.
 /// </para>
 /// <para>
-/// Calls arrive from the session's receive loop, one at a time, in order. The core already applies
+/// Calls arrive from the session's <see cref="InputLane"/>, one at a time, in order. The core already applies
 /// the display-sleep rule (while asleep only releases get here; spec §7.2). One sink lives for a
 /// whole screen session, across capture restarts.
 /// </para>

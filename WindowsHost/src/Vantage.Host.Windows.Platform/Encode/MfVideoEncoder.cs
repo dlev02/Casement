@@ -39,7 +39,15 @@ internal sealed class MfVideoEncoder : IVideoEncoder
 {
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan NeedInputTimeout = TimeSpan.FromSeconds(2);
-    private const int RingSize = 6;
+
+    /// <summary>
+    /// A reference the encoder keeps this long after a texture's frame came out is one it never gives
+    /// back (a driver's own cache), not a read still going on.
+    /// </summary>
+    private static readonly TimeSpan HeldTextureLimit = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>How often a frame waiting for a texture looks again: nothing says when a driver lets go.</summary>
+    private static readonly TimeSpan FreeTexturePoll = TimeSpan.FromMilliseconds(4);
 
     private readonly GpuDevice _gpu;
     private readonly Nv12Converter _converter;
@@ -61,7 +69,9 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private readonly SemaphoreSlim _needInput = new(0);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly Timer _stallTimer;
-    private readonly Dictionary<nint, IMFSample> _gpuSamples = [];
+    private readonly Timer _freeTextureTimer;
+    private readonly Dictionary<nint, GpuSample> _gpuSamples = []; // by texture; under _lock
+    private readonly Func<ID3D11Texture2D, bool> _isInUse;
     private readonly int _width;
     private readonly int _height;
     private Thread? _eventThread;
@@ -81,14 +91,47 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     private volatile bool _disposed;
     private long _framesOut;
     private bool _warnedAboutTimes;
+    private bool _warnedAboutHeldTextures; // under _lock
 
-    private sealed class Pending(long sampleTime, ulong captureNanos, long queuedAt, long encodeId)
+    private sealed class Pending(ID3D11Texture2D texture, long sampleTime, ulong captureNanos, long queuedAt, long encodeId)
     {
+        public ID3D11Texture2D Texture { get; } = texture;
         public long SampleTime { get; } = sampleTime;
         public ulong CaptureNanos { get; } = captureNanos;
         public long QueuedAt { get; } = queuedAt;
         public long EncodeId { get; } = encodeId;
         public bool Abandoned { get; set; }
+    }
+
+    /// <summary>
+    /// The sample that hands a texture to the encoder, with the references each part had before the
+    /// encoder saw it: more of any of them means the encoder still holds the texture.
+    /// </summary>
+    private sealed class GpuSample(IMFSample sample, IMFMediaBuffer buffer, ID3D11Texture2D texture) : IDisposable
+    {
+        private readonly int _sampleReferences = References(sample.NativePointer);
+        private readonly int _bufferReferences = References(buffer.NativePointer);
+        private readonly int _textureReferences = References(texture.NativePointer);
+
+        public IMFSample Sample => sample;
+
+        /// <summary>When the encoder was first seen holding this after its frame came out.</summary>
+        public long? HeldSince { get; set; }
+
+        public bool IsHeld => References(sample.NativePointer) > _sampleReferences || References(buffer.NativePointer) > _bufferReferences
+                              || References(texture.NativePointer) > _textureReferences;
+
+        public void Dispose()
+        {
+            sample.Dispose();
+            buffer.Dispose();
+        }
+
+        private static int References(nint pointer)
+        {
+            Marshal.AddRef(pointer);
+            return Marshal.Release(pointer);
+        }
     }
 
     private MfVideoEncoder(GpuDevice gpu, Nv12Converter converter, IMFTransform transform, IMFDXGIDeviceManager? deviceManager,
@@ -107,6 +150,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         _height = settings.Height;
         _fps = Math.Clamp(settings.Fps, 1, 240);
         _kbps = settings.BitrateKbps;
+        _isInUse = IsInUse;
         _codecApi = CodecApi.From(transform.NativePointer);
         try
         {
@@ -138,6 +182,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             throw;
         }
         _stallTimer = new Timer(_ => CheckForStall(), null, Timeout.Infinite, Timeout.Infinite);
+        _freeTextureTimer = new Timer(_ => InputReady?.Invoke(), null, Timeout.Infinite, Timeout.Infinite);
         _log.LogInformation("encoder: {Name} ({Codec}, {Kind}, {Mode}) {Width}×{Height} @ {Fps} fps, {Kbps} kbps, {Rate}",
                             name, CodecName(_codec), isHardware ? "hardware" : "software", _isAsync ? "async" : "sync", _width, _height, _fps, _kbps,
                             tuning.RateControl);
@@ -156,7 +201,21 @@ internal sealed class MfVideoEncoder : IVideoEncoder
     public int MaxInFlight => _isHardware && _isAsync ? 2 : 1;
 
     /// <inheritdoc />
-    public bool CanAcceptInput => !_isAsync || _needInput.CurrentCount > 0;
+    /// <remarks>
+    /// Also false while the encoder still uses every NV12 texture, so the newest frame waits in the
+    /// pipeline instead of overwriting one; <see cref="InputReady"/> then comes from a timer. An encoder
+    /// that never frees one runs into the pipeline's limit for input and is replaced.
+    /// </remarks>
+    public bool CanAcceptInput
+    {
+        get
+        {
+            if (_disposed || (_isAsync && _needInput.CurrentCount == 0)) return false;
+            if (HasFreeTexture()) return true;
+            _freeTextureTimer.Change(FreeTexturePoll, Timeout.InfiniteTimeSpan);
+            return false;
+        }
+    }
 
     /// <inheritdoc />
     public event Action? InputReady;
@@ -200,7 +259,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                     transform = activate.ActivateObject<IMFTransform>();
                     manager = MediaFactory.MFCreateDXGIDeviceManager();
                     manager.ResetDevice(gpu.Device).CheckError();
-                    converter = new Nv12Converter(gpu, source.FrameWidth, source.FrameHeight, settings.Width, settings.Height, RingSize, log);
+                    converter = new Nv12Converter(gpu, source.FrameWidth, source.FrameHeight, settings.Width, settings.Height, log);
                     return new MfVideoEncoder(gpu, converter, transform, manager, isHardware: true, name, settings, tuning, log);
                 }
                 catch (Exception ex)
@@ -237,7 +296,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         IMFTransform? transform = null;
         try
         {
-            converter = new Nv12Converter(gpu, source.FrameWidth, source.FrameHeight, settings.Width, settings.Height, RingSize, log);
+            converter = new Nv12Converter(gpu, source.FrameWidth, source.FrameHeight, settings.Width, settings.Height, log);
             string name;
             if (settings.Codec == VideoCodec.Hevc)
             {
@@ -348,6 +407,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_sink is null) throw new InvalidOperationException("Start the encoder first.");
         if (frame is not CapturedTexture captured) throw new ArgumentException("Not a frame from this host's capture.", nameof(frame));
+        if (!HasFreeTexture()) throw new InvalidOperationException($"{_name} is still using every NV12 texture.");
 
         if (_isAsync && !_needInput.Wait(0))
         {
@@ -382,12 +442,12 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                 _forceNextKeyframe = false;
             }
 
-            var nv12 = _converter.Convert(captured.Texture);
+            var nv12 = _converter.Convert(captured.Texture, _isInUse);
             var sampleDuration = TimeSpan.TicksPerSecond / _fps;
 
             if (_isAsync)
             {
-                lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+                lock (_lock) _pending.Enqueue(new Pending(nv12, sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
                 if (_isHardware)
                 {
                     var sample = GetOrCreateGpuSample(nv12);
@@ -412,7 +472,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
                 // Offload blocking staging readback + software MFT encode onto BlockingWorker so
                 // the session queue never blocks on GPU-to-CPU Map() or CPU encoding. Transfer
                 // the active API count into the worker so DisposeAsync waits for it to finish.
-                lock (_lock) _pending.Enqueue(new Pending(sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
+                lock (_lock) _pending.Enqueue(new Pending(nv12, sampleTime, captured.TimestampNanos, Environment.TickCount64, encodeId));
                 if (_worker!.TryPost(() =>
                 {
                     IMFSample? sample = null;
@@ -510,6 +570,7 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             _disposed = true;
         }
         await _stallTimer.DisposeAsync().ConfigureAwait(false);
+        await _freeTextureTimer.DisposeAsync().ConfigureAwait(false);
         _disposeCts.Cancel();
         _needInput.Release(64); // wake any EncodeAsync still waiting; it exits before entering the API gate
         var drained = await Task.Run(() => _idle.Wait(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
@@ -672,9 +733,59 @@ internal sealed class MfVideoEncoder : IVideoEncoder
 
     // ---- input ----
 
+    /// <summary>A lost GPU counts as free: the encode then fails with the reason, and the session starts over.</summary>
+    private bool HasFreeTexture()
+    {
+        try
+        {
+            return _converter.EnsureFreeOutput(_isInUse);
+        }
+        catch (Exception) when (_gpu.IsLost)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Whether the encoder may still read <paramref name="nv12"/>: its frame hasn't come out yet
+    /// (including one given up on), or the encoder kept a reference past that, as some drivers do. One
+    /// kept for <see cref="HeldTextureLimit"/> no longer counts: the encoder keeps that sample, and the
+    /// texture gets a new one, counted from the references it has now.
+    /// </summary>
+    private bool IsInUse(ID3D11Texture2D nv12)
+    {
+        lock (_lock)
+        {
+            foreach (var pending in _pending)
+            {
+                if (ReferenceEquals(pending.Texture, nv12)) return true;
+            }
+            if (!_gpuSamples.TryGetValue(nv12.NativePointer, out var sample)) return false;
+            if (!sample.IsHeld)
+            {
+                sample.HeldSince = null;
+                return false;
+            }
+            var now = Environment.TickCount64;
+            sample.HeldSince ??= now;
+            if (now - sample.HeldSince < HeldTextureLimit.TotalMilliseconds) return true;
+            _gpuSamples.Remove(nv12.NativePointer);
+            sample.Dispose();
+            if (!_warnedAboutHeldTextures)
+            {
+                _warnedAboutHeldTextures = true;
+                _log.LogInformation("{Name} keeps references to its input for good; no longer waiting for them", _name);
+            }
+            return false;
+        }
+    }
+
     private IMFSample GetOrCreateGpuSample(ID3D11Texture2D nv12)
     {
-        if (_gpuSamples.TryGetValue(nv12.NativePointer, out var cached)) return cached;
+        lock (_lock)
+        {
+            if (_gpuSamples.TryGetValue(nv12.NativePointer, out var cached)) return cached.Sample;
+        }
         var buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, nv12, 0, false);
         try
         {
@@ -684,12 +795,13 @@ internal sealed class MfVideoEncoder : IVideoEncoder
             }
             var sample = MediaFactory.MFCreateSample();
             sample.AddBuffer(buffer);
-            _gpuSamples[nv12.NativePointer] = sample;
+            lock (_lock) _gpuSamples[nv12.NativePointer] = new GpuSample(sample, buffer, nv12);
             return sample;
         }
-        finally
+        catch
         {
             buffer.Dispose();
+            throw;
         }
     }
 

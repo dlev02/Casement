@@ -306,6 +306,44 @@ public class VideoPipelineTests
         }
     }
 
+    /// <summary>
+    /// A lane that is only behind holds the next encode back and costs one bitrate cut: the encode
+    /// already in flight still goes out, and the picture carries on with P-frames once it drains.
+    /// </summary>
+    [Fact]
+    public async Task ABackedUpLaneHoldsEncodingWithoutAKeyframe()
+    {
+        var (pipeline, encoder, lane, queue, _) = Started();
+        encoder.Hold.Add(1);
+        try
+        {
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(1)));
+            await DrainAsync(queue);
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(2))); // in flight as the lane backs up
+            var bitrate = pipeline.BitrateKbps;
+            lane.IsVideoBacklogged = true;
+            encoder.Answer(1);
+            await DrainAsync(queue);
+            Assert.False(Assert.IsType<VideoFrame>(lane.Posted[^1]).IsKeyframe);
+
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(3)));
+            await queue.RunAsync(() => pipeline.IngestAsync(new Frame(4)));
+            await DrainAsync(queue);
+            Assert.Equal([true, false], encoder.Forced);
+            Assert.InRange(pipeline.BitrateKbps, bitrate * 0.6, bitrate * 0.8); // cut once
+
+            lane.IsVideoBacklogged = false;
+            await queue.RunAsync(pipeline.LaneDrainedAsync);
+            await DrainAsync(queue);
+            Assert.Equal([true, false, false], encoder.Forced); // the newest frame, still a P-frame
+            Assert.Equal(4UL, Assert.IsType<VideoFrame>(lane.Posted[^1]).CaptureNanos);
+        }
+        finally
+        {
+            await StopAsync(pipeline, queue);
+        }
+    }
+
     /// <summary>Answers every encode at once, except those whose index is in <see cref="Hold"/>, which wait for <see cref="Answer"/>.</summary>
     private sealed class ScriptedEncoder : IVideoEncoder
     {
@@ -355,7 +393,7 @@ public class VideoPipelineTests
     private sealed class RecordingLane : IVideoLane
     {
         public readonly List<IMessage> Posted = [];
-        public bool IsVideoBacklogged => false;
+        public bool IsVideoBacklogged { get; set; }
 
         public bool PostVideo(IMessage message, bool droppable)
         {

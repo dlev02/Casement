@@ -267,6 +267,9 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
         if (!Environment.Screen.IsCaptureSupported) _log.LogWarning("screen capture isn't supported here: {Why}", Environment.Screen.CaptureUnsupportedMessage);
         // Probe sound now (it logs the result), so the first connection's handshake doesn't wait for it.
         if (Audio is { } audio) _ = Task.Run(() => audio.UnavailableReason, cancellationToken);
+        // The same for what the first picture needs. A session that comes first waits for it as before.
+        _ = Task.Run(() => Encoders.SupportedCodecs, cancellationToken);
+        if (!Options.Synthetic) _ = Task.Run(Screen.WarmUpAsync, cancellationToken);
         await Listener.StartAsync(cancellationToken).ConfigureAwait(false);
     }
 

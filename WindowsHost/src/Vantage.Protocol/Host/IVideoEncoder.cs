@@ -36,7 +36,11 @@ public interface IVideoEncoderFactory
 /// <param name="Fps">Expected frame rate.</param>
 /// <param name="BitrateKbps">Target bitrate (CBR or low-delay VBR), changed live with <see cref="IVideoEncoder.SetBitrate"/>.</param>
 /// <param name="MaxQP">Quantiser ceiling from the adaptive controller (32 text, 44 motion); may be ignored.</param>
-public sealed record VideoEncoderSettings(VideoCodec Codec, int Width, int Height, int Fps, int BitrateKbps, int MaxQP);
+/// <param name="Tentative">
+/// Made while the display is still changing mode, and made again if that gets in the way: fail
+/// rather than fall back, and don't hold a failure against the hardware.
+/// </param>
+public sealed record VideoEncoderSettings(VideoCodec Codec, int Width, int Height, int Fps, int BitrateKbps, int MaxQP, bool Tentative = false);
 
 /// <summary>
 /// A hardware or software H.264 or HEVC encoder (spec §7.3): progressive 4:2:0 8-bit, H.264 High

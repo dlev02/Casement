@@ -57,8 +57,12 @@ internal sealed unsafe class VirtualDisplayWindowMover
         }
         _monitors = monitors;
         _target = target;
+        var foreground = PInvoke.GetForegroundWindow();
+        var maximizedOther = false;
         // Owners precede their dialogs in reverse Z order.
-        foreach (var window in Windows().AsEnumerable().Reverse()) Move(window);
+        foreach (var window in Windows().AsEnumerable().Reverse())
+            if (Move(window, out var maximized) && maximized && window != foreground) maximizedOther = true;
+        PreserveForeground(foreground, maximizedOther);
     }
 
     // Reuse the desktop status poll. Never chase a window the user deliberately moved back.
@@ -75,11 +79,12 @@ internal sealed unsafe class VirtualDisplayWindowMover
         if (monitors.FirstOrDefault(m => m.Info.IsVirtual && m.GdiName == _target.GdiName) is not { } target) return;
         _monitors = monitors;
         _target = target;
-        if (Move(window)) _foreground = window;
+        if (Move(window, out _)) _foreground = window;
     }
 
-    private bool Move(HWND window)
+    private bool Move(HWND window, out bool maximized)
     {
+        maximized = false;
         if (_target is not { } target || Read(window) is not { } current) return false;
         var owner = PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER);
         if (!owner.IsNull && PInvoke.IsWindowVisible(owner) && !_moved.Contains(owner) &&
@@ -100,6 +105,7 @@ internal sealed unsafe class VirtualDisplayWindowMover
         if (work.Width <= 0 || work.Height <= 0) return false;
         placement.rcNormalPosition = Fit(saved.Placement.rcNormalPosition, saved.Origin, work, target.Info.Scale / saved.Scale);
         placement.ptMaxPosition = new Point(-1, -1);
+        maximized = placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED;
         // A refusal from an eligible elevated window should not trigger another move every poll.
         if (Place(window, placement) && _original.ContainsKey(window)) _moved.Add(window);
         return true;
@@ -119,6 +125,8 @@ internal sealed unsafe class VirtualDisplayWindowMover
         if (!_active) return;
         if (_moved.Count > 0)
         {
+            var foreground = PInvoke.GetForegroundWindow();
+            var maximizedOther = false;
             var monitors = DisplayEnumerator.Enumerate();
             for (var i = 0; i < 6 && monitors.Any(m => m.GdiName == _target?.GdiName); i++)
             {
@@ -137,8 +145,11 @@ internal sealed unsafe class VirtualDisplayWindowMover
                 Rectangle rect = placement.rcNormalPosition;
                 rect.Offset((int)monitor.Info.OriginX - saved.Origin.X, (int)monitor.Info.OriginY - saved.Origin.Y);
                 placement.rcNormalPosition = rect;
-                Place(window, placement);
+                if (Place(window, placement) && !PInvoke.IsIconic(window) &&
+                    placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED && window != foreground)
+                    maximizedOther = true;
             }
+            PreserveForeground(foreground, maximizedOther);
         }
         foreach (var window in _original.Keys.Where(w => !_moved.Contains(w)).ToArray()) _original.Remove(window);
         _restoredAt = Environment.TickCount64;
@@ -147,6 +158,14 @@ internal sealed unsafe class VirtualDisplayWindowMover
         _monitors = [];
         _target = null;
         _active = false;
+    }
+
+    private static void PreserveForeground(HWND foreground, bool maximizedOther)
+    {
+        // Re-maximizing a background window with SW_SHOWMAXIMIZED steals activation; put focus back.
+        if (!maximizedOther || foreground.IsNull) return;
+        if (PInvoke.IsWindow(foreground) && PInvoke.IsWindowVisible(foreground) && !PInvoke.IsIconic(foreground))
+            PInvoke.SetForegroundWindow(foreground);
     }
 
     private static bool Place(HWND window, WINDOWPLACEMENT placement)

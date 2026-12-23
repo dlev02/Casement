@@ -13,9 +13,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - `src/Vantage.Protocol` (cross-platform, builds and tests on the Mac): `Wire/`, `Messages/`
   (records with the Swift key names, a source-generated JSON context, converters for
   `DisplaySelection` `_0`, `KeyModifiers` as a number, 2001-based dates, uppercase UUIDs),
-  `Transport/FramedConnection` (one writer; control lane, then a video lane that refuses whole
-  P-frames past 2 queued frames or 2 MB and announces when it drains so the session forces an
-  IDR, then a bulk lane for chunks and clipboard; keepalive 5/2/3), `Auth/` (NSec Ed25519, the
+  `Transport/FramedConnection` (one writer; control lane, then a video lane, then a bulk lane for
+  chunks and clipboard; keepalive 5/2/3. The video lane has two limits: at 2 queued frames or 1 MB
+  the pipeline stops encoding (`IsVideoBacklogged`), and past 4 or 2 MB a whole P-frame is refused,
+  so the two encodes that can be in flight still fit when they come out; it announces when it has
+  drained. `SizeSendBuffer` keeps a screen session's send buffer at 100 ms of the current bitrate,
+  never under two round trips or the backlog Windows says TCP needs (`SIO_IDEAL_SEND_BACKLOG_QUERY`),
+  between 256 KB and 1 MB; a file channel stays at 1 MB), `Auth/` (NSec Ed25519, the
   111-byte transcript, fingerprints, `PairingCodes`, file-backed trust and identity stores over
   `IProtectedStorage`), `Files/` (`FileTransferEngine`, `FileNames` with the Windows rules,
   `AttachTokenRegistry`), `Video/` (Annex-B ↔ AVCC/HVCC, parameter sets and IDR detection for
@@ -46,6 +50,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   the `authResult{ok}` for what was admitted (`Accept(kind, token, displays)`: readiness, the
   files-only capabilities, or the full set). `HostSessionCore.HandshakeAsync` only exchanges the
   messages, does the whois and the display wake, and sets itself up as what it was admitted as.
+  `tailscale whois` costs a subprocess (2 s at most), so only a device that isn't paired yet waits
+  for it, to be trusted under its tailnet name. A paired one gets its `challenge` at once, without
+  `peerTailnetName`; the name lands in `ClientName` when it is known, and the file channel waits for
+  it.
   Every message is built exactly as before: `GoldenVectorTests` and the interop suite hold it to
   that. Tests: `SessionAdmissionTests` (a code that ran out), with `HostListenerTests` for pairing,
   burning, probes, version mismatches, purpose binding and files-only over loopback. **Differs from the
@@ -84,11 +92,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   never over a due keyframe or a frame that replaced an earlier unobserved parked frame), latest
   frame wins with up to 2 encodes in flight for async hardware encoders (1 for software/sync) paced
   non-blockingly via `IVideoEncoder.CanAcceptInput`/`InputReady`, keyframes when due
-  (start, `requestKeyframe`, a dropped P-frame, output that didn't parse; dependent P-frames
-  arriving while a keyframe is due are dropped and disposed) and only once the lane
-  has drained, Annex-B → AVCC/HVCC with the parameter sets pulled out, `videoConfig` before an IDR
-  whose sets changed, no frame before the first `videoConfig`, and P-frames dropped while the lane
-  is backed up. `videoFrame.sequence` carries on across captures (`NextSequence`). The encoder's
+  (start, `requestKeyframe`, a P-frame the lane refused, output that didn't parse; dependent P-frames
+  arriving while a keyframe is due are dropped and disposed), Annex-B → AVCC/HVCC with the parameter sets pulled out, `videoConfig` before an IDR
+  whose sets changed, and no frame before the first `videoConfig`. While the lane is backed up
+  nothing new is encoded: the newest frame waits and goes out as an ordinary P-frame once the lane has
+  drained, at the cost of one bitrate cut per backlog. Being behind doesn't call for a keyframe, which
+  would only add to it; losing an encoded P-frame does. `videoFrame.sequence` carries on across captures (`NextSequence`). The encoder's
   one-callback-per-encode rule is no longer load-bearing: an encode with no word back within 1 s
   (`EncodeStallLimit`, on the session's `TimeProvider`) is given up on and a keyframe forced, so a
   lost callback can't leave one frame "in flight" and the picture frozen for good (the Mac host had
@@ -137,6 +146,22 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   that holds chosen encodes, fake clock: a lost answer, a late answer, a timeout queued behind an
   answer, the idle pass), with `HevcSessionTests`, `HostListenerTests.StreamStartsWithStatusConfigThenAnIdr…`
   and `DisplayFittingTests.AQualityChangeAloneDoesNotRestartTheStream` over loopback.
+- **Input lane** (`Host/InputLane`, one per session that takes input): pointer, touch, scroll, keys,
+  typed text, the device's clipboard and `releaseAllInput` run on a queue of their own, and the
+  receive loop answers pings itself, so an encoder taking its time or a capture being replaced delays
+  neither (a ping stuck behind an encode used to read as a slow link). The lane owns the input sink,
+  merges queued pointer moves, holds a key press back while typed or pasted text settles, and applies
+  the display-sleep rule and the secure desktop's. The order the device sent is kept where it matters:
+  `selectDisplay` and every other `hostCommand` go through `InputLane.Hold` (what was sent before is
+  injected first, what was sent after waits until the work is done, so a click never lands on the old
+  layout and a password never beats Lock), and input after a clipboard waits until it is written. Pure
+  moves go on past a clipboard or a settle. `releaseAllInput` waits for nothing: it lets go at once and
+  cancels the clicks, keys and text still waiting (holds and clipboards keep their place), since the
+  device sends it when it leaves. A session's end waits for a clipboard still being written, so it
+  can't replace the next session's. A secure desktop blocks new input as soon as the status
+  source reports it, not once the device has been told. The session's queue may wait for the lane, never
+  the other way round. The loop stops reading at 256 messages in hand. Test:
+  `HostListenerTests.InputAndPingsDoNotWaitForTheEncoder`.
 - **Scroll signs and scale** (`WindowsInputTranslator.Scroll`): the Mac host's signs. Lines: WHEEL = +deltaY,
   HWHEEL = −deltaX; continuous deltas arrive negated, so WHEEL = −deltaY, HWHEEL = +deltaX, scaled
   at `PointsPerNotch = 96` (120 / 96 = 1.25 wheel units per point, so one wheel notch ≈ 96–100 CSS px
@@ -162,10 +187,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (it didn't before), and through an elevated copy of the helper a tap closes Task Manager, a drag
   scrolls its list and a hold opens a row's menu. Not checked: the SYSTEM service itself, a UAC
   prompt or the lock screen by touch, and a real iPad.
-- **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `HostSessionCore` wraps the input
+- **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `InputLane` wraps the input
   sink in `MomentumInputSink`, which plays `ScrollMomentum` (the Mac's numbers: 1/60 s frames,
   0.998 per ms, ≥ 60 pt/s to start, ends under 10 pt/s or at 3 s) as momentum scrolls through the
-  translator's wheel conversion, ticking on the session's `TimeProvider` and queue (frames due by
+  translator's wheel conversion, ticking on the session's `TimeProvider` and the lane's queue (frames due by
   the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.
@@ -432,7 +457,8 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **HEVC** (the Mac's `preferredCodec ?? .hevc`): `MfVideoEncoder` (was `MfH264Encoder`) encodes
   H.264 or HEVC with the same MFT plumbing and low-latency settings; HEVC is `MFVideoFormat_HEVC`,
   Main 8-bit 4:2:0 (`eAVEncH265VProfile_Main_420_8`), no CABAC switch. `MediaFoundationEncoderFactory`
-  probes once (`MFTEnum2`, any adapter) and advertises `[hevc, h264]` when the PC has an HEVC
+  probes once (`MFTEnum2`, any adapter; `WindowsHostRuntime.StartAsync` asks in the background, so
+  the first session finds the answer ready) and advertises `[hevc, h264]` when the PC has an HEVC
   encoder, else `[h264]`; Windows ships no software HEVC encoder, so a failure on the capture GPU
   makes `Create` throw, `HostSessionCore` falls back to H.264 for that stream, and the factory stops
   offering HEVC. `HostSessionCore.ChooseCodec`: the client's `preferredCodec` if the host has it
@@ -445,11 +471,25 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   level 5.1 (NVIDIA ignores the ICodecAPI profile and B-frame keys, as for H.264; the media type
   sets them). Tests: `HevcVideoTests`, `HevcSessionTests`, `NalUnitsTests`, `EncoderNameTests`. An
   iPad decoding the PC's HEVC still needs a device check.
+- **Frames that come too early**: WGC before 24H2 has no minimum interval, so in 30 fps text mode
+  `WgcCaptureStream` turns some frames away. It keeps the newest of them (WGC's own buffer, no copy)
+  and `_heldTimer` delivers it 8 ms after its turn (each held frame has its own deadline, checked
+  when the timer runs) if nothing newer came, so the last change of a
+  burst always arrives; native dirty rectangles of skipped frames add up until one is delivered.
+- **NV12 textures**: `Nv12Converter` starts with 4 (12 MB each at 4K) and adds up to 6 only when the
+  encoder still has all of them: `MfVideoEncoder.IsInUse` counts a frame that hasn't come out (also
+  one reported skipped) and COM references a driver keeps on the sample, buffer or texture. With none
+  free (6 in use, or no memory for more) `CanAcceptInput` is false and the newest frame waits in the
+  pipeline; a texture in use is never written. A reference kept 250 ms after its frame came out counts
+  as the driver's own cache: the texture gets a new sample and is used again. An encoder whose frames
+  never come out runs into `VideoPipeline`'s readiness limit and is replaced. The log says when the
+  pool grows and when references are given up on.
 - **Dirty regions before 24H2** (the Mac's SCK dirty rects): WGC reports dirty rectangles only
   from Windows 11 24H2 (build 26100, `DirtyRegionMode.ReportOnly`); older Windows used to say 1.0
   for every frame, so `AdaptiveController` never chose text mode and idle frames were never skipped.
   There `WgcCaptureStream` runs `FrameComparer` instead: a compute shader (`Gpu/FrameCompare.hlsl`,
-  embedded, compiled once at runtime with Vortice.D3DCompiler, `cs_5_0`) compares each delivered
+  embedded, compiled once at runtime with Vortice.D3DCompiler, `cs_5_0`, ahead of time by
+  `WindowsScreenSource.WarmUpAsync` with the borderless-capture request) compares each delivered
   frame with the last in 32 × 32 blocks, writes the changed pixels into its own R32_UINT copy of
   the previous frame (no extra full-frame copy) and one byte per block (8 KB at 4K) to a ring of 8
   staging textures. The capture thread only queues the compute pass and staging copy without
@@ -565,10 +605,18 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   remembers whether the device wants the display fitted, `ChooseAsync(select)` (with capture
   stopped) reuses a nonempty handshake list once within one second on the same desktop revision
   (refreshes, missing selections and retries list again), fits or restores the mode as wanted, waits ≤ 1 s for the new size
-  so `streamConfig` reports the new mode, then `LayoutSettle` (1200 ms) more so windows and the
-  taskbar have redrawn at the new mode and scale before capture starts (the device used to watch
-  the desktop rearrange itself), and picks the display (explicit id, held virtual target, otherwise main);
-  `CaptureSizedForOldMode` drives the retry below; `StopFitting`/`RestoreNow` serve
+  and picks the display (explicit id, held virtual target, otherwise main). After a change it `IsSettling`: windows and the
+  taskbar need `LayoutSettle` (1200 ms) more to redraw at the new mode and scale, which the device
+  must never watch. `HostSessionCore.StartStreamingAsync` opens the capture and the encoder in that
+  time (`TryOpenEarlyAsync`; `HoldFrames` keeps only the newest captured frame), then
+  `SettleAsync` lists the display again. If it still has the same pixels and refresh rate and the
+  capture is running with a frame to show (`StillFits`), the stream goes on: the frame held at
+  `RedrawDone` (1400 ms after the change: the redraw was measured ending at 1.24–1.33 s, and this
+  capture was already running) is the first one sent, and `streamConfig` goes out then. Otherwise,
+  or when the early setup failed, everything is opened again as before, after the full wait. The
+  early try is `VideoEncoderSettings.Tentative`: a failure then never marks the hardware encoder or
+  HEVC as broken, and there is no H.264 fallback until the real one. Never send a frame from before
+  the settle is over. `CaptureSizedForOldMode` drives the retry below; `StopFitting`/`RestoreNow` serve
   `restoreDisplays` and `RestoreAtEnd` teardown; `HostListener.StopAsync` calls `RestoreAll`.
   **Holds belong to the device** (`Host/DisplayHolds`, one per listener in front of the fitter, which
   sees one owner per client key fingerprint): a session of the same device takes the hold over
@@ -593,7 +641,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (`ClientSession.updateViewport`); **`viewportChanged` only forces a keyframe**, as on the Mac (no
   client sends it; the 500 ms `ScheduleRefit` path and `IDisplayFitter.WouldChange` are gone).
   Right after a change WGC can still size a new capture for the old mode: the start retries until
-  the size matches (≤ 2 s), and a capture's stop callback carries its start's generation so a
+  the size matches (≤ 2 s; the early try gives up when the settle time is over), and a capture's stop callback carries its start's generation so a
   replaced one's late stop is ignored. `canManageVirtualDisplay` follows
   `HostSettings.AllowDisplayFitting` (Display page switch, default on). Checked on the 4K PG32UCDM: a
   1376×1032@2 viewport got 2560×1600 (2048×1536 is listed but too small at 150%), Windows dropped the
@@ -686,9 +734,14 @@ fields, `windowRequest` (85), `windowList` (86), stream flags and pause state fo
 Windows admission refuses this hello before authentication. No Windows host advertises the
 capability, exposes its task list, or offers the browser share.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 107 messages
+**The stream asked for with the sign-in**: `Authenticate.SelectDisplay` from a paired device is
+answered with `AuthResult.DisplaySelected` and handled at the start of `ReceiveLoopAsync` like a
+`selectDisplay` that arrived first (see The first request in [connection.md](connection.md)).
+`audioRequest` is taken by the receive loop itself, so sound still opens while the display is fitted.
+
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 109 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

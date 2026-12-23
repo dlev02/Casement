@@ -37,13 +37,13 @@ public sealed class SecureDesktopHelper
     private readonly byte[] _seed;
     private readonly SecurityIdentifier _user;
     private readonly IEd25519 _ed25519 = new NSecEd25519();
-    private readonly BlockingCollection<HelperMessage> _input = new(boundedCapacity: 256);
+    private readonly BlockingCollection<(HelperMessage Message, long TouchGeneration)> _input = new(boundedCapacity: 256);
     private readonly Lock _lock = new();
     private HelperDesktopKind _desktop = HelperDesktopKind.Other;
     private Action<HelperDesktopKind>? _desktopChanged;
     private CaptureLoop? _capture;
     private int _returning;
-    private volatile bool _cancelTouches;
+    private long _touchGeneration;
     private readonly RepeatSuppressor _inputOverflowSuppressor = new();
     private readonly RepeatSuppressor _touchOverflowSuppressor = new();
     private string? _lastReturnRefusal;
@@ -165,7 +165,8 @@ public sealed class SecureDesktopHelper
                         _capture?.Stop();
                         _capture = null;
                     }
-                    _cancelTouches = true; // nobody is left to lift them
+                    // Invalidate both active and already-queued touches: nobody is left to lift them.
+                    Interlocked.Increment(ref _touchGeneration);
                 }
             }
         }
@@ -260,7 +261,7 @@ public sealed class SecureDesktopHelper
                 switch (message)
                 {
                     case HelperInput input:
-                        if (!_input.TryAdd(input))
+                        if (!_input.TryAdd((input, 0)))
                         {
                             if (_inputOverflowSuppressor.ShouldLog("inputQueueFull", Environment.TickCount64, out var suppressed))
                             {
@@ -276,10 +277,11 @@ public sealed class SecureDesktopHelper
                         }
                         break;
                     case HelperTouch touch:
-                        // A lost lift would leave the finger down for good, so a full queue cancels them all.
-                        if (!_input.TryAdd(touch))
+                        // A lost lift would leave the finger down for good, so a full queue cancels active and queued touches.
+                        var touchGeneration = Volatile.Read(ref _touchGeneration);
+                        if (!_input.TryAdd((touch, touchGeneration)))
                         {
-                            _cancelTouches = true;
+                            Interlocked.Increment(ref _touchGeneration);
                             if (_touchOverflowSuppressor.ShouldLog("touchQueueFull", Environment.TickCount64, out var suppressed))
                             {
                                 if (suppressed > 0)
@@ -377,10 +379,12 @@ public sealed class SecureDesktopHelper
         WindowsTouchInjector? touch = null;
         var fingersDown = false;
         var lastTouch = 0L;
+        var seenTouchGeneration = 0L;
         while (!_input.IsCompleted)
         {
             // Fingers that rest are injected again from here: only this thread follows the input desktop.
-            _input.TryTake(out var message, fingersDown ? WindowsTouchInjector.RefreshInterval : TimeSpan.FromMilliseconds(500));
+            var hasItem = _input.TryTake(out var item, fingersDown ? WindowsTouchInjector.RefreshInterval : TimeSpan.FromMilliseconds(500));
+            var message = hasItem ? item.Message : null;
             if (message is not null || fingersDown)
             {
                 var was = desktop.Name;
@@ -393,9 +397,10 @@ public sealed class SecureDesktopHelper
                     fingersDown = false;
                 }
             }
-            if (_cancelTouches)
+            var currentTouchGeneration = Volatile.Read(ref _touchGeneration);
+            if (currentTouchGeneration != seenTouchGeneration)
             {
-                _cancelTouches = false;
+                seenTouchGeneration = currentTouchGeneration;
                 if (fingersDown) _log.LogInformation("helper cancelling active touches");
                 touch?.CancelAll();
                 fingersDown = false;
@@ -409,6 +414,7 @@ public sealed class SecureDesktopHelper
                                         sent, batch.Length, desktop.Name, Marshal.GetLastPInvokeError());
                     break;
                 case HelperTouch { Contacts: var contacts }:
+                    if (item.TouchGeneration != Volatile.Read(ref _touchGeneration)) break;
                     touch ??= new WindowsTouchInjector(_log, refreshesItself: false);
                     fingersDown = touch.SendTouch(contacts);
                     lastTouch = Environment.TickCount64;

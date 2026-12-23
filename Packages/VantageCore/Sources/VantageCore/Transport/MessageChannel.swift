@@ -37,6 +37,9 @@ public actor MessageChannel {
 
     public var isClosed: Bool { receiver.inbound.withLock { $0.isClosed } }
 
+    /// Bytes read from the network so far, whole frames or not: whether the peer is still there.
+    public nonisolated var receivedByteCount: UInt64 { receiver.receivedBytes.load(ordering: .relaxed) }
+
     /// Whether frames in both directions are sealed records now.
     public var isEncrypted: Bool { receiver.inbound.withLock { $0.isEncrypted } }
 
@@ -551,6 +554,7 @@ private final class ReceivePump: @unchecked Sendable {
     private let queue: DispatchQueue
     let inbound: Mutex<InboundState>
     let fastPath = Mutex<FastPathHandler?>(nil)
+    let receivedBytes = Atomic<UInt64>(0)
     private let log: Log
 
     // Queue-confined state.
@@ -679,6 +683,7 @@ private final class ReceivePump: @unchecked Sendable {
     }
 
     private func handleReceive(content: Data?, isComplete: Bool, error: NWError?) {
+        if let content { receivedBytes.wrappingAdd(UInt64(content.count), ordering: .relaxed) }
         if let error {
             let channelError = ChannelError.connectionFailed(error.localizedDescription)
             if !inbound.withLock({ $0.isClosed }) {

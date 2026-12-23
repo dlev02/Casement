@@ -432,14 +432,14 @@ public class AudioSessionTests
         var (connection, _, result) = await new TestClient().ConnectAsync(host.Port, "246810");
         Assert.True(result.Capabilities!.Audio); // offered to everyone, like the Mac
         await connection.SendAsync(new AudioRequest { Enabled = true });
-        await connection.SendAsync(new Ping { SentAtNanos = 42 });
-        // The pong comes after anything the request could have produced, on the same lane.
+        await connection.SendAsync(new HostCommandMessage { Command = HostCommand.RefreshDisplays });
+        // The answer comes after anything the request could have produced, on the same lane.
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (await connection.ReceiveAsync(limit.Token) is { } message)
         {
             Assert.IsNotType<AudioConfig>(message);
             Assert.IsNotType<AudioPacket>(message);
-            if (message is Pong) break;
+            if (message is DisplayList) break;
         }
         await Task.Delay(200);
         Assert.Equal(0, audio.Starts);

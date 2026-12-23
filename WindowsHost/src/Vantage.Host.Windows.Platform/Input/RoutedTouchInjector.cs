@@ -42,6 +42,7 @@ internal sealed class RoutedTouchInjector(ITouchInjector local, Func<int, int, b
     private readonly RepeatSuppressor _tapFallbackSuppressor = new();
     private Route _route;
     private Route _lastLoggedRoute;
+    private bool _helperHasContacts;
     private TouchPoint _tap;
     private long _tapStarted;
     private bool _isTap;
@@ -106,7 +107,11 @@ internal sealed class RoutedTouchInjector(ITouchInjector local, Func<int, int, b
                     {
                         logger?.LogInformation("helper touch send recovered (suppressed {Count})", recovered);
                     }
-                    isDown = sentToHelper && stillDown;
+                    // Retain helper ownership if an earlier Down reached the helper and it is still
+                    // connected, so later lifts or CancelAll still route to the helper instead of local.
+                    if (sentToHelper) _helperHasContacts = stillDown;
+                    else if (!helperTakesTouch()) _helperHasContacts = false;
+                    isDown = _helperHasContacts;
                     break;
                 case Route.Tap:
                     isDown = AnyDown(contacts);
@@ -130,6 +135,7 @@ internal sealed class RoutedTouchInjector(ITouchInjector local, Func<int, int, b
             {
                 if (!sendToHelper([]))
                     logger?.LogWarning("helper touch cancel failed");
+                _helperHasContacts = false;
             }
             _route = Route.None;
             local.CancelAll();

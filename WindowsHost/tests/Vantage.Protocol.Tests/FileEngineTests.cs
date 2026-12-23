@@ -30,6 +30,16 @@ internal static class Loopback
         }
         throw new IOException($"closed before a {typeof(T).Name}");
     }
+
+    /// <summary>
+    /// Everything sent to a session so far has been handled, input included: a host command waits
+    /// for all of it. A pong says nothing of the kind, since pings are answered at once.
+    /// </summary>
+    public static async Task HandledAsync(FramedConnection connection)
+    {
+        await connection.SendAsync(new HostCommandMessage { Command = HostCommand.RefreshDisplays });
+        await Next<DisplayList>(connection);
+    }
 }
 
 public sealed class FileEngineTests : IDisposable
