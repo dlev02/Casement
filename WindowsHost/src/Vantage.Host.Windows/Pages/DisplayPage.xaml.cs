@@ -34,6 +34,8 @@ public sealed partial class DisplayPage : Page
         _updating = true;
         FitSwitch.IsOn = runtime.Settings.Current.AllowDisplayFitting;
         FitSwitch.IsEnabled = runtime.DisplayFitter is not null; // synthetic runs never change modes
+        ExclusiveSwitch.IsOn = runtime.Settings.Current.VirtualDisplayOnly;
+        ExclusiveSwitch.IsEnabled = FitSwitch.IsOn;
         _updating = false;
         UpdateVirtualDisplay(runtime.DisplayFitter);
         var displays = await runtime.Environment.Screen.GetDisplaysAsync(CancellationToken.None);
@@ -66,6 +68,7 @@ public sealed partial class DisplayPage : Page
     private void UpdateVirtualDisplay(VirtualDisplayFitter? fitter)
     {
         var installed = VirtualDisplayInstall.IsInstalled;
+        ExclusiveCard.Visibility = fitter?.DriverName is not null ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Visibility = fitter is not null && (installed || AppController.HasVirtualDisplayPackage) ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Description = installed ? "Installed" : "Not installed";
         VirtualDisplayButton.Content = installed ? "Remove…" : "Install…";
@@ -91,10 +94,18 @@ public sealed partial class DisplayPage : Page
         }
     }
 
+    private void OnExclusiveToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating) return;
+        var on = ExclusiveSwitch.IsOn;
+        _controller?.Runtime?.Settings.Update(s => s with { VirtualDisplayOnly = on });
+    }
+
     private void OnFitToggled(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
         var on = FitSwitch.IsOn;
+        ExclusiveSwitch.IsEnabled = on;
         _controller?.Runtime?.Settings.Update(s => s with { AllowDisplayFitting = on });
     }
 }

@@ -83,7 +83,7 @@ public sealed class WindowsScreenSource : IScreenSource
     {
         var monitors = DisplayEnumerator.Enumerate(_log);
         Input.InputBatch.InvalidateVirtualScreen();
-        var monitor = monitors.FirstOrDefault(m => m.Info.Id == request.Display.Id)
+        var monitor = monitors.FirstOrDefault(m => m.Info.Id == request.Display.Id && (!request.Display.IsVirtual || m.Info.IsVirtual))
             ?? throw new CaptureUnavailableException(monitors.Count == 0
                 ? "no displays are active (the monitor may be asleep or switched off)"
                 : $"display {request.Display.Id} ({request.Display.Name}) isn't connected");

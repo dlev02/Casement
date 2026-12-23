@@ -53,6 +53,8 @@ public sealed record HostSettings
     /// </summary>
     public bool AllowDisplayFitting { get; set; } = true;
 
+    public bool VirtualDisplayOnly { get; set; }
+
     /// <summary>The "still running in the system tray" notification was shown (once, the first time the window is closed).</summary>
     public bool TrayHintShown { get; init; }
 

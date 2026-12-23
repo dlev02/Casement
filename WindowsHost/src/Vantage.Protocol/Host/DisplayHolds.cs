@@ -69,6 +69,13 @@ internal sealed class DisplayHolds(IDisplayFitter fitter, TimeProvider time, ILo
         }
     }
 
+    public uint? VirtualSource(Guid session, string device)
+    {
+        lock (_lock)
+            return _holders.TryGetValue(device, out var holder) && holder.Session == session
+                ? fitter.VirtualSource(holder.FitterOwner) : null;
+    }
+
     /// <summary>
     /// Puts back what <paramref name="device"/> fitted, now, if <paramref name="session"/> is the one
     /// holding it (a newer session of the same device keeps it). True when a mode changed.

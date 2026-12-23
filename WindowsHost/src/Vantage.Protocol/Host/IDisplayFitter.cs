@@ -38,6 +38,9 @@ public interface IDisplayFitter
     /// </summary>
     DisplayFitResult Fit(Guid owner, DisplayInfo display, Viewport viewport);
 
+    /// <summary>Current source of the owner's virtual monitor, if held. A missing held target must retry capture.</summary>
+    uint? VirtualSource(Guid owner) => null;
+
     /// <summary>Puts back every display <paramref name="owner"/> changed; true when a mode changed.</summary>
     bool Restore(Guid owner);
 

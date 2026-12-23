@@ -114,6 +114,39 @@ public class VirtualDisplayTests
     }
 
     [Fact]
+    public void SlowSetupAndRotationKeepTheDriverAlive()
+    {
+        var (fitter, driver, topology, _, time) = Make();
+        var owner = Guid.NewGuid();
+        topology.OnShow = () => time.Advance(TimeSpan.FromSeconds(4));
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        Assert.Equal(4, driver.Pings);
+        Assert.Equal(7u, fitter.VirtualSource(owner));
+        Assert.Null(fitter.VirtualSource(Guid.NewGuid()));
+        fitter.Fit(owner, s_monitor, View(834, 1210, 2));
+        Assert.Equal(8, driver.Pings);
+        fitter.Dispose();
+    }
+
+    [Fact]
+    public void ExclusiveRotationKeepsOneSnapshotAndRetriesAfterUnlock()
+    {
+        var (fitter, driver, topology, _, time) = Make(exclusive: true);
+        var owner = Guid.NewGuid();
+        topology.LayoutEvents = driver.Calls;
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        fitter.Fit(owner, s_monitor, View(834, 1210, 2));
+        topology.AccessDenied = true;
+        fitter.Restore(owner);
+        Assert.Equal(["snapshot", "add 2420x1668", "only", "add 1668x2420", "only", "remove 2420x1668",
+                      "restore", "remove 1668x2420", "restore"], driver.Calls);
+        topology.AccessDenied = false;
+        time.Advance(TimeSpan.FromSeconds(6));
+        Assert.Equal(3, driver.Calls.Count(c => c == "restore"));
+        fitter.Dispose();
+    }
+
+    [Fact]
     public void WithoutADriverOrWhenItFailsTheMonitorsModesFit()
     {
         var device = Guid.NewGuid();
@@ -164,14 +197,14 @@ public class VirtualDisplayTests
     }
 
     private static (VirtualDisplayFitter Fitter, FakeDriver Driver, FakeTopology Topology, RecordingModes Modes, FakeTimeProvider Time) Make(
-        bool installed = true, bool enabled = true, long? preferredAdapterLuid = null)
+        bool installed = true, bool enabled = true, long? preferredAdapterLuid = null, bool exclusive = false)
     {
         var time = new FakeTimeProvider();
         var driver = new FakeDriver();
         var topology = new FakeTopology(time);
         var modes = new RecordingModes();
         var fitter = new VirtualDisplayFitter(modes, () => enabled, () => installed ? driver : null, topology, time, NullLoggerFactory.Instance,
-                                              preferredAdapterLuid is { } luid ? () => luid : null);
+                                              preferredAdapterLuid is { } luid ? () => luid : null, () => exclusive);
         return (fitter, driver, topology, modes, time);
     }
 
@@ -219,10 +252,31 @@ public class VirtualDisplayTests
         public void Dispose() { }
     }
 
-    private sealed class FakeTopology(FakeTimeProvider time) : IVirtualDisplayTopology
+    private sealed class FakeTopology(FakeTimeProvider time) : IVirtualDisplayTopology, IDisplayLayout
     {
         public readonly List<string> Calls = [];
         public bool NeverAppears;
+        public Action? OnShow;
+        public List<string>? LayoutEvents;
+        public bool AccessDenied { get; set; }
+
+        public IDisplayLayout Snapshot()
+        {
+            LayoutEvents?.Add("snapshot");
+            return this;
+        }
+
+        public bool ShowOnly(VirtualDisplayTarget target)
+        {
+            LayoutEvents?.Add("only");
+            return true;
+        }
+
+        public bool Restore()
+        {
+            LayoutEvents?.Add("restore");
+            return !AccessDenied;
+        }
 
         public string? FindSource(VirtualDisplayTarget target)
         {
@@ -233,6 +287,7 @@ public class VirtualDisplayTests
 
         public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
         {
+            OnShow?.Invoke();
             Calls.Add($"show {gdiName} {spec}");
             return true;
         }

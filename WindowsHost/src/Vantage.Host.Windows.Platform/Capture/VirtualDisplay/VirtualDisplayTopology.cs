@@ -10,6 +10,9 @@ namespace Vantage.Host.Windows.Capture.VirtualDisplay;
 /// <summary>What the virtual display fitter needs from Windows' display configuration.</summary>
 public interface IVirtualDisplayTopology
 {
+    /// <summary>Capture the layout before adding the first virtual monitor.</summary>
+    IDisplayLayout? Snapshot() => null;
+
     /// <summary>The <c>\\.\DISPLAYn</c> name of the active monitor at <paramref name="target"/>, or null while Windows hasn't turned it on.</summary>
     string? FindSource(VirtualDisplayTarget target);
 
@@ -19,6 +22,13 @@ public interface IVirtualDisplayTopology
     /// monitor goes, Windows puts back the arrangement it keeps for the displays left.
     /// </summary>
     bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec);
+}
+
+public interface IDisplayLayout
+{
+    bool ShowOnly(VirtualDisplayTarget target);
+    bool Restore();
+    bool AccessDenied { get; }
 }
 
 /// <summary>
@@ -124,6 +134,91 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
         return false;
     }
 
+    public IDisplayLayout? Snapshot()
+    {
+        if (Query() is not { } config || config.Paths.Length == 0) return null;
+        // Refuse exclusive mode if Windows cannot replay the current paths and modes exactly.
+        fixed (DISPLAYCONFIG_PATH_INFO* paths = config.Paths)
+        fixed (DISPLAYCONFIG_MODE_INFO* modes = config.Modes)
+        {
+            if (SetDisplayConfig((uint)config.Paths.Length, paths, (uint)config.Modes.Length, modes,
+                                 SdcValidate | SdcUseSuppliedDisplayConfig) != 0) return null;
+        }
+        return new Layout(config.Paths, config.Modes, log);
+    }
+
+    // Keep the pre-Add arrays intact across rotations. Never write the session layout to the database.
+    private sealed class Layout(DISPLAYCONFIG_PATH_INFO[] paths, DISPLAYCONFIG_MODE_INFO[] modes, ILogger log) : IDisplayLayout
+    {
+        public bool ShowOnly(VirtualDisplayTarget target)
+        {
+            if (Query() is not { } current) return false;
+            foreach (var candidate in current.Paths)
+            {
+                if (!Matches(candidate.targetInfo.adapterId, candidate.targetInfo.id, target)) continue;
+                var path = candidate;
+                var source = path.sourceInfo.Anonymous.modeInfoIdx;
+                var sink = path.targetInfo.Anonymous.modeInfoIdx;
+                if (source >= current.Modes.Length || sink >= current.Modes.Length) return false;
+                DISPLAYCONFIG_MODE_INFO[] pair = [current.Modes[source], current.Modes[sink]];
+                pair[0].Anonymous.sourceMode.position = default;
+                path.sourceInfo.Anonymous.modeInfoIdx = 0;
+                path.targetInfo.Anonymous.modeInfoIdx = 1;
+                if (Apply([path], pair) != 0) return false;
+                return Query() is { Paths.Length: 1 } after &&
+                    Matches(after.Paths[0].targetInfo.adapterId, after.Paths[0].targetInfo.id, target);
+            }
+            return false;
+        }
+
+        public bool AccessDenied { get; private set; }
+
+        public bool Restore()
+        {
+            if (Restored()) return true;
+            var result = Apply(paths, modes);
+            if (result == (int)WIN32_ERROR.ERROR_ACCESS_DENIED)
+            {
+                AccessDenied = true;
+                return false;
+            }
+            AccessDenied = false;
+            if (result == 0 && Restored()) return true;
+            log.LogWarning("couldn't verify the original monitor layout");
+            return false;
+        }
+
+        private bool Restored()
+        {
+            if (Query() is not { } now || now.Paths.Length != paths.Length) return false;
+            foreach (var saved in paths)
+            {
+                var index = saved.sourceInfo.Anonymous.modeInfoIdx;
+                if (index >= modes.Length) return false;
+                var expected = modes[index].Anonymous.sourceMode;
+                if (!now.Paths.Any(path => path.targetInfo.id == saved.targetInfo.id &&
+                    path.targetInfo.adapterId.Equals(saved.targetInfo.adapterId) &&
+                    path.targetInfo.rotation == saved.targetInfo.rotation &&
+                    path.targetInfo.refreshRate.Equals(saved.targetInfo.refreshRate) &&
+                    path.sourceInfo.Anonymous.modeInfoIdx < now.Modes.Length &&
+                    now.Modes[path.sourceInfo.Anonymous.modeInfoIdx].Anonymous.sourceMode.Equals(expected))) return false;
+            }
+            return true;
+        }
+
+        private int Apply(DISPLAYCONFIG_PATH_INFO[] selected, DISPLAYCONFIG_MODE_INFO[] selectedModes)
+        {
+            fixed (DISPLAYCONFIG_PATH_INFO* p = selected)
+            fixed (DISPLAYCONFIG_MODE_INFO* m = selectedModes)
+            {
+                var result = SetDisplayConfig((uint)selected.Length, p, (uint)selectedModes.Length, m,
+                                              SdcApply | SdcUseSuppliedDisplayConfig);
+                if (result != 0 && !AccessDenied) log.LogWarning("Windows refused the display layout ({Error})", result);
+                return result;
+            }
+        }
+    }
+
     private static bool Matches(LUID adapter, uint id, VirtualDisplayTarget target) =>
         id == target.TargetId && VirtualDisplayProtocol.Luid(adapter.LowPart, adapter.HighPart) == target.AdapterLuid;
 
@@ -142,7 +237,7 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
         return null;
     }
 
-    private const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcAllowChanges = 0x400;
+    private const uint SdcValidate = 0x40, SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcAllowChanges = 0x400;
 
     [DllImport("user32.dll")]
     private static extern int SetDisplayConfig(uint pathCount, DISPLAYCONFIG_PATH_INFO* paths, uint modeCount, DISPLAYCONFIG_MODE_INFO* modes, uint flags);
