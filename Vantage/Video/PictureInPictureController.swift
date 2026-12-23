@@ -88,6 +88,8 @@ final class PictureInPictureController {
     @ObservationIgnored private var transitionGeneration: UInt64 = 0
     @ObservationIgnored private var transitionTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var pendingStopOnDidStart = false
+    @ObservationIgnored private var returnCheck: Task<Void, Never>?
+    @ObservationIgnored private var staysFloatingUntilLeave = false
     @ObservationIgnored private var restoreGeneration: UInt64 = 0
     @ObservationIgnored private var pendingRestoreCompletion: ((Bool) -> Void)?
     @ObservationIgnored private var pendingRestoreResult = false
@@ -116,6 +118,7 @@ final class PictureInPictureController {
 
     isolated deinit {
         transitionTimeoutTask?.cancel()
+        returnCheck?.cancel()
         finishPendingRestore(restored: false)
         #if os(iOS)
         if let protectedDataObserver {
@@ -174,7 +177,10 @@ final class PictureInPictureController {
     @discardableResult
     func start() -> Bool {
         guard !isInvalidated, isEligibleForSession, state == .inline else { return false }
+        returnCheck?.cancel()
+        returnCheck = nil
         pendingStopOnDidStart = false
+        staysFloatingUntilLeave = true
         isPaused = false
         // Claim the audio session before asking AVKit to start so the session is ready even when
         // automatic PiP is turned off in Settings.
@@ -241,10 +247,58 @@ final class PictureInPictureController {
         #endif
     }
 
+    /// How long after coming back to look again (`returnedToApp(fromBackground:)`): longer than
+    /// AVKit's own closing animation (about 0.55 s), so a working stop isn't requested twice.
+    var returnCheckDelay: Duration = .seconds(1)
+
+    /// Casement came to the front: end PiP so the full session isn't left empty behind the
+    /// floating window. Manual PiP started from the session panel stays floating across incidental
+    /// activations (like Control Center) until the person leaves Casement and comes back. Because
+    /// iOS can ignore a stop while the app is still animating open, returns from the background
+    /// check once more after `returnCheckDelay`.
+    func returnedToApp(fromBackground: Bool) {
+        guard !isInvalidated else { return }
+        guard fromBackground || !staysFloatingUntilLeave else { return }
+        stop(reason: "back in the app")
+        returnCheck?.cancel()
+        returnCheck = nil
+        guard fromBackground else { return }
+        #if os(iOS)
+        let shouldRecheck = state != .inline || eligibility.canAutoStart || (pipController?.isPictureInPictureActive ?? false)
+        #else
+        let shouldRecheck = state != .inline || eligibility.canAutoStart
+        #endif
+        guard shouldRecheck else { return }
+        let delay = returnCheckDelay
+        returnCheck = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !self.isInvalidated else { return }
+            self.returnCheck = nil
+            if self.isActiveOrStarting {
+                self.stop(reason: "still floating back in the app")
+                return
+            }
+            #if os(iOS)
+            if let pipController = self.pipController, pipController.isPictureInPictureActive {
+                self.log.info("PiP still floating back in the app; stopping again")
+                pipController.stopPictureInPicture()
+            }
+            #endif
+        }
+    }
+
+    /// Casement went to the background, where the picture should float until the person returns.
+    func leftApp() {
+        returnCheck?.cancel()
+        returnCheck = nil
+        staysFloatingUntilLeave = false
+    }
+
     /// Tears down AVKit and releases the audio-session claim when the session ends or disappears.
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        leftApp()
         transitionTimeoutTask?.cancel()
         transitionTimeoutTask = nil
         transitionGeneration &+= 1
@@ -435,6 +489,9 @@ final class PictureInPictureController {
         guard generation == transitionGeneration else { return }
         transitionTimeoutTask?.cancel()
         transitionTimeoutTask = nil
+        returnCheck?.cancel()
+        returnCheck = nil
+        staysFloatingUntilLeave = false
         transitionGeneration &+= 1
         state = .inline
         isPaused = false
@@ -448,6 +505,9 @@ final class PictureInPictureController {
         guard generation == transitionGeneration else { return }
         transitionTimeoutTask?.cancel()
         transitionTimeoutTask = nil
+        returnCheck?.cancel()
+        returnCheck = nil
+        staysFloatingUntilLeave = false
         transitionGeneration &+= 1
         state = .inline
         isPaused = false

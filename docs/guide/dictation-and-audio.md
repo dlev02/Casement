@@ -54,7 +54,8 @@ no host dictation engines and exposes no saved-password action.
   PC that types long text because another app holds its clipboard undoes that with Ctrl Z too)
   and puts it back in review to fix and send again (`.tookBack` haptic). Undo is dimmed, with the
   reason as its hint, after Send + Return, once anything else reached the computer, and in every
-  other phase. Checked against the PC synthetic host's input log: "Hi there" then Undo arrived as
+  other phase. When dictation goes idle, the panel stops accepting taps immediately and closes
+  without a removal animation so touches reach the computer again. Checked against the PC synthetic host's input log: "Hi there" then Undo arrived as
   8 Backspaces; a 41-character text was pasted (Ctrl V) and undone with Ctrl Z; after Send +
   Return Undo was dimmed. `DictationUndoTests` pins the rule. "On this iPad" runs `SpeechAnalyzer` (`LiveTranscriber`,
   downloads the locale model via `AssetInventory`); "On the Mac (MacWhisper)" streams 16 kHz PCM16

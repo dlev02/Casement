@@ -1,14 +1,17 @@
 import AppKit
 
 extension SearchShortcut {
+    private nonisolated static let skydiveBundleIDs = ["com.openai.sky.dive", "com.openai.sky.dive.agent"]
+
     /// Skydive stores its launcher binding in the Tinysky preferences domain. Only override
-    /// the Raycast fallback for a running launcher with an explicit matching binding.
+    /// the Raycast fallback for a running launcher (main app or background helper) with an
+    /// explicit matching binding.
     private nonisolated static func skydiveOwnsCommandSpace() -> Bool {
         struct Binding: Decodable {
             let keyCode: UInt16
             let modifiers: UInt64
         }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty,
+        guard skydiveBundleIDs.contains(where: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }),
               let data = UserDefaults(suiteName: "com.openai.Tinysky")?.data(forKey: "skydive.launcherShortcut"),
               let binding = try? JSONDecoder().decode(Binding.self, from: data) else { return false }
         return binding.keyCode == 0x31 && binding.modifiers == CGEventFlags.maskCommand.rawValue

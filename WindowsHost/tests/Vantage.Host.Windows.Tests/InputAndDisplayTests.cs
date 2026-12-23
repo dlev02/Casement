@@ -30,6 +30,56 @@ public class TouchSnapshotTests
         Assert.False(split);
         Assert.Equal(snapshot[0], plan[0]);
     }
+
+    /// <summary>A gesture stays where its first finger landed; an older helper gets a tap as a click and never a drag.</summary>
+    [Fact]
+    public void AGestureKeepsTheRouteItsFirstFingerChose()
+    {
+        var local = new Recorder();
+        List<TouchPoint[]> helper = [];
+        List<InputAction[]> clicks = [];
+        var takesTouch = true;
+        using var routed = new RoutedTouchInjector(local, (x, _) => x >= 100, () => takesTouch,
+                                                   fingers => { helper.Add(fingers.ToArray()); return true; },
+                                                   actions => clicks.Add(actions.ToArray()));
+
+        Assert.True(routed.SendTouch([new(0, TouchPhase.Down, 200, 5)]));  // lands on an administrator app
+        Assert.True(routed.SendTouch([new(0, TouchPhase.Move, 10, 5)]));   // and leaves it
+        Assert.False(routed.SendTouch([new(0, TouchPhase.Up, 10, 5)]));
+        Assert.Equal(3, helper.Count);
+        Assert.Empty(local.Frames);
+
+        Assert.True(routed.SendTouch([new(0, TouchPhase.Down, 10, 5)]));
+        Assert.True(routed.SendTouch([new(0, TouchPhase.Move, 200, 5)]));
+        routed.CancelAll();
+        Assert.Equal(2, local.Frames.Count);
+        Assert.Equal(3, helper.Count);
+
+        takesTouch = false;
+        routed.SendTouch([new(0, TouchPhase.Down, 200, 5)]);
+        Assert.False(routed.SendTouch([new(0, TouchPhase.Up, 203, 5)]));
+        Assert.Equal([InputAction.MoveTo(200, 5), InputAction.MouseButtonAt(MouseButton.Left, true, 200, 5),
+                      InputAction.MouseButtonAt(MouseButton.Left, false, 200, 5)], Assert.Single(clicks));
+        routed.SendTouch([new(0, TouchPhase.Down, 200, 5)]);
+        routed.SendTouch([new(0, TouchPhase.Move, 300, 5)]);
+        routed.SendTouch([new(0, TouchPhase.Up, 200, 5)]);
+        Assert.Single(clicks);
+        Assert.Equal(3, helper.Count);
+    }
+
+    private sealed class Recorder : ITouchInjector
+    {
+        public List<TouchPoint[]> Frames { get; } = [];
+        public bool IsAvailable => true;
+        public bool SendTouch(ReadOnlySpan<TouchPoint> contacts)
+        {
+            Frames.Add(contacts.ToArray());
+            foreach (var contact in contacts) if (contact.Phase is TouchPhase.Down or TouchPhase.Move) return true;
+            return false;
+        }
+        public void CancelAll() { }
+        public void Dispose() { }
+    }
 }
 
 public class AbsoluteCoordinatesTests

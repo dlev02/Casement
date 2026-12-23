@@ -804,6 +804,7 @@ final class ScreenSessionModel {
     /// `holdForBackground()` / `suspend()` exactly once.
     func leave(beginBackgroundTime: ((_ expired: @escaping @MainActor @Sendable () -> Void) -> (end: () -> Void, remaining: () -> Duration?)?)? = nil) {
         isInBackground = true
+        pictureInPicture.leftApp()
         backgroundedAt = ContinuousClock.now
         didEnterBackgroundFallback = false
         activeBeginBackgroundTime = beginBackgroundTime
@@ -970,6 +971,7 @@ final class ScreenSessionModel {
     /// from the floating window's own buttons, and until it ends the picture is in that window and
     /// the session behind it is empty.
     func resume() {
+        let isReturning = isInBackground
         isInBackground = false
         backgroundedAt = nil
         didEnterBackgroundFallback = false
@@ -983,13 +985,16 @@ final class ScreenSessionModel {
         holdLimit = nil
         endBackgroundTime?()
         endBackgroundTime = nil
-        pictureInPicture.stop(reason: "app in front")
-        macAudio.setPlaybackPaused(false)
-        if isPiPStreamPaused {
-            isPiPStreamPaused = false
-            if session.state == .connected, !session.isHeldInBackground {
-                session.send(.streamPause(StreamPause(paused: false)))
-                session.send(.requestKeyframe)
+        let wasFloating = pictureInPicture.isActiveOrStarting
+        pictureInPicture.returnedToApp(fromBackground: isReturning)
+        if !pictureInPicture.isActiveOrStarting {
+            macAudio.setPlaybackPaused(false)
+            if isPiPStreamPaused {
+                isPiPStreamPaused = false
+                if session.state == .connected, !session.isHeldInBackground {
+                    session.send(.streamPause(StreamPause(paused: false)))
+                    session.send(.requestKeyframe)
+                }
             }
         }
         #if os(iOS)
@@ -997,7 +1002,7 @@ final class ScreenSessionModel {
         offerClipboardIfDue()
         #endif
         if session.resumeFromHold() { return }
-        session.retryNow()
+        if !pictureInPicture.isActiveOrStarting || !wasFloating { session.retryNow() }
     }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the

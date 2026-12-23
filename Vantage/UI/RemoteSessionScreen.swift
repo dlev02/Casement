@@ -493,7 +493,7 @@ struct RemoteSessionLayout: View {
                 dictationPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(24)
-                    .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
+                    .animation(dictationAnimation, value: model.dictation.isActive)
             }
             #else
             #if os(iOS)
@@ -943,11 +943,19 @@ struct RemoteSessionLayout: View {
     /// computer's screen visible.
     private var floatingControls: some View {
         GeometryReader { geometry in
-            VStack(alignment: toolbarAlignment.horizontal, spacing: 12) {
-                if !toolbarDock.isTop { clipboardOffer }
-                if !toolbarDock.isTop { dictationPanel }
-                if !toolbarDock.isTop { appKeysRow }
-                if !model.areControlsHidden && !stripStepsAsideForKeyboard {
+            // Only visible controls contribute spacing. The dictation wrapper stays mounted.
+            let showsStrip = !model.areControlsHidden && !stripStepsAsideForKeyboard
+            let hasCardBase = showsStrip || showsFloatingAppKeys
+            let appKeysGap: CGFloat = showsFloatingAppKeys && showsStrip ? 12 : 0
+            let panelGap: CGFloat = model.dictation.isActive && hasCardBase ? 12 : 0
+            let clipboardGap: CGFloat = showsClipboardOffer && (hasCardBase || model.dictation.isActive) ? 12 : 0
+            VStack(alignment: toolbarAlignment.horizontal, spacing: 0) {
+                if !toolbarDock.isTop {
+                    clipboardOffer.padding(.bottom, clipboardGap)
+                    dictationPanel.padding(.bottom, panelGap)
+                    appKeysRow.padding(.bottom, appKeysGap)
+                }
+                if showsStrip {
                     controlStrip
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
                             if toolbarOffset == .zero { toolbarFrame = frame }
@@ -968,14 +976,16 @@ struct RemoteSessionLayout: View {
                                               predicted: value.predictedEndTranslation, in: geometry.size)
                             })
                 }
-                if toolbarDock.isTop { appKeysRow }
-                if toolbarDock.isTop { dictationPanel }
-                if toolbarDock.isTop { clipboardOffer }
+                if toolbarDock.isTop {
+                    appKeysRow.padding(.top, appKeysGap)
+                    dictationPanel.padding(.top, panelGap)
+                    clipboardOffer.padding(.top, clipboardGap)
+                }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
                 if toolbarOffset == .zero { topControlsFrame = frame }
             }
-            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
+            .animation(dictationAnimation, value: model.dictation.isActive)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: showsFloatingAppKeys)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: stripStepsAsideForKeyboard)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toolbarAlignment)
@@ -1429,6 +1439,11 @@ struct RemoteSessionLayout: View {
             .accessibilityHidden(true)
     }
 
+    private var showsClipboardOffer: Bool {
+        model.clipboardOffer.value != nil && !model.isShowingSessionPanel && !model.dictation.isActive
+            && model.clipboardUnavailableReason(.pasteFromDevice) == nil
+    }
+
     /// "Send Link to Mac", by the strip, when the app came back with something new copied.
     @ViewBuilder private var clipboardOffer: some View {
         if let kind = model.clipboardOffer.value, !model.isShowingSessionPanel, !model.dictation.isActive,
@@ -1444,6 +1459,7 @@ struct RemoteSessionLayout: View {
         }
     }
     #else
+    private var showsClipboardOffer: Bool { false }
     @ViewBuilder private var clipboardOffer: some View { EmptyView() }
     private var showsSessionSheet: Bool { false }
     #endif
@@ -1538,7 +1554,7 @@ struct RemoteSessionLayout: View {
                 .frame(maxWidth: 520)
                 .frame(width: layout.picture.width, height: layout.picture.height, alignment: .bottom)
                 .padding(.bottom, 12)
-                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
+                .animation(dictationAnimation, value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform,
                          besidePicture: lifted?.picture.width,
                          showSystemKeyboard: $wantsKeyboard,
@@ -1615,10 +1631,10 @@ struct RemoteSessionLayout: View {
     /// puts on the desk, filling the screen, with dictation's panel over it. A hardware keyboard
     /// types on the computer too.
     private var inputOnlyDeck: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: model.dictation.isActive ? 12 : 0) {
             dictationPanel
                 .frame(maxWidth: 520)
-                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15), value: model.dictation.isActive)
+                .animation(dictationAnimation, value: model.dictation.isActive)
             TabletopDeck(input: model.input, stickyModifiers: $model.stickyModifiers, host: model.hostPlatform, takesHardwareKeyboard: true,
                          fillsScreen: true, floatsControls: model.isInputOnly && toolbarCollapsed,
                          headerInsets: deckHeaderInsets, modeKey: model.isInputOnly ? TabletopDeckMode.defaultsKey : ExternalDisplay.deckKey,
@@ -1697,24 +1713,42 @@ struct RemoteSessionLayout: View {
 
     // MARK: Dictation
 
-    @ViewBuilder private var dictationPanel: some View {
-        if model.dictation.isActive {
-            DictationPanel(dictation: model.dictation,
-                           isTypingBlocked: session.hostStatus?.isSecureInputActive == true,
-                           undo: model.sentDictation, route: model.dictationRoute, host: host,
-                           onCopy: { text in
-                               Self.copyToClipboard(text)
-                               model.dictationCopied(text)
-                           },
-                           onShowHistory: { model.showDictationHistory() },
-                           onMicrophone: { model.dictationPressed(.toggle) },
-                           onUndo: {
-                               Haptics.play(.tookBack)
-                               model.undoDictation()
-                           },
-                           onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) },
-                           editorFocused: $transcriptFocused)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: toolbarDock.isTop ? .top : .bottom)))
+    private var dictationAnimation: Animation? {
+        guard model.dictation.isActive else { return nil }
+        return reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.15)
+    }
+
+    private var dictationPanel: some View {
+        // Keep the hit-test boundary alive even if SwiftUI retains the outgoing glass panel.
+        ZStack {
+            if model.dictation.isActive {
+                DictationPanel(dictation: model.dictation,
+                               isTypingBlocked: session.hostStatus?.isSecureInputActive == true,
+                               undo: model.sentDictation, route: model.dictationRoute, host: host,
+                               onCopy: { text in
+                                   Self.copyToClipboard(text)
+                                   model.dictationCopied(text)
+                               },
+                               onShowHistory: { model.showDictationHistory() },
+                               onMicrophone: { model.dictationPressed(.toggle) },
+                               onUndo: {
+                                   Haptics.play(.tookBack)
+                                   model.undoDictation()
+                               },
+                               onLanguageChanged: { model.dictation.languageChanged(route: model.dictationRoute) },
+                               editorFocused: $transcriptFocused)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: toolbarDock.isTop ? .top : .bottom)),
+                        removal: .identity
+                    ))
+            }
+        }
+        .allowsHitTesting(model.dictation.isActive)
+        .transaction { transaction in
+            if !model.dictation.isActive {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
         }
     }
 

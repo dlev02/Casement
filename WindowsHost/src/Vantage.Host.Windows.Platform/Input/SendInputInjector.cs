@@ -89,8 +89,16 @@ public sealed class SendInputInjector(ILogger logger, HelperClient? helper = nul
             pressed = true;
             break;
         }
-        if (!pressed) return;
+        if (pressed) PressAimedAt(target);
+    }
 
+    /// <summary>
+    /// A press (a click, a key, a finger landing) is aimed at <paramref name="target"/>, or at an
+    /// ordinary window when null: from here on input takes the helper or not, and the device hears
+    /// which app is out of reach. True when the helper should inject it.
+    /// </summary>
+    private bool PressAimedAt(ElevatedWindow? target)
+    {
         // Moves, scrolls and releases leave the state as it was; a press decides it.
         var helperCovers = helper?.IsConnected == true;
         _elevatedTarget = target is not null && helperCovers;
@@ -100,14 +108,26 @@ public sealed class SendInputInjector(ILogger logger, HelperClient? helper = nul
             _blockedApp = blocked;
             BlockedAppChanged?.Invoke(blocked);
         }
-        if (target is null || helperCovers) return;
+        if (target is null || helperCovers) return _elevatedTarget;
 
         var now = Environment.TickCount64;
-        if (target.Handle == _lastElevatedWindow && now - _lastElevatedReport < 60_000) return;
+        if (target.Handle == _lastElevatedWindow && now - _lastElevatedReport < 60_000) return false;
         _lastElevatedWindow = target.Handle;
         _lastElevatedReport = now;
         logger.LogWarning("input to {Window} was dropped: it runs as administrator and Casement Host doesn't", target.Name);
         ElevatedWindowBlocked?.Invoke(target);
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a finger landing at this pixel needs the helper, by the rules a click follows (the
+    /// secure desktop has the input, or the window there runs as administrator), reporting an app
+    /// that's out of reach the same way. Called on the input thread.
+    /// </summary>
+    internal bool FingerNeedsHelper(int x, int y)
+    {
+        if (helper?.IsSecureDesktopUp == true) return true;
+        return !ElevatedWindows.ThisProcessIsElevated && PressAimedAt(ElevatedWindows.At(x, y));
     }
 
     /// <summary>A 1-pixel relative move right and back (wakes a sleeping display; the pointer ends where it was).</summary>

@@ -71,7 +71,10 @@ struct DictationPanel: View {
         .padding(.vertical, compactReview ? 8 : 16)
         .frame(maxWidth: compactReview ? 800 : 520, alignment: .leading)
         .platformGlass(in: .rect(cornerRadius: 28))
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25), value: dictation.phase)
+        .animation(dictation.isActive ? (reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.25)) : nil,
+                   value: dictation.phase)
+        .disabled(!dictation.isActive)
+        .onDisappear { isChoosingLanguage = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dictation")
         .accessibilityIdentifier("dictation.panel")
@@ -101,7 +104,9 @@ struct DictationPanel: View {
                     .lineLimit(1)
             }
             if savesHistory {
-                Button(action: onShowHistory) {
+                Button {
+                    if dictation.isActive { onShowHistory() }
+                } label: {
                     Image(systemName: "clock")
                         .font(.body)
                         .frame(width: 30, height: 30)
@@ -329,6 +334,7 @@ struct DictationPanel: View {
     private func buttonRow(spacing: CGFloat, labeledSend: Bool) -> some View {
         HStack(spacing: spacing) {
             RoundButton(title: dictation.isSent ? "Close" : "Cancel", symbol: "xmark") {
+                guard dictation.isActive else { return }
                 if dictation.isSent { dictation.closeSent() } else { dictation.cancel() }
             }
             .keyboardShortcut(.cancelAction)
@@ -338,6 +344,7 @@ struct DictationPanel: View {
             Spacer(minLength: 0)
             if case .failed(let failure) = dictation.phase, failure.opensSettings {
                 Button("Open Settings") {
+                    guard dictation.isActive else { return }
                     if let url = failure.settings?.url { openURL(url) }
                     dictation.cancel()
                 }
@@ -350,14 +357,12 @@ struct DictationPanel: View {
                         PillButton(title: "Copy", isProminent: true) {
                             Label("Copy", systemImage: "doc.on.doc")
                         } action: {
-                            onCopy(dictation.text)
-                            dictation.cancel()
+                            copyText()
                         }
                         .disabled(dictation.text.isEmpty)
                     } else {
                         RoundButton(title: "Copy", symbol: "doc.on.doc", isProminent: true) {
-                            onCopy(dictation.text)
-                            dictation.cancel()
+                            copyText()
                         }
                         .disabled(dictation.text.isEmpty)
                     }
@@ -411,6 +416,12 @@ struct DictationPanel: View {
         .accessibilityIdentifier("dictation.send")
     }
 
+    private func copyText() {
+        guard dictation.isActive, !dictation.text.isEmpty else { return }
+        onCopy(dictation.text)
+        dictation.cancel()
+    }
+
     private var isFailedWithText: Bool {
         if case .failed = dictation.phase { !dictation.text.isEmpty } else { false }
     }
@@ -432,20 +443,21 @@ struct DictationPanel: View {
         }
         return RoundButton(title: title, symbol: symbol, level: phase == .listening && !reduceMotion ? dictation.level : nil,
                            isActive: phase == .listening) {
-            switch phase {
+            switch dictation.phase {
             case .listening: dictation.pause()
             case .paused: dictation.resume()
-            default: onMicrophone()
+            case .review, .failed, .sent: onMicrophone()
+            case .idle, .preparing, .transcribing: break
             }
         }
-        .disabled(phase == .transcribing || isPreparing)
+        .disabled(phase == .idle || phase == .transcribing || isPreparing)
         .accessibilityValue(phase == .listening ? "Listening" : phase == .paused ? "Muted" : "")
         .accessibilityIdentifier(phase == .listening ? "dictation.pause" : phase == .paused ? "dictation.resume" : "dictation.microphone")
     }
 
     private var languageButton: some View {
         Button {
-            isChoosingLanguage = true
+            if dictation.isActive { isChoosingLanguage = true }
         } label: {
             Text(badge)
                 .font(.subheadline.weight(.semibold))
@@ -462,10 +474,15 @@ struct DictationPanel: View {
         .accessibilityValue(DictationLanguage.name(of: DictationLanguage.locale.identifier))
         .accessibilityIdentifier("dictation.language")
         .help("Language")
-        .popover(isPresented: $isChoosingLanguage) {
+        .popover(isPresented: Binding(
+            get: { dictation.isActive && isChoosingLanguage },
+            set: { isChoosingLanguage = $0 }
+        )) {
             DictationLanguagePicker(route: dictation.phase == .idle || dictation.isSent ? route : dictation.route,
-                                    host: host, selection: $languageIdentifier) {
+                                    host: host, selection: languageIdentifier) { identifier in
                 isChoosingLanguage = false
+                guard dictation.isActive else { return }
+                languageIdentifier = identifier
                 onLanguageChanged()
             }
             #if os(iOS)
@@ -483,7 +500,7 @@ struct DictationPanel: View {
     /// pressed after it, something else has gone to the computer since, or nothing was sent.
     private var undoButton: some View {
         let possible = dictation.isSent && undo?.method != nil
-        return RoundButton(title: "Undo", symbol: "arrow.uturn.backward") { onUndo() }
+        return RoundButton(title: "Undo", symbol: "arrow.uturn.backward") { if dictation.isSent { onUndo() } }
             .disabled(!possible)
             .accessibilityHint(undoHint)
             .accessibilityIdentifier("dictation.undo")
@@ -585,8 +602,8 @@ private struct PillButton<LabelContent: View>: View {
 private struct DictationLanguagePicker: View {
     let route: DictationRoute
     let host: HostNoun
-    @Binding var selection: String
-    let onChosen: () -> Void
+    let selection: String
+    let onChosen: (String) -> Void
 
     @State private var choices: [String]?
     @State private var showsAll = false
@@ -665,8 +682,7 @@ private struct DictationLanguagePicker: View {
     private func row(_ identifier: String?) -> some View {
         let isChosen = identifier.map { !selection.isEmpty && Self.sameLanguage($0, selection) } ?? selection.isEmpty
         return Button {
-            selection = identifier ?? ""
-            onChosen()
+            onChosen(identifier ?? "")
         } label: {
             HStack {
                 if let identifier {

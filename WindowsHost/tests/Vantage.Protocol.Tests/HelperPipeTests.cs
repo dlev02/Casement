@@ -1,5 +1,6 @@
 using Vantage.Protocol.DesktopHelper;
 using Vantage.Protocol.Input;
+using Vantage.Protocol.Messages;
 using Xunit;
 
 namespace Vantage.Protocol.Tests;
@@ -26,6 +27,8 @@ public sealed class HelperPipeTests
                 InputAction.KeyScan(0x1D, extended: true, isDown: false),
                 InputAction.UnicodeUnit('é', isDown: true),
             ]),
+            new HelperTouch([new TouchPoint(3, TouchPhase.Down, -40, 900), new TouchPoint(0, TouchPhase.Cancel, 7, 8)]),
+            new HelperTouch([]),
             new HelperDesktop(HelperDesktopKind.Secure),
             new HelperFrame(4, 2, 123_456_789, [new HelperFrameStrip(1, 1, 2, 1, [1, 2, 3, 4, 5, 6, 7, 8])], IsLastPart: false),
             new HelperCaptureStopped("access lost"),

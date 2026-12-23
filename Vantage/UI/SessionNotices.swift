@@ -297,7 +297,7 @@ struct LiveMicPill: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Circle()
                 .fill(levelColor)
                 .frame(width: 8, height: 8)
@@ -305,7 +305,7 @@ struct LiveMicPill: View {
 
             if liveMic.state == .live {
                 LiveMicLevelMeter(level: liveMic.isMuted ? 0 : liveMic.level)
-                    .frame(width: 24, height: 14)
+                    .frame(width: 22, height: 14)
                     .accessibilityHidden(true)
             } else {
                 ProgressView()
@@ -321,24 +321,31 @@ struct LiveMicPill: View {
                 liveMic.toggleMute()
             } label: {
                 Image(systemName: liveMic.isMuted ? "mic.slash.fill" : "mic.fill")
-                    .frame(width: 26, height: 26)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 20, height: 20)
             }
             .buttonStyle(.onCard)
             .buttonBorderShape(.circle)
+            .controlSize(.small)
             .accessibilityLabel(liveMic.isMuted ? "Unmute Live Mic" : "Mute Live Mic")
             .accessibilityIdentifier("session.liveMic.mute")
 
-            Button("Stop") {
+            Button {
                 liveMic.stopByPerson()
+            } label: {
+                Text("Stop")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 20)
             }
             .buttonStyle(.onCardProminent)
+            .buttonBorderShape(.capsule)
             .controlSize(.small)
             .accessibilityLabel("Stop Live Mic")
             .accessibilityIdentifier("session.liveMic.stop")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .padding(.vertical, 6)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
         .platformGlass(in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.liveMic.pill")
