@@ -187,6 +187,51 @@ import VantageCore
         #expect(controller.state == .live)
     }
 
+    @Test func unlockRestartsMutedWithoutAChangeOfListener() async throws {
+        let controller = makeAutomatic(StubCapture())
+        let ready = LiveMicStatus(state: .ready, hostListening: true)
+        controller.handle(ready)
+        try await goLive(controller)
+        controller.setMuted(true)
+        controller.canStartAutomatically = { false }
+        controller.handle(LiveMicStatus(state: .unavailable, streamID: controller.currentStreamID))
+        #expect(!controller.isActive)
+        controller.canStartAutomatically = { true }
+        controller.startAutomaticallyIfNeeded()
+        #expect(!controller.isActive)
+        controller.handle(ready)
+        try await goLive(controller)
+        #expect(controller.isMuted && controller.startedAutomatically)
+        controller.stopByPerson()
+        controller.handle(ready)
+        #expect(!controller.isActive)
+        controller.start()
+        try await goLive(controller)
+        #expect(!controller.isMuted)
+        controller.stop()
+    }
+
+    @Test func automaticReturnKeepsMuteThroughBackgroundAndReconnect() async throws {
+        let controller = makeAutomatic(StubCapture())
+        let ready = LiveMicStatus(state: .ready, hostListening: true)
+        controller.handle(ready)
+        try await goLive(controller)
+        controller.toggleMute()
+        controller.canStartAutomatically = { false }
+        controller.stopForBackgroundOrLock()
+        controller.handle(ready)
+        #expect(!controller.isActive)
+        controller.canStartAutomatically = { true }
+        controller.startAutomaticallyIfNeeded()
+        try await goLive(controller)
+        #expect(controller.isMuted)
+        controller.connectionLost()
+        controller.handle(ready)
+        try await goLive(controller)
+        #expect(controller.isMuted)
+        controller.stop()
+    }
+
     @Test func startsAndStopsWithTheAppListeningOnTheHost() async throws {
         let controller = makeAutomatic(StubCapture())
         controller.handle(LiveMicStatus(state: .ready)) // an older host, or a PC, doesn't say

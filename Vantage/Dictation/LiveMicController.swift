@@ -198,7 +198,8 @@ final class LiveMicController {
         nextSequence = 0
         consecutiveSendFailures = 0
         uplinkQueue.flush()
-        isMuted = false
+        // Only an explicit Start opens a new stream unmuted. A temporary stop must not undo Mute.
+        if !automatically { isMuted = false }
         level = 0
         startedAt = nil
         startedAutomatically = automatically
@@ -279,7 +280,6 @@ final class LiveMicController {
         }
 
         currentStreamID = nil
-        isMuted = false
         level = 0
         startedAt = nil
         startedAutomatically = false

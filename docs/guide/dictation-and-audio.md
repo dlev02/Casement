@@ -314,7 +314,9 @@ no host dictation engines and exposes no saved-password action.
   installed driver). A stop counts after 0.5 s, for apps that reopen their input. The client starts
   Live Mic on true and stops it on false only if it started it; Stop, or a refusal other than busy,
   holds until the next false (`suppressedForCurrentListeningBurst`, kept through a reconnect); a
-  denied microphone never starts or shows a notice. **Switch Default Input While Connected** (Mac host
+  denied microphone never starts or shows a notice. On Mac unlock the host sends the current Live Mic
+  status again, even when the same app kept listening. Automatic restarts in the same session keep
+  the person's mute choice. An explicit Start begins unmuted. **Switch Default Input While Connected** (Mac host
   Settings → Dictation, `liveMic.autoSwitchDefaultInput`, off): `DefaultInputSwitch` saves the current
   input's UID (`liveMic.previousDefaultInputUID`), switches once per connection, and restores it when
   the last such session ends, the switch goes off, the driver is uninstalled, the host quits, or at

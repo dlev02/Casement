@@ -1527,6 +1527,10 @@ actor HostSession {
             case .sendStatus(var status):
                 if windowSession != nil { status.isWindowPaused = windowPaused }
                 channel.sendDetached(.hostStatus(status))
+            case .refreshLiveMicStatus:
+                if clientTakesLiveMic, windowSession == nil, !isInputOnly, let liveMic = env.liveMic {
+                    channel.sendDetached(.liveMicStatus(liveMic.status(for: ObjectIdentifier(self))))
+                }
             case .wakeDisplay(let reason):
                 if windowSession == nil { power.wakeDisplay(reason: reason, minimumInterval: .zero) }
             case .sleepDisplay:
