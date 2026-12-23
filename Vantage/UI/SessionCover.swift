@@ -21,8 +21,9 @@ extension View {
     /// `offersExternalDisplay`: the session can show the computer on a connected display (a screen
     /// session, not Trackpad & Keyboard).
     func sessionCover<Item: Identifiable, Content: View>(item: Binding<Item?>, offersExternalDisplay: Bool = true,
+                                                         sessionKind: VisibleSessionCover.SessionKind = .screen,
                                                          @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        background(SessionCoverPresenter(item: item, offersExternalDisplay: offersExternalDisplay, content: content))
+        background(SessionCoverPresenter(item: item, offersExternalDisplay: offersExternalDisplay, sessionKind: sessionKind, content: content))
     }
 }
 
@@ -171,14 +172,40 @@ struct SessionCoverRoot<Content: View>: View {
 /// is back and presents the new choice.
 @MainActor
 enum VisibleSessionCover {
+    enum SessionKind: Equatable, Sendable {
+        case screen
+        case window
+        case trackpad
+    }
+
     fileprivate static var close: (() -> Void)?
     fileprivate static var reopen: (() -> Void)?
     fileprivate static weak var owner: UIViewController?
     /// The computer whose session is on screen (nil when none is): a pairing link's sheet says
     /// whether pairing ends it.
     fileprivate(set) static var deviceID: UUID?
+    /// Kind of session currently presented by this cover.
+    fileprivate(set) static var sessionKind: SessionKind?
+    /// In-place App Mode switcher owned by the active desktop `ScreenSessionModel`.
+    /// Returns `true` if accepted, `false` if incompatible (caller should replace the cover).
+    private(set) static var switchAppMode: ((_ bundleID: String?, _ appName: String?) -> Bool)?
+    private static var appModeHandlerOwner: ObjectIdentifier?
+    /// Called when an App Mode handler is installed so any retained `PendingConnection` can be delivered.
+    static var onAppModeHandlerInstalled: (() -> Void)?
 
     static var isShowing: Bool { owner != nil }
+
+    static func setAppModeHandler(owner: ObjectIdentifier, _ handler: @escaping (_ bundleID: String?, _ appName: String?) -> Bool) {
+        appModeHandlerOwner = owner
+        switchAppMode = handler
+        onAppModeHandlerInstalled?()
+    }
+
+    static func clearAppModeHandler(owner: ObjectIdentifier) {
+        guard appModeHandlerOwner == owner else { return }
+        appModeHandlerOwner = nil
+        switchAppMode = nil
+    }
 
     static func closeForAnotherChoice() {
         close?()
@@ -195,6 +222,9 @@ enum VisibleSessionCover {
         reopen = nil
         owner = nil
         deviceID = nil
+        sessionKind = nil
+        appModeHandlerOwner = nil
+        switchAppMode = nil
     }
 }
 
@@ -213,6 +243,7 @@ extension EnvironmentValues {
 private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewControllerRepresentable {
     @Binding var item: Item?
     let offersExternalDisplay: Bool
+    let sessionKind: VisibleSessionCover.SessionKind
     let content: (Item) -> Content
 
     func makeUIViewController(context: Context) -> CoverAnchor {
@@ -234,6 +265,7 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
         let close = SessionCoverClose { [weak coordinator] in coordinator?.closeFromInside() }
         let root = item.map { SessionCoverRoot(content: content($0), scenePhase: coordinator.scenePhase, close: close) }
         coordinator.offersExternalDisplay = offersExternalDisplay
+        coordinator.sessionKind = sessionKind
         coordinator.show(root, id: item.map { AnyHashable($0.id) }, from: anchor)
     }
 
@@ -242,6 +274,7 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
     @MainActor final class Coordinator {
         var clearItem: ((AnyHashable) -> Void)?
         var offersExternalDisplay = false
+        var sessionKind: VisibleSessionCover.SessionKind = .screen
         /// The presented session's scene phase (one session at a time per cover).
         let scenePhase = CoverScenePhase()
         private var presented: (id: AnyHashable, controller: SessionHostingController<SessionCoverRoot<Content>>)?
@@ -360,6 +393,7 @@ private struct SessionCoverPresenter<Item: Identifiable, Content: View>: UIViewC
             presented = (id, controller)
             VisibleSessionCover.owner = controller
             VisibleSessionCover.deviceID = id.base as? UUID
+            VisibleSessionCover.sessionKind = sessionKind
             VisibleSessionCover.close = { [weak self] in self?.closeFromInside() }
             VisibleSessionCover.reopen = { [weak self] in self?.reopen() }
         }

@@ -33,6 +33,14 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     #endif
     /// Where the picture goes and what the keyboard leaves in sight.
     var pictureLayout = PictureLayout()
+    /// Normalized `[0, 1] × [0, 1]` region to focus on (Prompt Loupe, manual zoom, or App Mode).
+    var pictureFocusRect: CGRect? = nil
+    /// Explicit local selection mode for Zoom to Area; consumes all input locally.
+    var isSelectingManualFocus = false
+    /// Non-nil while choosing a manual focus spot; receives the tapped display coordinate.
+    var onManualFocusTap: ((CGPoint) -> Void)?
+    /// Reports active gesture state so Prompt Loupe avoids auto-zooming under an active touch/drag.
+    var onGestureActiveChange: ((Bool) -> Void)?
     /// Frozen for Select Text, which sits over it.
     var isFrozen = false
     /// ⌃⌥⌘S from a hardware keyboard; nil sends it to the computer.
@@ -62,6 +70,10 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.syncTrafficLightsBubbleState(trafficLightsBubble)
         #endif
         view.pictureLayout = pictureLayout
+        view.input.pictureFocusRect = pictureFocusRect
+        view.onManualFocusTap = onManualFocusTap
+        view.isSelectingManualFocus = isSelectingManualFocus
+        view.onGestureActiveChange = onGestureActiveChange
         view.onSelectTextShortcut = onSelectTextShortcut
         view.isFrozen = isFrozen
     }

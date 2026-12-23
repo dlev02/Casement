@@ -1,13 +1,20 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+// Mac-only observers use the live WindowServer. The SwiftPM checks exercise their rules in isolation.
+let windowObservers = ["StageManagerPreferences.swift", "PromptWatch.swift"]
+
 // Host-independent client regression tests; the shipping apps remain Xcode targets.
 let package = Package(
     name: "VantageChecks",
     platforms: [.macOS(.v26)],
     dependencies: [.package(path: "Packages/VantageCore")],
     targets: [
-        .target(name: "VantageClientLogic", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
+        .target(name: "VantageShared", path: "Shared",
+                exclude: ["ConnectToRecentMacIntent.swift", "ConnectWidgetView.swift", "MacEntity.swift",
+                          "MacAppIcon.swift", "PinnedMacAppEntity.swift", "WatchBridgeProtocol.swift"],
+                sources: ["DeviceCatalog.swift", "MacAppIconArtwork.swift", "PinnedAppsCatalog.swift"]),
+        .target(name: "VantageClientLogic", dependencies: [.product(name: "VantageCore", package: "VantageCore"), "VantageShared"],
                 path: "Vantage", exclude: ["Assets.xcassets", "en.lproj", "ContentView.swift", "VantageApp.swift", "UI",
                     "Input/RemoteInteractionView.swift", "Mac/MacWindowLaunch.swift",
                     "Model/DeviceStore.swift", "Net/TailscaleReachability.swift"],
@@ -19,7 +26,8 @@ let package = Package(
                     // The screen session model and what it drives (the picture, dictation, Type Password).
                     "Model/ScreenSessionModel.swift", "Model/TypePassword.swift", "Model/PasswordConfirmation.swift", "Model/OwnSystemPrompt.swift", "Model/StripActions.swift", "Video/VideoStreamView.swift", "Video/PictureCheck.swift", "Video/DisplayFrameRate.swift", "Video/PictureInPictureController.swift",
                     "Dictation/DictationController.swift", "Dictation/DictationRecording.swift", "Dictation/LiveMicController.swift", "Dictation/LiveTranscriber.swift", "Dictation/MicrophoneCapture.swift",
-                    "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift", "Model/SessionHandoff.swift", "Model/ConnectingStages.swift"],
+                    "Net/ScreenSharingPassword.swift", "Net/ScreenSharingLogIn.swift", "Model/LogInOffer.swift", "Mac/ThisMac.swift", "Model/SessionHandoff.swift", "Model/ConnectingStages.swift",
+                    "Model/PromptLoupe.swift", "Model/PinnedAppsStore.swift"],
                 swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The Mac host's session (`HostSession`) with the synthetic stand-ins it runs on in tests
         // (`SyntheticHostEnvironment`: pretend display, test pattern, chime), its encoder and
@@ -28,7 +36,8 @@ let package = Package(
         // session code the app ships.
         .target(name: "VantageHostSession", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost", exclude: ["en.lproj", "Assets.xcassets", "CasementHost.icon", "Info.plist", "VantageHost.entitlements",
-                          "VantageHost-VirtualHID.entitlements", "Engine/MacWindowSession.swift", "Input/WindowInputTarget.swift"],
+                          "VantageHost-VirtualHID.entitlements", "Engine/MacWindowSession.swift", "Input/WindowInputTarget.swift"]
+                    + windowObservers.map { "System/" + $0 },
                 sources: ["Engine/HostSession.swift", "Engine/HostSessionStats.swift", "Engine/ScreenHandoff.swift", "Engine/HostEnvironment.swift", "Engine/SyntheticHostEnvironment.swift", "Engine/SyntheticApps.swift", "Engine/CaptureLifecycle.swift", "Engine/VideoPacer.swift",
                           "Engine/SyntheticFrameSource.swift", "Engine/SyntheticWindowSession.swift",
                           "Engine/FrameSource.swift", "Engine/MonotonicClock.swift", "Engine/WindowSession.swift",
@@ -41,17 +50,17 @@ let package = Package(
         // Host keyboard sequencing and scroll momentum: the events the injector posts.
         .target(name: "VantageHostInput", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
                 path: "VantageHost/Input", exclude: ["WindowInputTarget.swift"], sources: ["KeyboardSequencer.swift", "ScrollMomentum.swift", "HIDKeyboardReport.swift", "TouchTimestampMapper.swift"]),
-        .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
+        .testTarget(name: "ClientSessionTests", dependencies: ["VantageClientLogic", "VantageHostSession", "VantageShared", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/ClientSessionTests"),
         // The Mac host's session over loopback with synthetic adapters: handshake, stream start,
         // display sleep and wake, a missing picture.
         .testTarget(name: "HostSessionTests", dependencies: ["VantageHostSession", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostSessionTests"),
         // Fill Windows' and text focus's rules: which windows, filling once, putting back.
-        .target(name: "VantageHostWindows", path: "VantageHost/System", sources: ["WindowRules.swift"]),
+        .target(name: "VantageHostWindows", path: "VantageHost/System", exclude: windowObservers, sources: ["WindowRules.swift"]),
         .testTarget(name: "HostWindowTests", dependencies: ["VantageHostWindows"], path: "Tests/HostWindowTests"),
         // The virtual display's shape: the device's exact aspect, the 2× floor, the mode list.
-        .target(name: "VantageHostDisplays", path: "VantageHost/System", sources: ["VirtualDisplayGeometry.swift", "VirtualDisplayOwnership.swift"]),
+        .target(name: "VantageHostDisplays", path: "VantageHost/System", exclude: windowObservers, sources: ["VirtualDisplayGeometry.swift", "VirtualDisplayOwnership.swift"]),
         .testTarget(name: "HostDisplayTests", dependencies: ["VantageHostDisplays"], path: "Tests/HostDisplayTests"),
         .testTarget(name: "HostInputTests", dependencies: ["VantageHostInput", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostInputTests"),
@@ -67,7 +76,7 @@ let package = Package(
         .testTarget(name: "HostUpdateTests", dependencies: ["VantageHostUpdates"], path: "Tests/HostUpdateTests"),
         // The host's pasteboard bridge (change polling, applying the client's clipboard).
         .target(name: "VantageHostClipboard", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
-                path: "VantageHost/System", sources: ["ClipboardBridge.swift"]),
+                path: "VantageHost/System", exclude: windowObservers, sources: ["ClipboardBridge.swift"]),
         .testTarget(name: "HostClipboardTests", dependencies: ["VantageHostClipboard", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostClipboardTests"),
         // Agents: the local MCP endpoint's security gate and both protocol eras, the policy that

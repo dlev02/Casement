@@ -209,13 +209,48 @@ nonisolated protocol HostApps: Sendable {
     func subscribe(_ holder: ObjectIdentifier, onChange: @escaping @Sendable ([RunningApp]) -> Void) async
     func unsubscribe(_ holder: ObjectIdentifier) async
     /// The icon's PNG (about 120 px), or nil when the id is no longer known.
-    func icon(_ iconID: String) async -> Data?
+    func icon(_ iconID: String, pixels: Int?) async -> Data?
+    func open(bundleID: String) async -> AppFocusState
     /// Activate (as a Dock click does), hide or quit the app, if it is still `bundleID`.
     func perform(_ action: AppAction, pid: Int32, bundleID: String?) async
 }
 
+extension HostApps {
+    nonisolated func icon(_ iconID: String) async -> Data? { await icon(iconID, pixels: nil) }
+}
+
+/// Window options and Open can both arrive before the first stream configuration.
+nonisolated struct HostAppSelection: Sendable {
+    private(set) var bundleID: String?
+    var launchDeadline: ContinuousClock.Instant?
+
+    mutating func select(_ id: String?) {
+        let next = id.flatMap { $0.isEmpty ? nil : $0 }
+        if next != bundleID { launchDeadline = nil }
+        bundleID = next
+    }
+
+    mutating func opened(_ state: AppFocusState) {
+        launchDeadline = state == .launching ? .now + .seconds(3) : nil
+    }
+}
+
+/// Only sent by a subscribed Mac desktop session. A new display replaces the previous one.
+nonisolated struct HostFocusRequest: Sendable {
+    var display: DisplayInfo
+    var reportPrompts: Bool
+    var forcePromptSnapshot = false
+    var forceAppSnapshot = false
+    var secureInput: Bool
+    var bundleID: String?
+    var onPrompts: @Sendable (PromptFocusSnapshot) -> Void
+    var onApp: @Sendable (AppFocusSnapshot) -> Void
+}
+
 /// Fill Windows, the front app's text focus, and visible traffic-light buttons, for the sessions that asked.
 nonisolated protocol HostWindowAssist: Sendable {
+    func setFocus(_ request: HostFocusRequest?, for holder: ObjectIdentifier) async
+    func appOpened(_ bundleID: String, state: AppFocusState, for holder: ObjectIdentifier) async
     /// This session's choices; `onTextFocus` hears focus moving into or out of a text field while
     /// it asked for that (and the current state when it starts asking).
     func set(_ options: WindowOptions, for holder: ObjectIdentifier, onTextFocus: @escaping @Sendable (Bool) -> Void) async

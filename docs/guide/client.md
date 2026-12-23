@@ -1000,3 +1000,56 @@ before showing a picture. A browser link opens directly in a browser and needs n
   doesn't look-scroll: Drew prefers the system menu to a scrolling popover. No Appearance setting
   there (windows are always glass), and the lock says Optic ID. The simulator can't take
   AXe/xcui input, so pinch mapping still needs a headset check.
+- **Prompt Loupe, Manual Focus, App Mode, and Pinned Apps** (iOS/iPadOS desktop sessions):
+  - **Prompt Loupe** (`PromptLoupe`, `PromptLoupeBar`) watches `promptFocus` snapshots and zooms
+    into permission or password prompts after a 300 ms settle (skipped while busy or dismissed, and
+    toggleable via Settings → Controls → Auto-Zoom Permission Prompts). It holds an 800 ms grace
+    window when a prompt clears so follow-up prompts reframe smoothly without zooming out and back
+    in. While zoomed, the control strip and `HostStatusBanner` step aside for a floating Liquid
+    Glass bar (capsule horizontally, rounded vertical panel at accessibility Dynamic Type sizes) with
+    **Fill Password** (`pressReturnOverride: false`, leaving `Always Allow` easy to tap),
+    **Fill & Return** (`pressReturnOverride: true`), an `"N prompts"` badge when several are up,
+    and **Zoom Out** (`session.loupe.done`; its symbol alone where an upright iPhone has no room). Password actions appear only when `acceptsPassword == true`, `isSecureInputActive`
+    is confirmed, and the Mac is not at the lock screen; loupe fills never fall through to ordinary
+    `.type`. Session Panel → More → Controls → **Zoom to Area** enters an explicit local selection
+    mode (`isSelectingManualFocus`) that releases held input, suppresses all remote input (including
+    Native Touch), consumes the tap/click through release, and zooms ~2× manually. Both focus and
+    **Zoom to Area** suspend while an external display owns the picture.
+  - **App Mode** follows one Mac app inside a normal desktop screen session once the Mac host
+    confirms both `apps` and `appMode` capabilities (`isAppModeActive`, keeping the Mac desktop
+    stream, effective `Fill Windows` on, its row hidden, while keeping the saved desktop preference,
+    `ignoreStageManager: true`, and adding the cached physical Mac menu-bar height after Display
+    Size scaling). Older Mac hosts or Windows PCs clear `requestedAppBundleID`, fall back to Full
+    Desktop, and show a notice. In-place App Mode ↔ Full Desktop switches keep the existing fitted
+    display and apply/clear `PictureFocus` locally. The control strip auto-collapses once live
+    and restores the prior state on exit without overwriting `vantage.toolbarCollapsed`. Session
+    Panel's title becomes the app (the pinned icon when it isn't running) and folds out the other
+    pinned and running apps (`session.appMode.switchApp`; in-place via `AppCommand.open`, zero
+    reconnect); the computer's name takes the route's place in the status line, whose symbol and
+    details still say the route. **Menu Bar** (`togglePeekMenuBar`) and **Full Desktop** are tiles
+    with the rest: rows of their own above the tiles made the panel's top four kinds of control
+    deep. Empty or missing apps display
+    `AppModeStatusCard` with **Reopen** and **Full Desktop**.
+  - **Pinned Apps** (`PinnedAppsCatalog` in `Shared/PinnedAppsCatalog.swift`, `PinnedAppsStore`)
+    store pins in their own `pinned-apps.json` (<= 1 MB, max 64 pins) and strictly validated
+    `pinned-icons/<id>.png` (<= 2 MB, real PNG 16–1024 px, thumbnail decode verified, preserving
+    the last valid icon if an upgrade fails) inside the App Group (with local Application Support
+    fallback). Pin from the Apps rail or Session Panel only when the host supports `apps` and
+    `appMode`. Pins migrate across `DeviceStore` iCloud merges keeping each pin's `id` UUID and are
+    never pruned after a failed catalog decode or debug read-only override. Pins appear on iOS/iPadOS
+    in a small Dock above the computers, Home Screen Quick Actions (up to 4, cold and warm via
+    `MainWindowSceneDelegate`), `PinnedAppWidget` (`.systemSmall` and `.systemMedium`),
+    `OpenMacAppIntent` (`VantageShortcuts`), and `AddAppToHomeScreenSheet`. Deep links
+    (`vantage://app/<pinUUID>`) only accept already-pinned UUIDs and stay behind App Lock.
+    The Dock (`pinnedAppsDock` in `DeviceListScreen`) is icons alone: the name is in the touch-and-hold
+    menu, the large content viewer and VoiceOver, a pin without its icon yet shows its first letter,
+    and a line parts the pins of different computers. The sheet and the widget name the computer only
+    when pins span several (`spanSeveralComputers`), and always for VoiceOver.
+    A macOS icon carries a clear margin of about 10% a side, so every view draws pins through
+    `MacAppIcon`, whose `MacAppIconArtwork` (both in `Shared/`) finds the tile by its alpha and crops
+    to it; a free-form older icon is drawn whole. Save in `AddAppToHomeScreenSheet` exports
+    `MacAppIconArtwork.homeScreenPNG`, an opaque 1024 px square with its corners filled, because iOS
+    rounds a Home Screen icon itself. The stored PNG stays as the Mac sent it. Opened in a session,
+    the sheet asks again for a stored icon under 256 px (`requestSharpPinIcon`) and holds Save for at
+    most three seconds.
+    DEBUG launch flag: `-VantageAutoConnectApp <bundleID>` launches directly into App Mode.

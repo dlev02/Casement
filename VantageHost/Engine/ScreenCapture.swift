@@ -362,7 +362,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         guard let window else { return true }
         guard let owner = window.owningApplication,
               let frame = WindowInputTarget.liveFrame(id: window.windowID, pid: owner.processID) else { return false }
-        return !WindowInputTarget.mayBeTile(frame.size) && frame.size == window.frame.size
+        return !WindowInputTarget.mayBeTile(frame) && frame.size == window.frame.size
     }
 
     private func configureWindow(_ config: SCStreamConfiguration) {

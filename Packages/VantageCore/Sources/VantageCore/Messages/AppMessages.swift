@@ -2,12 +2,8 @@ import Foundation
 
 // MARK: - Apps, windows and text focus
 //
-// The Apps rail, Fill Windows and the keyboard coming up for text fields. Every kind here is
-// capability-gated both ways: the device sends `appCommand` only to a host whose
-// `HostCapabilities.apps` is true and `windowOptions` only to one with `windowFill` or
-// `textFocus`; the host sends `appList` and `appIcon` only to a session that subscribed, and
-// `textFocus` only to one that asked for it in `windowOptions`. So older peers, and the Windows
-// host (which knows the types but offers none of it), never see these kinds.
+// Each option requires its own host capability. Snapshots go only to sessions requesting
+// them. App Mode extends appCommand with open, bundle icon lookup and optional icon sizes.
 
 /// What an `appCommand` asks for. A string wrapper rather than an enum so a newer device's
 /// action still decodes on an older host, which ignores it.
@@ -21,6 +17,8 @@ public struct AppAction: RawRepresentable, Codable, Sendable, Hashable, CustomSt
     public static let unsubscribe = AppAction(rawValue: "unsubscribe")
     /// Bring the app forward the way a Dock click does (unhide, reopen a window if it has none).
     public static let activate = AppAction(rawValue: "activate")
+    /// Activate or launch an installed app by bundle ID (App Mode).
+    public static let open = AppAction(rawValue: "open")
     /// Hide the app (⌘H).
     public static let hide = AppAction(rawValue: "hide")
     /// Ask the app to quit, the way Quit in its menu does (it may ask to save).
@@ -45,16 +43,19 @@ public struct AppCommand: Codable, Sendable, Equatable {
     public var action: AppAction
     /// The app for `activate`, `hide` and `quit`, as `RunningApp.pid` named it.
     public var pid: Int32?
-    /// With `pid`: the app must still be this one (a pid can be reused after a quit).
+    /// With `pid`, checks against PID reuse. Alone, names an app to open or fetch an icon for.
     public var bundleID: String?
     /// For `icons`: the icons the device lacks.
     public var iconIDs: [String]?
+    /// Requested icon width and height, 64...512 pixels. Defaults to 120.
+    public var pixels: Int?
 
-    public init(action: AppAction, pid: Int32? = nil, bundleID: String? = nil, iconIDs: [String]? = nil) {
+    public init(action: AppAction, pid: Int32? = nil, bundleID: String? = nil, iconIDs: [String]? = nil, pixels: Int? = nil) {
         self.action = action
         self.pid = pid
         self.bundleID = bundleID
         self.iconIDs = iconIDs
+        self.pixels = pixels
     }
 }
 
@@ -92,7 +93,7 @@ public struct AppList: Codable, Sendable, Equatable {
     }
 }
 
-/// Host → device (77): one app icon, a PNG of about 120 pixels square (under 20 KB), sent only
+/// Host → device (77): one app icon, a square PNG (120 pixels by default), sent only
 /// for ids the device asked for.
 public struct AppIcon: Codable, Sendable, Equatable {
     public var iconID: String
@@ -105,7 +106,7 @@ public struct AppIcon: Codable, Sendable, Equatable {
 }
 
 /// Device → host (68): this session's window choices. Sent at the start of each connection and
-/// whenever one changes; nil leaves a choice as it was.
+/// whenever one changes. Omitted switches retain their previous values.
 public struct WindowOptions: Codable, Sendable, Equatable {
     /// Fill Windows: each window brought forward fills the usable screen.
     public var fillWindows: Bool?
@@ -117,12 +118,21 @@ public struct WindowOptions: Codable, Sendable, Equatable {
     /// Send `windowButtons` snapshots of visible window traffic-light rects on the captured display.
     /// Only for a host that offers `HostCapabilities.windowButtons`; nil leaves it as it is.
     public var reportWindowButtons: Bool?
+    /// Fill the whole visible frame even beside a persistent Stage Manager strip.
+    public var ignoreStageManager: Bool?
+    /// Subscribe to App Mode geometry. Nil or empty ends tracking.
+    public var focusedAppBundleID: String?
+    public var reportPromptFocus: Bool?
 
-    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil, showsCursor: Bool? = nil, reportWindowButtons: Bool? = nil) {
+    public init(fillWindows: Bool? = nil, reportTextFocus: Bool? = nil, showsCursor: Bool? = nil, reportWindowButtons: Bool? = nil,
+                ignoreStageManager: Bool? = nil, focusedAppBundleID: String? = nil, reportPromptFocus: Bool? = nil) {
         self.fillWindows = fillWindows
         self.reportTextFocus = reportTextFocus
         self.showsCursor = showsCursor
         self.reportWindowButtons = reportWindowButtons
+        self.ignoreStageManager = ignoreStageManager
+        self.focusedAppBundleID = focusedAppBundleID
+        self.reportPromptFocus = reportPromptFocus
     }
 }
 
@@ -208,5 +218,71 @@ public struct WindowButtonAction: Codable, Sendable, Equatable {
         self.revision = revision
         self.displayID = displayID
         self.button = button
+    }
+}
+
+/// Opaque per-session identity and clipped, normalized top-left display coordinates.
+public struct PromptTarget: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var acceptsPassword: Bool
+
+    public init(id: String, x: Double, y: Double, width: Double, height: Double, acceptsPassword: Bool) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.acceptsPassword = acceptsPassword
+    }
+}
+
+/// Host → device (91), front to back. An empty list clears the loupe.
+public struct PromptFocusSnapshot: Codable, Sendable, Equatable {
+    public var displayID: UInt32
+    public var revision: UInt64
+    public var prompts: [PromptTarget]
+
+    public init(displayID: UInt32, revision: UInt64, prompts: [PromptTarget]) {
+        self.displayID = displayID
+        self.revision = revision
+        self.prompts = prompts
+    }
+}
+
+/// Unknown states round-trip as strings.
+public struct AppFocusState: RawRepresentable, Codable, Sendable, Hashable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let ready = AppFocusState(rawValue: "ready")
+    public static let launching = AppFocusState(rawValue: "launching")
+    public static let noWindow = AppFocusState(rawValue: "noWindow")
+    public static let notInstalled = AppFocusState(rawValue: "notInstalled")
+}
+
+/// Host → device (92). The ready rect is normalized to the display. Menu bar height is in points.
+public struct AppFocusSnapshot: Codable, Sendable, Equatable {
+    public var displayID: UInt32
+    public var bundleID: String
+    public var state: AppFocusState
+    public var x: Double?
+    public var y: Double?
+    public var width: Double?
+    public var height: Double?
+    public var menuBarHeight: Double?
+
+    public init(displayID: UInt32, bundleID: String, state: AppFocusState,
+                x: Double? = nil, y: Double? = nil, width: Double? = nil, height: Double? = nil, menuBarHeight: Double? = nil) {
+        self.displayID = displayID
+        self.bundleID = bundleID
+        self.state = state
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.menuBarHeight = menuBarHeight
     }
 }

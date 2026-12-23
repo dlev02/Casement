@@ -203,7 +203,10 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   terminate, activate, hide and unhide notifications (80 ms coalescing, sent only when the list
   changed). Icon ids hash the bundle path and its `Info.plist` date, so nothing is drawn for the list;
   an icon is drawn at 120 px sRGB through ImageIO only when a device asks (real icons 13–17 KB; 128 px
-  reached 19 KB), at most 48 kept. **Activating**: since macOS 14 `NSRunningApplication.activate` from
+  reached 19 KB), at most 48 kept. App Mode also accepts icon requests by bundle ID at 64–512 px,
+  with up to 16 non-default sizes cached separately. Bundle IDs use the bundle modification date
+  to invalidate cached images. Requests above 120 px go through a separate serial queue, up to
+  four icons per request and eight waiting. **Activating**: since macOS 14 `NSRunningApplication.activate` from
   a background app is cooperative and may be ignored, so the host unhides the app and opens it
   through Launch Services (`NSWorkspace.openApplication(at:configuration:)`, `activates`), which
   brings it forward and sends the reopen event a Dock click sends, so an app with no window makes one.
@@ -219,7 +222,7 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
 - **Fill Windows and text focus** (`System/WindowAssist.swift`, rules in `System/WindowRules.swift`,
   `HostWindowTests`): one per Mac, running only while some session wants either. An `AXObserver` on
   the front app (re-attached on `didActivateApplication`, 0.25 s messaging timeout) hears focused and
-  main window changes and focused-element changes; nothing polls. Fill Windows moves and sizes the
+  main window changes, minimize and restore, sheets and focused-element changes. Fill Windows moves and sizes the
   focused window to its screen's `visibleFrame` (converted to Accessibility's top-left coordinates;
   the screen it overlaps most) when it's an ordinary window (`AXWindow`/`AXStandardWindow`, movable,
   resizable, not full screen, minimized or modal), once per window (`WindowFillLedger`, 256 at most),
@@ -241,8 +244,15 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   250 ms follow-up check catches windows clamped or snapped back asynchronously by WindowServer or
   Electron apps before committing the new target. Each keeps the frame it had before the first fill
   to go back to. When the last session wanting it turns it off or ends, windows still where they
-  were put go back. With Stage Manager on, the visible frame is the intended result. An app's open
-  panel at launch is a standard window too, so it fills.
+  were put go back, frontmost first, with up to 600 ms before display teardown. The host remembers
+  up to 256 manually placed windows across reconnects with the same display geometry.
+  With a persistent Stage Manager strip, reserve 232 points on each display, growing to the measured
+  edge plus 14 points (260 maximum) only when at least **860 points** remain usable. The strip
+  sits opposite a left Dock. Each reserve resets when Stage Manager settings, Dock side or display
+  geometry change. Switching apps alone never triggers a refit. A same-size jump into the strip
+  after minimize gets one position correction after 220 ms, using the saved placement and strip
+  boundary on the same display with 2 points of tolerance. A manual drag takes precedence.
+  An app's open panel at launch is a standard window too, so it fills.
   Text focus counts text fields, text areas, search fields, combo boxes, secure fields and a web
   page's editable area that can take typing (enabled, `AXValue` settable, terminals excepted),
   settles for 80 ms (moving between fields passes through an element with no role), and is sent only
@@ -254,6 +264,23 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   Checked with throwaway tools against TextEdit on this Mac (Accessibility already granted there):
   the frame set and read back exactly, and the observer reported `AXTextArea` focus. Still needs a
   device check through a real host: both, plus Stage Manager and a second display.
+- **Prompt Loupe** (`PromptWatch`) uses the independent `promptFocus` capability and
+  `WindowOptions.reportPromptFocus`. It reports clipped rectangles and opaque identities without
+  reading prompt text. It checks Apple executable paths and Little Snitch’s signed agent identity.
+  Only active secure input can enable password entry. When macOS supplies its owner, that process
+  must own the prompt or be an Apple authentication service. A front System Settings sheet always
+  needs this owner check. Window, activation and secure input changes trigger scans on the
+  Accessibility queue. The 400 ms check runs only while subscribed, streaming and awake. A fresh
+  subscription sends a snapshot and keeps the session’s revision sequence.
+- **App Mode** (`RunningApps`, `WindowAssist`) requires desktop admission, both `apps` and `appMode`,
+  and Accessibility permission on the Mac. `AppCommand.open` launches by bundle ID or uses the Apps
+  rail activation path for a running app. The device sends `WindowOptions.focusedAppBundleID`
+  to subscribe to one app on the captured display. Omitting or clearing it ends tracking.
+  App Mode implies `ignoreStageManager`, which also lets Fill Windows use the entire visible frame.
+  Casement Host fills an eligible standard window below the menu bar and sends its bounds, menu bar
+  height and launch state in `appFocus`. When windows overlap exactly and Accessibility cannot tell
+  them apart, the host reports the visible frame and skips resizing. Desktop App Mode can open
+  password managers. Agent access and individual window sharing still exclude them.
 - **Virtual HID probe** (DEBUG `--virtual-hid`, `VirtualHIDProbe`): creates a CoreHID virtual
   touchscreen and gamepad at launch and logs `created` or `refused`; nothing feeds them yet. It is
   the check that `com.apple.developer.hid.virtual.device` reached the profile. Plan and the

@@ -264,6 +264,7 @@ extension SettingsSearchItem {
             .init("One-Finger Scroll in Direct Touch", .controls, section: "Touch", keywords: "scroll swipe finger drag direct touch"),
             .init("Native Touch", .controls, section: "Touch", keywords: "touch touchscreen macos 27 windows tablet pinch resize title bar real touches"),
             .init("Three-Finger Swipes", .controls, section: "Touch", keywords: "spaces desktops mission control task view gestures"),
+            .init("Auto-Zoom Permission Prompts", .controls, section: "Touch", keywords: "prompt loupe zoom permission password dialog"),
             .init("Touch and Hold", .controls, keywords: "drag secondary click right click long press hold"),
             .init("Tracking Speed", .controls, section: "Trackpad", keywords: "sensitivity pointer speed fast slow"),
             .init("Scrolling Speed", .controls, section: "Trackpad", keywords: "scroll wheel fast slow"),

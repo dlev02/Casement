@@ -170,8 +170,13 @@ actor HostSession {
     private static let tapSlop: Double = 14
     /// The device asked for visible traffic-light button rects (`windowOptions.reportWindowButtons`).
     private var wantsWindowButtons = false
+    private var wantsPrompts = false
+    private var focusedAppBundleID: String?
+    private var supportsAppMode: Bool { env.platform == .macOS && env.apps != nil && env.windows != nil && env.accessibilityGranted() }
     /// Sends the icons the device asked for, one at a time behind the video (`sendIcons`).
     private var iconSender: Task<Void, Never>?
+    private var sizedIconSender: Task<Void, Never>?
+    private var sizedIconQueue: [(id: String, pixels: Int)] = []
     /// The device hears about agents (`agentState`).
     private var agentsSubscribed = false
     /// When the next key press may go out after a `textInput`: typed text travels on CGEvents while
@@ -321,6 +326,9 @@ actor HostSession {
         if kind == .screen || kind == .inputOnly, hello.features?.dictation == true, let dictation = env.dictation {
             dictationEngines = await dictation.availableEngines()
         }
+        if kind == .screen, env.platform == .macOS, env.windows != nil, !env.accessibilityGranted() {
+            log.notice("App Mode unavailable: Accessibility permission is required for window filling and tracking")
+        }
         let abilities = SessionAdmission.HostAbilities(platform: env.platform, screenRecordingGranted: env.screenRecordingGranted(),
                                                        accessibilityGranted: env.accessibilityGranted(),
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
@@ -329,6 +337,8 @@ actor HostSession {
                                                        agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
                                                        stillFrame: env.platform == .macOS, touch: env.takesTouch(isLoopbackPeer),
                                                        windowButtons: env.platform == .macOS && env.windows != nil,
+                                                       promptFocus: env.platform == .macOS && env.windows != nil,
+                                                       appMode: supportsAppMode,
                                                        liveMic: env.platform == .macOS && env.liveMic != nil,
                                                        model: env.model)
 
@@ -702,32 +712,82 @@ actor HostSession {
             appsSubscribed = false
             await apps.unsubscribe(holder)
         case .icons:
-            sendIcons(command.iconIDs ?? [])
+            var ids = command.iconIDs ?? []
+            if ids.isEmpty, supportsAppMode, let id = command.bundleID, !id.isEmpty { ids = [id] }
+            sendIcons(ids, pixels: supportsAppMode ? command.pixels : nil)
+        case .open:
+            guard supportsAppMode, let id = command.bundleID, !id.isEmpty else { return }
+            let result = await apps.open(bundleID: id)
+            guard state == .streaming, focusedAppBundleID == id else { return }
+            await env.windows?.appOpened(id, state: result, for: holder)
         case .activate, .hide, .quit:
             guard let pid = command.pid else { return }
             log.info("app \(command.action.rawValue, privacy: .public) pid \(pid) \(command.bundleID ?? "", privacy: .public)")
             await apps.perform(command.action, pid: pid, bundleID: command.bundleID)
+            if state == .streaming, focusedAppBundleID != nil { await updateFocusReporting() }
         default:
             break // a newer device's action
         }
     }
 
     /// Icons go one at a time, each awaited into the connection before the next, so a rail of
-    /// thirty never queues ahead of video. A new request replaces what was left of the last one.
-    private func sendIcons(_ ids: [String]) {
+    /// thirty never queues ahead of video. Large icons have their own bounded serial queue
+    /// so a pinned app can request its icon while the rail is still loading.
+    private func sendIcons(_ ids: [String], pixels: Int?) {
         guard let apps = env.apps, !ids.isEmpty else { return }
+        if let pixels, pixels > 120 {
+            for id in ids.prefix(4) where sizedIconQueue.count < 8 {
+                if !sizedIconQueue.contains(where: { $0.id == id && $0.pixels == pixels }) {
+                    sizedIconQueue.append((id, pixels))
+                }
+            }
+            if sizedIconSender == nil {
+                sizedIconSender = Task { [weak self] in await self?.drainSizedIcons() }
+            }
+            return
+        }
         iconSender?.cancel()
         let channel = self.channel
         iconSender = Task { [clock = env.clock] in
             for id in ids.prefix(64) {
                 guard !Task.isCancelled else { return }
-                guard let png = await apps.icon(id) else { continue }
+                guard let png = await apps.icon(id, pixels: pixels) else { continue }
+                guard !Task.isCancelled else { return }
                 do {
                     try await channel.send(.appIcon(AppIcon(iconID: id, png: png)))
                     try await clock.sleep(for: .milliseconds(8))
                 } catch { return }
             }
         }
+    }
+
+    private func drainSizedIcons() async {
+        defer { sizedIconSender = nil }
+        while !sizedIconQueue.isEmpty, !Task.isCancelled, state == .streaming {
+            let (id, pixels) = sizedIconQueue.removeFirst()
+            guard let png = await env.apps?.icon(id, pixels: pixels) else { continue }
+            guard !Task.isCancelled, state == .streaming else { return }
+            do {
+                try await channel.send(.appIcon(AppIcon(iconID: id, png: png)))
+                try await env.clock.sleep(for: .milliseconds(8))
+            } catch { return }
+        }
+    }
+
+    private func updateFocusReporting(forcePromptSnapshot: Bool = false, forceAppSnapshot: Bool = false) async {
+        guard state == .streaming, let windows = env.windows, let display = streamFacts?.display else { return }
+        let channel = self.channel
+        let status = lockMonitor.currentStatus()
+        let report = wantsPrompts && !isPaused && status.isDisplayAsleep != true
+        let request = HostFocusRequest(display: display, reportPrompts: report, forcePromptSnapshot: forcePromptSnapshot,
+                                       forceAppSnapshot: forceAppSnapshot,
+                                       secureInput: status.isSecureInputActive,
+                                       bundleID: focusedAppBundleID,
+                                       onPrompts: { channel.sendDetached(.promptFocus($0)) },
+                                       onApp: { channel.sendDetached(.appFocus($0)) })
+        let holder = ObjectIdentifier(self)
+        await windows.setFocus(report || focusedAppBundleID != nil ? request : nil, for: holder)
+        if state != .streaming { await windows.sessionEnded(holder) }
     }
 
     private func handleWindowOptions(_ options: WindowOptions) async {
@@ -739,12 +799,27 @@ actor HostSession {
             videoPipeline.clearStillTakenOverAndInterrupt()
         }
         guard windowSession == nil, let windows = env.windows else { return }
-        usesWindowAssist = options.fillWindows == true || options.reportTextFocus == true || options.reportWindowButtons == true || usesWindowAssist
+        var options = options
+        if !supportsAppMode {
+            options.ignoreStageManager = nil
+            options.focusedAppBundleID = nil
+        }
+        if env.platform != .macOS { options.reportPromptFocus = nil }
+        let hadFocus = wantsPrompts || focusedAppBundleID != nil
+        wantsPrompts = options.reportPromptFocus ?? wantsPrompts
+        focusedAppBundleID = options.focusedAppBundleID.flatMap { $0.isEmpty ? nil : $0 }
+        usesWindowAssist = true
+        log.info("window options: ignoreStageManager \(options.ignoreStageManager.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public), focusedAppBundleID \(focusedAppBundleID ?? "", privacy: .private(mask: .hash)), reportPromptFocus \(wantsPrompts)")
         log.info("window options: fill \(options.fillWindows.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) text focus \(options.reportTextFocus.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public) window buttons \(options.reportWindowButtons.map { $0 ? "on" : "off" } ?? "unchanged", privacy: .public)")
         let channel = self.channel
         await windows.set(options, for: ObjectIdentifier(self)) { focused in
             channel.sendDetached(.textFocus(TextFocus(isTextField: focused)))
         }
+        guard state == .streaming else { await windows.sessionEnded(ObjectIdentifier(self)); return }
+        if hadFocus || wantsPrompts || focusedAppBundleID != nil {
+            await updateFocusReporting(forcePromptSnapshot: wantsPrompts, forceAppSnapshot: focusedAppBundleID != nil)
+        }
+        guard state == .streaming else { return }
         if let reportButtons = options.reportWindowButtons {
             wantsWindowButtons = reportButtons
             let display = reportButtons ? streamFacts?.display : nil
@@ -883,6 +958,7 @@ actor HostSession {
             // Ended while displays were listed: the teardown's release ran before this session
             // took the virtual display, so let it go here, or it outlives every session.
             let immediate = endedDeliberately || fastPath.sawPeerDisconnect || channel.hasPendingDisconnect()
+            if usesWindowAssist { await env.windows?.sessionEnded(ObjectIdentifier(self)) }
             await env.screen.sessionEnded(ObjectIdentifier(self), immediate: immediate)
             throw SessionError.closed
         }
@@ -971,6 +1047,10 @@ actor HostSession {
             throw CaptureError.stoppedWhileStarting
         }
         streamFacts = (chosen, codec, select.quality)
+        if wantsPrompts || focusedAppBundleID != nil {
+            await updateFocusReporting()
+            guard state == .streaming, epoch == captureEpoch else { throw CaptureError.stoppedWhileStarting }
+        }
         if wantsWindowButtons, windowSession == nil, let windows = env.windows {
             let channel = self.channel
             await windows.setWindowButtons(display: chosen, enabled: true, for: ObjectIdentifier(self)) { snapshot in
@@ -1172,6 +1252,7 @@ actor HostSession {
                 startAudio()
             }
         }
+        if wantsPrompts { await updateFocusReporting(forcePromptSnapshot: !paused) }
     }
 
     /// Made to fit one frame off the session actor first: large images can take tens of
@@ -1544,6 +1625,11 @@ actor HostSession {
             await windowChanged(.unavailable)
             return
         }
+        if wantsPrompts, status.isSecureInputActive != lifecycle.lastSentStatus?.isSecureInputActive
+            || status.isDisplayAsleep != lifecycle.lastSentStatus?.isDisplayAsleep {
+            await updateFocusReporting()
+            guard state == .streaming else { return }
+        }
         await dispatch(.statusChanged(status))
     }
 
@@ -1795,6 +1881,9 @@ actor HostSession {
         }
         iconSender?.cancel()
         iconSender = nil
+        sizedIconSender?.cancel()
+        sizedIconSender = nil
+        sizedIconQueue.removeAll()
         if appsSubscribed { await env.apps?.unsubscribe(ObjectIdentifier(self)) }
         if usesWindowAssist { await env.windows?.sessionEnded(ObjectIdentifier(self)) }
         if agentsSubscribed { await env.agents?.unsubscribe(ObjectIdentifier(self)) }

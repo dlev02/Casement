@@ -9,7 +9,7 @@ import os
 /// The Mac's ordinary apps (those with a Dock icon) for the Apps rail: the front app first, then
 /// the most recently used. One list for the whole Mac, kept only while a session is subscribed,
 /// and kept current from `NSWorkspace`'s launch, quit, activate, hide and unhide notifications,
-/// never by polling. Icons are drawn at 120 px only when a device asks for one it lacks.
+/// never by polling. Icons are drawn at the requested size only when a device asks for one it lacks.
 @MainActor final class RunningApps {
     static let shared = RunningApps()
 
@@ -34,6 +34,8 @@ import os
     /// Drawn icons, at most `iconCacheLimit`, oldest dropped first.
     private var icons: [String: Data] = [:]
     private var iconOrder: [String] = []
+    private var sizedIcons: [String: Data] = [:]
+    private var sizedOrder: [String] = []
     private static let iconCacheLimit = 48
     nonisolated static let iconPixels = 120
 
@@ -190,21 +192,37 @@ import os
 
     // MARK: Icons
 
-    func icon(_ iconID: String) async -> Data? {
-        if let cached = icons[iconID] { return cached }
-        let ownerURL = iconOwners[iconID]
-        guard ownerURL != nil || iconID.hasPrefix("pid-") else { return nil }
-        guard let png = await Self.renderIcon(url: ownerURL, iconID: iconID) else { return nil }
-        if icons[iconID] == nil {
-            icons[iconID] = png
-            iconOrder.append(iconID)
+    func icon(_ iconID: String, pixels: Int?) async -> Data? {
+        let size = min(512, max(64, pixels ?? Self.iconPixels))
+        var url = iconOwners[iconID]
+        var version = iconID
+        if url == nil, !iconID.hasPrefix("pid-") {
+            guard let (bundle, modified) = await Self.iconBundle(iconID) else { return nil }
+            url = bundle
+            version += ":\(modified)"
+        }
+        let key = "\(size):\(version)"
+        if let cached = size == Self.iconPixels ? icons[version] : sizedIcons[key] { return cached }
+        guard !Task.isCancelled, let png = await Self.renderIcon(url: url, iconID: iconID, pixels: size) else { return nil }
+        if size != Self.iconPixels {
+            if sizedIcons.updateValue(png, forKey: key) == nil { sizedOrder.append(key) }
+            if sizedOrder.count > 16 { sizedIcons[sizedOrder.removeFirst()] = nil }
+        } else if icons.updateValue(png, forKey: version) == nil {
+            iconOrder.append(version)
             if iconOrder.count > Self.iconCacheLimit { icons[iconOrder.removeFirst()] = nil }
         }
-        return icons[iconID]
+        return png
     }
 
     @concurrent
-    private nonisolated static func renderIcon(url: URL?, iconID: String) async -> Data? {
+    private nonisolated static func iconBundle(_ id: String) async -> (URL, TimeInterval)? {
+        guard let url = installedURL(id) else { return nil }
+        let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return (url, date?.timeIntervalSince1970 ?? 0)
+    }
+
+    @concurrent
+    private nonisolated static func renderIcon(url: URL?, iconID: String, pixels: Int) async -> Data? {
         autoreleasepool {
             let image: NSImage?
             if let url {
@@ -215,7 +233,7 @@ import os
                 image = nil
             }
             guard let image else { return nil }
-            return png(of: image, pixels: iconPixels)
+            return png(of: image, pixels: pixels)
         }
     }
 
@@ -237,6 +255,72 @@ import os
     }
 
     // MARK: Commands
+
+    private nonisolated static let privateApps = ["1password", "onepassword", "bitwarden", "keepass", "msecure", "enpass",
+                                      "lastpass", "dashlane", "nordpass", "protonpass", "keepersecurity", "strongbox",
+                                      "roboform", "passwordsafe", "passbolt", "keychainaccess"]
+
+    /// Desktop admission already grants access to the Apps rail, including password managers.
+    nonisolated static func permitsFocus(_ id: String, name: String) -> Bool {
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, id != Bundle.main.bundleIdentifier,
+              !PromptRule.systemOwners.contains(name) else { return false }
+        let excluded = ["me.drewlevinson.casement", "me.drewlevinson.casement.host",
+                        "com.benjaminlevinson.vantage", "com.benjaminlevinson.vantage.host",
+                        "at.obdev.littlesnitch.agent", "com.apple.SecurityAgent", "com.apple.UserNotificationCenter",
+                        "com.apple.LocalAuthentication.UIAgent", "com.apple.coreautha", "com.apple.loginwindow",
+                        "com.apple.ScreenSaver.Engine", "com.apple.ScreenSharing"]
+        return !excluded.contains(id) && !["casement", "casement host", "securityagent", "screen sharing", "loginwindow"].contains(name.lowercased())
+    }
+
+    nonisolated static func permitsWindowSharing(_ id: String, name: String) -> Bool {
+        guard permitsFocus(id, name: name),
+              !AgentPolicy.isNever(AgentAppTarget(bundleID: id, name: name)) else { return false }
+        let normalized = (id + " " + name).lowercased().filter { $0.isLetter || $0.isNumber }
+        return !privateApps.contains { normalized.contains($0) }
+    }
+
+    nonisolated static func installedURL(_ id: String) -> URL? {
+        guard permitsFocus(id, name: ""),
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+              let bundle = Bundle(url: url), bundle.bundleIdentifier == id,
+              permitsFocus(id, name: url.deletingPathExtension().lastPathComponent),
+              permitsFocus(id, name: bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""),
+              permitsFocus(id, name: bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "") else { return nil }
+        return url
+    }
+
+    static func running(_ id: String) -> NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+            !$0.isTerminated && $0.processIdentifier != getpid() && $0.bundleIdentifier == id
+                && permitsFocus(id, name: $0.localizedName ?? "")
+        }
+    }
+
+    @concurrent
+    private nonisolated static func resolve(_ id: String) async -> URL? { installedURL(id) }
+
+    func open(bundleID: String) async -> AppFocusState {
+        guard Self.permitsFocus(bundleID, name: "") else { return .notInstalled }
+        if let running = Self.running(bundleID) {
+            activate(running)
+            return .launching
+        }
+        guard let url = await Self.resolve(bundleID), !Task.isCancelled else { return .notInstalled }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        let started = Date()
+        let log = self.log
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+            let millis = Int(Date().timeIntervalSince(started) * 1000)
+            if let error {
+                log.error("opening app failed after \(millis) ms, code \((error as NSError).code)")
+            } else {
+                log.info("opened app in \(millis) ms")
+            }
+        }
+        return .launching
+    }
 
     func perform(_ action: AppAction, pid: pid_t, bundleID: String?) {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
@@ -335,8 +419,12 @@ nonisolated struct MacApps: HostApps {
         await RunningApps.shared.unsubscribe(holder)
     }
 
-    func icon(_ iconID: String) async -> Data? {
-        await RunningApps.shared.icon(iconID)
+    func open(bundleID: String) async -> AppFocusState {
+        await RunningApps.shared.open(bundleID: bundleID)
+    }
+
+    func icon(_ iconID: String, pixels: Int?) async -> Data? {
+        await RunningApps.shared.icon(iconID, pixels: pixels)
     }
 
     func perform(_ action: AppAction, pid: Int32, bundleID: String?) async {

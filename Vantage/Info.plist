@@ -92,6 +92,8 @@
 	<string>Casement uses the camera to read the pairing code on your computer's screen.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Casement uses the microphone when you dictate text to your computer.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Casement saves a pinned Mac app's icon to Photos, so you can choose it when you add the app to your Home Screen in Shortcuts.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Casement turns your speech into text on this device, or on your own computer when you choose to dictate there, and types it for you.</string>
 </dict>

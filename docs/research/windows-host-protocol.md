@@ -107,8 +107,8 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 74 | dictationResult | JSON | H→C | never send |
 | 65 | curtainRequest | JSON | C→H | handle when `curtain` is advertised: raise or lower the curtain |
 | 75 | curtainStatus | JSON | H→C | send after a `curtainRequest`, when it comes down by itself, and at sign-in to a client with `features.curtain` if it's up |
-| 67 | appCommand | JSON | C→H | gated by `apps`; not advertised by the Windows host (types and golden vectors only) |
-| 68 | windowOptions | JSON | C→H | gated by `windowFill`/`textFocus`; not advertised |
+| 67 | appCommand | JSON | C→H | requires `apps`, plus `appMode` for `open` and sized or bundle-ID icons. Windows implements types and golden vectors only |
+| 68 | windowOptions | JSON | C→H | optional choices gated individually, including `promptFocus` and `appMode` |
 | 69 | agentControl | JSON | C→H | gated by `agents`; not advertised by the Windows host (types and golden vectors only) |
 | 76 | appList | JSON | H→C | only after `appCommand{subscribe}`; never sent |
 | 77 | appIcon | JSON | H→C | only for ids asked for in `appCommand{icons}`; never sent |
@@ -119,6 +119,8 @@ C→H means client to host; H→C means host to client. "Windows v1" is what the
 | 86 | windowList | JSON | H→C | Mac window sessions only, never send |
 | 89 | liveMicControl | JSON | C→H | handle when `liveMic` is advertised: start or stop one stream |
 | 90 | liveMicStatus | JSON | H→C | send at sign-in to a client with `features.liveMic`, in answer to `liveMicControl` and when it changes; `hostListening` (an app is using the virtual microphone) is optional and only a Mac sends it |
+| 91 | promptFocus | JSON | H→C | only after `windowOptions.reportPromptFocus` on Mac desktop sessions, never sent by Windows |
+| 92 | appFocus | JSON | H→C | only for `windowOptions.focusedAppBundleID` on Mac desktop sessions, never sent by Windows |
 | 100 | videoFrame | bin | H→C | send |
 | 101 | cursorPosition | bin | H→C | same rule; the client uses `isVisible` |
 | 102 | audioPacket | bin | H→C | send while audio is on (§9.5) |
@@ -257,6 +259,31 @@ Browser guests connect over an independent protocol described in [ADR-0008](../a
 - `touch?` Bool: the host accepts `touchEvent` (126)
 - `touchTimestamps?` Bool: the host accepts optional trailing sample timing bytes on `touchEvent`
   (126); clients omit the trailing bytes when absent or false
+- `promptFocus?` Bool and `appMode?` Bool are independent Mac desktop capabilities. Omit both
+  on probes, file, input and individual-window connections, and on Windows.
+
+**Desktop focus (67, 68, 91, 92)**
+
+Both codecs support these JSON messages. The device omits the new requests unless the corresponding
+capability is true. Older peers keep the same payloads. Coordinates are doubles in [0, 1] relative
+to the top left of the captured display, clipped to its bounds.
+
+- With `promptFocus`, `windowOptions.reportPromptFocus?` enables or disables change reports.
+  `promptFocus` contains `displayID` UInt32, `revision` UInt64 and front-to-back `prompts`.
+  Each target has a random session-scoped `id` string, `x`, `y`, `width`, `height` and
+  `acceptsPassword` Bool. An empty array clears the previous report. No title, text, PID or
+  system window number is included. The ID has no action associated with it.
+- `AppAction.open` and sized icon requests (`AppCommand.pixels`) require **both**
+  `HostCapabilities.apps` and `HostCapabilities.appMode`. The `open` action takes a `bundleID`
+  string to activate or launch. With both capabilities, `icons` accepts `iconIDs` or a single
+  `bundleID`, plus optional `pixels` Int (64–512, default 120). With `apps` alone send only
+  `iconIDs` at the default size. The returned PNG uses the requested ID as `appIcon.iconID`.
+- `windowOptions.ignoreStageManager?` Bool lets Fill Windows use the full visible frame.
+  Omitted switches retain their previous values. Send `focusedAppBundleID` with each options
+  update to keep tracking that app. Missing or empty ends tracking.
+- `appFocus` contains `displayID` UInt32, `bundleID` string, `state` string (`launching`,
+  `ready`, `noWindow`, `notInstalled` or a future value), optional `menuBarHeight` in points
+  and optional `x`, `y`, `width`, `height` for the ready window.
 
 **DisplayInfo** (all required)
 - `id` UInt32

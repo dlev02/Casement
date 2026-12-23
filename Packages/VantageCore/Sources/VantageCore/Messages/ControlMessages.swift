@@ -290,6 +290,10 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// verified `AXPress` actions (`windowButtonAction`) in desktop sessions. Nil from older hosts,
     /// the Windows host, and non-desktop sessions.
     public var windowButtons: Bool?
+    /// Mac desktop sessions may subscribe to opaque prompt geometry.
+    public var promptFocus: Bool?
+    /// Mac desktop sessions may open and track apps by bundle ID and request sized icons.
+    public var appMode: Bool?
     /// The host accepts live microphone passthrough (`liveMicControl`, `liveMicAudio`) and sends
     /// `liveMicStatus` in desktop sessions. Nil from older hosts, the Windows host, and
     /// non-desktop sessions.
@@ -301,7 +305,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
                 apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
                 cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, touchTimestamps: Bool? = nil,
-                windowSharing: Bool? = nil, windowButtons: Bool? = nil, liveMic: Bool? = nil) {
+                windowSharing: Bool? = nil, windowButtons: Bool? = nil,
+                promptFocus: Bool? = nil, appMode: Bool? = nil, liveMic: Bool? = nil) {
         self.codecs = codecs
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.clipboard = clipboard
@@ -329,6 +334,8 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.touchTimestamps = touchTimestamps
         self.windowSharing = windowSharing
         self.windowButtons = windowButtons
+        self.promptFocus = promptFocus
+        self.appMode = appMode
         self.liveMic = liveMic
     }
 }

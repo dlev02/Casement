@@ -173,6 +173,8 @@ public static class MessageCodec
         MessageKind.AppIcon => FromJson(payload, Json.AppIcon),
         MessageKind.TextFocus => FromJson(payload, Json.TextFocus),
         MessageKind.WindowButtons => FromJson(payload, Json.WindowButtonsSnapshot),
+        MessageKind.PromptFocus => FromJson(payload, Json.PromptFocusSnapshot),
+        MessageKind.AppFocus => FromJson(payload, Json.AppFocusSnapshot),
         MessageKind.WindowButtonAction => FromJson(payload, Json.WindowButtonAction),
         MessageKind.LiveMicControl => FromJson(payload, Json.LiveMicControl),
         MessageKind.LiveMicStatus => FromJson(payload, Json.LiveMicStatus),

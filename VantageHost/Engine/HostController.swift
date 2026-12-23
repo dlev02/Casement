@@ -133,7 +133,7 @@ final class HostController {
                                                  fileDestination: files, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                                                  captureFailsFor: captureFailsFor,
                                                  apps: SyntheticApps(cycleEvery: options.syntheticAppCycleSeconds.map { .seconds($0) }),
-                                                 windows: SyntheticWindowAssist(textFocusOnClick: options.syntheticTextFocus),
+                                                 textFocusOnClick: options.syntheticTextFocus, prompt: options.syntheticPrompt,
                                                  touch: options.touchTest)
         }
         return MacHostEnvironment.make(hostName: hostName, platform: options.platform, allowsSelfCurtain: options.allowsSelfCurtain,

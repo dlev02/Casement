@@ -73,6 +73,8 @@ public enum MessageKind: UInt8, Sendable, CaseIterable {
     case liveMicControl = 89
     /// Only sent to desktop clients whose `ClientFeatures.liveMic` is true.
     case liveMicStatus = 90
+    case promptFocus = 91
+    case appFocus = 92
 
     // MARK: Hot path (binary)
     case videoFrame = 100

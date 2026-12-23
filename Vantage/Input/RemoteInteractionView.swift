@@ -142,6 +142,77 @@ final class RemoteInteractionView: UIView {
     }
     #endif
 
+    /// When non-nil, the next single tap is consumed locally to choose a manual focus point
+    /// (in remote display coordinates) rather than clicking on the computer.
+    var onManualFocusTap: ((CGPoint) -> Void)?
+
+    /// Explicit local selection mode for Zoom to Area. Releases all held remote input on entry,
+    /// suppresses every remote input event while active, and consumes the entire tap/click gesture
+    /// across finger (including Native Touch), Pencil, and indirect pointer through release.
+    var isSelectingManualFocus = false {
+        didSet {
+            guard isSelectingManualFocus != oldValue else { return }
+            if isSelectingManualFocus {
+                enterManualFocusSelection()
+            } else {
+                manualFocusTouchID = nil
+            }
+            updateGestureBusy()
+        }
+    }
+    private var manualFocusTouchID: ObjectIdentifier?
+    private var consumedManualFocusTouches: Set<ObjectIdentifier> = []
+
+    /// Reports when an active remote gesture (drag, Native Touch fingers, Pencil stroke, scroll,
+    /// or long press) is in progress so Prompt Loupe avoids auto-zooming underneath it.
+    var onGestureActiveChange: ((Bool) -> Void)?
+    private var lastReportedGestureBusy = false
+    private var activeScrollGestures = 0
+    private var activeLongPress = false
+    private var activePencilStroke = false
+
+    /// Deadline for the 260 ms focus zoom animation (nil when Reduce Motion is enabled).
+    private var focusTransitionUntil: ContinuousClock.Instant?
+    private var isInFocusTransition: Bool {
+        guard let until = focusTransitionUntil else { return false }
+        return ContinuousClock.now < until
+    }
+
+    private func updateGestureBusy() {
+        var busy = !lastButtonMask.isEmpty || panAction == .directDrag || activeLongPress
+            || activePencilStroke || activeScrollGestures > 0
+        #if os(iOS)
+        busy = busy || !activeDirectTouches.isEmpty || !fingerTouches.isEmpty
+        #endif
+        guard busy != lastReportedGestureBusy else { return }
+        lastReportedGestureBusy = busy
+        onGestureActiveChange?(busy)
+    }
+
+    private func enterManualFocusSelection() {
+        manualFocusTouchID = nil
+        consumedManualFocusTouches.removeAll()
+        pendingEdgePress = nil
+        panAction = .relativeMove
+        activeLongPress = false
+        activePencilStroke = false
+        activeScrollGestures = 0
+        releaseHeldKeys()
+        if !lastButtonMask.isEmpty {
+            input.release(modifiers: [])
+            lastButtonMask = []
+        }
+        endPencilHoverImmediately()
+        stylusLeave?.cancel()
+        stylusLeave = nil
+        isPencilTouch = false
+        #if os(iOS)
+        cancelFingerTouches()
+        cancelTrafficLights()
+        #endif
+        updateGestureBusy()
+    }
+
     /// ⌃⌥⌘S from a hardware keyboard: Select Text (`ScreenSessionModel.toggleSelectText`). It never
     /// reaches the computer; nil sends it like any other chord.
     var onSelectTextShortcut: (() -> Void)?
@@ -206,6 +277,7 @@ final class RemoteInteractionView: UIView {
             return
         }
         backgroundColor = .black
+        clipsToBounds = true
         layer.addSublayer(displayLayer)
         cursorLayer.isHidden = true
         cursorLayer.contentsGravity = .resize
@@ -215,6 +287,7 @@ final class RemoteInteractionView: UIView {
         input.onPointerMoved = { [weak self] in self?.updatePan(animated: true, pointerMoved: true) }
         input.onPictureScrubbed = { [weak self] in self?.applyScrub() }
         input.onDisplaySizeChange = { [weak self] in self?.setNeedsLayout() }
+        input.onFocusRectChange = { [weak self] in self?.animateFocusRectChange() }
         setupPointer()
         #if !os(visionOS)
         addInteraction(UIPencilInteraction(delegate: self))
@@ -354,6 +427,18 @@ final class RemoteInteractionView: UIView {
         updateLocalCursor()
         input.updateViewport()
         updatePanIndicator(picture: rect)
+    }
+
+    private func animateFocusRectChange() {
+        guard displayLayer != nil else { return }
+        let duration: CFTimeInterval = UIAccessibility.isReduceMotionEnabled ? 0 : 0.26
+        focusTransitionUntil = duration > 0 ? ContinuousClock.now + .milliseconds(260) : nil
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        updatePan(animated: false)
+        placePicture()
+        CATransaction.commit()
     }
 
     /// Slides the picture to keep the pointer in sight above the keyboard, or holds it where the
@@ -567,8 +652,9 @@ final class RemoteInteractionView: UIView {
                                            NSNumber(value: UITouch.TouchType.pencil.rawValue)]
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        let held = modifiers(of: recognizer)
+        guard !isSelectingManualFocus, !isInFocusTransition else { return }
         let location = recognizer.location(in: self)
+        let held = modifiers(of: recognizer)
         if pointsAbsolutely {
             input.moveAbsolute(viewPoint: location, action: .move, modifiers: held)
         }
@@ -577,6 +663,7 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handleTwoFingerTap(_ recognizer: UITapGestureRecognizer) {
+        guard !isSelectingManualFocus, !isInFocusTransition else { return }
         let held = modifiers(of: recognizer)
         let location = recognizer.location(in: self)
         if pointsAbsolutely {
@@ -587,6 +674,7 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handleThreeFingerTap(_ recognizer: UITapGestureRecognizer) {
+        guard !isSelectingManualFocus, !isInFocusTransition else { return }
         input.click(button: .middle, modifiers: modifiers(of: recognizer))
         haptics.play(.secondaryClick, at: recognizer.location(in: self))
     }
@@ -597,6 +685,7 @@ final class RemoteInteractionView: UIView {
     /// Three-finger swipes belong to the trackpad: in Direct Touch the fingers are on the
     /// picture itself, and with the setting off three fingers do what they always did.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if isSelectingManualFocus { return false }
         guard recognizer === threeFingerSwipeRecognizer else { return super.gestureRecognizerShouldBegin(recognizer) }
         return input.threeFingerSwipes && !pointsAbsolutely
     }
@@ -605,6 +694,7 @@ final class RemoteInteractionView: UIView {
     /// A three-finger tap never gets here: the pan only begins once the fingers have moved, which
     /// is also what fails the tap.
     @objc private func handleThreeFingerPan(_ recognizer: UIPanGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         switch recognizer.state {
         case .began:
             swipeTracker = TrackpadSwipeTracker()
@@ -620,7 +710,7 @@ final class RemoteInteractionView: UIView {
     }
 
     private enum PanAction {
-        case relativeMove, directDrag, directScroll
+        case relativeMove, directDrag, directScroll, suppressed
     }
 
     private var panAction: PanAction = .relativeMove
@@ -663,10 +753,15 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         let held = modifiers(of: recognizer)
         let location = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
+            if isInFocusTransition {
+                panAction = .suppressed
+                return
+            }
             lastPanPoint = location
             pendingEdgePress = nil
             if scrollsWithOneFinger {
@@ -685,6 +780,7 @@ final class RemoteInteractionView: UIView {
             } else {
                 panAction = .relativeMove
             }
+            updateGestureBusy()
         case .changed:
             switch panAction {
             case .directScroll:
@@ -699,6 +795,8 @@ final class RemoteInteractionView: UIView {
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
                 input.moveRelative(translation: translation, action: .move, modifiers: held)
                 lastPanPoint = location
+            case .suppressed:
+                break
             }
         case .ended:
             switch panAction {
@@ -709,9 +807,11 @@ final class RemoteInteractionView: UIView {
             case .directDrag:
                 _ = pressPendingEdgeDrag(force: true, modifiers: held) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: held)
-            case .relativeMove:
+            case .relativeMove, .suppressed:
                 break
             }
+            panAction = .relativeMove
+            updateGestureBusy()
         case .cancelled:
             switch panAction {
             case .directScroll:
@@ -721,12 +821,16 @@ final class RemoteInteractionView: UIView {
                 // Otherwise let go where the pointer is rather than trusting a touch that's gone.
                 if pendingEdgePress != nil {
                     pendingEdgePress = nil
+                    panAction = .relativeMove
+                    updateGestureBusy()
                     return
                 }
                 input.release(modifiers: held)
-            case .relativeMove:
+            case .relativeMove, .suppressed:
                 break
             }
+            panAction = .relativeMove
+            updateGestureBusy()
         default:
             break
         }
@@ -735,6 +839,7 @@ final class RemoteInteractionView: UIView {
     /// Trackpad and wheel scrolling. Continuous scrolls carry pixel deltas and gesture phases like
     /// a finger scroll; wheel notches are discrete, so they go over as line deltas with no phase.
     @objc private func handleIndirectScroll(_ recognizer: UIPanGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         guard recognizer !== discreteScrollRecognizer else {
             let translation = recognizer.translation(in: self)
             guard recognizer.state == .changed || recognizer.state == .began else { return }
@@ -753,11 +858,14 @@ final class RemoteInteractionView: UIView {
     private static let pointsPerScrollLine: Double = 10
 
     @objc private func handleScroll(_ recognizer: UIPanGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         let held = modifiers(of: recognizer)
         let translation = recognizer.translation(in: self)
         let velocity = recognizer.velocity(in: self)
         switch recognizer.state {
         case .began:
+            activeScrollGestures += 1
+            updateGestureBusy()
             // Two fingers on the picture in Direct Touch scroll what's under them, as one finger
             // does: the computer scrolls whatever is under its pointer, so it goes there first.
             // Otherwise a tap on a sidebar left the pointer there and the page beside it never
@@ -771,9 +879,13 @@ final class RemoteInteractionView: UIView {
             input.touchScroll(translation: CGSize(width: translation.x, height: translation.y), phase: .changed, modifiers: held)
             recognizer.setTranslation(.zero, in: self)
         case .ended:
+            activeScrollGestures = max(0, activeScrollGestures - 1)
+            updateGestureBusy()
             input.touchScroll(translation: .zero, velocity: CGSize(width: velocity.x, height: velocity.y),
                               phase: .ended, momentum: .began, modifiers: held)
         case .cancelled:
+            activeScrollGestures = max(0, activeScrollGestures - 1)
+            updateGestureBusy()
             input.touchScroll(translation: .zero, phase: .cancelled, modifiers: held)
         default:
             break
@@ -781,12 +893,14 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         let held = modifiers(of: recognizer)
         let location = recognizer.location(in: self)
         #if os(visionOS)
         // A held pinch is visionOS's secondary action, and there's no two-finger tap, so it's the
         // right-click. Pinch and drag still drags, through the pan recognizer.
         if recognizer.state == .began {
+            guard !isInFocusTransition else { return }
             input.moveAbsolute(viewPoint: location, action: .move, modifiers: held)
             input.click(button: .right, modifiers: held)
         }
@@ -795,7 +909,7 @@ final class RemoteInteractionView: UIView {
         // of the hold; Drag holds the button down until the finger lifts, so a hold that never
         // moves is still a click.
         if input.preferences.touchAndHold == .secondaryClick {
-            guard recognizer.state == .began else { return }
+            guard recognizer.state == .began, !isInFocusTransition else { return }
             if pointsAbsolutely { input.moveAbsolute(viewPoint: location, action: .move, modifiers: held) }
             input.click(button: .right, modifiers: held)
             haptics.play(.secondaryClick, at: location)
@@ -803,6 +917,9 @@ final class RemoteInteractionView: UIView {
         }
         switch recognizer.state {
         case .began:
+            guard !isInFocusTransition else { return }
+            activeLongPress = true
+            updateGestureBusy()
             lastHoldPoint = location
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .down, modifiers: held)
@@ -811,6 +928,7 @@ final class RemoteInteractionView: UIView {
             }
             haptics.play(.press, at: location) // the hold was recognized: grabbed
         case .changed:
+            guard activeLongPress else { return }
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .move, modifiers: held)
             } else {
@@ -819,12 +937,18 @@ final class RemoteInteractionView: UIView {
                 lastHoldPoint = location
             }
         case .ended:
+            guard activeLongPress else { return }
+            activeLongPress = false
+            updateGestureBusy()
             if pointsAbsolutely {
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: held)
             } else {
                 input.release(modifiers: held)
             }
         case .cancelled:
+            guard activeLongPress else { return }
+            activeLongPress = false
+            updateGestureBusy()
             input.release(modifiers: held)
         default:
             break
@@ -885,6 +1009,7 @@ final class RemoteInteractionView: UIView {
     }
 
     @objc private func handlePencilHover(_ recognizer: UIHoverGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         let held = modifiers(of: recognizer)
         guard pencilHoverMovesPointer else { return }
         // The pointer shows while the Pencil hovers, and for a moment after, so it doesn't blink
@@ -958,42 +1083,113 @@ final class RemoteInteractionView: UIView {
     /// to its top-left corner, so pushing to the bottom never showed the Mac's Dock. The Mac's
     /// pointer stays where the iPad's pointer left, which at an edge is on that edge.
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
+        guard !isSelectingManualFocus else { return }
         guard recognizer.state == .began || recognizer.state == .changed else { return }
         guard lastButtonMask.isEmpty else { return } // a drag is in progress; touchesMoved owns it
         input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: modifiers(of: recognizer))
     }
 
+    private func isEligibleManualFocusTouch(_ touch: UITouch) -> Bool {
+        touch.type == .direct || touch.type == .pencil || touch.type == .indirectPointer
+    }
+
+    private func consumeManualFocusTouchesBegan(_ touches: Set<UITouch>) -> Set<UITouch> {
+        guard isSelectingManualFocus else { return touches }
+        for touch in touches {
+            let key = ObjectIdentifier(touch)
+            consumedManualFocusTouches.insert(key)
+            if manualFocusTouchID == nil, isEligibleManualFocusTouch(touch) {
+                manualFocusTouchID = key
+            }
+        }
+        return []
+    }
+
+    private func consumeManualFocusTouchesMoved(_ touches: Set<UITouch>) -> Set<UITouch> {
+        if isSelectingManualFocus {
+            for touch in touches { consumedManualFocusTouches.insert(ObjectIdentifier(touch)) }
+            return []
+        }
+        return touches.filter { !consumedManualFocusTouches.contains(ObjectIdentifier($0)) }
+    }
+
+    private func consumeManualFocusTouchesEnded(_ touches: Set<UITouch>) -> Set<UITouch> {
+        var remaining: Set<UITouch> = []
+        for touch in touches {
+            let key = ObjectIdentifier(touch)
+            let wasConsumed = consumedManualFocusTouches.remove(key) != nil
+            if isSelectingManualFocus || wasConsumed {
+                if manualFocusTouchID == key {
+                    manualFocusTouchID = nil
+                    let location = touch.location(in: self)
+                    if let displayPoint = input.pointerMapping.displayPoint(forViewPoint: location) {
+                        onManualFocusTap?(displayPoint)
+                    }
+                    // Even when coordinate conversion fails, stay consumed and never fall through to a remote click.
+                }
+                continue
+            }
+            remaining.insert(touch)
+        }
+        return remaining
+    }
+
+    private func consumeManualFocusTouchesCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
+        var remaining: Set<UITouch> = []
+        for touch in touches {
+            let key = ObjectIdentifier(touch)
+            let wasConsumed = consumedManualFocusTouches.remove(key) != nil
+            if manualFocusTouchID == key { manualFocusTouchID = nil }
+            if isSelectingManualFocus || wasConsumed { continue }
+            remaining.insert(touch)
+        }
+        return remaining
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isSelectingManualFocus {
+            _ = consumeManualFocusTouchesBegan(touches)
+            return
+        }
         let held = modifiers(of: event)
         #if os(iOS)
         let afterTrafficLights = handleTrafficLightsBegan(touches)
-        guard !afterTrafficLights.isEmpty else { return }
+        guard !afterTrafficLights.isEmpty else { updateGestureBusy(); return }
         let touches = fingersBegan(afterTrafficLights)
-        guard !touches.isEmpty else { return }
+        guard !touches.isEmpty else { updateGestureBusy(); return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
-            sendStylus(pencil, phase: .down, event: event)
+            if !isInFocusTransition {
+                activePencilStroke = true
+                updateGestureBusy()
+                sendStylus(pencil, phase: .down, event: event)
+            }
             if touches.count == 1 { return }
         }
         guard let touch = touches.first(where: { $0.type == .indirectPointer }), let event else {
             if touches.contains(where: { $0.type == .pencil }) { isPencilTouch = true }
             haptics.prepare() // it may become a long press or a multi-finger tap
             super.touchesBegan(touches, with: event)
+            updateGestureBusy()
             return
         }
         updateButtons(mask: event.buttonMask, touch: touch, modifiers: held)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var touches = consumeManualFocusTouchesMoved(touches)
+        guard !touches.isEmpty else { return }
         let held = modifiers(of: event)
         #if os(iOS)
         let afterTrafficLights = handleTrafficLightsMoved(touches)
         guard !afterTrafficLights.isEmpty else { return }
-        let touches = fingersMoved(afterTrafficLights)
+        touches = fingersMoved(afterTrafficLights)
         guard !touches.isEmpty else { return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
-            sendStylus(pencil, phase: .move, event: event)
+            if activePencilStroke {
+                sendStylus(pencil, phase: .move, event: event)
+            }
             if touches.count == 1 { return }
         }
         guard let touch = touches.first(where: { $0.type == .indirectPointer }), let event else {
@@ -1004,16 +1200,22 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var touches = consumeManualFocusTouchesEnded(touches)
+        guard !touches.isEmpty else { updateGestureBusy(); return }
         let held = modifiers(of: event)
         #if os(iOS)
         let afterTrafficLights = handleTrafficLightsEnded(touches)
-        guard !afterTrafficLights.isEmpty else { return }
-        let touches = fingersEnded(afterTrafficLights)
-        guard !touches.isEmpty else { return }
+        guard !afterTrafficLights.isEmpty else { updateGestureBusy(); return }
+        touches = fingersEnded(afterTrafficLights)
+        guard !touches.isEmpty else { updateGestureBusy(); return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
-            sendStylus(pencil, phase: .up, event: event)
-            scheduleStylusLeave(at: pencil.location(in: self))
+            if activePencilStroke {
+                activePencilStroke = false
+                sendStylus(pencil, phase: .up, event: event)
+                scheduleStylusLeave(at: pencil.location(in: self))
+                updateGestureBusy()
+            }
             if touches.count == 1 { return }
         }
         guard let touch = touches.first(where: { $0.type == .indirectPointer }) else {
@@ -1022,6 +1224,7 @@ final class RemoteInteractionView: UIView {
                 DispatchQueue.main.async { self.isPencilTouch = false }
             }
             super.touchesEnded(touches, with: event)
+            updateGestureBusy()
             return
         }
 
@@ -1031,17 +1234,23 @@ final class RemoteInteractionView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var touches = consumeManualFocusTouchesCancelled(touches)
+        guard !touches.isEmpty else { updateGestureBusy(); return }
         let held = modifiers(of: event)
         #if os(iOS)
         let afterTrafficLights = handleTrafficLightsCancelled(touches)
-        guard !afterTrafficLights.isEmpty else { return }
-        let touches = fingersCancelled(afterTrafficLights)
-        guard !touches.isEmpty else { return }
+        guard !afterTrafficLights.isEmpty else { updateGestureBusy(); return }
+        touches = fingersCancelled(afterTrafficLights)
+        guard !touches.isEmpty else { updateGestureBusy(); return }
         #endif
         if stylusEnabled, let pencil = touches.first(where: { $0.type == .pencil }) {
-            // A system gesture took the stroke: lift where it was, then leave.
-            sendStylus(pencil, phase: .up, event: event)
-            input.stylus(viewPoint: pencil.location(in: self), phase: .leave, pressure: 0, altitude: .pi / 2, azimuth: 0, modifiers: held)
+            if activePencilStroke {
+                activePencilStroke = false
+                // A system gesture took the stroke: lift where it was, then leave.
+                sendStylus(pencil, phase: .up, event: event)
+                input.stylus(viewPoint: pencil.location(in: self), phase: .leave, pressure: 0, altitude: .pi / 2, azimuth: 0, modifiers: held)
+                updateGestureBusy()
+            }
             if touches.count == 1 { return }
         }
         guard let touch = touches.first(where: { $0.type == .indirectPointer }) else {
@@ -1049,6 +1258,7 @@ final class RemoteInteractionView: UIView {
                 DispatchQueue.main.async { self.isPencilTouch = false }
             }
             super.touchesCancelled(touches, with: event)
+            updateGestureBusy()
             return
         }
 
@@ -1061,6 +1271,21 @@ final class RemoteInteractionView: UIView {
         guard !isTrackpadSurface else { return } // a mouse points at the picture, not at the pad
         let location = touch.location(in: self)
         let clickCount = max(1, touch.tapCount)
+        let transitioningDown = !mask.subtracting(lastButtonMask).isEmpty
+        if isInFocusTransition && transitioningDown {
+            // Suppress new button presses mid-transition while still honoring releases.
+            let filtered = lastButtonMask.intersection(mask)
+            for (button, flag) in Self.pointerButtons {
+                let wasDown = lastButtonMask.contains(flag)
+                let isDown = filtered.contains(flag)
+                guard wasDown != isDown else { continue }
+                if input.sendsShortcut(for: button, isDown: isDown) { continue }
+                input.moveAbsolute(viewPoint: location, action: .up, button: button, clickCount: clickCount, modifiers: held)
+            }
+            lastButtonMask = filtered
+            updateGestureBusy()
+            return
+        }
         input.moveAbsolute(viewPoint: location, action: .move, button: .left, clickCount: 1, modifiers: held)
         for (button, flag) in Self.pointerButtons {
             let isDown = mask.contains(flag)
@@ -1072,6 +1297,7 @@ final class RemoteInteractionView: UIView {
                                button: button, clickCount: clickCount, modifiers: held)
         }
         lastButtonMask = mask
+        updateGestureBusy()
     }
 
     #if os(iOS)
@@ -1097,6 +1323,8 @@ final class RemoteInteractionView: UIView {
     }
 
     private func sideButton(_ button: PointerButton, isDown: Bool) {
+        guard !isSelectingManualFocus else { return }
+        if isDown && isInFocusTransition { return }
         if input.sendsShortcut(for: button, isDown: isDown) { return }
         if isDown { input.press(button: button, modifiers: modifiersWithoutEvent) } else { input.release(button: button, modifiers: modifiersWithoutEvent) }
     }
@@ -1109,7 +1337,7 @@ final class RemoteInteractionView: UIView {
     }
 
     private func claimTrafficLightIfNeeded(_ touch: UITouch) -> Bool {
-        guard !isTrackpadSurface, !isFrozen, touch.type == .direct else { return false }
+        guard !isTrackpadSurface, !isFrozen, !isSelectingManualFocus, !isInFocusTransition, touch.type == .direct else { return false }
         let key = ObjectIdentifier(touch)
         if claimedTrafficLightTouchID == key { return true }
         guard claimedTrafficLightTouchID == nil else { return false }
@@ -1310,9 +1538,12 @@ final class RemoteInteractionView: UIView {
     /// Fingers landing while they go to the computer as real touches; returns the touches left for
     /// the usual paths. A finger that lands away from the picture does nothing, as in Direct Touch.
     private func fingersBegan(_ touches: Set<UITouch>) -> Set<UITouch> {
-        guard takesFingersAsTouches else { return touches }
+        guard takesFingersAsTouches, !isSelectingManualFocus else { return touches }
         let fingers = touches.filter { $0.type == .direct }
         guard !fingers.isEmpty else { return touches }
+        if isInFocusTransition && fingerTouches.isEmpty {
+            return touches.subtracting(fingers)
+        }
         let filtered = fingers.filter { !touchStartsAwayFromPicture($0) }
         let began = filtered.map { touch -> (key: FingerTouches.Key, point: CGPoint, atSystemEdge: Bool) in
             let point = touch.location(in: self)
@@ -1385,6 +1616,7 @@ final class RemoteInteractionView: UIView {
     private var keptKeyUsages: Set<UInt16> = []
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard !isSelectingManualFocus else { return }
         // Something in front of the session that didn't take the keyboard: keys are for it.
         guard SessionKeyboardGate.isInFront(self) else {
             _ = resignFirstResponder()
@@ -1409,6 +1641,7 @@ final class RemoteInteractionView: UIView {
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard !isSelectingManualFocus else { return }
         var handled = false
         for press in Self.sortedPresses(presses, modifiersFirst: false) {
             guard let key = press.key else { continue }
@@ -1479,6 +1712,7 @@ extension RemoteInteractionView: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if isSelectingManualFocus { return false }
         if touch.type == .direct, takesFingersAsTouches, fingerRecognizers.contains(where: { $0 === recognizer }) { return false }
         if pictureTouchRecognizers.contains(where: { $0 === recognizer }), touchStartsAwayFromPicture(touch) { return false }
         #if os(iOS)

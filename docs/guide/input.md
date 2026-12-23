@@ -596,3 +596,20 @@ the grant and target after any Accessibility call that can block.
   (`LocalCursor.drawScale`). A Mac host can't (no public API for the system cursor's image), so
   its pointer stays in the video and the client keeps hiding its own. Debug: Windows synthetic host
   `--cursor-shapes` cycles an arrow, an inverting I-beam and hidden every 2 s.
+- **Unified Picture Focus (`PointerMapping.focusRect`)**: Prompt Loupe, manual area zoom, and
+  App Mode all drive the same optional normalized `[0, 1] × [0, 1]` `focusRect` on
+  `PointerMapping` (via `InputController.pictureFocusRect` and `RemoteInteractionView` with
+  `clipsToBounds = true` and a 0.26 s `CATransaction` animation, instant under Reduce Motion).
+  `videoRect`, `displayPoint(forViewPoint:)`, `viewPoint(forDisplayPoint:)`, and `pictureScale`
+  all derive from the zoomed display rect, while `takesTouch(at:)` checks the visible clipped
+  intersection. Edge and corner snapping are disabled on any edge that crops inside the full
+  display, so tapping the left or top edge of a zoomed prompt never snaps to `(0, 0)`.
+- **Prompt Loupe password safeguard**: `ScreenSessionModel.PasswordTarget` includes both
+  `promptTargetRevision: UInt64` (bumped synchronously inside `ClientSession`'s `.promptFocus`
+  handler on any frontmost prompt ID change, including clearing to nil or `A → B → A`) and
+  `promptID: String?` from `promptLoupe.activePrompt?.id`. Switching prompts immediately cancels
+  any in-flight Face ID confirmation, typing task, or pending password confirmation sheet even while
+  `isSecureInputActive` stays `true`. Automatic loupe password actions require `acceptsPassword`,
+  confirmed `isSecureInputActive`, and `!isScreenLocked`, and never fall through to ordinary `.type`.
+  `typePassword(pressReturnOverride:)` treats an explicit override as authoritative (so **Fill
+  Password** with `false` never presses Return, and **Fill & Return** with `true` always submits).

@@ -1,6 +1,79 @@
 import CoreGraphics
 import Foundation
 
+nonisolated struct StageManagerState: Equatable, Sendable {
+    var isEnabled: Bool
+    var autoHide: Bool
+    var dockOnLeft: Bool
+    var measuredStripWidth: CGFloat? = nil
+}
+
+nonisolated struct StageManagerLayout: Equatable, Sendable {
+    enum Side: Sendable { case left, right }
+    static let baseline: CGFloat = 232
+    let side: Side
+    let width: CGFloat
+
+    init?(_ state: StageManagerState?) {
+        guard let state, state.isEnabled, !state.autoHide else { return nil }
+        side = state.dockOnLeft ? .right : .left
+        width = max(Self.baseline, Self.clamp(state.measuredStripWidth ?? Self.baseline))
+    }
+
+    private static func clamp(_ width: CGFloat) -> CGFloat { min(260, max(140, width)) }
+
+    /// WindowManager layer-zero tiles, in global display points. No tiles means unknown.
+    static func measureStripWidth(from tileFrames: [CGRect], in screenFrame: CGRect, stripOnRight: Bool) -> CGFloat? {
+        tileFrames.compactMap { tile -> CGFloat? in
+            guard (48...260).contains(tile.width), tile.height >= 40,
+                  screenFrame.contains(CGPoint(x: tile.midX, y: tile.midY)) else { return nil }
+            let edge = stripOnRight ? screenFrame.maxX - tile.minX : tile.maxX - screenFrame.minX
+            return edge <= 320 ? edge : nil
+        }.max().map { clamp($0 + 14) }
+    }
+}
+
+/// Tile widths fluctuate with the front app. Only a new configuration can shrink a reserve.
+nonisolated struct StageManagerReserves {
+    private var state: StageManagerState?
+    private var displays: [CGDirectDisplayID: CGRect] = [:]
+    private(set) var widths: [CGDirectDisplayID: CGFloat] = [:]
+
+    mutating func configure(_ state: StageManagerState?, displays: [CGDirectDisplayID: CGRect]) {
+        guard state != self.state || displays != self.displays else { return }
+        self.state = state
+        self.displays = displays
+        widths.removeAll()
+    }
+
+    mutating func grow(_ id: CGDirectDisplayID, measured: CGFloat) {
+        widths[id] = max(widths[id] ?? StageManagerLayout.baseline, min(260, measured))
+    }
+}
+
+/// The CG frame is still usable for App Mode when AX cannot distinguish two filled windows.
+/// A traffic-light action, in contrast, always needs a unique match.
+nonisolated enum WindowMatch<Key> {
+    case none, ambiguous, matched(Key)
+
+    static func resolve(_ windows: [Key], bounds: CGRect, frame: (Key) -> CGRect?,
+                        focused: () -> Key? = { nil }, main: () -> Key? = { nil }) -> Self {
+        func matches(_ key: Key) -> Bool {
+            frame(key).map { WindowFillRule.isSame($0, bounds, tolerance: 3) } ?? false
+        }
+        var first: Key?
+        for window in windows where matches(window) {
+            if first != nil {
+                if let key = focused(), matches(key) { return .matched(key) }
+                if let key = main(), matches(key) { return .matched(key) }
+                return .ambiguous
+            }
+            first = window
+        }
+        return first.map(Self.matched) ?? .none
+    }
+}
+
 /// What Fill Windows needs to know about a window, read through Accessibility (`WindowAssist`).
 nonisolated struct WindowTraits: Equatable, Sendable {
     var role: String?
@@ -13,8 +86,46 @@ nonisolated struct WindowTraits: Equatable, Sendable {
     var canResize = true
 }
 
+/// Keep the strip boundary in force at minimize time. New tiles can widen it while
+/// the window is in the Dock, without changing the physical display.
+nonisolated struct MinimizedWindow: Equatable, Sendable {
+    let frame: CGRect
+    let usable: CGRect
+    let displayID: CGDirectDisplayID
+    let screen: CGRect
+    let stripOnRight: Bool
+
+    func restoreOrigin(current: CGRect, displayID: CGDirectDisplayID, screen: CGRect, usable: CGRect) -> CGPoint? {
+        guard self.displayID == displayID, WindowFillRule.isSame(self.screen, screen),
+              stripOnRight ? usable.maxX < screen.maxX : usable.minX > screen.minX else { return nil }
+        return WindowFillRule.stageManagerRestoreOrigin(previous: frame, current: current, usableFrame: self.usable,
+                                                         stripOnRight: stripOnRight)
+    }
+}
+
 /// The rules Fill Windows follows, kept apart from Accessibility so they can be checked alone.
 nonisolated enum WindowFillRule {
+    static func usableFrame(visibleFrame: CGRect, screenFrame: CGRect, stageManager: StageManagerState?,
+                            ignoreStageManager: Bool = false) -> CGRect {
+        guard !ignoreStageManager, let strip = StageManagerLayout(stageManager) else { return visibleFrame }
+        let remaining = screenFrame.divided(atDistance: strip.width, from: strip.side == .left ? .minXEdge : .maxXEdge).remainder
+        let target = remaining.intersection(visibleFrame)
+        return target.width >= 860 ? target : visibleFrame
+    }
+
+    /// Only undo the sideways jump across the strip. Never resize or return to a vanished screen.
+    static func stageManagerRestoreOrigin(previous: CGRect, current: CGRect, usableFrame: CGRect,
+                                          stripOnRight: Bool) -> CGPoint? {
+        let tolerance: CGFloat = 2
+        let allowed = usableFrame.insetBy(dx: -tolerance, dy: -tolerance)
+        guard abs(previous.width - current.width) <= tolerance, abs(previous.height - current.height) <= tolerance,
+              abs(previous.minY - current.minY) <= tolerance,
+              allowed.contains(previous), usableFrame.intersects(current),
+              allowed.contains(CGRect(origin: previous.origin, size: current.size)),
+              stripOnRight ? current.maxX > allowed.maxX : current.minX < allowed.minX else { return nil }
+        return previous.origin
+    }
+
     /// Only an ordinary window that can be moved and resized: never a sheet, dialog, panel,
     /// floating window, a window in full screen (its own Space) or a minimized one.
     static func isEligible(_ window: WindowTraits) -> Bool {
@@ -71,6 +182,7 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
         var filled: CGRect
         /// The visible frame it was filled to.
         var target: CGRect
+        var displayFrame: CGRect
     }
 
     /// Windows remembered at most, oldest forgotten first (an app that opens and closes windows
@@ -88,9 +200,9 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
 
     /// The window was moved from `original` to `filled` (or was already there), aiming for
     /// `target` (`filled` when not given).
-    mutating func recordFill(_ key: Key, original: CGRect, filled: CGRect, target: CGRect? = nil) {
+    mutating func recordFill(_ key: Key, original: CGRect, filled: CGRect, target: CGRect? = nil, displayFrame: CGRect? = nil) {
         if entries[key] == nil { order.append(key) }
-        entries[key] = Entry(original: original, filled: filled, target: target ?? filled)
+        entries[key] = Entry(original: original, filled: filled, target: target ?? filled, displayFrame: displayFrame ?? target ?? filled)
         while order.count > limit {
             entries[order.removeFirst()] = nil
         }
@@ -105,21 +217,17 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
     /// screen is still there is filled again only if it's still where it was put and now belongs
     /// on another screen (the virtual display arrived); otherwise it's the person's. A window gone
     /// (`currentFrame` nil) is skipped.
-    func refits(currentFrame: (Key) -> CGRect?, screens: [CGRect], preferring preferred: Int? = nil,
+    func refits(currentFrame: (Key) -> CGRect?, screens: [CGRect], displayFrames: [CGRect]? = nil,
+                preferring preferred: Int? = nil,
                 prioritizing first: Key? = nil)
         -> [(key: Key, frame: CGRect, target: CGRect)] {
-        let ordered: [Key]
-        if let first, entries[first] != nil {
-            ordered = [first] + order.filter { $0 != first }
-        } else {
-            ordered = order
-        }
+        let ordered = keys(prioritizing: first)
         return ordered.compactMap { key in
             guard let entry = entries[key], let now = currentFrame(key),
                   let index = WindowFillRule.screen(for: now, among: screens, preferring: preferred) else { return nil }
             let wanted = screens[index]
             guard !WindowFillRule.isSame(wanted, entry.target) else { return nil }
-            let screenRemains = screens.contains { WindowFillRule.isSame($0, entry.target) }
+            let screenRemains = (displayFrames ?? screens).contains { WindowFillRule.isSame($0, entry.displayFrame) }
             guard !screenRemains || WindowFillRule.isSame(now, entry.filled) else { return nil }
             return (key, now, wanted)
         }
@@ -127,9 +235,10 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
 
     /// A filled window was filled again: it keeps the frame it had before the first fill, to go
     /// back to.
-    mutating func refilled(_ key: Key, filled: CGRect, target: CGRect) {
+    mutating func refilled(_ key: Key, filled: CGRect, target: CGRect, displayFrame: CGRect? = nil) {
         entries[key]?.filled = filled
         entries[key]?.target = target
+        entries[key]?.displayFrame = displayFrame ?? target
     }
 
     /// The window closed (or its app quit).
@@ -138,19 +247,40 @@ nonisolated struct WindowFillLedger<Key: Hashable> {
         order.removeAll { $0 == key }
     }
 
-    /// The option went off: the frames to put back, for windows still exactly where they were
-    /// put (`currentFrame` nil means the window is gone). Everything is forgotten.
-    mutating func takeRestorations(currentFrame: (Key) -> CGRect?) -> [(key: Key, frame: CGRect)] {
-        var restore: [(key: Key, frame: CGRect)] = []
-        for key in order {
-            guard let entry = entries[key], let now = currentFrame(key) else { continue }
-            if WindowFillRule.isSame(now, entry.filled), !WindowFillRule.isSame(entry.original, entry.filled) {
-                restore.append((key, entry.original))
-            }
-        }
-        entries = [:]
-        order = []
-        return restore
+    /// Check and restore one window at a time so an unresponsive app doesn't delay every write.
+    func restoration(for key: Key, current: CGRect) -> CGRect? {
+        guard let entry = entries[key], WindowFillRule.isSame(current, entry.filled),
+              !WindowFillRule.isSame(entry.original, entry.filled) else { return nil }
+        return entry.original
+    }
+
+    func keys(prioritizing first: Key?) -> [Key] {
+        guard let first, entries[first] != nil else { return order }
+        return [first] + order.filter { $0 != first }
+    }
+}
+
+/// The same virtual display can come back with a new ID. Keep manual placements only
+/// while the screens still have the same size and position.
+nonisolated struct ManualPlacements<Key: Hashable & Sendable>: Sendable {
+    private var geometry: [CGRect] = []
+    private var keys: [Key] = []
+
+    mutating func configure(_ screens: [CGRect]) {
+        guard geometry != screens else { return }
+        geometry = screens
+        keys.removeAll()
+    }
+
+    mutating func contains(_ key: Key, screens: [CGRect]) -> Bool {
+        configure(screens)
+        return keys.contains(key)
+    }
+
+    mutating func remember(_ key: Key, screens: [CGRect]) {
+        guard !contains(key, screens: screens) else { return }
+        keys.append(key)
+        if keys.count > 256 { keys.removeFirst() }
     }
 }
 
@@ -191,5 +321,62 @@ nonisolated enum TextFocusRule {
     static func match(click: CGPoint, fieldFrame: CGRect?) -> ClickMatch {
         guard let fieldFrame, fieldFrame.width > 0, fieldFrame.height > 0 else { return .unknown }
         return fieldFrame.insetBy(dx: -clickSlop, dy: -clickSlop).contains(click) ? .inside : .outside
+    }
+}
+
+/// A prompt can be described by geometry only. Nil means it isn't a recognized prompt.
+nonisolated enum PromptRule {
+    static let systemOwners: Set<String> = [
+        "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "universalAccessAuthWarn",
+        "CoreServicesUIAgent", "UserNotificationCenter",
+    ]
+
+    struct SecureInput: Sendable {
+        let active: Bool
+        let pid: pid_t?
+        let executable: String
+
+        func allows(_ candidate: pid_t, requireOwner: Bool = false) -> Bool {
+            guard active else { return false }
+            guard let pid else { return !requireOwner }
+            if pid == candidate { return true }
+            let name = (executable as NSString).lastPathComponent
+            return ["SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "loginwindow"].contains(name)
+                && PromptRule.systemPath(executable, owner: name)
+        }
+    }
+
+    private static func systemPath(_ executable: String, owner: String) -> Bool {
+        (executable.hasPrefix("/System/Library/") || executable.hasPrefix("/usr/libexec/"))
+            && executable.hasSuffix("/" + owner)
+    }
+
+    static func acceptsPassword(owner: String, executable: String, pid: pid_t, verifiedLittleSnitch: Bool,
+                                frame: CGRect, layer: Int, display: CGRect, secureInput: SecureInput) -> Bool? {
+        guard layer >= 0, frame.intersects(display), frame.width >= 48, frame.height >= 40 else { return nil }
+        if verifiedLittleSnitch {
+            guard frame.width >= 300, frame.height >= 160,
+                  !(frame.minY <= display.minY + 48 && frame.width <= 440) else { return nil }
+            return false
+        }
+        guard systemPath(executable, owner: owner) else { return nil }
+        switch owner {
+        case "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "universalAccessAuthWarn", "CoreServicesUIAgent":
+            return secureInput.allows(pid)
+        case "UserNotificationCenter":
+            let banner = frame.maxX >= display.maxX - 48 && frame.minY <= display.minY + 80
+                && frame.width <= 440 && frame.height <= 160
+            guard frame.width >= 200, frame.height >= 100, !banner else { return nil }
+            return false
+        default: return nil
+        }
+    }
+
+    static func normalized(_ frame: CGRect, in display: CGRect) -> CGRect? {
+        let clipped = frame.intersection(display)
+        guard !display.isEmpty, !clipped.isEmpty else { return nil }
+        return CGRect(x: (clipped.minX - display.minX) / display.width,
+                      y: (clipped.minY - display.minY) / display.height,
+                      width: clipped.width / display.width, height: clipped.height / display.height)
     }
 }

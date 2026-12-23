@@ -82,6 +82,8 @@ public enum MessageKind : byte
     LiveMicControl = 89,
     /// <summary>Only to a client that said <c>features.liveMic</c>; never sent by this host.</summary>
     LiveMicStatus = 90,
+    PromptFocus = 91,
+    AppFocus = 92,
 
     // Hot path (binary)
     VideoFrame = 100,

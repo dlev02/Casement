@@ -18,6 +18,7 @@ struct HostStatusBanner: View {
     var typingState: ScreenSharingTypingState?
     var onUnlock: () -> Void = {}
     var onEscape: (() -> Void)?
+    var onFocusPrompt: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -53,8 +54,10 @@ struct HostStatusBanner: View {
     }
 
     /// The button's place holds either the button or the typing; the button keeps its size while
-    /// hidden, so the capsule doesn't jump between them.
-    private var showsButton: Bool { onEscape != nil || (offer != nil && typingState == nil) }
+    /// hidden, so the capsule doesn't jump between them. Keep the Focus button's visibility
+    /// independent from the password approval button while typing is in progress.
+    private var showsUnlockButton: Bool { offer != nil && typingState == nil }
+    private var showsButton: Bool { onEscape != nil || onFocusPrompt != nil || showsUnlockButton }
     private var hasAccessory: Bool { showsButton || typingState != nil }
 
     var body: some View {
@@ -69,6 +72,13 @@ struct HostStatusBanner: View {
                     .font(.callout)
             }
             if !stacked { Spacer(minLength: 0) }
+            if let onFocusPrompt {
+                Button("Focus", action: onFocusPrompt)
+                    .font(.callout.weight(.semibold))
+                    .buttonStyle(.onCard)
+                    .fixedSize()
+                    .accessibilityIdentifier("session.banner.focusPrompt")
+            }
             if let onEscape {
                 Button("Esc", action: onEscape)
                     .font(.callout.weight(.semibold))
@@ -82,9 +92,9 @@ struct HostStatusBanner: View {
                 ZStack(alignment: .trailing) {
                     if let offer {
                         unlockButton(offer)
-                            .opacity(showsButton ? 1 : 0)
-                            .accessibilityHidden(!showsButton)
-                            .allowsHitTesting(showsButton)
+                            .opacity(showsUnlockButton ? 1 : 0)
+                            .accessibilityHidden(!showsUnlockButton)
+                            .allowsHitTesting(showsUnlockButton)
                     }
                     if let typingState, let typingText {
                         typingProgress(typingState, typingText)

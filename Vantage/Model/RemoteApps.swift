@@ -3,6 +3,9 @@ import Foundation
 import ImageIO
 import Observation
 import VantageCore
+#if canImport(VantageShared)
+import VantageShared
+#endif
 import os
 
 /// The computer's running apps for the Apps rail and the strip's stack of icons: subscribes while
@@ -19,12 +22,18 @@ final class RemoteApps {
     var isRailOpen = false
     /// Where commands go (the session's connection).
     @ObservationIgnored var send: ((Message) -> Void)?
+    /// Raw PNG bytes arriving for an icon ID, used to save crisp pinned app icons.
+    @ObservationIgnored var onIconPNG: ((String, Data) -> Void)?
 
     @ObservationIgnored private var isAvailable = false
     @ObservationIgnored private var isWanted = false
     @ObservationIgnored private var isSubscribed = false
-    /// Icons asked for on this connection, so a list that comes again doesn't ask twice.
-    @ObservationIgnored private var requested: Set<String> = []
+    /// Icons asked for on this connection with when they were requested, so an incomplete request
+    /// can be retried after a short interval without spamming on every list push.
+    @ObservationIgnored private var requestedAt: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var requestAttempts: [String: Int] = [:]
+    private static let iconRetryInterval: Duration = .seconds(5)
+    private static let maxIconAttempts = 3
     private let log = Log(.apps)
 
     /// Icons for every session, by icon id: decoded once, at most `AppIconCache.limit`.
@@ -40,7 +49,8 @@ final class RemoteApps {
         isAvailable = available
         if !available {
             isSubscribed = false
-            requested = []
+            requestedAt = [:]
+            requestAttempts = [:]
             isRailOpen = false
         }
         syncSubscription()
@@ -67,16 +77,34 @@ final class RemoteApps {
             ShortcutLibrary.shared.noteSeen(list.apps) // offered when a shortcut is for one app
             requestMissingIcons()
         case .appIcon(let icon):
-            if Self.icons.insert(icon.png, for: icon.iconID) { iconRevision &+= 1 }
+            requestedAt[icon.iconID] = nil
+            guard let image = PinnedAppsCatalog.validatedIconImage(from: icon.png) else {
+                log.notice("rejected invalid app icon payload for \(icon.iconID, privacy: .private) (\(icon.png.count, privacy: .public) bytes)")
+                return
+            }
+            onIconPNG?(icon.iconID, icon.png)
+            Self.icons.insert(image, for: icon.iconID)
+            iconRevision &+= 1
         default:
             break
         }
     }
 
     private func requestMissingIcons() {
-        let missing = apps.map(\.iconID).filter { !Self.icons.contains($0) && !requested.contains($0) }
-        guard !missing.isEmpty, isAvailable else { return }
-        requested.formUnion(missing)
+        guard isAvailable else { return }
+        let now = ContinuousClock.now
+        let missing = apps.map(\.iconID).filter { id in
+            guard !Self.icons.contains(id) else { return false }
+            let attempts = requestAttempts[id] ?? 0
+            guard attempts < Self.maxIconAttempts else { return false }
+            if let last = requestedAt[id], now - last < Self.iconRetryInterval { return false }
+            return true
+        }
+        guard !missing.isEmpty else { return }
+        for id in missing {
+            requestedAt[id] = now
+            requestAttempts[id, default: 0] += 1
+        }
         send?(.appCommand(AppCommand(action: .icons, iconIDs: missing)))
     }
 
@@ -87,6 +115,19 @@ final class RemoteApps {
     func activate(_ app: RunningApp) { command(.activate, app) }
     func hide(_ app: RunningApp) { command(.hide, app) }
     func quit(_ app: RunningApp) { command(.quit, app) }
+
+    @discardableResult
+    func openBundle(bundleID: String) -> Bool {
+        guard isAvailable, let send else { return false }
+        log.info("open \(bundleID, privacy: .private)")
+        send(.appCommand(AppCommand(action: .open, bundleID: bundleID)))
+        return true
+    }
+
+    func requestHighResIcon(bundleID: String, pixels: Int = 512) {
+        guard isAvailable else { return }
+        send?(.appCommand(AppCommand(action: .icons, bundleID: bundleID, pixels: pixels)))
+    }
 
     private func command(_ action: AppAction, _ app: RunningApp) {
         guard isAvailable else { return }

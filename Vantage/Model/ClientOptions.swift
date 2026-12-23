@@ -35,6 +35,8 @@ enum ClientOptions {
     static var pairingCode: String? { value(for: "-VantagePairingCode") }
     static var autoConnectInputOnly: Bool { value(for: "-VantageInputOnly") == "1" }
     static var autoConnectWindow: Bool { value(for: "-VantageWindow") == "1" }
+    /// `-VantageAutoConnectApp <bundleID>` opens the auto-connected session directly in App Mode.
+    static var autoConnectAppBundleID: String? { value(for: "-VantageAutoConnectApp") }
     /// `-VantageIgnoreHardwareKeyboard 1`: Show Keyboard for Text Fields acts as if no keyboard
     /// were attached. A simulator reports the Mac's keyboard as attached, so without this the
     /// keyboard for text fields can't be seen there; the deck (Trackpad & Keyboard, a connected

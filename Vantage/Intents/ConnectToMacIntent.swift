@@ -48,6 +48,17 @@ struct VantageShortcuts: AppShortcutsProvider {
             shortTitle: "Connect to Mac",
             systemImageName: "laptopcomputer"
         )
+        #if os(iOS)
+        AppShortcut(
+            intent: OpenMacAppIntent(),
+            phrases: [
+                "Open \(\.$target) in \(.applicationName)",
+                "Open \(\.$target) with \(.applicationName)",
+            ],
+            shortTitle: "Open Mac App",
+            systemImageName: "app.fill"
+        )
+        #endif
     }
 
     static let shortcutTileColor: ShortcutTileColor = .navy

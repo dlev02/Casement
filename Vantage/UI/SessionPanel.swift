@@ -27,6 +27,8 @@ struct SessionPanel: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var expanded: Set<MoreGroup> = []
+    @State private var isShowingAppSwitcher = false
+    @State private var pinForHomeScreen: PinnedMacApp?
     /// For the toggles' haptics: which way the last one went, and a count so two the same way both play.
     @State private var switched = ModifierTap()
 
@@ -73,6 +75,9 @@ struct SessionPanel: View {
         .accessibilityLabel("Session")
         .accessibilityIdentifier("session.panel")
         .accessibilityAction(.escape) { close() }
+        .sheet(item: $pinForHomeScreen) { pin in
+            AddAppToHomeScreenSheet(pin: pin) { model.requestSharpPinIcon(bundleID: pin.bundleID) }
+        }
     }
 
     private var content: some View {
@@ -85,11 +90,111 @@ struct SessionPanel: View {
 
     private var belowHeader: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if model.isAppMode, isShowingAppSwitcher { appSwitcherList.transition(.opacity) }
             toggles
             if isOnDeck { keyboardStyleSection }
             if !model.isInputOnly { display }
             more
         }
+    }
+
+    // MARK: App Mode
+
+    /// The other apps App Mode can go to: the pinned ones first, then what else is running.
+    private var switchableApps: [SwitchableApp] {
+        let current = model.activeAppModeBundleID
+        let pinned = PinnedAppsStore.shared.pins(for: model.device.id).filter { $0.bundleID != current }
+            .map { SwitchableApp(bundleID: $0.bundleID, name: $0.appName, isPinned: true) }
+        var seen = Set(pinned.map(\.bundleID))
+        return pinned + model.apps.apps.compactMap { app in
+            guard let bundleID = app.bundleID, bundleID != current, seen.insert(bundleID).inserted else { return nil }
+            return SwitchableApp(bundleID: bundleID, name: app.name, isPinned: false)
+        }
+    }
+
+    private struct SwitchableApp: Identifiable {
+        let bundleID: String
+        let name: String
+        let isPinned: Bool
+        var id: String { bundleID }
+    }
+
+    /// App Mode's title: the app itself, which folds out the others under the header.
+    private func appTitle(_ name: String) -> some View {
+        let canSwitch = !switchableApps.isEmpty
+        return Button {
+            withAnimation(motion) { isShowingAppSwitcher.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                MacAppIcon(artwork: model.activeAppModeBundleID.flatMap(artwork), size: 28)
+                Text(name)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                if canSwitch {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minHeight: 36)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(.rect)
+            .hoverEffect(.highlight, isEnabled: canSwitch)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(canSwitch) // not disabled, which would dim the title
+        .accessibilityRemoveTraits(canSwitch ? [] : .isButton)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityLabel(name)
+        .accessibilityValue(canSwitch ? (isShowingAppSwitcher ? "Expanded" : "Collapsed") : "")
+        .accessibilityHint(canSwitch ? "Shows other apps to switch to." : "")
+        .accessibilityIdentifier("session.appMode.switchApp")
+    }
+
+    private var appSwitcherList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(switchableApps) { app in
+                appSwitcherRow(app.name, bundleID: app.bundleID, isPinned: app.isPinned)
+            }
+        }
+    }
+
+    private func appSwitcherRow(_ name: String, bundleID: String, isPinned: Bool) -> some View {
+        Button {
+            isShowingAppSwitcher = false
+            close()
+            model.switchToApp(bundleID: bundleID, name: name)
+        } label: {
+            HStack(spacing: 10) {
+                MacAppIcon(artwork: artwork(bundleID), size: 24)
+                    .frame(width: 28) // in line with the title's icon
+                Text(name)
+                Spacer(minLength: 8)
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 6)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(.rect)
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(isPinned ? "Pinned" : "")
+    }
+
+    /// An app's icon whether or not it's running: the pinned one, or else the running app's.
+    private func artwork(_ bundleID: String) -> MacAppIconArtwork? {
+        let pins = PinnedAppsStore.shared
+        if let pin = pins.pin(deviceID: model.device.id, bundleID: bundleID), let artwork = pins.artwork(for: pin.id) { return artwork }
+        _ = model.apps.iconRevision // redraw when icons arrive
+        guard let app = model.apps.apps.first(where: { $0.bundleID == bundleID }) else { return nil }
+        return model.apps.icon(for: app).map(MacAppIconArtwork.init)
     }
 
     private var effectiveKeyboardStyle: TabletopKeyboardStyle {
@@ -119,10 +224,14 @@ struct SessionPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(model.session.selectedWindow.map { "\($0.app) on \(model.device.name)" } ?? model.device.name)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
+                    if model.isAppMode, let appName = model.activeAppDisplayName {
+                        appTitle(appName)
+                    } else {
+                        Text(model.session.selectedWindow.map { "\($0.app) on \(model.device.name)" } ?? model.device.name)
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Spacer(minLength: 8)
                     Button(action: close) {
                         Image(systemName: "xmark")
@@ -268,6 +377,18 @@ struct SessionPanel: View {
             }
         }
 
+        if model.isAppMode {
+            PanelToggle(title: "Menu Bar", symbol: "menubar.rectangle",
+                        isOn: model.isPeekingMenuBar, unavailableReason: nil,
+                        identifier: "session.appMode.peekMenuBar") { flip(model.isPeekingMenuBar, model.togglePeekMenuBar) }
+            PanelToggle(title: "Full Desktop", symbol: "display",
+                        isOn: false, unavailableReason: nil, showsState: false,
+                        identifier: "session.appMode.exit") {
+                close()
+                model.exitAppMode()
+            }
+        }
+
         PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
                     isDestructive: true,
                     identifier: "session.panel.disconnect") {
@@ -319,7 +440,8 @@ struct SessionPanel: View {
             .accessibilityIdentifier("session.menu.quality")
 
             let apps = model.appsAction
-            if apps.isFillAvailable {
+            // App Mode always fills, so there's nothing to choose there.
+            if apps.isFillAvailable, !model.isAppModeActive {
                 Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
                     Label("Fill Windows", systemImage: "macwindow")
                 }
@@ -419,6 +541,23 @@ struct SessionPanel: View {
                             model.toggleAppsRail()
                         }
                     }
+                    if model.canPinApps, let front = model.frontApp, let bundleID = front.bundleID, !bundleID.isEmpty, !host.isWindows {
+                        if let existingPin = PinnedAppsStore.shared.pin(deviceID: model.device.id, bundleID: bundleID) {
+                            row("Add to Home Screen…", symbol: "plus.square.on.square",
+                                identifier: "session.panel.addToHomeScreen") {
+                                pinForHomeScreen = existingPin
+                            }
+                            row("Unpin \(front.name)", symbol: "pin.slash", identifier: "session.panel.unpinFrontApp") {
+                                model.unpinApp(bundleID: bundleID)
+                            }
+                        } else {
+                            row("Pin \(front.name)", symbol: "pin", identifier: "session.panel.pinFrontApp") {
+                                if model.pinApp(bundleID: bundleID, name: front.name, iconID: front.iconID) != nil {
+                                    Haptics.play(.success)
+                                }
+                            }
+                        }
+                    }
                     if model.isSiriAvailable {
                         row("Siri", symbol: StripItem.siri.symbol, identifier: "session.menu.siri") {
                             close()
@@ -474,6 +613,12 @@ struct SessionPanel: View {
                     symbol: isControlsCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical") {
                     close()
                     onToggleControlsCollapsed()
+                }
+                if model.offersZoomToArea {
+                    row("Zoom to Area", symbol: "plus.magnifyingglass", identifier: "session.panel.zoomToArea") {
+                        close()
+                        model.beginManualFocus()
+                    }
                 }
             }
         }
@@ -613,6 +758,7 @@ private struct SessionPanelStatusLine: View {
                         .accessibilityHidden(true)
                     Text(statusText)
                         .monospacedDigit()
+                        .truncationMode(.middle) // a long computer name keeps the figure after it
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
                 }
@@ -637,7 +783,7 @@ private struct SessionPanelStatusLine: View {
         }
         .buttonStyle(.plain)
         .disabled(model.isInputOnly)
-        .accessibilityLabel("\(statusText), Encrypted")
+        .accessibilityLabel(model.isAppMode ? "\(model.device.name), \(routeName), Encrypted" : "\(statusText), Encrypted")
         .accessibilityHint(model.isShowingConnection ? "Hides the connection's details." : "Shows the connection's details.")
         .accessibilityIdentifier("session.menu.connection")
     }
@@ -649,8 +795,12 @@ private struct SessionPanelStatusLine: View {
         model.session.route?.kind == .privateAddress ? .privateAddress : isLocal ? .localNetwork : .tailscale
     }
 
+    private var routeName: String { ConnectionHistory.Route.testHostName(model.device.host) ?? route.name }
+
+    /// The route and the round trip. In App Mode the app has the title, so the computer is named
+    /// here and the route is left to its symbol and the details.
     private var statusText: String {
-        let name = ConnectionHistory.Route.testHostName(model.device.host) ?? route.name
+        let name = model.isAppMode ? model.device.name : routeName
         guard let millis = model.connectionDetails?.roundTripMillis else { return name }
         return "\(name) · \(Int(millis.rounded()))\u{00A0}ms"
     }
@@ -797,7 +947,7 @@ private struct DisplaySizeOption: View {
                     .frame(width: isRow ? 72 : nil)
                 Text(size.label)
                     .font(.caption)
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .foregroundStyle(.primary) // the outline shows the choice; plum fades on grey glass
                     .lineLimit(isRow ? nil : 2)
                     .multilineTextAlignment(isRow ? .leading : .center)
                     .fixedSize(horizontal: false, vertical: true)

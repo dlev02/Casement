@@ -156,6 +156,14 @@ final class ClientSession {
     /// A receipt for the current connection and input focus. Change it on the receive
     /// path so an observer coalescing two status updates cannot miss a dismissed prompt.
     private(set) var inputTargetRevision: UInt64 = 0
+    /// Monotonic receipt incremented synchronously inside the `.promptFocus` receive handler
+    /// whenever the frontmost prompt ID changes (including clearing to nil or A -> B -> A).
+    private(set) var promptTargetRevision: UInt64 = 0
+    @ObservationIgnored private var lastFrontPromptID: String?
+    /// Synchronous hook fired whenever `promptTargetRevision` advances, so active password
+    /// typing and pending confirmation sheets cancel immediately rather than waiting for an
+    /// asynchronous observation tick.
+    var onPromptTargetChange: (() -> Void)?
     /// What the host said as it closed the last connection (`HostStatus.goingAway`): quitting, or
     /// the Mac restarting, logging out or shutting down. Nil when it said nothing (a crash or a
     /// power cut looks the same), and again once a connection is open.
@@ -215,12 +223,15 @@ final class ClientSession {
     var hostOffersAgents: Bool { capabilities?.agents == true }
     /// The host lists its apps (`HostCapabilities.apps`); never send `appCommand` otherwise.
     var hostOffersApps: Bool { capabilities?.apps == true }
-    /// The host fills windows, reports text focus, controls cursor visibility, or reports window
-    /// traffic-light buttons; never send `windowOptions` otherwise.
+    /// The host fills windows, reports text focus, controls cursor visibility, reports window
+    /// traffic-light buttons, reports permission prompts, or supports App Mode.
     var hostOffersWindowOptions: Bool {
         capabilities?.windowFill == true || capabilities?.textFocus == true
             || capabilities?.cursorVisibility == true || capabilities?.windowButtons == true
+            || capabilities?.promptFocus == true || capabilities?.appMode == true
     }
+    var hostOffersPromptFocus: Bool { capabilities?.promptFocus == true }
+    var hostOffersAppMode: Bool { capabilities?.appMode == true }
 
     /// Host transcription engines; nil for hosts that predate dictation (never send them its kinds).
     var dictationEngines: [DictationEngineID]? { capabilities?.dictationEngines }
@@ -515,6 +526,7 @@ final class ClientSession {
         oldChannel?.setFastPathHandler(nil)
         state = .idle
         clearWindow()
+        recordPromptFocus(nil)
         activeConfig = nil
         hostStatus = nil
         stopAwaitingFittedStream()
@@ -1262,6 +1274,18 @@ final class ClientSession {
         }
     }
 
+    /// Records the frontmost prompt identity synchronously and advances `promptTargetRevision`
+    /// whenever it changes (including clearing to nil or returning from B back to A).
+    @discardableResult
+    func recordPromptFocus(_ snapshot: PromptFocusSnapshot?) -> Bool {
+        let nextID = snapshot?.prompts.first?.id
+        guard nextID != lastFrontPromptID else { return false }
+        lastFrontPromptID = nextID
+        promptTargetRevision &+= 1
+        onPromptTargetChange?()
+        return true
+    }
+
     private func route(_ message: Message) {
         switch message {
         case .videoFrame where isHeldInBackground, .stillFrame where isHeldInBackground,
@@ -1286,6 +1310,9 @@ final class ClientSession {
             if isWindowSession, selectedWindow == nil { windowChoices = list }
         case .streamConfig(let config):
             guard !isWindowSession || selectedWindow != nil && config.windowControl != nil else { return }
+            if let previousDisplay = activeConfig?.display.id, previousDisplay != config.display.id {
+                recordPromptFocus(nil)
+            }
             activeConfig = config
             streamStats = nil // a new stream starts at its own bitrate
             if fitRequestedViewport != nil { fittedStreamAnswered() }
@@ -1316,7 +1343,15 @@ final class ClientSession {
             }
         case .curtainStatus(let status):
             curtainStatus = status
-        case .appList, .appIcon, .textFocus, .windowButtons:
+        case .promptFocus(let snapshot):
+            if !isHeldInBackground {
+                let matchesDisplay = activeConfig.map { snapshot.displayID == $0.display.id } ?? true
+                if matchesDisplay {
+                    recordPromptFocus(snapshot)
+                }
+            }
+            onApps?(message)
+        case .appList, .appIcon, .textFocus, .windowButtons, .appFocus:
             onApps?(message)
         case .agentState(let state):
             onAgents?(state)

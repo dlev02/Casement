@@ -449,8 +449,17 @@ final class MacWindowRouter {
     /// that no longer exists is dropped rather than left to fire later.
     func openPendingConnection() {
         let pending = PendingConnection.shared
-        guard !MacWindowLaunch.isWindowProcess, let id = pending.requestedMacID, !AppLock.shared.isLocked, let openWindow else { return }
-        pending.requestedMacID = nil
+        guard !MacWindowLaunch.isWindowProcess, let destination = pending.destination, !AppLock.shared.isLocked, let openWindow else { return }
+        pending.destination = nil
+        let id: UUID
+        switch destination {
+        case .desktop(let deviceID):
+            id = deviceID
+        case .pinnedApp:
+            // App Mode and pinned app launches live on iPhone and iPad; don't silently open a plain desktop.
+            Log(.client).notice("ignoring pinned app request on macOS: App Mode is available on iPhone and iPad")
+            return
+        }
         guard DeviceStore.shared.devices.contains(where: { $0.id == id }) else { return }
         openWindow(id: SessionWindow.sceneID, value: id)
     }
@@ -521,7 +530,7 @@ private struct MacWindowRoot: ViewModifier {
                 lock.authenticate()
             }
             // `initial: true` catches a request that arrived before this window existed.
-            .onChange(of: pending.requestedMacID, initial: true) { _, _ in MacWindowRouter.shared.openPendingConnection() }
+            .onChange(of: pending.destination, initial: true) { _, _ in MacWindowRouter.shared.openPendingConnection() }
             .onChange(of: lock.isLocked) { _, locked in
                 guard !locked else { return }
                 MacWindowRouter.shared.openPendingConnection()
@@ -534,8 +543,11 @@ private struct MacWindowRoot: ViewModifier {
                     MacWindowRouter.shared.sendSharedFiles()
                 } else if let link = PairingLink(url: url) {
                     PairingLinkInbox.shared.opened = link
+                } else if let pinID = PinnedAppsCatalog.pinID(from: url) {
+                    _ = pinID
+                    Log(.client).notice("ignoring pinned app URL on macOS: App Mode is available on iPhone and iPad")
                 } else if let id = DeviceCatalog.macID(from: url) {
-                    pending.requestedMacID = id
+                    pending.destination = .desktop(id)
                 }
             }
     }

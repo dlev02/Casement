@@ -162,6 +162,30 @@ public class GoldenVectorTests
                 Platform = "macos", WindowButtons = true,
             },
         }),
+        ("authResultFocus", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120,
+                Platform = "macos", PromptFocus = true, AppMode = true,
+            },
+        }),
+        ("appCommandOpen", new AppCommand { Action = AppActions.Open, BundleID = "com.apple.Safari" }),
+        ("appCommandIconSize", new AppCommand { Action = AppActions.Icons, BundleID = "com.apple.Safari", Pixels = 512 }),
+        ("windowOptionsFocus", new WindowOptions { IgnoreStageManager = true, FocusedAppBundleID = "com.apple.Safari", ReportPromptFocus = true }),
+        ("promptFocus", new PromptFocusSnapshot
+        {
+            DisplayID = 1, Revision = 4,
+            Prompts = [new PromptTarget { Id = "opaque", X = 0.25, Y = 0.125, Width = 0.5, Height = 0.25, AcceptsPassword = true }],
+        }),
+        ("promptFocusClear", new PromptFocusSnapshot { DisplayID = 1, Revision = 5, Prompts = [] }),
+        ("appFocus", new AppFocusSnapshot
+        {
+            DisplayID = 1, BundleID = "com.apple.Safari", State = AppFocusStates.Ready,
+            X = 0, Y = 0.025, Width = 1, Height = 0.975, MenuBarHeight = 25,
+        }),
+        ("appFocusLaunching", new AppFocusSnapshot { DisplayID = 1, BundleID = "com.apple.Safari", State = AppFocusStates.Launching }),
         ("windowButtons", new WindowButtonsSnapshot
         {
             DisplayID = 1,

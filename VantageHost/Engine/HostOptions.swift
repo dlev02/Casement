@@ -200,6 +200,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let syntheticAppCycleSeconds: Double?
     /// A synthetic host's text focus follows clicks (DEBUG only).
     let syntheticTextFocus: Bool
+    /// Nil disables the fixture. True requests a password, false shows a permission prompt.
+    let syntheticPrompt: Bool?
     /// Agents are on whatever Settings says (DEBUG only).
     let agentsForTesting: Bool
     /// The agent endpoint's port; nil for the default (DEBUG only).
@@ -350,6 +352,9 @@ nonisolated final class HostOptions: @unchecked Sendable {
             syntheticAppCycleSeconds = nil
         }
         syntheticTextFocus = args.contains("--synthetic-text-focus")
+        syntheticPrompt = args.firstIndex(of: "--synthetic-prompt").map { index in
+            index + 1 == args.count || args[index + 1] != "permission"
+        }
         agentsDemo = args.contains("--agents-demo")
         agentsForTesting = args.contains("--agents") || agentsDemo
         if let index = args.firstIndex(of: "--agents-port"), index + 1 < args.count, let value = UInt16(args[index + 1]), value > 0 {
@@ -411,6 +416,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         demoNames = false
         syntheticAppCycleSeconds = nil
         syntheticTextFocus = false
+        syntheticPrompt = nil
         agentsForTesting = false
         agentsPort = nil
         agentTokens = []

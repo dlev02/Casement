@@ -41,18 +41,13 @@ import VantageCore
 
     nonisolated init(browser: Bool = false) { self.browser = browser }
 
-    private static let privateApps = ["1password", "onepassword", "bitwarden", "keepass", "msecure", "enpass",
-                                      "lastpass", "dashlane", "nordpass", "protonpass", "keepersecurity", "strongbox",
-                                      "roboform", "passwordsafe", "passbolt", "keychainaccess"]
-
     private static func mayList(_ app: NSRunningApplication, owner: SCRunningApplication) -> Bool {
         let id = owner.bundleIdentifier
         guard !id.isEmpty, app.bundleIdentifier == id, app.processIdentifier != getpid(),
               !app.isTerminated, !app.isHidden, app.activationPolicy == .regular,
               id != AgentPolicy.systemSettingsBundleID,
-              !AgentPolicy.isNever(AgentAppTarget(bundleID: id, name: owner.applicationName)) else { return false }
-        let name = (id + " " + owner.applicationName).lowercased().filter { $0.isLetter || $0.isNumber }
-        return !privateApps.contains { name.contains($0) }
+              RunningApps.permitsWindowSharing(id, name: owner.applicationName) else { return false }
+        return true
     }
 
     private static func label(_ value: String) -> String {
@@ -175,18 +170,18 @@ import VantageCore
             // Stage Manager reports a tile's tiny on-screen bounds to both CG and SCK.
             // Only an explicit selection may bring its app forward. Wait for the same
             // numbered window to settle before matching AX or starting the encoder.
-            if WindowInputTarget.mayBeTile(source.frame.size), !candidate.app.isActive {
+            if WindowInputTarget.mayBeTile(source.frame), !candidate.app.isActive {
                 guard candidate.frame != nil else { throw WindowSessionError.unavailable }
                 await WindowInputTarget.revealTile(id: candidate.number, pid: pid)
                 var last: CGSize?
                 for _ in 0..<12 {
                     try await Task.sleep(for: .milliseconds(80))
                     guard !stopped, let frame = candidate.frame else { throw WindowSessionError.unavailable }
-                    if frame.size == last, !WindowInputTarget.mayBeTile(frame.size) { break }
+                    if frame.size == last, !WindowInputTarget.mayBeTile(frame) { break }
                     last = frame.size
                 }
                 source = try await self.source(for: candidate)
-                guard candidate.app.isActive || !WindowInputTarget.mayBeTile(source.frame.size) else {
+                guard candidate.app.isActive || !WindowInputTarget.mayBeTile(source.frame) else {
                     throw WindowSessionError.unavailable
                 }
             }
@@ -221,7 +216,7 @@ import VantageCore
         let scale = Double(filter.pointPixelScale)
         // Reconfiguring quality or restarting capture while the app is on Stage
         // Manager's strip must keep the real picture and hit-test dimensions.
-        let tiled = WindowInputTarget.mayBeTile(frame.size) && !candidate.app.isActive
+        let tiled = WindowInputTarget.mayBeTile(frame) && !candidate.app.isActive
         let size = tiled ? sourceSize ?? frame.size : frame.size
         guard !tiled || sourceSize != nil else { throw WindowSessionError.unavailable }
         sourceSize = size
@@ -266,7 +261,7 @@ import VantageCore
                 }
                 // Keep the real stream dimensions while Stage Manager draws a thumbnail.
                 // Ignore intermediate animation sizes and coalesce a local drag.
-                let tiled = WindowInputTarget.mayBeTile(current.size) && !candidate.app.isActive
+                let tiled = WindowInputTarget.mayBeTile(current) && !candidate.app.isActive
                 if paused != tiled, tiled || current.size == size {
                     paused = tiled
                     changed(.paused(tiled))
@@ -285,7 +280,7 @@ import VantageCore
 
     @MainActor func bringForward() async {
         guard !stopped, let selected, let candidate = choices[selected], let frame = candidate.frame,
-              WindowInputTarget.mayBeTile(frame.size), !candidate.app.isActive else { return }
+              WindowInputTarget.mayBeTile(frame), !candidate.app.isActive else { return }
         await WindowInputTarget.revealTile(id: candidate.number, pid: candidate.app.processIdentifier)
     }
 

@@ -301,6 +301,8 @@ public enum SessionAdmission {
         /// Reports visible window traffic-light rects and performs verified `AXPress` actions
         /// (`windowButtons`; Mac desktop sessions only).
         public var windowButtons: Bool
+        public var promptFocus: Bool
+        public var appMode: Bool
         /// Accepts live microphone passthrough (`liveMic`; Mac desktop sessions only).
         public var liveMic: Bool
         /// `AuthResult.hostModel`, sent with every `ok`; nil sends none.
@@ -310,6 +312,7 @@ public enum SessionAdmission {
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
                     streamPause: Bool = false, appsAndWindows: Bool = false, siri: Bool = false, agents: Bool = false,
                     cursorVisibility: Bool = false, stillFrame: Bool = false, touch: Bool = false, windowButtons: Bool = false,
+                    promptFocus: Bool = false, appMode: Bool = false,
                     liveMic: Bool = false, model: String? = nil) {
             self.platform = platform
             self.screenRecordingGranted = screenRecordingGranted
@@ -326,6 +329,8 @@ public enum SessionAdmission {
             self.stillFrame = stillFrame
             self.touch = touch
             self.windowButtons = windowButtons
+            self.promptFocus = promptFocus
+            self.appMode = appMode
             self.liveMic = liveMic
             self.model = model
         }
@@ -593,6 +598,8 @@ public enum SessionAdmission {
                                     stillFrame: host.stillFrame ? true : nil, touch: host.touch ? true : nil,
                                     touchTimestamps: host.touch ? true : nil,
                                     windowButtons: host.windowButtons ? true : nil,
+                                    promptFocus: host.platform == .macOS && host.promptFocus ? true : nil,
+                                    appMode: host.platform == .macOS && host.appMode ? true : nil,
                                     liveMic: host.liveMic && hello.features?.liveMic == true ? true : nil)
         case .inputOnly:
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
