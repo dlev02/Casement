@@ -507,6 +507,16 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   is that exact grey (luma and both chroma at 128), again at each look until a keyframe comes. A
   screen that really is that grey gets one keyframe and is then left alone until the picture
   changes. The two failure notifications that already flushed and asked now say so in the log.
+- **The first request**: a paired device sends its `selectDisplay` inside `authenticate`
+  (`Authenticate.selectDisplay`), so the host starts on the display a round trip sooner. A host that
+  takes it answers `AuthResult.displaySelected` and handles it at the start of its message loop,
+  before anything the device sends next (`HostSession.askedAtSignIn`, which holds the inline fast
+  path meanwhile; `_askedAtSignIn` on Windows). Without that answer (an older host), or if the
+  quality, frame rate or Fit Display changed in between, `ClientSession` sends `selectDisplay` as it
+  always did. The client is ready for the picture before it signs in: fast path installed and
+  `awaitFittedStream` begun, both undone if the host doesn't take the request. Only a screen
+  session asks this way, never one that is pairing. A request the host can't decode counts as
+  absent, so a newer client's never costs the sign-in.
 - **The first picture** (client): with Fit Display on, `ClientSession.isAwaitingFittedStream` holds
   from the connection's fitted `selectDisplay` until the host's `streamConfig` answers it; the
   connecting card's Starting the screen step says what's being fitted and `pictureCover` keeps the picture black. A viewport change

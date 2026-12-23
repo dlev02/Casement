@@ -190,11 +190,26 @@ public struct Authenticate: Codable, Sendable {
     /// computer's Apple Account pairing secret (`AccountPairing.proof`: the secret's 8-byte id,
     /// then the 32-byte MAC; 40 bytes, so the length says which). Absent from older clients.
     public var pairingProof: Data?
+    /// The stream a paired device wants for its screen session, so the host starts on it as soon as
+    /// it has let the device in, a round trip sooner. The host says it did with
+    /// `AuthResult.displaySelected`; from one that doesn't (an older one), the device asks again
+    /// with `selectDisplay` as before. Absent from older clients and for anything but a screen session.
+    public var selectDisplay: SelectDisplay?
 
-    public init(signature: Data, pairingCode: String? = nil, pairingProof: Data? = nil) {
+    public init(signature: Data, pairingCode: String? = nil, pairingProof: Data? = nil, selectDisplay: SelectDisplay? = nil) {
         self.signature = signature
         self.pairingCode = pairingCode
         self.pairingProof = pairingProof
+        self.selectDisplay = selectDisplay
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        signature = try container.decode(Data.self, forKey: .signature)
+        pairingCode = try container.decodeIfPresent(String.self, forKey: .pairingCode)
+        pairingProof = try container.decodeIfPresent(Data.self, forKey: .pairingProof)
+        // One this host can't read (a newer client's) never costs the sign-in: it goes unanswered.
+        selectDisplay = try? container.decodeIfPresent(SelectDisplay.self, forKey: .selectDisplay)
     }
 }
 
@@ -355,9 +370,12 @@ public struct AuthResult: Codable, Sendable {
     /// as About This Mac says), so a device's list can say so. Sent only with `ok`, so only a
     /// paired device learns it; nil from older hosts and from the Windows host for now.
     public var hostModel: String?
+    /// The host took `Authenticate.selectDisplay`, so the device doesn't send it again. Nil from
+    /// older hosts, and when nothing was asked.
+    public var displaySelected: Bool?
 
     public init(status: AuthStatus, message: String? = nil, sessionToken: Data? = nil, displays: [DisplayInfo]? = nil, capabilities: HostCapabilities? = nil,
-                readiness: HostReadiness? = nil, hostModel: String? = nil) {
+                readiness: HostReadiness? = nil, hostModel: String? = nil, displaySelected: Bool? = nil) {
         self.status = status
         self.message = message
         self.sessionToken = sessionToken
@@ -365,6 +383,7 @@ public struct AuthResult: Codable, Sendable {
         self.capabilities = capabilities
         self.readiness = readiness
         self.hostModel = hostModel
+        self.displaySelected = displaySelected
     }
 }
 

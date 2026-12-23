@@ -160,9 +160,10 @@ internal sealed class SessionAdmission
     /// The <c>authResult{ok}</c> for an admitted session: readiness for an availability check
     /// (Windows has no grants to report, but capture can still be unsupported, said here where the
     /// device list reads it), the attach token and file capabilities for files-only, and the
-    /// displays plus everything this computer offers for a screen session.
+    /// displays plus everything this computer offers for a screen session, and whether the stream
+    /// asked for with the sign-in is being started.
     /// </summary>
-    public AuthResult Accept(SessionKind kind, byte[]? sessionToken, IReadOnlyList<DisplayInfo>? displays) => kind switch
+    public AuthResult Accept(SessionKind kind, byte[]? sessionToken, IReadOnlyList<DisplayInfo>? displays, bool displaySelected = false) => kind switch
     {
         SessionKind.AvailabilityCheck => new AuthResult
         {
@@ -203,6 +204,7 @@ internal sealed class SessionAdmission
             Status = AuthStatus.Ok,
             SessionToken = sessionToken,
             Displays = displays,
+            DisplaySelected = displaySelected ? true : null,
             Capabilities = new HostCapabilities
             {
                 Codecs = _env.Encoders.SupportedCodecs,

@@ -76,6 +76,16 @@ public class GoldenVectorTests
             ClientNonce = Token, ClientKeyShare = Key32, PairingLink = [.. Token.Take(8)],
         }),
         ("authenticatePairingProof", new Authenticate { Signature = Signature64, PairingProof = Token }),
+        ("authenticateSelectDisplay", new Authenticate
+        {
+            Signature = Signature64,
+            SelectDisplay = new SelectDisplay
+            {
+                Selection = new DisplaySelection.FitViewport(new Viewport { WidthPoints = 1210, HeightPoints = 834, Scale = 2 }),
+                TargetFPS = 60, Quality = QualityPreset.Auto, PreferredCodec = VideoCodec.Hevc, UseVirtualDisplay = true,
+            },
+        }),
+        ("authResultDisplaySelected", new AuthResult { Status = AuthStatus.Ok, DisplaySelected = true }),
         ("authResultInputOnly", new AuthResult
         {
             Status = AuthStatus.Ok,

@@ -726,9 +726,14 @@ fields, `windowRequest` (85), `windowList` (86), stream flags and pause state fo
 Windows admission refuses this hello before authentication. No Windows host advertises the
 capability, exposes its task list, or offers the browser share.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 107 messages
+**The stream asked for with the sign-in**: `Authenticate.SelectDisplay` from a paired device is
+answered with `AuthResult.DisplaySelected` and handled at the start of `ReceiveLoopAsync` like a
+`selectDisplay` that arrived first (see The first request in [connection.md](connection.md)).
+`audioRequest` is taken by the receive loop itself, so sound still opens while the display is fitted.
+
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 109 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

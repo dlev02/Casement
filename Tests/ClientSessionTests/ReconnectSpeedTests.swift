@@ -81,6 +81,38 @@ struct ReconnectSpeedTests {
         try await Self.eventually { session.state == .connected && host.channels.count == 3 }
     }
 
+    /// A paired device asks for its stream with the sign-in. A host that says it took that isn't
+    /// asked again (only for something else); one that doesn't say so gets the same request after.
+    @Test(arguments: [true, false]) @MainActor func theStreamIsAskedForWithTheSignIn(hostTakesIt: Bool) async throws {
+        let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
+        defer { listener.cancel() }
+        let (stream, continuation) = AsyncStream<MessageChannel>.makeStream()
+        listener.newConnectionHandler = { continuation.yield(MessageChannel(connection: $0)) }
+        listener.start(queue: .global())
+        try await Self.eventually { listener.port?.rawValue ?? 0 != 0 }
+        let session = Self.session()
+        defer { session.disconnect() }
+        session.connect(to: SavedDevice(name: "Test Mac", host: "127.0.0.1", port: listener.port!.rawValue), viewport: Self.viewport)
+
+        var connections = stream.makeAsyncIterator()
+        guard let channel = await connections.next() else { throw Failure.unexpected }
+        try await channel.start()
+        guard case .hello(let hello)? = try await channel.receive() else { throw Failure.unexpected }
+        try await channel.send(.challenge(MockHost.challenge(for: hello, identity: MockHost.identity, hostName: "Test Mac", isPaired: true).0))
+        guard case .authenticate(let auth)? = try await channel.receive() else { throw Failure.unexpected }
+        #expect(auth.selectDisplay?.selection == .fitViewport(Self.viewport))
+        try await channel.send(.authResult(AuthResult(status: .ok, displaySelected: hostTakesIt ? true : nil)))
+        try await Self.eventually { session.state == .connected }
+        #expect(!session.isAwaitingFittedStream)
+        session.setQuality(.text)
+        var asked: [SelectDisplay] = []
+        while asked.last?.quality != .text, let message = try await channel.receive() {
+            if case .selectDisplay(let select) = message { asked.append(select) }
+        }
+        #expect(asked.count == (hostTakesIt ? 1 : 2))
+        if !hostTakesIt { #expect(asked.first == auth.selectDisplay) }
+    }
+
     @Test @MainActor func aReturningNetworkReconnectsAtOnceButNeverSpins() async throws {
         let host = try Host()
         defer { host.listener.cancel() }

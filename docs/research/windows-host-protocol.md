@@ -544,6 +544,12 @@ Untimed payloads remain byte-for-byte identical to the original format.
      `fileTransfer`/`filesOnlySessions` only when the client said `fileTransfer`. Omit
      `dictationEngines` (nil means the client never sends those kinds). Add `audio:true` while the
      PC can capture its sound (§9.5).
+   - **The stream asked for with the sign-in**: when the challenge said `isPaired`, a screen client
+     puts its `selectDisplay` (the same object as in step 10) in `authenticate.selectDisplay`. A host
+     that takes it says `displaySelected:true` here and handles it as the first message of the
+     receive loop, a round trip sooner; the client then skips step 10. Without `displaySelected`
+     (older hosts ignore the field) step 10 follows as always. Files-only, input-only, window and
+     probe connections neither send nor answer it, and one a host can't decode counts as absent.
 10. The client then immediately sends
     `selectDisplay{selection:{"fitViewport":{"_0":viewport}}, targetFPS:60, quality:"auto", preferredCodec: <saved preference, may be "hevc">, useVirtualDisplay:false}`.
     From here the receive loop (§7.2) runs.
@@ -1094,9 +1100,9 @@ Loopback peers are also accepted only in DEBUG. UI tests use ports 47821/47822,
 ```
 C: hello ─────────────────────▶ H  (peer checked; 15 s for the first message; carries clientNonce)
 C ◀──────────────────── challenge   (hostSignature over clientNonce; or authResult versionMismatch, then close)
-C: authenticate ──────────────▶ H  (client checks host key first; verify sig → pairing → probe/filesOnly/screen)
-C ◀──────────────────── authResult (ok + token + displays + caps)  [non-ok → close]
-C: selectDisplay ─────────────▶ H
+C: authenticate ──────────────▶ H  (a paired screen client adds selectDisplay; client checks host key first; verify sig → pairing → probe/filesOnly/screen)
+C ◀──────────────────── authResult (ok + token + displays + caps, displaySelected)  [non-ok → close]
+C: selectDisplay ─────────────▶ H  (only without displaySelected)
 C ◀──── hostStatus, [clipboard], streamConfig, videoConfig, videoFrame(IDR), videoFrame…
 C: ping+qualityFeedback every 250 ms ▶ H ; H: pong
 (file channel) C: attachMedia{token} ▶ H ; then fileOffer/Accept/chunks/Complete/Result both ways

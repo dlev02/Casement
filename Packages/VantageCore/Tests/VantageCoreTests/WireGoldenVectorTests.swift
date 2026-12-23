@@ -41,6 +41,10 @@ import Testing
                                           supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil,
                                           clientNonce: token, clientKeyShare: key32, pairingLink: token.prefix(8)))),
         ("authenticatePairingProof", .authenticate(Authenticate(signature: signature64, pairingProof: token))),
+        ("authenticateSelectDisplay", .authenticate(Authenticate(signature: signature64, selectDisplay: SelectDisplay(
+            selection: .fitViewport(Viewport(widthPoints: 1210, heightPoints: 834, scale: 2)), targetFPS: 60, quality: .auto,
+            preferredCodec: .hevc, useVirtualDisplay: true)))),
+        ("authResultDisplaySelected", .authResult(AuthResult(status: .ok, displaySelected: true))),
         ("authResultInputOnly", .authResult(AuthResult(status: .ok,
                                                        capabilities: HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,
                                                                                       platform: .macOS, inputOnlySessions: true, stylus: true)))),

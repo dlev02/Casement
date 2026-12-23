@@ -89,6 +89,8 @@ actor HostSession {
     /// `.pointerEvent` (`.move`/`.moveBy`), `.scrollEvent`, and `.ping` inline on `vantage.channel`
     /// only when zero slow-path messages are ahead of them, preserving strict wire FIFO order.
     private let fastPath: InboundFastPath
+    /// `Authenticate.selectDisplay`, until the message loop starts on it.
+    private var askedAtSignIn: SelectDisplay?
     /// What is streaming now and the last sample of the pacer's counters, for `liveStats`.
     private var streamFacts: (display: DisplayInfo, codec: VideoCodec, quality: QualityPreset)?
     /// The bitrate this stream started at (its `streamConfig`), what `streamStats` is measured against.
@@ -403,9 +405,13 @@ actor HostSession {
             let token = clientTakesFiles ? attachTokens.issue(for: self, peer: peerHost) : nil
             fileToken = token
             let caps = SessionAdmission.capabilities(for: kind, hello: hello, host: abilities)
+            if kind == .screen, let asked = auth.selectDisplay {
+                askedAtSignIn = asked
+                fastPath.beginSlowMessage() // before the device can send anything that must land after it
+            }
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
                                                           capabilities: caps,
-                                                          hostModel: env.model)))
+                                                          hostModel: env.model, displaySelected: askedAtSignIn == nil ? nil : true)))
             // Removed from this Mac while the answer was going out: the channel is closing.
             guard state == .handshaking else { return false }
             state = .streaming
@@ -471,10 +477,24 @@ actor HostSession {
 
     // MARK: Message loop
 
+    private func deviceSelected(_ select: SelectDisplay) async {
+        if captureFailsUntil == nil, let failsFor = env.captureFailsFor {
+            captureFailsUntil = now + failsFor
+            log.info("--capture-fails-for: capture fails for \(failsFor.components.seconds, privacy: .public) s")
+        }
+        await dispatch(.selectionRequested(select))
+    }
+
     /// Every message is handled only while the session is streaming: a teardown from elsewhere
     /// (the device was removed) closes the channel first, and anything this loop was in the middle
     /// of awaiting checks the state again before it acts.
     private func receiveLoop() async throws {
+        if let asked = askedAtSignIn {
+            // As if the selectDisplay had been the first message.
+            askedAtSignIn = nil
+            defer { fastPath.finishSlowMessage() }
+            await deviceSelected(asked)
+        }
         while state == .streaming, let message = try await channel.receive() {
             defer { fastPath.finishSlowMessage() }
             guard state == .streaming, !windowEnding else { return }
@@ -498,11 +518,7 @@ actor HostSession {
                  .liveMicControl where isInputOnly, .liveMicAudio where isInputOnly:
                 break // nothing to show or hear
             case .selectDisplay(let select):
-                if captureFailsUntil == nil, let failsFor = env.captureFailsFor {
-                    captureFailsUntil = now + failsFor
-                    log.info("--capture-fails-for: capture fails for \(failsFor.components.seconds, privacy: .public) s")
-                }
-                await dispatch(.selectionRequested(select))
+                await deviceSelected(select)
             case .pointerEvent(let event):
                 videoPipeline.noteInput()
                 env.agents?.humanInput()
@@ -2855,6 +2871,10 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
     func setWindowStillVisible(_ check: (@Sendable () -> Bool)?) { state.withLock { $0.windowStillVisible = check } }
 
     var sawPeerDisconnect: Bool { state.withLock { $0.sawDisconnect } }
+
+    /// Something that isn't a message of its own is dealt with before the messages that follow;
+    /// `finishSlowMessage` ends it.
+    func beginSlowMessage() { state.withLock { $0.pendingSlow += 1 } }
 
     func finishSlowMessage() {
         state.withLock { s in

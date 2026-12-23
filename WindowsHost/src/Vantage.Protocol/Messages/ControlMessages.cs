@@ -210,6 +210,11 @@ public sealed record Authenticate : IMessage
     /// 32 bytes). This host shows no link and ignores it.
     /// </summary>
     [JsonPropertyName("pairingProof")] public byte[]? PairingProof { get; init; }
+    /// <summary>
+    /// The stream a paired device wants for its screen session, a round trip before it could send
+    /// <c>selectDisplay</c>. Taking it is said with <see cref="AuthResult.DisplaySelected"/>.
+    /// </summary>
+    [JsonPropertyName("selectDisplay"), JsonConverter(typeof(OptionalSelectDisplayJsonConverter))] public SelectDisplay? SelectDisplay { get; init; }
 }
 
 public sealed record HostCapabilities
@@ -295,6 +300,8 @@ public sealed record AuthResult : IMessage
     [JsonPropertyName("readiness")] public HostReadiness? Readiness { get; init; }
     /// <summary>What the computer is ("MacBook Pro (14-inch, Nov 2023)"), with <c>ok</c> only. The PC sends none for now.</summary>
     [JsonPropertyName("hostModel")] public string? HostModel { get; init; }
+    /// <summary>The host took <see cref="Authenticate.SelectDisplay"/>, so the device doesn't send it again.</summary>
+    [JsonPropertyName("displaySelected")] public bool? DisplaySelected { get; init; }
 }
 
 public sealed record AttachMedia : IMessage

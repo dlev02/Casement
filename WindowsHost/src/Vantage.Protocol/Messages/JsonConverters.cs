@@ -134,3 +134,20 @@ public sealed class DisplaySelectionJsonConverter : JsonConverter<DisplaySelecti
         writer.WriteEndObject();
     }
 }
+
+/// <summary>
+/// <see cref="Authenticate.SelectDisplay"/>: one this host can't read (a newer client's) is null and
+/// goes unanswered, so it never costs the sign-in.
+/// </summary>
+public sealed class OptionalSelectDisplayJsonConverter : JsonConverter<SelectDisplay?>
+{
+    public override SelectDisplay? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var value = JsonDocument.ParseValue(ref reader);
+        try { return value.RootElement.Deserialize(VantageJsonContext.Default.SelectDisplay); }
+        catch (JsonException) { return null; }
+    }
+
+    public override void Write(Utf8JsonWriter writer, SelectDisplay? value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value!, VantageJsonContext.Default.SelectDisplay);
+}

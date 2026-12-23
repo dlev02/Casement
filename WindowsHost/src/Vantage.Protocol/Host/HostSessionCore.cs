@@ -79,6 +79,7 @@ public sealed class HostSessionCore
     private readonly ITimer _ticker;
     private bool _tickerRunning;
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
+    private SelectDisplay? _askedAtSignIn; // Authenticate.SelectDisplay, until the receive loop starts on it
     private readonly Lock _frameLock = new(); // the frame kept while a stream is set up, from the capture's thread
     private bool _holdsFrames;
     private ICapturedFrame? _heldFrame;
@@ -290,6 +291,7 @@ public sealed class HostSessionCore
                 try
                 {
                     if (_connection.IsClosed) return false;
+                    _askedAtSignIn = auth.SelectDisplay;
                     await AdmitScreenAsync(hello, admission).ConfigureAwait(false);
                     return true;
                 }
@@ -316,7 +318,7 @@ public sealed class HostSessionCore
         var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
         State = SessionState.Streaming;
         ConnectedAt = _env.Time.GetUtcNow();
-        var screenResult = admission.Accept(SessionKind.Screen, sessionToken, displays);
+        var screenResult = admission.Accept(SessionKind.Screen, sessionToken, displays, displaySelected: _askedAtSignIn is not null);
         await _connection.SendAsync(screenResult).ConfigureAwait(false);
         _log.LogInformation("client authenticated ({Capabilities})", DiagnosticLog.CapabilitiesSummary(screenResult.Capabilities, "screen"));
         // A curtain left up by a session that ended: this one takes it on and can lower it.
@@ -382,6 +384,26 @@ public sealed class HostSessionCore
         var inHand = new SemaphoreSlim(MaxMessagesInHand);
         var clipboardInHand = new SemaphoreSlim(1); // tens of MB each
         void Done() => inHand.Release();
+        void TakeHoldingInput(IMessage message)
+        {
+            // These change what input lands on, or whether it may: input sent before goes in
+            // first, and input sent after waits until they are done.
+            var (reached, release) = input.Hold();
+            _queue.Post(async () =>
+            {
+                await reached.ConfigureAwait(false);
+                await HandleOrLogAsync(message).ConfigureAwait(false);
+                release();
+                Done();
+            });
+        }
+        if (_askedAtSignIn is { } asked)
+        {
+            // As if the selectDisplay had been the first message.
+            _askedAtSignIn = null;
+            await inHand.WaitAsync().ConfigureAwait(false);
+            TakeHoldingInput(asked);
+        }
         while (await _connection.ReceiveAsync().ConfigureAwait(false) is { } message)
         {
             switch (message)
@@ -405,6 +427,9 @@ public sealed class HostSessionCore
                     continue;
                 case TouchEvent when State != SessionState.Streaming:
                     continue; // an input-only session has no picture to touch
+                case AudioRequest audio:
+                    HandleAudio(audio.Enabled); // on its own queue, so sound opens while a display is being fitted
+                    continue;
                 case ClipboardPayload:
                     await clipboardInHand.WaitAsync().ConfigureAwait(false);
                     input.Take(message, () => clipboardInHand.Release());
@@ -412,19 +437,7 @@ public sealed class HostSessionCore
             }
             await inHand.WaitAsync().ConfigureAwait(false);
             if (InputLane.Takes(message)) input.Take(message, Done);
-            else if (message is SelectDisplay or HostCommandMessage)
-            {
-                // These change what input lands on, or whether it may: input sent before goes in
-                // first, and input sent after waits until they are done.
-                var (reached, release) = input.Hold();
-                _queue.Post(async () =>
-                {
-                    await reached.ConfigureAwait(false);
-                    await HandleOrLogAsync(message).ConfigureAwait(false);
-                    release();
-                    Done();
-                });
-            }
+            else if (message is SelectDisplay or HostCommandMessage) TakeHoldingInput(message);
             else
             {
                 _queue.Post(async () =>
@@ -434,6 +447,19 @@ public sealed class HostSessionCore
                 });
             }
         }
+    }
+
+    /// <summary>From the receive loop: the device wants the PC's sound, or no longer does.</summary>
+    private void HandleAudio(bool enabled)
+    {
+        // Never send audio kinds to a client that didn't ask for them.
+        if (State != SessionState.Streaming || !_clientTakesAudio) return;
+        if (enabled)
+        {
+            var audio = _audioQueue ??= new SerialQueue(_log);
+            audio.Post(() => StartAudioAsync(audio));
+        }
+        else _audioQueue?.Post(StopAudioAsync);
     }
 
     /// <summary>On the queue: one message. Never throws.</summary>
@@ -480,7 +506,7 @@ public sealed class HostSessionCore
 
     private async Task HandleAsync(IMessage message)
     {
-        if (State == SessionState.InputOnly && message is SelectDisplay or AudioRequest or CurtainRequest
+        if (State == SessionState.InputOnly && message is SelectDisplay or CurtainRequest
             or LiveMicControl or LiveMicAudio or QualityFeedback or RequestKeyframe or ViewportChanged or WindowOptions)
         {
             return;
@@ -507,15 +533,6 @@ public sealed class HostSessionCore
                 break;
             case HostCommandMessage command:
                 await HandleCommandAsync(command.Command).ConfigureAwait(false);
-                break;
-            case AudioRequest request:
-                if (!_clientTakesAudio) break; // never send audio kinds to a client that didn't ask for them
-                if (request.Enabled)
-                {
-                    var audio = _audioQueue ??= new SerialQueue(_log);
-                    audio.Post(() => StartAudioAsync(audio));
-                }
-                else _audioQueue?.Post(StopAudioAsync);
                 break;
             case CurtainRequest request:
                 HandleCurtain(request.Enabled);

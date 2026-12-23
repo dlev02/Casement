@@ -151,7 +151,8 @@ internal sealed class TestClient
 
     public async Task<(FramedConnection Connection, Challenge Challenge, AuthResult Result)> ConnectAsync(
         int port, string? code = null, bool probe = false, bool filesOnly = false, bool files = true, ushort version = 2, string host = "127.0.0.1",
-        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null, bool liveMic = false, bool inputOnly = false)
+        bool macAudio = false, bool legacyTranscript = false, AuthPurpose? signedPurpose = null, bool liveMic = false, bool inputOnly = false,
+        SelectDisplay? select = null)
     {
         var connection = await FramedConnection.ConnectAsync(host, port);
         var clientNonce = legacyTranscript ? null : AuthTranscript.RandomNonce();
@@ -195,7 +196,7 @@ internal sealed class TestClient
             var purpose = signedPurpose ?? (probe ? AuthPurpose.Probe : filesOnly ? AuthPurpose.Files : AuthPurpose.Screen);
             signature = s_ed25519.Sign(Seed, AuthTranscript.ClientBytes(clientNonce, challenge.Nonce, challenge.HostPublicKey, PublicKey, purpose));
         }
-        await connection.SendAsync(new Authenticate { Signature = signature, PairingCode = challenge.IsPaired ? null : code });
+        await connection.SendAsync(new Authenticate { Signature = signature, PairingCode = challenge.IsPaired ? null : code, SelectDisplay = select });
         var result = await Loopback.Next<AuthResult>(connection);
         return (connection, challenge, result);
     }
@@ -203,6 +204,27 @@ internal sealed class TestClient
 
 public class HostListenerTests
 {
+    /// <summary>A stream asked for with the sign-in starts without a <c>selectDisplay</c>; only a screen session's does.</summary>
+    [Fact]
+    public async Task AStreamAskedForWithTheSignInStartsAtOnce()
+    {
+        await using var host = new TestHost();
+        var client = new TestClient();
+        await client.ConnectAsync(host.Port, "246810");
+        var select = new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto };
+
+        var (connection, _, result) = await client.ConnectAsync(host.Port, select: select);
+        Assert.True(result.DisplaySelected);
+        await Loopback.Next<StreamConfig>(connection);
+        await Loopback.Next<VideoFrame>(connection);
+        await connection.SendAsync(new DisconnectMessage { Reason = "closed" });
+
+        var (_, _, files) = await client.ConnectAsync(host.Port, filesOnly: true, select: select);
+        Assert.Null(files.DisplaySelected);
+        var (_, _, plain) = await client.ConnectAsync(host.Port);
+        Assert.Null(plain.DisplaySelected);
+    }
+
     [Fact]
     public async Task PairingRequiredThenPairedThenRemembered()
     {

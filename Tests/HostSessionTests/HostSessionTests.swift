@@ -883,7 +883,7 @@ nonisolated final class TestClient: Sendable {
 
     /// A screen session, or a files-only one (Send Files from the device list).
     func connect(to port: UInt16, pairingCode: String?, filesOnly: Bool = false, name: String = "Test iPad",
-                 model: String = "iPad16,6", window: Bool = false) async throws -> (MessageChannel, AuthResult) {
+                 model: String = "iPad16,6", window: Bool = false, select: SelectDisplay? = nil) async throws -> (MessageChannel, AuthResult) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: VantageNetwork.tcpParameters())
         let channel = MessageChannel(connection: connection)
         try await channel.start()
@@ -901,7 +901,7 @@ nonisolated final class TestClient: Sendable {
         _ = try HostIdentityCheck.verify(challenge, clientNonce: nonce, clientPublicKey: identity.publicKeyData, expected: nil)
         let signature = try identity.sign(AuthTranscript.clientBytes(clientNonce: nonce, hostNonce: challenge.nonce, hostPublicKey: challenge.hostPublicKey,
                                                                      clientPublicKey: identity.publicKeyData, purpose: AuthPurpose(hello: hello)))
-        try await channel.send(.authenticate(Authenticate(signature: signature, pairingCode: pairingCode)))
+        try await channel.send(.authenticate(Authenticate(signature: signature, pairingCode: pairingCode, selectDisplay: select)))
         guard case .authResult(let result)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         return (channel, result)
     }
@@ -943,6 +943,29 @@ private nonisolated final class RecordingClipboard: HostClipboard, @unchecked Se
 }
 
 extension HostSessionTests {
+    /// A stream asked for with the sign-in starts without a `selectDisplay`, and input sent behind
+    /// the sign-in still lands; a session without a screen leaves it unanswered.
+    @Test func aStreamAskedForWithTheSignInStartsAtOnce() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(makeInputSink: { _, _ in sink })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let select = SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)
+        let (files, filesResult) = try await TestClient.shared.connect(to: host.port, pairingCode: nil, filesOnly: true, select: select)
+        #expect(filesResult.status == .ok && filesResult.displaySelected == nil)
+        await files.close()
+
+        let (connection, result) = try await TestClient.shared.connect(to: host.port, pairingCode: nil, select: select)
+        #expect(result.displaySelected == true)
+        try await connection.send(.pointerEvent(PointerEvent(action: .move, button: .left, x: 10, y: 10, clickCount: 0, modifiers: [])))
+        _ = try await next(.streamConfig, on: connection)
+        _ = try await next(.videoFrame, on: connection)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while sink.recorded.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sink.recorded.count == 1)
+        await connection.close()
+    }
+
     /// A key press arriving right after `textInput` waits for the text (typed or pasted) to settle
     /// before going out, so a HID Return never overtakes CGEvent Unicode text or an Electron paste.
     @Test func keyEventAfterTextInputWaitsForTextToSettle() async throws {
