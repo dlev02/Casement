@@ -258,7 +258,9 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   done and `HostSession` awaits it before reading the next message: ⌘V paste-through sends the
   clipboard and then the key on one stream, and a key posted before a large clipboard was written
   pasted the old one. Tests: `HostClipboardTests` (`applyReturnsOnlyOnceTheClipboardIsWritten`). Both hosts keep what a password manager marks as private on the computer
-  (`ClipboardBridge.privateMarkers`, `ClipboardFormats.IsPrivate`): it never reaches a client.
+  (`ClipboardBridge.privateMarkers`, `ClipboardFormats.IsPrivate`): it never reaches a client. Neither does
+  what Universal Clipboard brought to a Mac (`remoteMarker`): sent back, it replaced newer copies on the
+  device it came from.
   **Paste every time** (2026-11-29, both sides): a copy that crossed the wire is written for this
   machine only (`prepareForNewContents(with: .currentHostOnly)` on a Mac, `localOnly` on iOS), since
   Universal Clipboard would hand it on to the person's other devices, the computer it came from
