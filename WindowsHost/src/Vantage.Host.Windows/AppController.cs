@@ -298,7 +298,7 @@ public sealed class AppController
         }
         catch (Exception ex)
         {
-            _log.LogCritical(ex, "the host couldn't start");
+            _log.LogCritical("the host couldn't start: {Error}", DiagnosticLog.SafeError(ex));
             Problem = "Casement Host couldn't start: " + ex.Message;
             ShowWindow();
             return;
@@ -369,13 +369,13 @@ public sealed class AppController
         catch (SocketException ex)
         {
             Problem = $"Port {options.Port} is in use by another app. Quit that app, then open Casement Host again.";
-            _log.LogError("can't listen: {Message}", ex.Message);
+            _log.LogError("can't listen: {Error}", DiagnosticLog.SafeError(ex));
             ShowWindow();
         }
         catch (Exception ex)
         {
             Problem = "Casement Host couldn't start listening: " + ex.Message;
-            _log.LogError(ex, "can't listen");
+            _log.LogError("can't listen: {Error}", DiagnosticLog.SafeError(ex));
             ShowWindow();
         }
         StartUpdates(options);
@@ -443,7 +443,7 @@ public sealed class AppController
         }
         catch (Exception ex)
         {
-            _log.LogError(ex, "capture failed");
+            _log.LogError("capture failed: {Error}", DiagnosticLog.SafeError(ex));
         }
         await QuitAsync();
     }
@@ -514,7 +514,7 @@ public sealed class AppController
         {
             _ = Runtime.Listener.SendFileAsync(channelId, file.Path).ContinueWith(task =>
             {
-                if (task.Exception is { } error) _log.LogWarning(error.GetBaseException(), "sending {Path} failed", file.Path);
+                if (task.Exception is { } error) _log.LogWarning("sending file failed: {Error}", DiagnosticLog.SafeError(error.GetBaseException()));
             }, TaskScheduler.Default);
         }
     }
@@ -651,7 +651,7 @@ public sealed class AppController
     }
 
     /// <summary>Logs an exception the UI didn't handle.</summary>
-    public void LogUnhandled(Exception exception) => _log.LogError(exception, "unhandled UI exception");
+    public void LogUnhandled(Exception exception) => _log.LogError("unhandled UI exception: {Error}", DiagnosticLog.SafeError(exception));
 
     /// <summary>Tells the pages and the tray that something changed.</summary>
     public void Refresh()
@@ -684,7 +684,7 @@ public sealed class AppController
     public void CancelTransfer(Guid transferId)
     {
         if (Runtime is null || Transfers.Find(transferId) is not { IsActive: true } transfer) return;
-        _log.LogInformation("cancelling a file {Direction} {Device}", transfer.Direction == FileDirection.Sending ? "to" : "from", transfer.DeviceName);
+        _log.LogInformation("cancelling a file transfer ({Direction})", transfer.Direction == FileDirection.Sending ? "outgoing" : "incoming");
         Runtime.Listener.CancelTransfer(transfer.ChannelId, transferId);
         // Queued and paused files have nothing moving to report back; a moving one ends with the engine's Cancelled.
         Transfers.MarkCancelled(transferId);
@@ -836,7 +836,7 @@ public sealed class AppController
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {
-            _log.LogWarning("couldn't turn on start at login: {Message}", ex.Message);
+            _log.LogWarning("couldn't turn on start at login: {Error}", DiagnosticLog.SafeError(ex));
         }
         settings.Update(s => s with { StartAtLoginSettled = true });
     }
@@ -853,7 +853,7 @@ public sealed class AppController
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException)
         {
-            _log.LogWarning("couldn't add the Start menu shortcut: {Message}", ex.Message);
+            _log.LogWarning("couldn't add the Start menu shortcut: {Error}", DiagnosticLog.SafeError(ex));
         }
     }
 
@@ -866,7 +866,7 @@ public sealed class AppController
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {
-            _log.LogWarning("couldn't update Installed apps: {Message}", ex.Message);
+            _log.LogWarning("couldn't update Installed apps: {Error}", DiagnosticLog.SafeError(ex));
         }
     }
 
@@ -932,7 +932,7 @@ public sealed class AppController
         }
         catch (Exception ex)
         {
-            _log.LogWarning("notifications unavailable: {Message}", ex.Message);
+            _log.LogWarning("notifications unavailable: {Error}", DiagnosticLog.SafeError(ex));
         }
     }
 
@@ -940,7 +940,7 @@ public sealed class AppController
     {
         if (!_notificationsRegistered) return;
         try { AppNotificationManager.Default.Show(builder.BuildNotification()); }
-        catch (Exception ex) { _log.LogDebug("notification failed: {Message}", ex.Message); }
+        catch (Exception ex) { _log.LogDebug("notification failed: {Error}", DiagnosticLog.SafeError(ex)); }
     }
 
     private static T? Safe<T>(Func<T?> read) where T : class

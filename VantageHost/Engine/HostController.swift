@@ -765,8 +765,8 @@ final class HostController {
         fileChannels.append(fileChannel)
         if fileChannel.sessionEnded { watchDetached(fileChannel.engine) }
         log.info("file channel from \(fileChannel.clientName, privacy: .private(mask: .hash)) is up\(fileChannel.isFilesOnly ? " (files only)" : "", privacy: .public)")
-        if let missing = HostFileStore.current.unavailableChoice {
-            log.error("can't save received files to \(missing, privacy: .public); using Downloads")
+        if HostFileStore.current.unavailableChoice != nil {
+            log.error("configured receive folder is unavailable; using Downloads")
         }
         let engine = fileChannel.engine
         Task {
