@@ -25,7 +25,7 @@ Already have Casement Host? It updates itself (Settings › General › Updates 
 - **Native multi-touch & cursor hiding**: In Direct Touch (**Settings › Controls › Touch › Native Touch**), fingers reach Windows as native multi-touch (`PT_TOUCH`) and the cursor hides cleanly while touching.
 - **Live Mic & Auto-Start over virtual audio cables**: Pick a virtual cable in **General › Live microphone** (such as `VB-CABLE` or `Steam Streaming Microphone`). When a Windows app opens the paired cable output, **Auto-Start Live Mic** starts and stops your iPhone or iPad mic automatically, with stall recovery after audio interruptions. Windows keeps its own default input.
 - **Trackpad & Keyboard mode**: Use your iPhone or iPad as your PC's trackpad and keyboard without opening a screen session.
-- **Mac-matched scrolling speed**: Aligns Windows scrolling speed with Mac, alongside per-computer overrides in Casement (**Edit Computer › Speeds**).
+- **Mac-matched scrolling speed**: Aligns Windows scrolling speed with Mac, alongside per-computer overrides in Casement (**Edit Computer › Controls › Speeds**).
 - **Faster startup & cleaner handoffs**: Connections start sooner and hand off cleanly between devices.
 
 The Mac app and DMG are signed with Developer ID and notarized by Apple.

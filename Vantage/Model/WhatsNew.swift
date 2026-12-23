@@ -146,7 +146,7 @@ nonisolated enum WhatsNewCatalog {
                         credit: "Thanks to @jainnam-1993 (#63)", creditURL: URL(string: "https://github.com/dlev02/Casement/pull/63")),
                     WhatsNewEntry(
                         id: "1.7-pc-touch-and-speeds", title: "Windows Native Touch, Live Mic & Faster Startup",
-                        detail: "PCs running Casement Host 1.23 get native multi-touch with cursor hiding (Settings › Controls › Touch › Native Touch), Trackpad & Keyboard mode, Mac-matched scroll speed, automatic Live Mic on paired cables, faster startup, and cleaner handoffs. On iPhone and iPad, override speeds per computer in Edit Computer › Speeds.",
+                        detail: "PCs running Casement Host 1.23 get native multi-touch with cursor hiding (Settings › Controls › Touch › Native Touch), Trackpad & Keyboard mode, Mac-matched scroll speed, automatic Live Mic on paired cables, faster startup, and cleaner handoffs. On iPhone and iPad, override speeds per computer in Edit Computer › Controls › Speeds.",
                         symbolName: "hand.draw"),
                     WhatsNewEntry(
                         id: "1.7-dictate-label", title: "Microphone Renamed to Dictate",
