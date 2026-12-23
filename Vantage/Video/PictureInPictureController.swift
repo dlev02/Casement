@@ -342,7 +342,12 @@ final class PictureInPictureController {
     }
 
     func handleDidStop() {
-        guard !isInvalidated, state != .inline else { return }
+        guard !isInvalidated else { return }
+        guard state != .inline else {
+            // A start called off before AVKit finished it: only now is the picture back inline.
+            onDidStop?()
+            return
+        }
         completeStop(generation: transitionGeneration)
     }
 

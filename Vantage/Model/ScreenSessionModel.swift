@@ -966,6 +966,9 @@ final class ScreenSessionModel {
     }
 
     /// The app is back: the held connection picks up where it was, or the connection is made again.
+    /// Picture in Picture ends here, however the person came back. AVKit ends it by itself only
+    /// from the floating window's own buttons, and until it ends the picture is in that window and
+    /// the session behind it is empty.
     func resume() {
         isInBackground = false
         backgroundedAt = nil
@@ -980,6 +983,7 @@ final class ScreenSessionModel {
         holdLimit = nil
         endBackgroundTime?()
         endBackgroundTime = nil
+        pictureInPicture.stop(reason: "app in front")
         macAudio.setPlaybackPaused(false)
         if isPiPStreamPaused {
             isPiPStreamPaused = false
@@ -993,7 +997,7 @@ final class ScreenSessionModel {
         offerClipboardIfDue()
         #endif
         if session.resumeFromHold() { return }
-        if !pictureInPicture.isActiveOrStarting { session.retryNow() }
+        session.retryNow()
     }
 
     /// The session view changed size (a fold, a rotation, a resize). Once it has settled, the
@@ -2035,12 +2039,12 @@ final class ScreenSessionModel {
         pipStartGraceTask?.cancel()
         pipStartGraceTask = nil
         macAudio.setPlaybackPaused(false)
-        if isPiPStreamPaused {
-            isPiPStreamPaused = false
-            if !isInBackground, session.state == .connected, !session.isHeldInBackground {
-                session.send(.streamPause(StreamPause(paused: false)))
-                session.send(.requestKeyframe)
-            }
+        let wasPaused = isPiPStreamPaused
+        isPiPStreamPaused = false
+        if !isInBackground, session.state == .connected, !session.isHeldInBackground {
+            if wasPaused { session.send(.streamPause(StreamPause(paused: false))) }
+            // The layer is back in the session: a still screen sends nothing by itself to fill it.
+            session.send(.requestKeyframe)
         }
         if isInBackground, !didEnterBackgroundFallback {
             enterBackgroundFallback(systemExpired: false)
