@@ -253,6 +253,15 @@ the grant and target after any Accessibility call that can block.
   goes. Holding it with no keyboard made every system menu in the session leave iOS 27's
   type-to-select key input on it, which raised the software keyboard (client.md, No system menus).
   It needs first responder for nothing else: touches, the pointer, the Pencil and `GCMouse` don't.
+- **⌘B, ⌘I, ⌘U, ⌘−, ⇧⌘=, ⌘F, ⌥⌘F, ⌘G, ⇧⌘G, ⌘E, ⌘Comma, ⇧⌘[, ⇧⌘] and ⇧⌘\\** never came to `pressesBegan` in a
+  SwiftUI app on an iPad (iPadOS 27; a plain UIKit app gets them), and a simulator doesn't show it. The
+  picture registers key commands for them that outrank the system (`RemoteInteractionView.keptShortcuts`);
+  the keys then arrive like any other and the commands never fire. UIKit runs a
+  command only for a press the view passes on, and on iPadOS 27, not 26, moves ⇧⌘= to ⌘+ on a German
+  layout, where + has its own key (simulators). The menus an app can read at run time
+  list only ⌘Comma of them, so a new one has to be found by pressing it on an iPad and added there. Tried
+  on the iPad and without effect: no target for the edit actions, `UIMainMenuSystem` preferences, removing
+  the menus as they are built, and empty SwiftUI command groups.
 - **Nothing in front of the session gets its keys** (`SessionKeyboardGate`, 2026-11-29): the
   picture and the software keyboard's catcher (`RemoteKeyboardView`) take first responder only while
   nothing is presented over the session's cover and its window is key (App Lock's curtain takes

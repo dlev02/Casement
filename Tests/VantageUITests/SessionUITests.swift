@@ -133,6 +133,55 @@ nonisolated final class SessionUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Casement"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// The shortcuts the picture claims from iPadOS (`RemoteInteractionView.keptShortcuts`) go to the
+    /// computer once down and once up, with nothing left held for the plain letter after them. A
+    /// simulator delivers them without the claim too, so this catches a claim that swallows or doubles
+    /// a key, not one that's missing. ⌘K, which nothing claims, shows that keys arrive at all: they
+    /// don't without a hardware keyboard.
+    @MainActor func testClaimedShortcutsReachTheComputerOnce() throws {
+        let home = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"], "only in a simulator, which can read the host's log")
+        let port = try XCTUnwrap(Self.host.split(separator: ":").last)
+        let file = URL(fileURLWithPath: home).appending(path: "Library/Logs/Casement Host/Synthetic \(port)/casement.log")
+        let line = /synthetic key (?<code>\S+) (?<state>down|up) modifiers (?<modifiers>\d+)/
+        func keys() -> [(code: String, isDown: Bool, modifiers: String)] {
+            ((try? String(contentsOf: file, encoding: .utf8)) ?? "").matches(of: line)
+                .map { (String($0.code), $0.state == "down", String($0.modifiers)) }
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-VantageAutoConnect", Self.host, "-VantagePairingCode", "246810",
+                               "-VantageMacAudio", "0", "-vantage.externalDisplay", "NO", "-vantage.requireBiometrics", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["session.toolbar.collapse"].waitForExistence(timeout: 20), app.debugDescription)
+        let before = keys().count
+        /// Whether the key's release arrived within a moment.
+        func type(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags) -> Bool {
+            let seen = keys().count
+            app.typeKey(key, modifierFlags: modifiers)
+            let released = NSPredicate { _, _ in keys().dropFirst(seen).contains { !$0.isDown && !Self.modifierKeys.contains($0.code) } }
+            return XCTWaiter().wait(for: [expectation(for: released, evaluatedWith: nil)], timeout: 3) == .completed
+        }
+        try XCTSkipUnless(type("k", .command), "no hardware keyboard: connect one in the simulator (I/O, Keyboard)")
+        // The host logs `KeyModifiers`: Shift 2, Option 8, Command 16.
+        let shortcuts: [(key: String, modifiers: XCUIElement.KeyModifierFlags, arrives: String)] = [
+            ("b", .command, "0x0B 16"), ("i", .command, "0x22 16"), ("u", .command, "0x20 16"), ("-", .command, "0x1B 16"),
+            ("=", [.command, .shift], "0x18 18"), ("f", .command, "0x03 16"),
+            ("f", [.command, .option], "0x03 24"), ("g", .command, "0x05 16"), ("g", [.command, .shift], "0x05 18"),
+            ("e", .command, "0x0E 16"), (",", .command, "0x2B 16"), ("[", [.command, .shift], "0x21 18"),
+            ("]", [.command, .shift], "0x1E 18"), ("\\", [.command, .shift], "0x2A 18"),
+        ]
+        for shortcut in shortcuts { _ = type(shortcut.key, shortcut.modifiers) }
+        _ = type("k", [])
+        let sent = keys().dropFirst(before)
+        XCTAssertEqual(sent.filter { $0.isDown && !Self.modifierKeys.contains($0.code) }.map { "\($0.code) \($0.modifiers)" },
+                       ["0x28 16"] + shortcuts.map(\.arrives) + ["0x28 0"])
+        for code in Set(sent.map(\.code)) {
+            XCTAssertEqual(sent.count { $0.code == code && $0.isDown }, sent.count { $0.code == code && !$0.isDown }, "\(code) is held")
+        }
+    }
+
+    /// The Mac's codes for ⌘, ⇧ and ⌥, left and right.
+    private static let modifierKeys: Set<String> = ["0x37", "0x36", "0x38", "0x3C", "0x3A", "0x3D"]
+
     /// Mac Audio from the strip against the synthetic host's chime: the toggle turns on, packets
     /// arrive and play with the buffer holding its depth, and it turns off again. Against the
     /// Windows synthetic host (`--platform windows`) the same toggle is named PC Audio.
