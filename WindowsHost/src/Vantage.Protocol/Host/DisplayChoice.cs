@@ -58,6 +58,10 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
                                                      initial.Any(d => d.Id == specific.Id))
             ? initial : await screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false);
         displays = await FitAsync(select, displays).ConfigureAwait(false);
+        // Resolve the held target after layout settles. Windows can change primary during that wait.
+        if (_fitting && select.Selection is DisplaySelection.FitViewport && fitter?.VirtualSource(owner, Device) is { } source)
+            return displays.FirstOrDefault(d => d.Id == source && d.IsVirtual)
+                ?? throw new CaptureUnavailableException($"virtual display {source} isn't listed yet");
         return select.Selection switch
         {
             DisplaySelection.Display byId => displays.FirstOrDefault(d => d.Id == byId.Id)

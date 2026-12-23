@@ -478,15 +478,52 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   monitor of the device's own pixels (`VirtualDisplayPlan`: points × scale, even, long side ≤ 5120,
   short side ≥ 720, 120 Hz, scale from `DisplayScales.Choose`, a GUID hashed from the shape), waits
   ≤ 5 s for Windows to turn it on, sets its mode (`CDS_FULLSCREEN`) and scale, and makes it main by
-  moving every source so it is at 0, 0 (`SetDisplayConfig`, never `SDC_SAVE_TO_DATABASE`, so
-  removing it brings back Windows' saved arrangement). The physical monitors stay on at their own
-  modes. The same shape is `Unchanged`; a new shape adds the new monitor before removing the old;
-  another device is `Busy`; restore removes it. The driver's watchdog is pinged every second while a
-  display is up, so a crashed or hung host loses it ~3 s later; a driver that stops answering drops
-  the hold. No driver, a refusal, or a monitor that never comes on falls back to the mode fitter.
-  `DisplayEnumerator` names it "Casement Virtual" (`isVirtual`); `DisplayChoice` stops waiting for
-  the old main display's size once another display is main. **Never** `SDC_SAVE_TO_DATABASE` or a
-  registry mode write for it, and never keep it without the pinger. Install: Settings › Display ›
+  moving every source so the virtual display is at 0, 0. Never use `SDC_SAVE_TO_DATABASE`.
+  The first one-second watchdog timer starts immediately after Add. A ping runs outside the fit
+  lock because initial setup and rotation can each take longer than SudoVDA's default three seconds.
+  The same shape is reused. Rotation adds the replacement before removing the old monitor.
+  After settling, `DisplayChoice` resolves the owner's adapter LUID and target ID to the current
+  GDI source, even if another monitor became primary. A missing held target retries capture.
+  No driver or a refused initial fit falls back to the monitor's own modes.
+
+  **Extended mode** (default) keeps PC monitors on. Before Add in either mode,
+  `VirtualDisplayWindowMover` records visible app windows' workspace placements, monitor names,
+  origins and scales in memory. Snapped windows use their visible tile in workspace coordinates
+  when user32 exports `IsWindowArranged`. This preserves geometry, not Windows snap groups.
+  After scaling, the host fits normal rectangles to the virtual work area. It posts the placement
+  twice with `WPF_ASYNCWINDOWPLACEMENT` so the second request reapplies the intended rectangle
+  after a cross-monitor DPI change, or maximizes on the destination. Windows minimized during
+  the session stay minimized on return, with their original restore rectangle.
+
+  A hidden owner doesn't exclude an app. Visible dialogs follow their owners. Tool, no-activate,
+  shell, cloaked and host windows are skipped. Borderless full-screen windows without a caption
+  or resize frame (some F11 browsers and games) stay on the PC. Elevated apps may refuse moves.
+  The existing 500 ms desktop poll checks newly foregrounded windows, including apps restored
+  from the taskbar, and retries transient monitor or window lookup misses.
+  Rotation and replacement keep original placements. After removal, the host replays them for
+  surviving visible windows on the same desktop whose process, thread and source monitor still
+  match. A handoff within one second reuses those records while queued moves finish. A crash
+  loses them. Check snapped, maximized and minimized windows at mixed DPI on Windows.
+
+  **Turn off PC monitors while using the virtual display** (opt-in, read on a new fit) leaves
+  window migration to Windows. Snapshot and validate active paths and modes before Add. Set the
+  virtual mode, apply only its path at the origin in one topology change (skip extended MakeMain),
+  then scale the resulting source. Discard unused window placements when it is the only monitor.
+  If the snapshot or switch fails, make the virtual display primary in extended mode and move
+  windows when the PC monitors remain active.
+  Rotation retains the original snapshot. Try a strict restore before removal. On failure (including
+  error 31), remove the virtual monitor and check for automatic restoration for up to 300 ms before
+  an `SDC_ALLOW_CHANGES` fallback. Two further attempts, spaced 300 ms apart, each check
+  for automatic recovery first. Check target identities, rotation, resolution, position and
+  reported refresh within 0.5 Hz. Access denied retries every two seconds and on reconnect.
+  Stop a replacement fit if the original layout remains unverified.
+
+  The first live virtual-only test recovered 4K, 240 Hz, HDR and scaling despite two strict restore
+  failures. The revised switch and recovery still need live verification. A crash loses the snapshot.
+  Recovery relies on Windows and driver removal. A disabled watchdog or another application pinging
+  SudoVDA can leave PC screens dark. Check forced exit, lock/UAC, sleep and hotplug locally.
+
+  Install: Settings › Display ›
   Virtual display (shown when Setup put a package in `VirtualDisplay\` beside the host, or it is
   installed) runs `CasementHostService.exe install-display` elevated (`DisplayDriverInstaller`:
   trusts the package's `.cer` if any, `SetupCopyOEMInf`, a root device `Root\Casement\VirtualDisplay`,
@@ -495,7 +532,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   The package is built and signed on the PC from the fork recipe in `WindowsHost/driver/README.md`
   into `driver/dist/<arch>/` (ignored), which `copy-virtual-display.ps1` puts in a build. Tests:
   `VirtualDisplayTests` (the plan, the driver's bytes, the fitter with a fake driver and clock).
-  **Needs the PC** (nothing here has run on Windows yet): with Apollo's SudoVDA installed, an 11"
+  **Needs the PC**: with Apollo's SudoVDA installed, an 11"
   iPad fills edge to edge at 2420 × 1668 and 200 % while the PG32UCDM stays at its 240 Hz mode; a
   rotation; disconnect makes the monitor main again; killing `VantageHost.exe` mid-session removes the
   display within ~3 s; whether Memory Integrity blocks a non-Microsoft driver signature on x64; then
@@ -530,7 +567,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (refreshes, missing selections and retries list again), fits or restores the mode as wanted, waits ≤ 1 s for the new size
   so `streamConfig` reports the new mode, then `LayoutSettle` (1200 ms) more so windows and the
   taskbar have redrawn at the new mode and scale before capture starts (the device used to watch
-  the desktop rearrange itself), and picks the display (by id, else the main one);
+  the desktop rearrange itself), and picks the display (explicit id, held virtual target, otherwise main);
   `CaptureSizedForOldMode` drives the retry below; `StopFitting`/`RestoreNow` serve
   `restoreDisplays` and `RestoreAtEnd` teardown; `HostListener.StopAsync` calls `RestoreAll`.
   **Holds belong to the device** (`Host/DisplayHolds`, one per listener in front of the fitter, which

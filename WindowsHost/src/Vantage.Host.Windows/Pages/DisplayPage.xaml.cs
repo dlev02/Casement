@@ -34,8 +34,10 @@ public sealed partial class DisplayPage : Page
         _updating = true;
         FitSwitch.IsOn = runtime.Settings.Current.AllowDisplayFitting;
         FitSwitch.IsEnabled = runtime.DisplayFitter is not null; // synthetic runs never change modes
+        ExclusiveSwitch.IsOn = runtime.Settings.Current.VirtualDisplayOnly;
+        ExclusiveSwitch.IsEnabled = FitSwitch.IsOn;
         _updating = false;
-        UpdateVirtualDisplay(runtime.DisplayFitter);
+        await UpdateVirtualDisplayAsync(runtime.DisplayFitter);
         var displays = await runtime.Environment.Screen.GetDisplaysAsync(CancellationToken.None);
         var main = displays.FirstOrDefault(d => d.IsMain) ?? displays.FirstOrDefault();
         if (main is null)
@@ -63,9 +65,11 @@ public sealed partial class DisplayPage : Page
     }
 
     /// <summary>The virtual display row: shown when this copy ships the driver or it's installed.</summary>
-    private void UpdateVirtualDisplay(VirtualDisplayFitter? fitter)
+    private async Task UpdateVirtualDisplayAsync(VirtualDisplayFitter? fitter)
     {
-        var installed = VirtualDisplayInstall.IsInstalled;
+        // Driver discovery can wait for a fit or rotation and probe the render adapter.
+        var (installed, driverName) = await Task.Run(() => (VirtualDisplayInstall.IsInstalled, fitter?.DriverName));
+        ExclusiveCard.Visibility = driverName is not null ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Visibility = fitter is not null && (installed || AppController.HasVirtualDisplayPackage) ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Description = installed ? "Installed" : "Not installed";
         VirtualDisplayButton.Content = installed ? "Remove…" : "Install…";
@@ -91,10 +95,18 @@ public sealed partial class DisplayPage : Page
         }
     }
 
+    private void OnExclusiveToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating) return;
+        var on = ExclusiveSwitch.IsOn;
+        _controller?.Runtime?.Settings.Update(s => s with { VirtualDisplayOnly = on });
+    }
+
     private void OnFitToggled(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
         var on = FitSwitch.IsOn;
+        ExclusiveSwitch.IsEnabled = on;
         _controller?.Runtime?.Settings.Update(s => s with { AllowDisplayFitting = on });
     }
 }

@@ -238,11 +238,14 @@ public sealed class SessionStatusMonitor : IHostStatusSource, IDisposable
         foreach (var watcher in watchers) watcher();
     }
 
+    internal Action<nint>? ForegroundObserved { get; set; }
+
     private void UpdateSecureDesktop(bool notify)
     {
         var secure = IsInputDesktopSecure();
         var foreground = PInvoke.GetForegroundWindow();
         var hidden = !secure && !foreground.IsNull && PInvoke.GetWindowDisplayAffinity(foreground, out var affinity) && affinity != 0;
+        if (notify && !secure && !hidden && !foreground.IsNull) ForegroundObserved?.Invoke((nint)foreground);
         lock (_lock)
         {
             if (_secureDesktop == secure && _hiddenWindow == hidden) return;

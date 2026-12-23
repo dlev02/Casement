@@ -314,7 +314,7 @@ Casement collects nothing, and there is no Casement-hosted server. The developer
 
 - The computer has to be on, awake enough to reach, and logged in. Tailscale can't wake a sleeping Mac, and Casement can't get past FileVault's pre-boot screen (Restart Safely avoids it for planned restarts, and the in-app FAQ covers unlocking it over SSH).
 - Unlocking a PC with a saved PIN or password requires Control administrator prompts and apps. Windows or an app can still hide a protected window, including some passkey prompts. Finish the prompt at the PC or try Esc to cancel it.
-- Fit Display uses the best mode the PC offers and keeps the whole desktop visible. Black bars can remain if no mode matches. An exact fit requires a virtual display driver, available only in builds that include it.
+- Fit Display uses the best mode the PC offers and keeps the whole desktop visible. Black bars can remain if no mode matches. With a compatible virtual display driver, the PC can match your device exactly. Casement moves most open app windows onto your device and tries to restore their positions when you disconnect. To turn off PC monitors for the session, choose that option in Display settings before connecting.
 - Full-screen sessions stream one display (the main display, or a virtual display sized to your device), with no switching between several displays yet. Individual Mac windows can be opened separately with **Open a Window…**.
 - Windows PCs keep full-screen sessions over Tailscale. Individual window sessions and browser window sharing are available on Mac hosts.
 - Browser window sharing (**Share a Window…**) has no Casement-hosted server yet and requires either Casement Relay with Tailscale Funnel or a trusted HTTPS server you configure.

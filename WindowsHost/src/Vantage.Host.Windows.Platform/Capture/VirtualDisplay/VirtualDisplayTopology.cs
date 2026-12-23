@@ -10,6 +10,9 @@ namespace Vantage.Host.Windows.Capture.VirtualDisplay;
 /// <summary>What the virtual display fitter needs from Windows' display configuration.</summary>
 public interface IVirtualDisplayTopology
 {
+    /// <summary>Capture the layout before adding the first virtual monitor.</summary>
+    IDisplayLayout? Snapshot() => null;
+
     /// <summary>The <c>\\.\DISPLAYn</c> name of the active monitor at <paramref name="target"/>, or null while Windows hasn't turned it on.</summary>
     string? FindSource(VirtualDisplayTarget target);
 
@@ -18,7 +21,14 @@ public interface IVirtualDisplayTopology
     /// makes it the main display (the taskbar and new windows go to it). Nothing is saved: when the
     /// monitor goes, Windows puts back the arrangement it keeps for the displays left.
     /// </summary>
-    bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec);
+    bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout);
+}
+
+public interface IDisplayLayout
+{
+    bool ShowOnly(VirtualDisplayTarget target);
+    bool Restore(bool afterRemoval);
+    bool AccessDenied { get; }
 }
 
 /// <summary>
@@ -51,10 +61,21 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
     }
 
     /// <inheritdoc />
-    public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
+    public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout)
     {
         if (!SetMode(gdiName, spec)) return false;
-        if (!MakeMain(target)) return false;
+        // Exclusive activation puts the sole source at the origin. Making it primary
+        // in an extended desktop first would force every application to lay out twice.
+        if (layout is null)
+        {
+            if (!MakeMain(target)) return false;
+        }
+        else if (!layout.ShowOnly(target))
+        {
+            log.LogWarning("couldn't confirm virtual-only mode; falling back to the extended desktop");
+            if (!MakeMain(target)) return false;
+        }
+        gdiName = FindSource(target) ?? gdiName;
         if (DisplayScales.Read(gdiName) is { } now && now.Percent != Math.Min(spec.ScalePercent, now.MaximumPercent)
             && !DisplayScales.SetPercent(gdiName, now, spec.ScalePercent))
             log.LogWarning("{Display} refused {Percent}%; leaving {Current}%", gdiName, spec.ScalePercent, now.Percent);
@@ -124,6 +145,101 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
         return false;
     }
 
+    public IDisplayLayout? Snapshot()
+    {
+        if (Query() is not { } config || config.Paths.Length == 0) return null;
+        // Refuse exclusive mode if Windows cannot replay the current paths and modes exactly.
+        fixed (DISPLAYCONFIG_PATH_INFO* paths = config.Paths)
+        fixed (DISPLAYCONFIG_MODE_INFO* modes = config.Modes)
+        {
+            if (SetDisplayConfig((uint)config.Paths.Length, paths, (uint)config.Modes.Length, modes,
+                                 SdcValidate | SdcUseSuppliedDisplayConfig) != 0) return null;
+        }
+        return new Layout(config.Paths, config.Modes, log);
+    }
+
+    // Keep the pre-Add arrays intact across rotations. Never write the session layout to the database.
+    private sealed class Layout(DISPLAYCONFIG_PATH_INFO[] paths, DISPLAYCONFIG_MODE_INFO[] modes, ILogger log) : IDisplayLayout
+    {
+        public bool ShowOnly(VirtualDisplayTarget target)
+        {
+            if (Query() is not { } current) return false;
+            foreach (var candidate in current.Paths)
+            {
+                if (!Matches(candidate.targetInfo.adapterId, candidate.targetInfo.id, target)) continue;
+                var path = candidate;
+                var source = path.sourceInfo.Anonymous.modeInfoIdx;
+                var sink = path.targetInfo.Anonymous.modeInfoIdx;
+                if (source >= current.Modes.Length || sink >= current.Modes.Length) return false;
+                DISPLAYCONFIG_MODE_INFO[] pair = [current.Modes[source], current.Modes[sink]];
+                pair[0].Anonymous.sourceMode.position = default;
+                path.sourceInfo.Anonymous.modeInfoIdx = 0;
+                path.targetInfo.Anonymous.modeInfoIdx = 1;
+                if (Apply([path], pair) != 0) return false;
+                return Query() is { Paths.Length: 1 } after &&
+                    Matches(after.Paths[0].targetInfo.adapterId, after.Paths[0].targetInfo.id, target);
+            }
+            return false;
+        }
+
+        public bool AccessDenied { get; private set; }
+
+        public bool Restore(bool afterRemoval)
+        {
+            var waitForMonitor = afterRemoval && !AccessDenied;
+            AccessDenied = false;
+            if (Restored()) return true;
+            // DisplayPort link training can outlast Remove. Give automatic recovery
+            // a chance before asking Windows to reconcile the saved timings.
+            if (waitForMonitor)
+            {
+                for (var i = 0; i < 6; i++)
+                {
+                    Thread.Sleep(50);
+                    if (Restored()) return true;
+                }
+            }
+            var result = Apply(paths, modes, allowChanges: afterRemoval);
+            AccessDenied = result == (int)WIN32_ERROR.ERROR_ACCESS_DENIED;
+            if (AccessDenied) return false;
+            if (Restored()) return true;
+            if (afterRemoval) log.LogDebug("monitor layout still pending after removal ({Error})", result);
+            else log.LogDebug("monitor layout pending virtual display removal ({Error})", result);
+            return false;
+        }
+
+        private static bool SameRefresh(DISPLAYCONFIG_RATIONAL a, DISPLAYCONFIG_RATIONAL b) =>
+            a.Denominator == 0 || b.Denominator == 0 || a.Numerator == 0 || b.Numerator == 0 ||
+            Math.Abs((double)a.Numerator / a.Denominator - (double)b.Numerator / b.Denominator) < 0.5;
+
+        private bool Restored()
+        {
+            if (Query() is not { } now || now.Paths.Length != paths.Length) return false;
+            foreach (var saved in paths)
+            {
+                var index = saved.sourceInfo.Anonymous.modeInfoIdx;
+                if (index >= modes.Length) return false;
+                var expected = modes[index].Anonymous.sourceMode;
+                if (!now.Paths.Any(path => path.targetInfo.id == saved.targetInfo.id &&
+                    path.targetInfo.adapterId.Equals(saved.targetInfo.adapterId) &&
+                    path.targetInfo.rotation == saved.targetInfo.rotation &&
+                    SameRefresh(path.targetInfo.refreshRate, saved.targetInfo.refreshRate) &&
+                    path.sourceInfo.Anonymous.modeInfoIdx < now.Modes.Length &&
+                    now.Modes[path.sourceInfo.Anonymous.modeInfoIdx].Anonymous.sourceMode is var actual &&
+                    actual.width == expected.width && actual.height == expected.height && actual.position.Equals(expected.position))) return false;
+            }
+            return true;
+        }
+
+        private static int Apply(DISPLAYCONFIG_PATH_INFO[] selected, DISPLAYCONFIG_MODE_INFO[] selectedModes, bool allowChanges = false)
+        {
+            fixed (DISPLAYCONFIG_PATH_INFO* p = selected)
+            fixed (DISPLAYCONFIG_MODE_INFO* m = selectedModes)
+                return SetDisplayConfig((uint)selected.Length, p, (uint)selectedModes.Length, m,
+                                        SdcApply | SdcUseSuppliedDisplayConfig | (allowChanges ? SdcAllowChanges : 0));
+        }
+    }
+
     private static bool Matches(LUID adapter, uint id, VirtualDisplayTarget target) =>
         id == target.TargetId && VirtualDisplayProtocol.Luid(adapter.LowPart, adapter.HighPart) == target.AdapterLuid;
 
@@ -142,7 +258,7 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
         return null;
     }
 
-    private const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcAllowChanges = 0x400;
+    private const uint SdcValidate = 0x40, SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcAllowChanges = 0x400;
 
     [DllImport("user32.dll")]
     private static extern int SetDisplayConfig(uint pathCount, DISPLAYCONFIG_PATH_INFO* paths, uint modeCount, DISPLAYCONFIG_MODE_INFO* modes, uint flags);

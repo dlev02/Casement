@@ -14,7 +14,6 @@
                 </tk:SettingsCard.HeaderIcon>
             </tk:SettingsCard>
             <tk:SettingsCard
-                Description="Everything goes back when the device disconnects."
                 Header="Let devices fit this PC's display to their screen">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE740;" />
@@ -29,6 +28,15 @@
                     <FontIcon Glyph="&#xE7F8;" />
                 </tk:SettingsCard.HeaderIcon>
                 <Button x:Name="VirtualDisplayButton" Click="OnVirtualDisplayClick" />
+            </tk:SettingsCard>
+            <tk:SettingsCard x:Name="ExclusiveCard" Header="Turn off PC monitors while using the virtual display" Visibility="Collapsed">
+                <tk:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F4;" />
+                </tk:SettingsCard.HeaderIcon>
+                <ToggleSwitch
+                    x:Name="ExclusiveSwitch"
+                    AutomationProperties.Name="Turn off PC monitors while using the virtual display"
+                    Toggled="OnExclusiveToggled" />
             </tk:SettingsCard>
             <TextBlock
                 Style="{StaticResource SectionFootnoteStyle}"

@@ -1,3 +1,4 @@
+using System.Drawing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Vantage.Host.Windows.Capture.VirtualDisplay;
@@ -114,6 +115,72 @@ public class VirtualDisplayTests
     }
 
     [Fact]
+    public void WindowPlacementScalesFromNegativeMonitorOriginsAndFitsTheWorkArea()
+    {
+        var work = new Rectangle(0, 0, 2420, 1572);
+        var origin = new Point(-3840, -240);
+        Assert.Equal(new Rectangle(200, 100, 1600, 1200),
+            VirtualDisplayWindowMover.Fit(new Rectangle(-3690, -165, 1200, 900), origin, work, 2.0 / 1.5));
+        Assert.Equal(work, VirtualDisplayWindowMover.Fit(new Rectangle(-3850, -280, 3840, 2160), origin, work, 1));
+        Assert.Equal(new Rectangle(1620, 972, 800, 600),
+            VirtualDisplayWindowMover.Fit(new Rectangle(-850, 1200, 800, 600), origin, work, 1));
+    }
+
+    [Fact]
+    public void SlowSetupAndRotationKeepTheDriverAlive()
+    {
+        var (fitter, driver, topology, _, time) = Make();
+        var owner = Guid.NewGuid();
+        topology.OnShow = () => time.Advance(TimeSpan.FromSeconds(4));
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        Assert.Equal(4, driver.Pings);
+        Assert.Equal(7u, fitter.VirtualSource(owner));
+        Assert.Null(fitter.VirtualSource(Guid.NewGuid()));
+        fitter.Fit(owner, s_monitor, View(834, 1210, 2));
+        Assert.Equal(8, driver.Pings);
+        fitter.Dispose();
+    }
+
+    [Fact]
+    public void ExclusiveRotationKeepsOneSnapshotAndRetriesAfterUnlock()
+    {
+        var (fitter, driver, topology, _, time) = Make(exclusive: true);
+        var owner = Guid.NewGuid();
+        topology.LayoutEvents = driver.Calls;
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        fitter.Fit(owner, s_monitor, View(834, 1210, 2));
+        topology.AccessDenied = true;
+        fitter.Restore(owner);
+        Assert.Equal(["snapshot", "add 2420x1668", "only", "add 1668x2420", "only", "remove 2420x1668",
+                      "restore", "remove 1668x2420", "restore"], driver.Calls);
+        topology.AccessDenied = false;
+        time.Advance(TimeSpan.FromSeconds(6));
+        Assert.Equal(3, driver.Calls.Count(c => c == "restore"));
+
+        // A reconnect immediately after unlocking beats the scheduled retry.
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        topology.AccessDenied = true;
+        fitter.Restore(owner);
+        topology.AccessDenied = false;
+        driver.Calls.Clear();
+        Assert.Equal(DisplayFitResult.Changed, fitter.Fit(owner, s_monitor, View(1210, 834, 2)));
+        Assert.Equal(["restore", "snapshot", "add 2420x1668", "only"], driver.Calls);
+
+        // A displaced monitor and an unverified restore must not seed a replacement layout.
+        topology.NeverAppears = true;
+        topology.RefuseRestore = true;
+        var before = driver.Calls.Count;
+        Assert.Equal(DisplayFitResult.Failed, fitter.Fit(owner, s_monitor, View(1210, 834, 2)));
+        Assert.Equal(["restore", "remove 2420x1668", "restore"], driver.Calls.Skip(before));
+        time.Advance(TimeSpan.FromMilliseconds(300));
+        Assert.Equal(["restore"], driver.Calls.Skip(before + 3));
+        time.Advance(TimeSpan.FromMilliseconds(300));
+        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(["restore", "restore"], driver.Calls.Skip(before + 3));
+        fitter.Dispose();
+    }
+
+    [Fact]
     public void WithoutADriverOrWhenItFailsTheMonitorsModesFit()
     {
         var device = Guid.NewGuid();
@@ -164,14 +231,14 @@ public class VirtualDisplayTests
     }
 
     private static (VirtualDisplayFitter Fitter, FakeDriver Driver, FakeTopology Topology, RecordingModes Modes, FakeTimeProvider Time) Make(
-        bool installed = true, bool enabled = true, long? preferredAdapterLuid = null)
+        bool installed = true, bool enabled = true, long? preferredAdapterLuid = null, bool exclusive = false)
     {
         var time = new FakeTimeProvider();
         var driver = new FakeDriver();
         var topology = new FakeTopology(time);
         var modes = new RecordingModes();
         var fitter = new VirtualDisplayFitter(modes, () => enabled, () => installed ? driver : null, topology, time, NullLoggerFactory.Instance,
-                                              preferredAdapterLuid is { } luid ? () => luid : null);
+                                              preferredAdapterLuid is { } luid ? () => luid : null, () => exclusive);
         return (fitter, driver, topology, modes, time);
     }
 
@@ -219,10 +286,31 @@ public class VirtualDisplayTests
         public void Dispose() { }
     }
 
-    private sealed class FakeTopology(FakeTimeProvider time) : IVirtualDisplayTopology
+    private sealed class FakeTopology(FakeTimeProvider time) : IVirtualDisplayTopology, IDisplayLayout
     {
         public readonly List<string> Calls = [];
-        public bool NeverAppears;
+        public bool NeverAppears, RefuseRestore;
+        public Action? OnShow;
+        public List<string>? LayoutEvents;
+        public bool AccessDenied { get; set; }
+
+        public IDisplayLayout Snapshot()
+        {
+            LayoutEvents?.Add("snapshot");
+            return this;
+        }
+
+        public bool ShowOnly(VirtualDisplayTarget target)
+        {
+            LayoutEvents?.Add("only");
+            return true;
+        }
+
+        public bool Restore(bool afterRemoval)
+        {
+            LayoutEvents?.Add("restore");
+            return !AccessDenied && !RefuseRestore;
+        }
 
         public string? FindSource(VirtualDisplayTarget target)
         {
@@ -231,8 +319,10 @@ public class VirtualDisplayTests
             return null;
         }
 
-        public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec)
+        public bool Show(string gdiName, VirtualDisplayTarget target, VirtualDisplaySpec spec, IDisplayLayout? layout)
         {
+            layout?.ShowOnly(target);
+            OnShow?.Invoke();
             Calls.Add($"show {gdiName} {spec}");
             return true;
         }

@@ -13,15 +13,14 @@ namespace Vantage.Host.Windows.Capture.VirtualDisplay;
 /// <list type="bullet">
 /// <item>A fit adds a monitor shaped by <see cref="VirtualDisplayPlan"/>, waits for Windows to turn
 /// it on, sets its mode and scale and makes it the main display, so the taskbar and new windows
-/// land on it and <c>DisplayChoice</c> streams it. The physical monitors stay on, as they are.</item>
+/// land on it and <c>DisplayChoice</c> streams it. Physical monitors stay on unless the owner opted into virtual-only mode.</item>
 /// <item>The same shape again is <see cref="DisplayFitResult.Unchanged"/>; another shape (a
 /// rotation) adds the new monitor and makes it main before removing the old one.</item>
 /// <item>One device holds it at a time; another is <see cref="DisplayFitResult.Busy"/> and streams
 /// the main display, which is the first device's.</item>
-/// <item>Restore removes the monitor; Windows then puts back the arrangement it keeps for the
-/// monitors left, since nothing here was saved to its database.</item>
+/// <item>Virtual-only sessions replay the original layout before removing the monitor.</item>
 /// <item>While a monitor is up the driver's watchdog is pinged every second; if Casement Host
-/// crashes or hangs, the driver removes the monitor by itself after its timeout (3 s).</item>
+/// stops pinging, the shared watchdog normally removes it after its timeout (3 s).</item>
 /// </list>
 /// </summary>
 public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
@@ -44,6 +43,23 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     private bool _driverChecked;
     private Hold? _hold;
     private ITimer? _pinger;
+    private readonly Func<bool>? _exclusive;
+    private IDisplayLayout? _layout;
+    private ITimer? _restoreRetry;
+    private int _restoreAttempts;
+    internal VirtualDisplayWindowMover? WindowMover { get; init; }
+
+    internal void OnForeground(nint window)
+    {
+        if (!_lock.TryEnter()) return; // the next desktop poll will try again
+        try
+        {
+            if (WindowMover is not { } mover || _hold is not { } hold) return;
+            if (mover.NeedsTarget) mover.MoveTo(_topology.FindSource(hold.Target));
+            else mover.Foreground(window);
+        }
+        finally { _lock.Exit(); }
+    }
 
     private sealed record Hold(Guid Owner, VirtualDisplaySpec Spec, VirtualDisplayTarget Target);
 
@@ -54,8 +70,9 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     /// <param name="time">The clock for waits and the watchdog.</param>
     /// <param name="logging">Loggers (category <c>Vantage.Display</c>).</param>
     /// <param name="preferredRenderAdapter">Optional provider of the preferred hardware-encoding GPU LUID for <see cref="IVirtualDisplayDriver.SetRenderAdapter"/>.</param>
+    /// <param name="exclusive">Whether to turn off the other monitors for a new virtual display session.</param>
     public VirtualDisplayFitter(IDisplayFitter modes, Func<bool> enabled, Func<IVirtualDisplayDriver?> open, IVirtualDisplayTopology topology,
-                                TimeProvider time, ILoggerFactory logging, Func<long?>? preferredRenderAdapter = null)
+                                TimeProvider time, ILoggerFactory logging, Func<long?>? preferredRenderAdapter = null, Func<bool>? exclusive = null)
     {
         _modes = modes;
         _enabled = enabled;
@@ -64,6 +81,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         _time = time;
         _log = logging.CreateLogger("Vantage.Display");
         _preferredRenderAdapter = preferredRenderAdapter;
+        _exclusive = exclusive;
     }
 
     /// <summary>The monitors this host has added, by target (for <see cref="DisplayEnumerator"/>, which names them).</summary>
@@ -98,11 +116,23 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     /// <inheritdoc />
     public bool IsEnabled => _enabled();
 
+    public uint? VirtualSource(Guid owner)
+    {
+        lock (_lock)
+        {
+            if (_hold is not { } hold || hold.Owner != owner) return null;
+            if (_topology.FindSource(hold.Target) is { } source && DisplayMath.DisplayNumber(source) is { } id) return id;
+            throw new CaptureUnavailableException("the fitted virtual display is no longer active");
+        }
+    }
+
     /// <inheritdoc />
     public DisplayFitResult Fit(Guid owner, DisplayInfo display, Viewport viewport)
     {
         lock (_lock)
         {
+            // The desktop may already be unlocked even though the next retry hasn't fired.
+            if (_restoreRetry is not null && !RetryRestore(_layout)) return DisplayFitResult.Failed;
             if (!IsEnabled) return DisplayFitResult.Unchanged;
             if (_hold is { } other && other.Owner != owner) return DisplayFitResult.Busy;
             if (Driver() is not { } driver || VirtualDisplayPlan.For(viewport) is not { } spec) return _modes.Fit(owner, display, viewport);
@@ -115,25 +145,40 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                     if (same.Spec == spec && display.IsMain && display.PixelWidth == spec.Width && display.PixelHeight == spec.Height
                         && string.Equals(source, $@"\\.\DISPLAY{display.Id}", StringComparison.OrdinalIgnoreCase))
                         return DisplayFitResult.Unchanged;
-                    if (!_topology.Show(source, same.Target, spec)) return DisplayFitResult.Failed;
+                    if (!_topology.Show(source, same.Target, spec, _layout)) return DisplayFitResult.Failed;
+                    WindowMover?.MoveTo(_topology.FindSource(same.Target));
                     _hold = same with { Spec = spec };
                     return DisplayFitResult.Changed;
                 }
                 _log.LogInformation("the virtual display for {Spec} is no longer active; replacing it", spec);
-                ReleaseLocked(same);
+                // Never snapshot a partially restored desktop as the replacement's baseline.
+                if (!ReleaseLocked(same, replacing: true)) return DisplayFitResult.Failed;
             }
 
-            if (Show(driver, spec) is not { } target)
+            // Snapshot before Add changes the topology. Keep the original across rotations.
+            var layout = _layout;
+            if (_hold is null && _exclusive?.Invoke() == true)
+            {
+                _modes.Restore(owner);
+                layout = _topology.Snapshot();
+                if (layout is null) _log.LogWarning("no monitor layout to restore; leaving PC monitors on");
+            }
+            // Even a validated exclusive switch can fail. Capture before Add in either mode.
+            if (_hold is null) WindowMover?.Begin();
+            if (Show(driver, spec, layout) is not { } target)
             {
                 if (_hold is not null) return DisplayFitResult.Unchanged; // the display it has stays
+                WindowMover?.Restore();
                 _log.LogWarning("no virtual display for {Spec}; fitting the monitor's own modes instead", spec);
                 return _modes.Fit(owner, display, viewport);
             }
             // A device that was on the monitor's modes (no driver then) gets them back now.
             _modes.Restore(owner);
+            _layout = layout;
             if (_hold is { } previous && previous.Spec.MonitorId != spec.MonitorId) RemoveLocked(driver, previous);
             _hold = new Hold(owner, spec, target);
-            _pinger ??= _time.CreateTimer(_ => PingDriver(), null, PingInterval, PingInterval);
+            // Removing the old target invalidates monitor handles. Refit on the final desktop.
+            WindowMover?.MoveTo(_topology.FindSource(target));
             return DisplayFitResult.Changed;
         }
     }
@@ -166,6 +211,9 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         RestoreAll();
         lock (_lock)
         {
+            _restoreRetry?.Dispose();
+            _restoreRetry = null;
+            _layout = null;
             _pinger?.Dispose();
             _pinger = null;
             _driver?.Dispose();
@@ -201,7 +249,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     }
 
     /// <summary>Adds the monitor, waits for it, and shows it as the main display. Null when any step failed (and the monitor is gone again).</summary>
-    private VirtualDisplayTarget? Show(IVirtualDisplayDriver driver, VirtualDisplaySpec spec)
+    private VirtualDisplayTarget? Show(IVirtualDisplayDriver driver, VirtualDisplaySpec spec, IDisplayLayout? layout)
     {
         VirtualDisplayTarget target;
         try
@@ -213,16 +261,23 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             _log.LogError("the virtual display driver refused {Spec}: {Error}", spec, error.Message);
             return null;
         }
+        // Add resets the driver's countdown. Appearance alone can take longer than its timeout.
+        _pinger ??= _time.CreateTimer(_ => PingDriver(driver), null, PingInterval, PingInterval);
         s_active[target] = 0;
         var started = _time.GetTimestamp();
         string? gdiName;
         while ((gdiName = _topology.FindSource(target)) is null && _time.GetElapsedTime(started) < AppearLimit)
             Thread.Sleep(50);
-        if (gdiName is null || !_topology.Show(gdiName, target, spec))
+        if (gdiName is null || !_topology.Show(gdiName, target, spec, layout))
         {
             _log.LogError("the virtual display for {Spec} {Problem}; removing it", spec, gdiName is null ? "never came on" : "couldn't be made the main display");
             driver.Remove(spec.MonitorId);
             s_active.TryRemove(target, out _);
+            if (_hold is null)
+            {
+                _pinger.Dispose();
+                _pinger = null;
+            }
             return null;
         }
         _log.LogInformation("{Display} is a virtual display at {Spec} for a device's screen, and the main display ({Driver}, {Ms} ms)",
@@ -230,12 +285,17 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         return target;
     }
 
-    private void ReleaseLocked(Hold hold)
+    private bool ReleaseLocked(Hold hold, bool replacing = false)
     {
+        var restored = _layout?.Restore(afterRemoval: false) ?? true;
         if (_driver is { } driver) RemoveLocked(driver, hold);
+        if (!restored) restored = RetryRestore(_layout);
+        else _layout = null;
+        if (!replacing || !restored) WindowMover?.Restore();
         _hold = null;
         _pinger?.Dispose();
         _pinger = null;
+        return restored;
     }
 
     private void RemoveLocked(IVirtualDisplayDriver driver, Hold hold)
@@ -245,11 +305,37 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         _log.LogInformation("virtual display {Spec} {Outcome}", hold.Spec, removed ? "removed" : "was already gone");
     }
 
-    private void PingDriver()
+    // If the secure desktop denied access, remove the virtual monitor anyway so Windows
+    // can wake local displays. Other failures get two more checks for a slow link.
+    private bool RetryRestore(IDisplayLayout? pending)
     {
         lock (_lock)
         {
-            if (_hold is not { } hold || _driver is not { } driver || driver.Ping()) return;
+            if (_layout is null || _layout != pending) return false;
+            var restored = _layout.Restore(afterRemoval: true);
+            if (!restored && (_layout.AccessDenied || ++_restoreAttempts <= 2))
+            {
+                var delay = _layout.AccessDenied ? TimeSpan.FromSeconds(2) : TimeSpan.FromMilliseconds(300);
+                _restoreRetry ??= _time.CreateTimer(_ => RetryRestore(pending), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _restoreRetry.Change(delay, Timeout.InfiniteTimeSpan);
+                return false;
+            }
+            if (!restored) _log.LogWarning("couldn't verify the original monitor layout after removal and retries");
+            _restoreAttempts = 0;
+            _layout = null;
+            _restoreRetry?.Dispose();
+            _restoreRetry = null;
+            return restored;
+        }
+    }
+
+    private void PingDriver(IVirtualDisplayDriver driver)
+    {
+        // Fit holds the state lock throughout mode changes. Only failure handling needs it.
+        if (driver.Ping()) return;
+        lock (_lock)
+        {
+            if (_hold is not { } hold || _driver != driver) return;
             // The driver went (removed, restarted): its monitors went with it.
             _log.LogWarning("the virtual display driver stopped answering; its display {Spec} is gone", hold.Spec);
             s_active.TryRemove(hold.Target, out _);
@@ -259,6 +345,8 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             _driver.Dispose();
             _driver = null;
             _driverChecked = false;
+            WindowMover?.Restore();
+            RetryRestore(_layout);
         }
     }
 }

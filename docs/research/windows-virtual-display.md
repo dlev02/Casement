@@ -109,12 +109,12 @@ How Casement signs its build, best first:
 - `VirtualDisplayTopology`: finds the new monitor's `\\.\DISPLAYn` through `QueryDisplayConfig`,
   sets its mode (`ChangeDisplaySettingsEx(CDS_FULLSCREEN)`, never saved), makes it main by moving
   every source so it sits at 0, 0 (`SetDisplayConfig` without `SDC_SAVE_TO_DATABASE`), and sets
-  its scale. The physical monitors stay on and keep their windows, as on the Mac.
+  its scale. The [Windows guide](../guide/windows-host.md) covers window placement and virtual-only mode.
 - `VirtualDisplayFitter` (`IDisplayFitter`): adds, waits ≤ 5 s for Windows to turn the monitor on,
   shows it, then removes the previous one (a rotation is make-before-break); the same shape is
   `Unchanged`; another device is `Busy`; restore removes it, and Windows puts back the arrangement
   it keeps for the monitors left. It pings the watchdog every second while a display is up, so a
-  crash or hang loses the display 3 s later. No driver, or any failure, falls back to the
+  crash normally loses the display within 3 s. No driver, or any failure, falls back to the
   monitor-mode `DisplayFitter`, unchanged. `DisplayEnumerator` names the display "Casement Virtual"
   and marks it `isVirtual`.
 - `DisplayChoice` stops waiting for the old main display to change size once a different display
@@ -137,7 +137,7 @@ How Casement signs its build, best first:
 - SudoVDA's device lets anyone in the session open it (`(A;;GRGW;;;WD)`): any local program could
   add or remove virtual monitors, nothing more. The fork narrows it to interactive users.
 - The watchdog is the driver's, not per client: another program pinging it (Apollo) keeps
-  Casement's display alive too. Harmless.
+  Casement's display alive too. In virtual-only mode this can leave local screens dark after a crash.
 - HDR is off (SDR 8-bit unless `sdrBits` is set), which is what the encoder wants.
 
 ## Approach 2: NVAPI custom resolutions
