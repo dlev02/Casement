@@ -165,6 +165,9 @@ public sealed class HelperClient : IDisposable
                 _retryNow = false;
                 continue;
             }
+            // Ask for the newest version again on any later reconnect (e.g. after the service is
+            // turned off and on to update it) so a downgraded version doesn't stick for the host's lifetime.
+            _helloVersion = HelperPipe.Version;
             try { await Task.Delay(s_retry, stop).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
