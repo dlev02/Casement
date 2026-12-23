@@ -1445,6 +1445,8 @@ struct RemoteSessionLayout: View {
     /// The strip on a deck. Always omits Keyboard (the deck has its own mode picker); while a
     /// keyboard that supplies its own modifiers and Escape/Tab is showing (`Mac/PC Keys`, or
     /// `System Keyboard` with iPhone's accessory bar), omits those duplicates from the strip too.
+    /// An iPad's System Keyboard has no accessory bar, so there the strip leads with Escape and
+    /// the modifiers, wherever (or whether) the person's own layout has them.
     @ViewBuilder
     private func deckStrip(keyboardShown: Bool) -> some View {
         let style = TabletopKeyboardStyle.resolve(stored: tabletopKeyboardStyle, isPortraitCompact: isPortraitCompactDeck)
@@ -1452,10 +1454,12 @@ struct RemoteSessionLayout: View {
         let excluded: Set<StripItem> = keyboardProvidesModifiers
             ? Self.deckKeyboardProvidedItems.union([.keyboard])
             : [.keyboard]
-        let entries = model.stripEntries.filter { entry in
+        let leading: [StripItem] = keyboardShown && !keyboardProvidesModifiers && !model.windowIsViewOnly
+            ? [.escape, .control, .option, .shift, .command] : []
+        let entries = leading.map(StripEntry.item) + model.stripEntries.filter { entry in
             guard let item = entry.item else { return true }
             if model.isInputOnly && toolbarCollapsed && !keyboardShown && item == .dictate { return false }
-            return !excluded.contains(item)
+            return !excluded.contains(item) && !leading.contains(item)
         }
         if !model.areControlsHidden {
             controlStrip(entries: entries, showsCollapseButton: !keyboardShown || toolbarCollapsed)

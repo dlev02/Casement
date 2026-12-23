@@ -163,16 +163,20 @@ struct SessionPanel: View {
 
     // MARK: Toggles
 
-    /// Three tiles across, edge to edge with the header and Display, each row as tall as its
-    /// tallest name. At accessibility sizes one column of rows (the circle, then its name), as
-    /// Control Center's own lists do: two across broke "Disconnect" inside the word.
+    /// Three tiles across (two for two or four), edge to edge with the header and Display, each row
+    /// as tall as its tallest name. Disconnect, always last, widens over what's left of its row.
+    /// At accessibility sizes one column of rows (the circle, then its name), as Control Center's
+    /// own lists do: two across broke "Disconnect" inside the word.
     private var toggles: some View {
         Group(subviews: toggleItems) { tiles in
-            let perRow = dynamicTypeSize.isAccessibilitySize ? 1 : 3
+            let perRow = dynamicTypeSize.isAccessibilitySize ? 1 : (tiles.count == 4 ? 2 : min(3, max(1, tiles.count)))
             Grid(horizontalSpacing: 8, verticalSpacing: dynamicTypeSize.isAccessibilitySize ? 14 : 8) {
                 ForEach(Array(stride(from: 0, to: tiles.count, by: perRow)), id: \.self) { start in
                     GridRow {
-                        ForEach(tiles[start..<min(start + perRow, tiles.count)]) { $0 }
+                        let end = min(start + perRow, tiles.count)
+                        ForEach(tiles[start..<end]) { tile in
+                            tile.gridCellColumns(tile.id == tiles[end - 1].id ? start + perRow - end + 1 : 1)
+                        }
                     }
                 }
             }
@@ -880,6 +884,8 @@ struct SessionPanelPlacement: Equatable {
             // bend across the crease and the standing picture remains unobstructed.
             let y = tabletopDeckTop
             let x = max(leadingEdge, 16)
+            // Level with the foot of the trackpad (`tabletopDeck`'s bottom inset and padding).
+            let bottom = screen.height - min(insets.bottom, 34) - 12
             return SessionPanelPlacement(frame: CGRect(x: x, y: y, width: width, height: max(0, bottom - y)),
                                          anchor: .topLeading)
         }
