@@ -117,7 +117,8 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     {
         lock (_lock)
         {
-            if (_restoreRetry is not null) return DisplayFitResult.Busy;
+            // The desktop may already be unlocked even though the next retry hasn't fired.
+            if (_restoreRetry is not null && !RetryRestore(_layout)) return DisplayFitResult.Failed;
             if (!IsEnabled) return DisplayFitResult.Unchanged;
             if (_hold is { } other && other.Owner != owner) return DisplayFitResult.Busy;
             if (Driver() is not { } driver || VirtualDisplayPlan.For(viewport) is not { } spec) return _modes.Fit(owner, display, viewport);
@@ -137,8 +138,8 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                     return DisplayFitResult.Changed;
                 }
                 _log.LogInformation("the virtual display for {Spec} is no longer active; replacing it", spec);
-                ReleaseLocked(same);
-                if (_restoreRetry is not null) return DisplayFitResult.Busy;
+                // Never snapshot a partially restored desktop as the replacement's baseline.
+                if (!ReleaseLocked(same)) return DisplayFitResult.Failed;
             }
 
             // Snapshot before Add changes the topology. Keep the original across rotations.
@@ -268,15 +269,16 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         return target;
     }
 
-    private void ReleaseLocked(Hold hold)
+    private bool ReleaseLocked(Hold hold)
     {
         var restored = _layout?.Restore() ?? true;
         if (_driver is { } driver) RemoveLocked(driver, hold);
-        if (!restored) RetryRestore(_layout);
+        if (!restored) restored = RetryRestore(_layout);
         else _layout = null;
         _hold = null;
         _pinger?.Dispose();
         _pinger = null;
+        return restored;
     }
 
     private void RemoveLocked(IVirtualDisplayDriver driver, Hold hold)
@@ -288,19 +290,21 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
 
     // If the secure desktop denied access, remove the virtual monitor anyway so Windows
     // can wake local displays. Retry only while denied, never over a subsequent fit.
-    private void RetryRestore(IDisplayLayout? pending)
+    private bool RetryRestore(IDisplayLayout? pending)
     {
         lock (_lock)
         {
-            if (_layout is null || _layout != pending) return;
-            if (!_layout.Restore() && _layout.AccessDenied)
+            if (_layout is null || _layout != pending) return false;
+            var restored = _layout.Restore();
+            if (!restored && _layout.AccessDenied)
             {
                 _restoreRetry ??= _time.CreateTimer(_ => RetryRestore(pending), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
-                return;
+                return false;
             }
             _layout = null;
             _restoreRetry?.Dispose();
             _restoreRetry = null;
+            return restored;
         }
     }
 

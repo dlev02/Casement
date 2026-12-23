@@ -37,7 +37,7 @@ public sealed partial class DisplayPage : Page
         ExclusiveSwitch.IsOn = runtime.Settings.Current.VirtualDisplayOnly;
         ExclusiveSwitch.IsEnabled = FitSwitch.IsOn;
         _updating = false;
-        UpdateVirtualDisplay(runtime.DisplayFitter);
+        await UpdateVirtualDisplayAsync(runtime.DisplayFitter);
         var displays = await runtime.Environment.Screen.GetDisplaysAsync(CancellationToken.None);
         var main = displays.FirstOrDefault(d => d.IsMain) ?? displays.FirstOrDefault();
         if (main is null)
@@ -65,10 +65,11 @@ public sealed partial class DisplayPage : Page
     }
 
     /// <summary>The virtual display row: shown when this copy ships the driver or it's installed.</summary>
-    private void UpdateVirtualDisplay(VirtualDisplayFitter? fitter)
+    private async Task UpdateVirtualDisplayAsync(VirtualDisplayFitter? fitter)
     {
-        var installed = VirtualDisplayInstall.IsInstalled;
-        ExclusiveCard.Visibility = fitter?.DriverName is not null ? Visibility.Visible : Visibility.Collapsed;
+        // Driver discovery can wait for a fit or rotation and probe the render adapter.
+        var (installed, driverName) = await Task.Run(() => (VirtualDisplayInstall.IsInstalled, fitter?.DriverName));
+        ExclusiveCard.Visibility = driverName is not null ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Visibility = fitter is not null && (installed || AppController.HasVirtualDisplayPackage) ? Visibility.Visible : Visibility.Collapsed;
         VirtualDisplayCard.Description = installed ? "Installed" : "Not installed";
         VirtualDisplayButton.Content = installed ? "Remove…" : "Install…";

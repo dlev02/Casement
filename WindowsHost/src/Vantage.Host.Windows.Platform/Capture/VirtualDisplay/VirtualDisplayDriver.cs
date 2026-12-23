@@ -97,7 +97,11 @@ public sealed class VirtualDisplayDriver : IVirtualDisplayDriver
     public bool Ping() => Control(VirtualDisplayProtocol.Ping, [], 0) is not null;
 
     /// <inheritdoc />
-    public void Dispose() => _handle.Dispose();
+    public void Dispose()
+    {
+        // A queued watchdog callback can still be inside Control after its timer is disposed.
+        lock (_lock) _handle.Dispose();
+    }
 
     private unsafe byte[]? Control(uint code, byte[] input, int outputSize)
     {

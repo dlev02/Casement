@@ -213,7 +213,8 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
             {
                 var result = SetDisplayConfig((uint)selected.Length, p, (uint)selectedModes.Length, m,
                                               SdcApply | SdcUseSuppliedDisplayConfig);
-                if (result != 0 && !AccessDenied) log.LogWarning("Windows refused the display layout ({Error})", result);
+                if (result != 0 && result != (int)WIN32_ERROR.ERROR_ACCESS_DENIED)
+                    log.LogWarning("Windows refused the display layout ({Error})", result);
                 return result;
             }
         }

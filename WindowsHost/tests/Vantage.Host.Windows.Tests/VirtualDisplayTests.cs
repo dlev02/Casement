@@ -143,6 +143,22 @@ public class VirtualDisplayTests
         topology.AccessDenied = false;
         time.Advance(TimeSpan.FromSeconds(6));
         Assert.Equal(3, driver.Calls.Count(c => c == "restore"));
+
+        // A reconnect immediately after unlocking beats the scheduled retry.
+        fitter.Fit(owner, s_monitor, View(1210, 834, 2));
+        topology.AccessDenied = true;
+        fitter.Restore(owner);
+        topology.AccessDenied = false;
+        driver.Calls.Clear();
+        Assert.Equal(DisplayFitResult.Changed, fitter.Fit(owner, s_monitor, View(1210, 834, 2)));
+        Assert.Equal(["restore", "snapshot", "add 2420x1668", "only"], driver.Calls);
+
+        // A displaced monitor and an unverified restore must not seed a replacement layout.
+        topology.NeverAppears = true;
+        topology.RefuseRestore = true;
+        var before = driver.Calls.Count;
+        Assert.Equal(DisplayFitResult.Failed, fitter.Fit(owner, s_monitor, View(1210, 834, 2)));
+        Assert.Equal(["restore", "remove 2420x1668", "restore"], driver.Calls.Skip(before));
         fitter.Dispose();
     }
 
@@ -255,7 +271,7 @@ public class VirtualDisplayTests
     private sealed class FakeTopology(FakeTimeProvider time) : IVirtualDisplayTopology, IDisplayLayout
     {
         public readonly List<string> Calls = [];
-        public bool NeverAppears;
+        public bool NeverAppears, RefuseRestore;
         public Action? OnShow;
         public List<string>? LayoutEvents;
         public bool AccessDenied { get; set; }
@@ -275,7 +291,7 @@ public class VirtualDisplayTests
         public bool Restore()
         {
             LayoutEvents?.Add("restore");
-            return !AccessDenied;
+            return !AccessDenied && !RefuseRestore;
         }
 
         public string? FindSource(VirtualDisplayTarget target)

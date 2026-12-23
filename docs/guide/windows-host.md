@@ -491,10 +491,12 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   only the virtual path is applied, with its source at the origin. Rotation keeps the original
   snapshot. Release replays it and checks targets, source modes, rotation and refresh before
   removing the driver monitor. If verification fails it tries again after removal. Access denied
-  retries every two seconds while the host runs, without applying the old layout over a new fit.
+  retries every two seconds while the host runs and immediately on reconnect. If restoration
+  remains unverified, the replacement fit stops before taking another snapshot.
   With no usable snapshot, monitors stay on. This is not a privacy control. A crash loses the
   in-memory snapshot. Recovery then relies on driver removal and Windows' remembered layout.
-  A disabled watchdog or another application pinging SudoVDA can prevent removal. Check normal
+  A disabled watchdog or another application pinging SudoVDA can prevent removal.
+  **Virtual-only mode has not been tested live on Windows yet.** Check normal
   and forced exit, lock/UAC, sleep, hotplug, HDR, scaling and refresh locally before remote use.
 
   Install: Settings › Display ›
