@@ -738,7 +738,10 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   Vision Pro), 60 in Low Power Mode or when the device is hot, and asks again when either changes
   (the host restarts the stream). `StreamRefreshHint` keeps a ProMotion panel at the stream's
   rate with a display link while frames arrive (a sample-buffer layer alone doesn't ask for
-  120) and lets it slow down half a second after they stop. The starting bitrate is the 60 fps
+  120) and lets it slow down half a second after they stop. A whole-screen HEVC stream above 60 fps on Apple silicon leaves the
+  encoder's real-time mode (`VideoEncoder.Configuration.encodesAtFullSpeed`), which gave 91 fps
+  at 2752 × 2064 on an M3 Ultra against 120 without it. It goes by what the device asked for, so
+  Sharp Text leaves that mode too, though it still sends at most 60. The starting bitrate is the 60 fps
   one; `maxFPS` in `HostCapabilities` is 120. Hosts before this clamp to 60, and clients before
   it ask for 60. The secure-desktop helper on Windows stays at 60. **Send backlog**: over TCP an
   overloaded link shows up as delay, never as loss in the device's report (its `queueDepth` is
