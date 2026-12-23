@@ -174,13 +174,17 @@ nonisolated struct SoftwareKeyboardBuffer {
                 else { trimCommittedTail() }
                 return actions
             }
-            // Partial conversion of a leading clause commits that prefix and keeps the remainder marked.
-            if target.location == marked.location, target.upperBound < marked.upperBound {
+            // A leading clause can start in already-sent text. Correct only that committed
+            // prefix on the remote computer and keep the unconverted suffix marked locally.
+            if target.location <= marked.location, target.upperBound > marked.location,
+               target.upperBound < marked.upperBound {
+                let prefix = NSRange(location: target.location, length: marked.location - target.location)
+                let committed = (text as NSString).substring(with: prefix)
                 let remainingLen = marked.upperBound - target.upperBound
                 text = (text as NSString).replacingCharacters(in: target, with: replacement)
                 markedRange = NSRange(location: target.location + newLen, length: remainingLen)
                 selectedRange = NSRange(location: target.location + newLen, length: 0)
-                return emitCommitted(replacement)
+                return diffActions(replacing: committed, with: replacement)
             }
             // Editing strictly inside marked text stays local until committed.
             if target.location > marked.location, target.upperBound <= marked.upperBound {

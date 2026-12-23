@@ -3,6 +3,17 @@ import Testing
 @testable import VantageClientLogic
 
 struct SoftwareKeyboardBufferTests {
+    @Test func conversionAcrossCommittedAndMarkedKanaPreservesTheLastClause() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.insertText("き") == [.text("き")])
+        #expect(buffer.setMarkedText("ょうは", selectedRange: NSRange(location: 3, length: 0)).isEmpty)
+        #expect(buffer.replace(NSRange(location: 1, length: 3), withText: "今日") == [
+            .key(SoftwareKeyboardBuffer.backspaceKeyCode), .text("今日"),
+        ])
+        #expect(buffer.unmarkText() == [.text("は")])
+        #expect(buffer.unmarkText().isEmpty)
+    }
+
     @Test func japaneseCandidateInsertReplacesMarkedKanaWithoutSendingRawKana() {
         var buffer = SoftwareKeyboardBuffer()
 
