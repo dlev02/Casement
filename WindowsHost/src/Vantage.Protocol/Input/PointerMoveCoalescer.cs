@@ -45,9 +45,7 @@ public sealed class PointerMoveCoalescer
         }
         if (_pending.Action == incoming.Action)
         {
-            _pending = incoming.Action == PointerAction.MoveBy
-                ? incoming with { X = _pending.X + incoming.X, Y = _pending.Y + incoming.Y }
-                : incoming;
+            _pending = Merge(_pending, incoming);
             generation = _generation;
             return true;
         }
@@ -57,6 +55,10 @@ public sealed class PointerMoveCoalescer
         generation = ++_generation;
         return false;
     }
+
+    /// <summary>Two moves of one kind as one: absolute moves keep the later position, relative ones add up.</summary>
+    public static PointerEvent Merge(PointerEvent earlier, PointerEvent later) =>
+        later.Action == PointerAction.MoveBy ? later with { X = earlier.X + later.X, Y = earlier.Y + later.Y } : later;
 
     /// <summary>Takes and clears the pending move, if any.</summary>
     public PointerEvent? Take()

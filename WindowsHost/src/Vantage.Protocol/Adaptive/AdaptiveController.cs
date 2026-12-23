@@ -66,7 +66,8 @@ public sealed class AdaptiveController
     private DateTimeOffset _probeHoldUntil = DateTimeOffset.MinValue;
     // Input keeps the frame rate up for a moment: a moving pointer dirties too little of the
     // screen to leave text mode, so it would otherwise update at 30 fps.
-    private DateTimeOffset _inputHoldUntil = DateTimeOffset.MinValue;
+    // Written from the input lane, so ticks rather than a DateTimeOffset, which can tear.
+    private long _inputHoldUntilTicks;
 
     /// <param name="startBitrateKbps">Where AIMD starts; raised to the preset's floor.</param>
     /// <param name="time">The session's clock.</param>
@@ -95,7 +96,7 @@ public sealed class AdaptiveController
     public int? IdleMaxQP => Profile.IdleMaxQP;
 
     /// <summary>Frame rate for the current mode, or the motion rate within a second of input.</summary>
-    public int Fps => Mode == EncodingMode.Motion || _time.GetUtcNow() < _inputHoldUntil ? Profile.MotionFps : Profile.TextFps;
+    public int Fps => Mode == EncodingMode.Motion || _time.GetUtcNow().UtcTicks < Volatile.Read(ref _inputHoldUntilTicks) ? Profile.MotionFps : Profile.TextFps;
 
     /// <summary>The device picked another preset mid-stream: the ceilings, rates and floor follow (a bitrate under the new floor is raised; returns it then).</summary>
     public int? SetPreset(QualityPreset preset)
@@ -107,8 +108,8 @@ public sealed class AdaptiveController
         return BitrateKbps;
     }
 
-    /// <summary>Pointer, scroll, or key input: hold the motion frame rate for the next second. The mode (and so the QP ceiling) still follows the screen.</summary>
-    public void NoteInput() => _inputHoldUntil = _time.GetUtcNow().AddSeconds(1);
+    /// <summary>Pointer, scroll, or key input: hold the motion frame rate for the next second. The mode (and so the QP ceiling) still follows the screen. Any thread.</summary>
+    public void NoteInput() => Volatile.Write(ref _inputHoldUntilTicks, _time.GetUtcNow().AddSeconds(1).UtcTicks);
 
     /// <summary>The Mac's starting bitrate: <c>clamp(pixels × fps × 0.08 / 1000, 4 000, 60 000)</c> kbps.</summary>
     public static int StartBitrate(int pixels, int fps) =>

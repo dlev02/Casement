@@ -252,7 +252,7 @@ internal sealed class VideoPipeline : IAsyncDisposable
             ArmReadinessWatchdogIfNeeded();
     }
 
-    /// <summary>Input arrived: the adaptive controller holds motion rate for a moment.</summary>
+    /// <summary>Input arrived (any thread): the adaptive controller holds motion rate for a moment.</summary>
     public void NoteInput() => _adaptive.NoteInput();
 
     /// <summary>The device picked another quality preset: rates and ceilings follow from the next frame, a raised floor at once.</summary>

@@ -50,6 +50,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   the `authResult{ok}` for what was admitted (`Accept(kind, token, displays)`: readiness, the
   files-only capabilities, or the full set). `HostSessionCore.HandshakeAsync` only exchanges the
   messages, does the whois and the display wake, and sets itself up as what it was admitted as.
+  `tailscale whois` costs a subprocess (2 s at most), so only a device that isn't paired yet waits
+  for it, to be trusted under its tailnet name. A paired one gets its `challenge` at once, without
+  `peerTailnetName`; the name lands in `ClientName` when it is known, and the file channel waits for
+  it.
   Every message is built exactly as before: `GoldenVectorTests` and the interop suite hold it to
   that. Tests: `SessionAdmissionTests` (a code that ran out), with `HostListenerTests` for pairing,
   burning, probes, version mismatches, purpose binding and files-only over loopback. **Differs from the
@@ -142,6 +146,19 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   that holds chosen encodes, fake clock: a lost answer, a late answer, a timeout queued behind an
   answer, the idle pass), with `HevcSessionTests`, `HostListenerTests.StreamStartsWithStatusConfigThenAnIdr…`
   and `DisplayFittingTests.AQualityChangeAloneDoesNotRestartTheStream` over loopback.
+- **Input lane** (`Host/InputLane`, one per session that takes input): pointer, touch, scroll, keys,
+  typed text, the device's clipboard and `releaseAllInput` run on a queue of their own, and the
+  receive loop answers pings itself, so an encoder taking its time or a capture being replaced delays
+  neither (a ping stuck behind an encode used to read as a slow link). The lane owns the input sink,
+  merges queued pointer moves, holds a key press back while typed or pasted text settles, and applies
+  the display-sleep rule and the secure desktop's. The order the device sent is kept where it matters:
+  `selectDisplay` and every other `hostCommand` go through `InputLane.Hold` (what was sent before is
+  injected first, what was sent after waits until the work is done, so a click never lands on the old
+  layout and a password never beats Lock), and input after a clipboard waits until it is written. Pure
+  moves go on past a clipboard or a settle. A secure desktop blocks new input as soon as the status
+  source reports it, not once the device has been told. The session's queue may wait for the lane, never
+  the other way round. The loop stops reading at 256 messages in hand. Test:
+  `HostListenerTests.InputAndPingsDoNotWaitForTheEncoder`.
 - **Scroll signs and scale** (`WindowsInputTranslator.Scroll`): the Mac host's signs. Lines: WHEEL = +deltaY,
   HWHEEL = −deltaX; continuous deltas arrive negated, so WHEEL = −deltaY, HWHEEL = +deltaX, scaled
   at `PointsPerNotch = 96` (120 / 96 = 1.25 wheel units per point, so one wheel notch ≈ 96–100 CSS px
@@ -167,10 +184,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (it didn't before), and through an elevated copy of the helper a tap closes Task Manager, a drag
   scrolls its list and a hold opens a row's menu. Not checked: the SYSTEM service itself, a UAC
   prompt or the lock screen by touch, and a real iPad.
-- **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `HostSessionCore` wraps the input
+- **Scroll momentum**: an iPad flick glides on a PC as on a Mac. `InputLane` wraps the input
   sink in `MomentumInputSink`, which plays `ScrollMomentum` (the Mac's numbers: 1/60 s frames,
   0.998 per ms, ≥ 60 pt/s to start, ends under 10 pt/s or at 3 s) as momentum scrolls through the
-  translator's wheel conversion, ticking on the session's `TimeProvider` and queue (frames due by
+  translator's wheel conversion, ticking on the session's `TimeProvider` and the lane's queue (frames due by
   the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.

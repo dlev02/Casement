@@ -198,8 +198,7 @@ public sealed class LiveMicAndInputOnlyTests
 
         var pcm = new byte[] { 0x00, 0x10, 0x00, 0xF0 };
         await conn.SendAsync(new LiveMicAudio { StreamId = streamId, Sequence = 1, SampleRate = 48_000, Pcm16 = pcm });
-        await conn.SendAsync(new Ping { SentAtNanos = 1 });
-        while ((await Loopback.Next<Pong>(conn)).EchoNanos != 1) { }
+        await Loopback.HandledAsync(conn);
         Assert.Single(liveMic.Written);
         Assert.Equal(streamId, liveMic.Written[0].StreamId);
 
@@ -265,8 +264,7 @@ public sealed class LiveMicAndInputOnlyTests
         await inputConn.SendAsync(new PointerEvent { Action = PointerAction.Down, Button = PointerButton.Left, X = 0, Y = 0 });
         await inputConn.SendAsync(new PointerEvent { Action = PointerAction.Up, Button = PointerButton.Left, X = 0, Y = 0 });
         await inputConn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
-        await inputConn.SendAsync(new Ping { SentAtNanos = 99 });
-        Assert.Equal(99ul, (await Loopback.Next<Pong>(inputConn)).EchoNanos);
+        await Loopback.HandledAsync(inputConn);
         lock (hostNoCapture.Input.Events)
         {
             Assert.Contains(hostNoCapture.Input.Events, e => e is PointerEvent { Action: PointerAction.MoveBy, X: 12, Y: -4 });
@@ -362,8 +360,7 @@ public sealed class LiveMicAndInputOnlyTests
 
         // Once awake, companion input goes through.
         await conn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
-        await conn.SendAsync(new Ping { SentAtNanos = 8 });
-        while ((await Loopback.Next<Pong>(conn)).EchoNanos != 8) { }
+        await Loopback.HandledAsync(conn);
         lock (host.Input.Events) Assert.Contains(host.Input.Events, e => e is KeyEvent { KeyCode: 0x31, IsDown: true });
 
         // Display sleeping again mid-session also gates companion input until it wakes.
@@ -373,8 +370,7 @@ public sealed class LiveMicAndInputOnlyTests
         lock (host.Input.Events) host.Input.Events.Clear();
 
         await conn.SendAsync(new KeyEvent { KeyCode = 0x31, IsDown = true });
-        await conn.SendAsync(new Ping { SentAtNanos = 9 });
-        while ((await Loopback.Next<Pong>(conn)).EchoNanos != 9) { }
+        await Loopback.HandledAsync(conn);
         lock (host.Input.Events) Assert.Empty(host.Input.Events);
 
         await conn.SendAsync(new HostCommandMessage { Command = HostCommand.WakeDisplay });

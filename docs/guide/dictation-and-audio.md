@@ -22,7 +22,7 @@ no host dictation engines and exposes no saved-password action.
   viewport minimap hides so it never overlaps the panel. **Send + Return timing**:
   `ScreenSessionModel.deliverDictation` waits `dictationReturnDelay` (150 ms) after `textInput`
   before tapping Return (`0x24`), keeping `.sent(pressedReturn: true)` and disabled Undo intact;
-  both hosts (`HostSession`, `HostSessionCore`) also enforce a short settle window (`60 ms` after
+  both hosts (`HostSession`, the Windows host's `InputLane`) also enforce a short settle window (`60 ms` after
   typed text, `150 ms` after pasted text) before injecting a following key down so a HID Return
   cannot overtake CGEvent Unicode text or arrive before an Electron/Chromium app commits a paste.
   A tap on the live words stops listening and opens them for
