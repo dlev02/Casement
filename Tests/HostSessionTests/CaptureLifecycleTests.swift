@@ -14,6 +14,16 @@ struct CaptureLifecycleTests {
     private let awake = HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native, isDisplayAsleep: false)
     private let asleep = HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native, isDisplayAsleep: true)
 
+    @Test func unlockRefreshesLiveMicOnceAfterTheHostStatus() {
+        var lifecycle = CaptureLifecycle(restartsByDisplayID: true)
+        let locked = HostStatus(isScreenLocked: true, isSecureInputActive: false, inputPath: .native)
+        #expect(!lifecycle.handle(.statusChanged(awake), now: t0).contains(.refreshLiveMicStatus))
+        #expect(!lifecycle.handle(.statusChanged(locked), now: t0).contains(.refreshLiveMicStatus))
+        let decisions = lifecycle.handle(.statusChanged(awake), now: t0)
+        #expect(decisions.suffix(2).elementsEqual([.sendStatus(lifecycle.currentStatus), .refreshLiveMicStatus]))
+        #expect(!lifecycle.handle(.statusChanged(awake), now: t0).contains(.refreshLiveMicStatus))
+    }
+
     private func starts(_ decisions: [CaptureLifecycle.Decision]) -> [CaptureLifecycle.StartRequest] {
         decisions.compactMap { if case .startCapture(let request) = $0 { request } else { nil } }
     }

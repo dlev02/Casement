@@ -422,6 +422,38 @@ struct ScreenSessionModelTests {
         model.stop()
     }
 
+    /// Simulate the outer and inner panels changing size and scale without replacing the scene.
+    @Test @MainActor func foldingAndUnfoldingRefitsTheSameLiveSession() async throws {
+        let host = try await MockScreenHost(keepsFiles: true, canManageVirtualDisplay: true, platform: .windows)
+        defer { host.stop() }
+        var device = SavedDevice(name: "Desk PC", host: "127.0.0.1", port: host.port, os: "Windows")
+        device.useVirtualDisplay = true
+        let store = FakeStore(device: device)
+        let model = try makeModel(host: host, store: store)
+        defer { model.stop() }
+        let outer = Viewport(widthPoints: 390, heightPoints: 844, scale: 3)
+        let inner = Viewport(widthPoints: 884, heightPoints: 768, scale: 2)
+        let mic = model.liveMic
+        model.start(viewport: outer)
+        for (index, panel) in [outer, inner, outer].enumerated() {
+            if index > 0 { model.viewportChanged(panel) }
+            try await waitUntil("panel refit") { host.receivedDisplayEvents.count > index }
+            guard case .select(let request) = host.receivedDisplayEvents[index] else {
+                Issue.record("expected a fitted display request")
+                return
+            }
+            // Standard sizing fits a phone to 640 points while preserving its pixel width.
+            let fittedOuter = Viewport(widthPoints: 640, heightPoints: 1386, scale: 1.828125)
+            #expect(request.selection == .fitViewport(index == 1 ? inner : fittedOuter))
+            try await host.sendStreamConfig()
+            try await waitUntil("panel configured") { !model.session.isAwaitingFittedStream }
+            model.video.onFirstFrame?(model.pictureEpoch)
+            try await waitUntil("live picture") { model.hasPicture && model.isLive }
+            #expect(model.liveMic === mic)
+            #expect(store.connections == 1)
+        }
+    }
+
     /// Toggling Fit Display / Virtual Display live updates the saved device, asks the host to fit
     /// or restore in the right order (a PC restores on `selectDisplay(useVirtualDisplay: false)`
     /// alone; a Mac switches capture back to the main display first and then sends

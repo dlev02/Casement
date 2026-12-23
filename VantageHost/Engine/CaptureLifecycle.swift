@@ -60,6 +60,7 @@ nonisolated struct CaptureLifecycle: Sendable {
         case stopCapture(reason: String)
         /// Tell the device (only sent when it differs from the last one).
         case sendStatus(HostStatus)
+        case refreshLiveMicStatus
         case wakeDisplay(reason: String)
         case sleepDisplay
         /// Read lock, secure input and display sleep again now, rather than at the next poll.
@@ -481,7 +482,9 @@ nonisolated struct CaptureLifecycle: Sendable {
     private mutating func sendStatusIfChanged() -> [Decision] {
         let status = currentStatus
         guard status != lastSent else { return [] }
+        let unlocked = lastSent?.isScreenLocked == true && !status.isScreenLocked
         lastSent = status
-        return [.sendStatus(status)]
+        // The same app may still be listening, so the audio driver need not emit a change.
+        return unlocked ? [.sendStatus(status), .refreshLiveMicStatus] : [.sendStatus(status)]
     }
 }

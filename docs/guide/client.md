@@ -973,7 +973,8 @@ before showing a picture. A browser link opens directly in a browser and needs n
   `vantage.liveMic.autoStart`, on): while the Mac says an app is listening to Casement Microphone,
   `LiveMicController` starts by itself whenever the session is on screen
   (`ScreenSessionModel.allowsAutomaticLiveMic`: not in the background, PiP, App Lock, dictation or a
-  locked Mac), so it also comes back after those; see [dictation-and-audio.md](dictation-and-audio.md).
+  locked Mac). Automatic restarts keep Mute in the same session. An explicit Start begins unmuted.
+  See [dictation-and-audio.md](dictation-and-audio.md).
 - **Enlarged traffic lights bubble** (iPhone and iPad, Direct Touch desktop sessions only):
   `ScreenSessionModel` keeps the latest `windowButtonsSnapshot` and active `trafficLightsBubble`,
   clearing both on disconnect, display change, switching out of Direct Touch, App Lock, Select Text,
