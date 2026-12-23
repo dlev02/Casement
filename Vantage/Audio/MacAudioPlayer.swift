@@ -56,7 +56,21 @@ final class MacAudioPlayer {
     }
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var statsTask: Task<Void, Never>?
+    @ObservationIgnored private var loggedInitialStats = false
+    @ObservationIgnored private var statsUnhealthy = false
+    @ObservationIgnored private var lastStatsLogAt: ContinuousClock.Instant?
+    @ObservationIgnored private var lastStatsCounters: StatsCounters?
     @ObservationIgnored private var wanted = false
+
+    private struct StatsCounters: Equatable {
+        let underruns: Int
+        let idleGaps: Int
+        let drops: Int
+        let duplicates: Int
+        let skips: Int
+        let startTrims: Int
+        let overflows: Int
+    }
     @ObservationIgnored private let wantedMirror = Atomic<Bool>(false)
     @ObservationIgnored private var microphoneActive = false
     @ObservationIgnored private var liveMicActive = false
@@ -77,6 +91,7 @@ final class MacAudioPlayer {
         wantedMirror.store(on, ordering: .releasing)
         if on {
             status = .starting
+            resetStatsLogState()
             observeSession()
             startStatsLog()
         } else {
@@ -86,6 +101,7 @@ final class MacAudioPlayer {
             stopObserving()
             statsTask?.cancel()
             statsTask = nil
+            resetStatsLogState()
             status = .off
         }
     }
@@ -95,6 +111,7 @@ final class MacAudioPlayer {
     func connectionLost() {
         stopOutput()
         pipeline.stop()
+        resetStatsLogState()
         if wanted { status = .starting }
     }
 
@@ -240,7 +257,7 @@ final class MacAudioPlayer {
             status = .playing
             log.info("Mac audio playing: \(details, privacy: .public), started in \(milliseconds, privacy: .public) ms")
         case .failed(let step, let error):
-            log.error("Mac audio couldn't start (\(step, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+            log.error("Mac audio couldn't start (\(step, privacy: .public)): \(error)")
             #if DEBUG && targetEnvironment(simulator)
             log.info("Mac audio: no audio device in this simulator; playing into a null output")
             pipeline.buffer.reset()
@@ -334,6 +351,7 @@ final class MacAudioPlayer {
         case .newDeviceAvailable, .oldDeviceUnavailable, .override, .routeConfigurationChange:
             // AirPods in or out: the new route has its own latency, so rebuild the cushion.
             log.info("Mac audio: route changed to \(AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType.rawValue ?? "none", privacy: .public); resetting the jitter buffer")
+            resetStatsLogState()
             pipeline.buffer.reset()
         default:
             break
@@ -354,14 +372,47 @@ final class MacAudioPlayer {
         }
     }
 
+    private func resetStatsLogState() {
+        loggedInitialStats = false
+        statsUnhealthy = false
+        lastStatsLogAt = nil
+        lastStatsCounters = nil
+    }
+
     private func logStats() {
         let stats = pipeline.buffer.stats
         let transit = pipeline.transitSnapshot()
+        let counters = StatsCounters(
+            underruns: stats.underruns,
+            idleGaps: stats.idleGaps,
+            drops: stats.drops,
+            duplicates: stats.duplicates,
+            skips: stats.skips,
+            startTrims: stats.startTrims,
+            overflows: stats.overflows
+        )
+        let depthMs = stats.milliseconds(stats.depthFrames)
+        let targetMs = stats.milliseconds(stats.targetFrames)
+        let degraded = transit.jitterP95Ms >= 15.0
+            || (targetMs > 0 && (depthMs > targetMs * 1.6 || depthMs < targetMs * 0.4))
+        let countersChanged = lastStatsCounters.map { $0 != counters } ?? false
+        let now = ContinuousClock.now
+        let isInitial = !loggedInitialStats
+        let recovered = statsUnhealthy && !degraded && !countersChanged
+        let reminderDue = degraded && (lastStatsLogAt.map { now - $0 >= .seconds(60) } ?? true)
+        guard isInitial || countersChanged || (degraded && !statsUnhealthy) || recovered || reminderDue else { return }
+
+        loggedInitialStats = true
+        statsUnhealthy = degraded
+        lastStatsCounters = counters
+        lastStatsLogAt = now
+
+        let state: String = isInitial ? "initial" : recovered ? "recovered" : degraded || countersChanged ? "change" : "reminder"
         let outputMs = AudioOutputSetup.outputLatency(of: engine) * 1000
-        log.info("Mac audio stats: packets \(transit.packets, privacy: .public), depth \(Int(stats.milliseconds(stats.depthFrames)), privacy: .public) ms (smoothed \(Int(stats.milliseconds(stats.smoothedDepthFrames)), privacy: .public)), target \(Int(stats.milliseconds(stats.targetFrames)), privacy: .public) ms, underruns \(stats.underruns, privacy: .public), idle gaps \(stats.idleGaps, privacy: .public), drops \(stats.drops, privacy: .public), repeats \(stats.duplicates, privacy: .public), skips \(stats.skips, privacy: .public), start trims \(stats.startTrims, privacy: .public), overflows \(stats.overflows, privacy: .public), frames in/out \(stats.framesPushed, privacy: .public)/\(stats.framesPlayed, privacy: .public), arrival jitter p95 \(String(format: "%.1f", transit.jitterP95Ms), privacy: .public) ms, output \(Int(outputMs), privacy: .public) ms")
+        log.info("Mac audio stats (\(state, privacy: .public)): packets \(transit.packets, privacy: .public), depth \(Int(depthMs), privacy: .public) ms (smoothed \(Int(stats.milliseconds(stats.smoothedDepthFrames)), privacy: .public)), target \(Int(targetMs), privacy: .public) ms, underruns \(stats.underruns, privacy: .public), idle gaps \(stats.idleGaps, privacy: .public), drops \(stats.drops, privacy: .public), repeats \(stats.duplicates, privacy: .public), skips \(stats.skips, privacy: .public), start trims \(stats.startTrims, privacy: .public), overflows \(stats.overflows, privacy: .public), frames in/out \(stats.framesPushed, privacy: .public)/\(stats.framesPlayed, privacy: .public), arrival jitter p95 \(String(format: "%.1f", transit.jitterP95Ms), privacy: .public) ms, output \(Int(outputMs), privacy: .public) ms")
         #if DEBUG
         // Host and client share a clock only on loopback (the simulator on the host's Mac).
-        log.info("Mac audio transit (loopback clock): p50 \(String(format: "%.1f", transit.p50Ms), privacy: .public) ms, p95 \(String(format: "%.1f", transit.p95Ms), privacy: .public) ms; capture → speaker ≈ \(Int(transit.p50Ms + stats.milliseconds(stats.depthFrames) + outputMs), privacy: .public) ms")
+        log.info("Mac audio transit (loopback clock): p50 \(String(format: "%.1f", transit.p50Ms), privacy: .public) ms, p95 \(String(format: "%.1f", transit.p95Ms), privacy: .public) ms; capture → speaker ≈ \(Int(transit.p50Ms + depthMs + outputMs), privacy: .public) ms")
         #endif
     }
 }

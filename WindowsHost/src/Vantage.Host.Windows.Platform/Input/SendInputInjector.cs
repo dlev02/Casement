@@ -114,7 +114,7 @@ public sealed class SendInputInjector(ILogger logger, HelperClient? helper = nul
         if (target.Handle == _lastElevatedWindow && now - _lastElevatedReport < 60_000) return false;
         _lastElevatedWindow = target.Handle;
         _lastElevatedReport = now;
-        logger.LogWarning("input to {Window} was dropped: it runs as administrator and Casement Host doesn't", target.Name);
+        logger.LogWarning("input to an elevated window was dropped: Casement Host is not running as administrator");
         ElevatedWindowBlocked?.Invoke(target);
         return false;
     }
@@ -151,6 +151,8 @@ public sealed class LoggingInputInjector(ILogger logger) : IInputInjector
     /// <inheritdoc />
     public void Send(ReadOnlySpan<InputAction> actions)
     {
-        foreach (var action in actions) logger.LogInformation("input: {Action}", action);
+        if (actions.IsEmpty) return;
+        foreach (var action in actions)
+            logger.LogDebug("input action: {Type} down={IsDown}", action.Type, action.IsDown);
     }
 }

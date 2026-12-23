@@ -14,8 +14,9 @@ import os
 /// the line goes to `os.Logger` already redacted); `.private(mask: .hash)` writes a short tag
 /// that stays the same for the same value on this device, so lines about one computer can be
 /// followed without naming it. Names, addresses, file names, clipboard and dictation text,
-/// pairing codes and keys are never `.public`. An `Error` interpolates as its description with
-/// its domain and code, so a line keeps the system's error code.
+/// pairing codes and keys are never `.public`. An `Error` interpolates safely as its domain,
+/// numeric code, and (for Swift error enums) case label — never localized descriptions or
+/// associated payloads.
 public struct Log: Sendable {
     public let category: LogCategory
     private let logger: Logger
@@ -204,9 +205,10 @@ public struct LogMessage: ExpressibleByStringInterpolation, Sendable {
             append(value ? "true" : "false", privacy)
         }
 
-        /// The description, then the domain and code, which outlive any wording.
+        /// Safe error summary: domain, numeric code, and (for Swift errors) safe type/case label
+        /// without arbitrary localized descriptions or associated payloads.
         public mutating func appendInterpolation(_ error: any Error, privacy: LogPrivacy = .public) {
-            append(Self.describe(error), privacy)
+            append(Log.safeError(error), privacy)
         }
 
         public mutating func appendInterpolation(_ type: any Any.Type, privacy: LogPrivacy = .public) {
@@ -228,15 +230,94 @@ public struct LogMessage: ExpressibleByStringInterpolation, Sendable {
         }
 
         static func describe(_ error: any Error) -> String {
-            let ns = error as NSError
-            // A Swift error bridges with its type's name as the domain and its case's index as
-            // the code; the case itself, with its payload, says more.
-            if ns.domain == String(reflecting: type(of: error)) {
-                let described = String(describing: error)
-                let localized = (error as? any LocalizedError)?.errorDescription
-                return localized.map { "\(described): \($0)" } ?? described
-            }
-            return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+            Log.safeError(error)
         }
     }
+}
+
+public extension Log {
+    /// Formats an error for persisted/exportable logs without arbitrary localized messages or
+    /// associated values: domain + numeric code, plus the safe case label for Swift error enums.
+    static func safeError(_ error: any Error) -> String {
+        let ns = error as NSError
+        let reflected = String(reflecting: type(of: error))
+        if ns.domain == reflected {
+            let raw = String(describing: error)
+            let caseLabel = raw.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+            if !caseLabel.isEmpty {
+                return "\(ns.domain).\(caseLabel) (\(ns.code))"
+            }
+            return "\(ns.domain) (\(ns.code))"
+        }
+        return "\(ns.domain) \(ns.code)"
+    }
+}
+
+public extension HostCapabilities {
+    /// One compact, privacy-safe summary of negotiated capabilities for connect/auth logs.
+    /// Distinguishes omitted (`-`), explicitly disabled (`no`), and enabled (`yes`).
+    func diagnosticSummary(sessionKind: String) -> String {
+        func flag(_ value: Bool?) -> String {
+            switch value {
+            case true: "yes"
+            case false: "no"
+            case nil: "-"
+            }
+        }
+        let engines: String
+        if let list = dictationEngines {
+            engines = list.isEmpty ? "none" : list.map(\.rawValue).joined(separator: ",")
+        } else {
+            engines = "-"
+        }
+        return "sessionKind=\(sessionKind) touch=\(flag(touch)) touchTimestamps=\(flag(touchTimestamps)) stylus=\(flag(stylus)) windowButtons=\(flag(windowButtons)) dictationEngines=\(engines) streamPause=\(flag(streamPause))"
+    }
+}
+
+/// Suppresses identical repeated diagnostic events per subsystem: emits the first immediately,
+/// suppresses identical repeats until recovery or state change, and allows at most one compact
+/// reminder per `reminderInterval` (default 60 s) while a failure persists.
+public struct LogRepeatSuppressor: Sendable {
+    public struct Decision: Sendable, Equatable {
+        public let shouldLog: Bool
+        public let suppressedCount: Int
+    }
+
+    public let reminderInterval: Duration
+    private var activeReason: String?
+    private var lastLoggedAt: ContinuousClock.Instant?
+    private var suppressedSinceLastLog = 0
+
+    public init(reminderInterval: Duration = .seconds(60)) {
+        self.reminderInterval = reminderInterval
+    }
+
+    public mutating func recordFailure(reason: String, now: ContinuousClock.Instant = .now) -> Decision {
+        if activeReason != reason {
+            let previous = suppressedSinceLastLog
+            activeReason = reason
+            lastLoggedAt = now
+            suppressedSinceLastLog = 0
+            return Decision(shouldLog: true, suppressedCount: previous)
+        }
+        if let lastLoggedAt, now - lastLoggedAt >= reminderInterval {
+            let count = suppressedSinceLastLog
+            self.lastLoggedAt = now
+            suppressedSinceLastLog = 0
+            return Decision(shouldLog: true, suppressedCount: count)
+        }
+        suppressedSinceLastLog += 1
+        return Decision(shouldLog: false, suppressedCount: 0)
+    }
+
+    public mutating func recordRecovery() -> (reason: String, suppressedCount: Int)? {
+        guard let reason = activeReason else { return nil }
+        let count = suppressedSinceLastLog
+        activeReason = nil
+        lastLoggedAt = nil
+        suppressedSinceLastLog = 0
+        return (reason, count)
+    }
+
+    public var hasActiveFailure: Bool { activeReason != nil }
 }

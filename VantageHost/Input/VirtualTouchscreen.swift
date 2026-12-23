@@ -30,6 +30,7 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
     private var down: [UInt8: CGPoint] = [:]
     private var timestampMapper = TouchTimestampMapper()
     private let reportPlanner = TouchReportPlanner(maxContacts: VirtualTouchscreen.maxContacts)
+    private var reportErrorSuppressor = LogRepeatSuppressor()
 
     var hasContacts: Bool { !down.isEmpty }
 
@@ -41,6 +42,9 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
     }
 
     deinit {
+        if !down.isEmpty {
+            Self.log.warning("touchscreen torn down with \(down.count, privacy: .public) active contact(s)")
+        }
         VirtualHIDInput.unregister(senders: [senderID])
     }
 
@@ -126,10 +130,15 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
     /// Lets go of every finger, as cancelled.
     func liftAll(size: CGSize) {
         guard !down.isEmpty else { return }
+        let activeCount = down.count
         let listed = down.map { Contact(id: $0.key, point: $0.value, touching: false, confident: false) }
         let timestamp = timestampMapper.map(timing: nil, now: mach_absolute_time())
         let sent = send(Self.report(listed.prefix(Self.maxContacts).map { $0.normalized(in: size) }), timestamp: timestamp)
-        if sent { down.removeAll() }
+        if sent {
+            down.removeAll()
+        } else {
+            Self.log.warning("touchscreen cancel failed with \(activeCount, privacy: .public) active contact(s)")
+        }
     }
 
     @discardableResult
@@ -138,8 +147,19 @@ nonisolated final class VirtualTouchscreen: @unchecked Sendable {
             IOHIDUserDeviceHandleReportWithTimeStamp(hidDevice, timestamp, $0.baseAddress!, $0.count)
         }
         if result != kIOReturnSuccess {
-            Self.log.error("touch report refused: 0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public)")
+            let code = "0x\(String(UInt32(bitPattern: result), radix: 16))"
+            let decision = reportErrorSuppressor.recordFailure(reason: code)
+            if decision.shouldLog {
+                if decision.suppressedCount > 0 {
+                    Self.log.error("touch report refused: \(code, privacy: .public) (suppressed \(decision.suppressedCount, privacy: .public))")
+                } else {
+                    Self.log.error("touch report refused: \(code, privacy: .public)")
+                }
+            }
             return false
+        }
+        if let recovery = reportErrorSuppressor.recordRecovery() {
+            Self.log.info("touch reports accepted again (was \(recovery.reason, privacy: .public), suppressed \(recovery.suppressedCount, privacy: .public))")
         }
         return true
     }

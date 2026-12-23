@@ -176,6 +176,9 @@ final class ScreenSessionModel {
     /// request before the first picture); a first frame reported for an earlier one is ignored.
     private(set) var pictureEpoch: UInt64 = 0
     private var framedEpoch: UInt64?
+    @ObservationIgnored private var pictureWaitStartedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var pictureWaitReason = "connect"
+    @ObservationIgnored private var pictureReadyLoggedEpoch: UInt64?
     /// Modifiers latched on the control strip, sent with the next key.
     var stickyModifiers: KeyModifiers = []
     /// The control strip is hidden (the pencil, the Mac's View menu).
@@ -1001,7 +1004,14 @@ final class ScreenSessionModel {
         clipboardWatch.cameBack(at: .now)
         offerClipboardIfDue()
         #endif
-        if session.resumeFromHold() { return }
+        if session.resumeFromHold() {
+            pictureEpoch &+= 1
+            pictureWaitStartedAt = .now
+            pictureWaitReason = "resume"
+            pictureReadyLoggedEpoch = nil
+            video.resetFirstFrame(epoch: pictureEpoch, requiringNewConfig: false)
+            return
+        }
         if !pictureInPicture.isActiveOrStarting || !wasFloating { session.retryNow() }
     }
 
@@ -1196,6 +1206,10 @@ final class ScreenSessionModel {
         isHoldingInputForPaste = false
         let queued = pendingInputAfterPaste
         pendingInputAfterPaste.removeAll()
+        if !queued.isEmpty {
+            let willFlush = send && !isSelectingText
+            Self.log.info("paste input hold released: \(willFlush ? "flushed" : "dropped", privacy: .public) \(queued.count, privacy: .public) message(s) (send=\(send ? "yes" : "no", privacy: .public), selectingText=\(self.isSelectingText ? "yes" : "no", privacy: .public))")
+        }
         if send && !isSelectingText {
             for message in queued { session.send(message) }
         }
@@ -1616,7 +1630,7 @@ final class ScreenSessionModel {
            !session.isAwaitingFittedStream, framedEpoch == pictureEpoch {
             // The renderer may still be holding a lock-screen frame when the unlock status
             // arrives. Reveal the next picture, asking for one even on an idle desktop.
-            expectFirstFrame(requiringNewConfig: false)
+            expectFirstFrame(requiringNewConfig: false, reason: session.hasConnected ? "reconnect" : "connect")
             session.send(.requestKeyframe)
         } else {
             updatePicture()
@@ -2730,12 +2744,31 @@ final class ScreenSessionModel {
                                hasOnDeviceParakeet: OnDeviceSpeechEngines.parakeet != nil)
     }
 
-    func dictationPressed(_ press: DictationPress) {
+    enum DictationSource: String {
+        case toolbar
+        case panel
+        case shortcut
+    }
+
+    func dictationPressed(_ press: DictationPress, source: DictationSource = .toolbar) {
         stickyModifiers = []
+        let route = dictationRoute
+        let routeKind: String = switch route {
+        case .iPad: "local"
+        case .onDeviceParakeet: "localParakeet"
+        case .mac(let engine): "host:\(engine.rawValue)"
+        }
+        let gesture: String = switch press {
+        case .began: "began"
+        case .ended(let held): held ? "hold" : "tap"
+        case .toggle: "tap"
+        case .cancelled: "cancelled"
+        }
+        Self.log.info("dictation trigger: source=\(source.rawValue, privacy: .public) gesture=\(gesture, privacy: .public) route=\(routeKind, privacy: .public)")
         switch press {
-        case .began: dictation.pressBegan(route: dictationRoute)
+        case .began: dictation.pressBegan(route: route)
         case .ended(let held): dictation.pressEnded(held: held)
-        case .toggle: dictation.toggle(route: dictationRoute)
+        case .toggle: dictation.toggle(route: route)
         case .cancelled: dictation.pressCancelled()
         }
     }
@@ -2889,7 +2922,7 @@ final class ScreenSessionModel {
         video.onFirstFrame = { [weak self] epoch in
             Task { @MainActor in self?.firstFrameShown(epoch: epoch) }
         }
-        session.onFitRequested = { [weak self] in self?.expectFirstFrame(requiringNewConfig: true) }
+        session.onFitRequested = { [weak self] reason in self?.expectFirstFrame(requiringNewConfig: true, reason: reason) }
         input.send = { [weak self] message in
             // Nothing reaches the computer while its picture is frozen for Select Text.
             guard let self, !isSelectingText else { return }
@@ -3251,7 +3284,7 @@ final class ScreenSessionModel {
             announce(state)
             unlockStartedAt = nil
             unlockEndedAt = nil
-            expectFirstFrame(requiringNewConfig: false)
+            expectFirstFrame(requiringNewConfig: false, reason: session.hasConnected ? "reconnect" : "connect")
             dictation.connectionLost()
             liveMic.connectionLost()
             macAudio.connectionLost()
@@ -3290,9 +3323,12 @@ final class ScreenSessionModel {
     #endif
 
     /// From here the next frame is the first: the picture hides until it comes.
-    private func expectFirstFrame(requiringNewConfig: Bool) {
+    private func expectFirstFrame(requiringNewConfig: Bool, reason: String = "connect") {
         pictureEpoch &+= 1
         framedEpoch = nil
+        pictureWaitStartedAt = .now
+        pictureWaitReason = reason
+        pictureReadyLoggedEpoch = nil
         hasPicture = false
         video.resetFirstFrame(epoch: pictureEpoch, requiringNewConfig: requiringNewConfig)
     }
@@ -3300,13 +3336,25 @@ final class ScreenSessionModel {
     private func firstFrameShown(epoch: UInt64) {
         guard epoch == pictureEpoch else { return } // from before a newer stream request
         framedEpoch = epoch
+        let elapsedMs = pictureWaitStartedAt.map { Self.elapsedMillis(since: $0) } ?? -1
+        Self.log.info("first picture frame handed to renderer: gen=\(epoch, privacy: .public) reason=\(self.pictureWaitReason, privacy: .public) elapsedMs=\(elapsedMs, privacy: .public)")
         updatePicture()
     }
 
     /// The picture shows once its first frame is in and the host has fitted the display.
     private func updatePicture() {
-        let shows = framedEpoch == pictureEpoch && !session.isAwaitingFittedStream && !coversAutomaticUnlock
-        if shows != hasPicture { hasPicture = shows }
+        let ready = framedEpoch == pictureEpoch && !session.isAwaitingFittedStream && !coversAutomaticUnlock
+        if ready, pictureReadyLoggedEpoch != pictureEpoch {
+            pictureReadyLoggedEpoch = pictureEpoch
+            let elapsedMs = pictureWaitStartedAt.map { Self.elapsedMillis(since: $0) } ?? -1
+            Self.log.info("first picture ready: gen=\(self.pictureEpoch, privacy: .public) reason=\(self.pictureWaitReason, privacy: .public) elapsedMs=\(elapsedMs, privacy: .public)")
+        }
+        if ready != hasPicture { hasPicture = ready }
+    }
+
+    private static func elapsedMillis(since start: ContinuousClock.Instant) -> Int64 {
+        let d = ContinuousClock.now - start
+        return d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000
     }
 
     /// Says what the overlay now shows, since it appears without VoiceOver's focus moving to it.

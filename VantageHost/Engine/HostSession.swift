@@ -187,6 +187,9 @@ actor HostSession {
     /// The device or Mac ended this session deliberately (`.disconnect`, Disconnect in the menu,
     /// or device revoked), so a virtual display goes away immediately instead of holding `releaseGrace`.
     private var endedDeliberately = false
+    /// Suppresses repeated `admitsInput` rejections per session while preserving first drop,
+    /// 1/min reminder, and recovery with suppressed count.
+    private var inputRejectSuppressor = LogRepeatSuppressor()
 
     init(channel: MessageChannel, identity: DeviceIdentity, trust: any HostTrust, environment: HostEnvironment,
          peerDescription: String, peerHost: String, reach: PeerReach = .tailnet,
@@ -355,13 +358,14 @@ actor HostSession {
             clientKey = DeviceIdentity.fingerprint(of: hello.clientPublicKey)
             let token = attachTokens.issue(for: self, peer: peerHost)
             fileToken = token
+            let caps = SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities)
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token,
-                                                          capabilities: SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities),
+                                                          capabilities: caps,
                                                           hostModel: env.model)))
             // Removed from this Mac while the answer was going out: the channel is closing.
             guard state == .handshaking else { return false }
             state = .filesOnly
-            log.info("files-only session for \(hello.clientName)")
+            log.info("files-only session authenticated (\(caps.diagnosticSummary(sessionKind: "filesOnly"), privacy: .public))")
             return true
 
         case .screen, .window:
@@ -396,14 +400,15 @@ actor HostSession {
             // The file channel's ticket in: single use, from this address only, gone with the session.
             let token = clientTakesFiles ? attachTokens.issue(for: self, peer: peerHost) : nil
             fileToken = token
+            let caps = SessionAdmission.capabilities(for: kind, hello: hello, host: abilities)
             try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, displays: displays,
-                                                          capabilities: SessionAdmission.capabilities(for: kind, hello: hello, host: abilities),
+                                                          capabilities: caps,
                                                           hostModel: env.model)))
             // Removed from this Mac while the answer was going out: the channel is closing.
             guard state == .handshaking else { return false }
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
-            log.info("client authenticated: \(hello.clientName)")
+            log.info("client authenticated (\(caps.diagnosticSummary(sessionKind: kind == .window ? "window" : "screen"), privacy: .public))")
             if kind == .window { return true }
             if clientTakesLiveMic, let liveMic = env.liveMic {
                 let channel = self.channel
@@ -449,14 +454,15 @@ actor HostSession {
                 injector = sink
             }
             startClipboard()
+            let caps = SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities)
             try await channel.send(.authResult(AuthResult(status: .ok,
-                                                          capabilities: SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities),
+                                                          capabilities: caps,
                                                           hostModel: env.model)))
             // Removed from this Mac while the answer was going out: the channel is closing.
             guard state == .handshaking else { return false }
             state = .streaming
             onStreaming(self, trust.name(ofFingerprint: clientKey) ?? hello.clientName, hello.deviceModel, clientKey)
-            log.info("input-only session for \(hello.clientName)")
+            log.info("input-only session authenticated (\(caps.diagnosticSummary(sessionKind: "inputOnly"), privacy: .public))")
             return true
         }
     }
@@ -1641,23 +1647,52 @@ actor HostSession {
     /// Whether input may reach the screen: while the display is asleep it wakes it (at most once
     /// a second) instead, except releases, which still go through so nothing stays held.
     private func admitsInput(isRelease: Bool) -> Bool {
-        if !isRelease, windowInputPaused { return false }
-        if !isRelease, windowSession != nil, windowStillVisible?() == false { return false }
+        if !isRelease, windowInputPaused {
+            noteInputRejected(reason: "windowPaused")
+            return false
+        }
+        if !isRelease, windowSession != nil, windowStillVisible?() == false {
+            noteInputRejected(reason: "windowUnavailable")
+            return false
+        }
         if isInputOnly {
             // No capture watches the display here; posted events don't light it, so input does.
             if !isRelease, power.isDisplayAsleep { _ = power.wakeDisplay(reason: "input-only session", minimumInterval: .seconds(1)) }
+            noteInputAdmitted()
             return true
         }
         switch lifecycle.admitsInput(isRelease: isRelease, now: now) {
         case .deliver:
             if windowSession != nil, !isRelease, injector != nil { power.noteWindowInput() }
+            noteInputAdmitted()
             return true
-        case .drop: return false
+        case .drop:
+            noteInputRejected(reason: "lifecycle")
+            return false
         case .wakeThenDrop:
-            guard windowSession == nil else { return false }
+            guard windowSession == nil else {
+                noteInputRejected(reason: "windowUnavailable")
+                return false
+            }
             if power.wakeDisplay(reason: "input while asleep", minimumInterval: .seconds(1)) { lockMonitor.refresh() }
+            noteInputRejected(reason: "wakeThenDrop")
             return false
         }
+    }
+
+    private func noteInputRejected(reason: String) {
+        let decision = inputRejectSuppressor.recordFailure(reason: reason, now: now)
+        guard decision.shouldLog else { return }
+        if decision.suppressedCount > 0 {
+            log.info("input rejected (\(reason, privacy: .public), suppressed \(decision.suppressedCount, privacy: .public))")
+        } else {
+            log.info("input rejected (\(reason, privacy: .public))")
+        }
+    }
+
+    private func noteInputAdmitted() {
+        guard let recovery = inputRejectSuppressor.recordRecovery() else { return }
+        log.info("input admitted again (was \(recovery.reason, privacy: .public), suppressed \(recovery.suppressedCount, privacy: .public))")
     }
 
     /// Wakes the display and waits (up to ~3 s) for ScreenCaptureKit to list it again.
@@ -1741,8 +1776,7 @@ actor HostSession {
     }
 
     nonisolated private static func describe(_ error: any Error) -> String {
-        let error = error as NSError
-        return "\(error.domain) \(error.code): \(error.localizedDescription)"
+        Log.safeError(error)
     }
 
     /// The device was just revoked: tell it why and end the session, screen or files-only.

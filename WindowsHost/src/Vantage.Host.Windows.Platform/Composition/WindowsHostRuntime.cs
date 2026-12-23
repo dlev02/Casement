@@ -67,7 +67,9 @@ public sealed class WindowsHostRuntime : IAsyncDisposable
             injector = Input;
             touchInjector = Own(new RoutedTouchInjector(new WindowsTouchInjector(inputLog), Input.FingerNeedsHelper,
                                                          () => Helper?.TakesTouch == true, fingers => Helper?.SendTouch(fingers) == true,
-                                                         actions => Helper?.SendInput(actions)));
+                                                         actions => Helper?.SendInput(actions),
+                                                         inputLog,
+                                                         () => Helper?.IsConnected == true));
         }
 
         IHostStatusSource status;

@@ -76,6 +76,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.onGestureActiveChange = onGestureActiveChange
         view.onSelectTextShortcut = onSelectTextShortcut
         view.isFrozen = isFrozen
+        view.logEffectiveInputConfigIfChanged()
     }
 }
 

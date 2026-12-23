@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Vantage.Protocol.Auth;
 using Vantage.Protocol.DesktopHelper;
+using Vantage.Protocol.Host;
 using Vantage.Protocol.Input;
 using Windows.Win32;
 
@@ -25,6 +26,7 @@ public sealed class HelperClient : IDisposable
     private readonly IEd25519 _ed25519;
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _lock = new();
+    private readonly RepeatSuppressor _touchSendSuppressor = new();
     private Channel<HelperMessage>? _outgoing;
     private HelperDesktopKind _desktop = HelperDesktopKind.Default;
     private bool _connected;
@@ -103,8 +105,54 @@ public sealed class HelperClient : IDisposable
     public bool SendTouch(ReadOnlySpan<TouchPoint> contacts)
     {
         Channel<HelperMessage>? outgoing;
-        lock (_lock) outgoing = _connected && _version >= HelperPipe.TouchVersion ? _outgoing : null;
-        return outgoing is not null && outgoing.Writer.TryWrite(new HelperTouch(contacts.ToArray()));
+        string? failureReason = null;
+        lock (_lock)
+        {
+            if (!_connected)
+            {
+                outgoing = null;
+                failureReason = "disconnected";
+            }
+            else if (_version < HelperPipe.TouchVersion)
+            {
+                outgoing = null;
+                failureReason = "incompatibleVersion";
+            }
+            else
+            {
+                outgoing = _outgoing;
+                if (outgoing is null) failureReason = "disconnected";
+            }
+        }
+        if (outgoing is null)
+        {
+            LogTouchSendFailure(failureReason!);
+            return false;
+        }
+        if (!outgoing.Writer.TryWrite(new HelperTouch(contacts.ToArray())))
+        {
+            LogTouchSendFailure("enqueueRejected");
+            return false;
+        }
+        lock (_lock)
+        {
+            if (_touchSendSuppressor.TryRecover(out var previous, out var suppressed))
+                _log.LogInformation("helper SendTouch recovered (was {Reason}, suppressed {Count})", previous, suppressed);
+        }
+        return true;
+    }
+
+    private void LogTouchSendFailure(string reason)
+    {
+        bool logNow;
+        int suppressed;
+        lock (_lock)
+            logNow = _touchSendSuppressor.ShouldLog(reason, Environment.TickCount64, out suppressed);
+        if (!logNow) return;
+        if (suppressed > 0)
+            _log.LogWarning("helper SendTouch rejected ({Reason}, suppressed {Count})", reason, suppressed);
+        else
+            _log.LogWarning("helper SendTouch rejected ({Reason})", reason);
     }
 
     /// <summary>

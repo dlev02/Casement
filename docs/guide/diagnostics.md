@@ -49,14 +49,31 @@ versions). Nothing is ever sent by the apps.
   refusal and reconnect lines, though the FAQ said it didn't; `DiagnosticsTests.logFileKeepsOutNamesItWasGiven`
   pins the cases found.
 - **Say what and keep the code**: a line names the thing involved (route, codec, display size,
-  permission, attempt number) and interpolates an `Error` directly (`\(error)`), which writes its
-  description with its domain and code (`… (NSPOSIXErrorDomain 61)`), or a Swift error's case with
-  its payload. "failed" alone, or `error.localizedDescription` alone, is a bug.
+  permission, attempt number) and interpolates an `Error` directly (`\(error)`) or calls
+  `Log.safeError(error)`. Both write only the domain, numeric code, and (for Swift error enums) the
+  leading case label without arbitrary localized descriptions or associated payloads
+  (`NSPOSIXErrorDomain 61`, `VantageCore.ChannelError.connectionFailed (0)`), keeping names, paths,
+  and user text out of persisted and exportable logs.
+- **Suppress identical repeats**: use `LogRepeatSuppressor` (Swift) or `RepeatSuppressor` (C#) on
+  recurring failure paths. Emit the first failure immediately, suppress identical repeats until
+  recovery or reason change, and emit at most one compact reminder per minute with the suppressed
+  count while a failure persists.
+- **Audio stats stay quiet when healthy**: `MacAudioPlayer` logs the initial stats snapshot, route
+  changes, underrun/overflow/skip/drop/trim/repeat/idle-gap deltas, jitter/depth degradation, and
+  recovery (at most one reminder per minute while unhealthy), instead of writing every 10 s tick.
 - **Where to log**: every boundary and decision that can fail or surprise: connection attempts and
-  the route tried, handshake answers and refusals with their codes, reconnects and their cause,
-  stream start and stop and refits, capture and encoder failures, bitrate changes, sound start and
-  stop, dictation stages, file transfers, permission states, updates. In files other work is editing
-  often (`ClientSession`, `ScreenSessionModel`, `HostSession`, `InputInjector`), add single lines at
+  the route tried, handshake answers and refusals with their codes, negotiated capabilities (one
+  compact summary per connect distinguishing `-` omitted, `no` disabled, and `yes` enabled),
+  effective client input config transitions (with fallback reason, zero formatting on unchanged
+  SwiftUI updates), exceptional local input decisions (traffic-light claim/replay/cancel, edge-hold
+  cancel/release, paste input hold flush/drop), dictation triggers/outcomes/dismissal reasons and
+  delayed panel mount-mismatch warnings, Mac host `admitsInput` rejection/recovery and touchscreen
+  HID error suppression, Windows touch routing/refresh/helper queue diagnostics, first-picture timing
+  per stream generation (`connect`, `reconnect`, `resume`, `refit`), reconnects and their cause,
+  capture and encoder failures, bitrate changes, sound start and stop, file transfers, permission
+  states, and updates. Never log per-move pointer/touch events, stationary-refresh ticks, per-frame
+  video events, or per-packet audio events at `info` or above. In files other work is editing often
+  (`ClientSession`, `ScreenSessionModel`, `HostSession`, `InputInjector`), add single lines at
   existing decision points.
 
 ## The log file
@@ -83,6 +100,17 @@ the tag salt.
 Complete-unless-open rather than complete protection is deliberate: a session kept in the
 background (Stay Connected After Leaving) or a transfer finishing after the screen locks still
 writes to the file it has open, and nothing can open it while the device is locked.
+
+## Windows host log file and sanitization
+
+`FileLoggerProvider` (`WindowsHost/src/Vantage.Host.Windows.Platform/Logging/FileLoggerProvider.cs`)
+rotates live on its writer thread whenever `host.log` exceeds `MaxBytes` (10 MB, keeping one
+previous segment `.1`), caps each formatted entry at 2048 characters, recovers gracefully from
+transient I/O errors, formats exceptions safely through `DiagnosticLog.SafeError` (type name + hex
+HRESULT, without raw messages or paths), and logs a compact recovery summary with the dropped count
+after queue overflow. Persisted Windows logs omit window titles, process names, client names, file
+paths, raw input actions/keys/coordinates, and unrestricted exception messages; elevated-window
+notifications to the user stay separate from the log line.
 
 ## Report a Problem
 
