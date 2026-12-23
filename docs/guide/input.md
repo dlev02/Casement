@@ -432,6 +432,11 @@ the grant and target after any Accessibility call that can block.
   60 Hz until `CADisableMinimumFrameDurationOnPhone` (Info.plist), which halves pointer update rate
   there; iPads are 120 Hz anyway. Fingers and trackpads still deliver responsive per-frame pointer
   movement while eliminating redundant mid-frame queue buildup.
+  The Mac host handles movement without a turn on `HostSession` (`InboundFastPath`): pointer moves,
+  scrolling, pings, a `touchEvent` whose fingers are all only moving, and a Pencil moving or
+  hovering, as long as nothing sent before them is still waiting. Anything that lands, lifts or
+  cancels goes through the session in order, and so do moving fingers while a press is being
+  measured against `tapSlop` (`tracksPress`) and everything in a window session.
 - **Taking dictation back** (`DictationUndo`, `ScreenSessionModel.undoDictation`): Undo on the
   dictation panel removes the last text sent the way the host delivered it: one Backspace (0x33)
   per character for text up to 16 UTF-16 units (typed), Z with ⌘ on a Mac or Ctrl on a PC for

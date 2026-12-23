@@ -203,8 +203,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// Applies a new average bitrate mid-session (adaptive control loop).
     func setBitrate(kbps: Int) {
         thread.async { [weak self] in
-            guard let self, let session = self.session else { return }
-            self.config.bitrateKbps = kbps
+            guard let self else { return }
+            self.config.bitrateKbps = kbps // also what a session still being made starts at
+            guard let session = self.session else { return }
             let bps = kbps * 1000
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
             let limit: [Any] = [NSNumber(value: Self.burstBytesPerSecond(bitsPerSecond: bps)), NSNumber(value: 1)]
@@ -221,8 +222,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
     /// re-encode of a still screen). VideoToolbox takes it mid-session.
     func setMaxQP(_ maxQP: Int) {
         thread.async { [weak self] in
-            guard let self, let session = self.session, self.config.maxQP != maxQP else { return }
+            guard let self, self.config.maxQP != maxQP else { return }
             self.config.maxQP = maxQP
+            guard let session = self.session else { return }
             let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: maxQP))
             if status != noErr { self.log.error("max QP \(maxQP) refused: \(status)") }
         }
@@ -230,8 +232,9 @@ nonisolated final class VideoEncoder: @unchecked Sendable {
 
     func setExpectedFrameRate(_ fps: Int) {
         thread.async { [weak self] in
-            guard let self, let session = self.session else { return }
+            guard let self else { return }
             self.config.fps = fps
+            guard let session = self.session else { return }
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         }
     }

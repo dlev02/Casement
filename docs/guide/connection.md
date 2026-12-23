@@ -398,7 +398,9 @@ choose a display. The browser relay speaks a separate protocol and never enters 
     later), waits for ScreenCaptureKit to list it (≤ 6 s, polling at 50 ms for the first 500 ms)
     concurrently with any replaced display leaving the online list (≤ 1.5 s), then pauses briefly
     (`preRefitSettle`, 150 ms), triggers `WindowAssist.virtualDisplayReady()` so Fill Windows
-    resizes windows before capture starts, and waits `postRefitSettle` (200 ms). The same
+    resizes windows before capture starts, and waits `postRefitSettle` (200 ms) only when it had
+    windows to resize (`virtualDisplayReady()` answers that; Fill Windows off, or nothing filled,
+    goes straight to capture). The same
     shape again (within `reuseTolerance`, 8 pt per axis, so 1–2 pt iOS safe-area jitter never
     triggers a multi-second rebuild) returns at once (unmirroring and waiting for ScreenCaptureKit
     to re-list if macOS mirrored it meanwhile); trailing `didChangeScreenParametersNotification`
@@ -616,7 +618,11 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   detached; frame, encoder and stall callbacks carry the capture epoch they were made in and are
   ignored after it. A start that finds itself detached, or the session closed, once its capture
   comes up stops that capture itself (the stop that detached it found no stream yet) and leaves
-  a replacement's fields alone. Rules below are the module's; `CaptureLifecycleTests` check them with a
+  a replacement's fields alone. The encoder and the capture start side by side
+  (`startStreaming`): the pacer is prepared first and keeps the newest frame that arrives early,
+  but no frame counts for the lifecycle until the encoder is up (`encoderStarted(epoch:)`), so an
+  encoder that fails still fails the start, and either failure stops the other half. Rules below
+  are the module's; `CaptureLifecycleTests` check them with a
   fake clock and frame source, `HostSessionTests` over loopback.
 - **Keeping the picture moving** (`VideoPacer`, `VantageHost/Engine`; the Windows host's
   `VideoPipeline` is the same design, one encode at a time): up to `maxInFlight` encodes in flight
@@ -705,7 +711,11 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   lossless PNG when ≤ 650 KB, else the smaller of PNG and JPEG at quality 1.0 (empirical macOS 27.2
   finding: ImageIO JPEG writes 4:2:0 from 0.90 to 0.994 and only outputs true 4:4:4 at quality 1.0),
   capped at 1.2 MB and half a second of stream bitrate, deferred if the link is backlogged and
-  cancelled on any dirty frame or input. `VideoStreamController` decodes it off-main and displays it
+  cancelled on any dirty frame or input. A 5K PNG of a photo takes about 0.3 s of CPU only to be
+  thrown away, so the session remembers one that came out over twice its target
+  (`StillFrameEncoder.PhotoMemory`) and goes straight to JPEG at the next stills. It tries PNG again
+  after every 8 stills, on a new stream, and once a single frame changes half the screen, so text
+  gets its lossless still back. `VideoStreamController` decodes it off-main and displays it
   in `stillLayer` inside `displayLayer` only while its `sequence` still matches the newest video
   frame, hiding it immediately on the next video frame. **Held back for the connection** (2026-11-29): both hosts send
   `streamStats` (kind 22, which every client since 2026-09-22 decodes and older ones ignored, so it

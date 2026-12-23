@@ -25,6 +25,41 @@ nonisolated enum StillFrameEncoder {
     /// The only quality at which ImageIO's JPEG keeps 4:4:4 chroma.
     static let jpegQuality = 1.0
 
+    /// Whether the screen last looked like a photo, whose PNG (a third of a second at 5K) is only
+    /// made to be thrown away: while it does, stills go straight to JPEG. Forgotten when most of
+    /// the screen changes, and tried again every `probeEvery` stills, so a screen of text gets its
+    /// lossless picture back.
+    struct PhotoMemory: Sendable {
+        /// A frame that changed at least this much of the screen may show something else entirely.
+        static let changedRatio = 0.5
+        static let probeEvery = 8
+
+        private var pngBytes = 0
+        private var skipped = 0
+        private var screen: UInt64 = 0
+
+        mutating func screenChanged() {
+            pngBytes = 0
+            skipped = 0
+            screen &+= 1
+        }
+
+        func isSameScreen(as other: PhotoMemory) -> Bool { screen == other.screen }
+
+        /// Twice over, not just over: a PNG near the limit may fit after a small change. That is
+        /// also past anything `encode` would have sent, so skipping it never changes the answer.
+        fileprivate mutating func skipsPNG(within target: Int) -> Bool {
+            guard pngBytes > target * 2, skipped < Self.probeEvery else {
+                skipped = 0
+                return false
+            }
+            skipped += 1
+            return true
+        }
+
+        fileprivate mutating func made(pngBytes: Int) { self.pngBytes = pngBytes }
+    }
+
     /// Maximum still-frame wire budget at the current stream bitrate: ~1/6 s of bandwidth, capped
     /// at `hardCap`, so a large still image cannot stall subsequent video frames on the TCP stream.
     static func byteBudget(forBitrateKbps bitrateKbps: Int) -> Int {
@@ -33,12 +68,17 @@ nonisolated enum StillFrameEncoder {
     }
 
     /// The image as PNG or 4:4:4 JPEG, whichever is smaller (PNG when it's under `pngTarget`
-    /// or they tie), or nil when neither fits in `maxBytes`.
-    static func encode(_ image: CGImage, maxBytes: Int = hardCap) -> Encoded? {
+    /// or they tie), or nil when neither fits in `maxBytes`. `photo` carries what the last still
+    /// of this screen showed.
+    static func encode(_ image: CGImage, maxBytes: Int = hardCap, photo: inout PhotoMemory) -> Encoded? {
         let limit = min(maxBytes, hardCap)
         guard limit > 0 else { return nil }
-        let png = compressed(image, as: .png)
-        if let png, png.count <= min(pngTarget, limit) { return Encoded(format: .png, data: png) }
+        let target = min(pngTarget, limit)
+        let png = photo.skipsPNG(within: target) ? nil : compressed(image, as: .png)
+        if let png {
+            photo.made(pngBytes: png.count)
+            if png.count <= target { return Encoded(format: .png, data: png) }
+        }
         let jpeg = compressed(image, as: .jpeg, quality: jpegQuality)
         let fitting = [png.map { Encoded(format: .png, data: $0) }, jpeg.map { Encoded(format: .jpeg, data: $0) }]
             .compactMap { $0 }

@@ -166,7 +166,9 @@ actor HostSession {
     /// Where the active single-finger touch or button press began (display points), so a drag,
     /// scroll or multi-touch gesture cancels `WindowAssist`'s click-focus check instead of popping
     /// up the device's keyboard mid-scroll.
-    private var activePressOrigin: (touchID: UInt8?, point: CGPoint)?
+    private var activePressOrigin: (touchID: UInt8?, point: CGPoint)? {
+        didSet { fastPath.setTracksPress(activePressOrigin != nil) }
+    }
     private static let tapSlop: Double = 14
     /// The device asked for visible traffic-light button rects (`windowOptions.reportWindowButtons`).
     private var wantsWindowButtons = false
@@ -982,16 +984,6 @@ actor HostSession {
                                                  bitrateKbps: adaptive.bitrateKbps, maxQP: adaptive.maxQP,
                                                  isRealTime: !VideoEncoder.Configuration.encodesAtFullSpeed(codec: codec, fpsCap: fpsCap, isWindow: window != nil)))
         let pipeline = videoPipeline
-        // VideoToolbox makes the session on the encoder's own thread; this actor waits without
-        // lending it its thread. Outcomes flow straight into `VideoPipeline` without actor hops.
-        try await encoder.start { outcome in
-            pipeline.emit(outcome, epoch: epoch)
-        }
-        guard epoch == captureEpoch, state == .streaming else {
-            // Stopped or ended while the encoder was starting: this encoder belongs to nothing.
-            encoder.stop()
-            throw state == .streaming ? CaptureError.stoppedWhileStarting : SessionError.closed
-        }
         self.encoder = encoder
         pipeline.prepare(epoch: epoch, encoder: encoder, adaptive: adaptive, fps: startFPS,
                          quality: select.quality,
@@ -1020,6 +1012,13 @@ actor HostSession {
         self.capture = capture
         pipeline.attachCapture(capture, epoch: epoch)
         capture.updateShowsCursor(wantsShowsCursor)
+        // Both take a while and neither needs the other, so they start together: `pipeline` keeps
+        // what the capture gives until `beginEmitting`. VideoToolbox makes the session on the
+        // encoder's own thread, and outcomes flow straight into `pipeline` without actor hops.
+        async let encoderStart: Void = encoder.start { outcome in
+            pipeline.emit(outcome, epoch: epoch)
+        }
+        var failure: (any Error)?
         do {
             try await capture.start(onFrame: { frame in
                 pipeline.ingest(frame, epoch: epoch)
@@ -1029,20 +1028,27 @@ actor HostSession {
                 Task { await self.captureStopped(captureID, reason: reason) }
             })
         } catch {
-            if self.capture === capture { self.capture = nil }
-            throw error
+            failure = error
         }
-        // Ended, or detached (`stopCapture` by a teardown, a sleep notice or the stream's own
-        // stop), while the capture was starting: the stop that detached it ran before the capture
-        // existed (ScreenCaptureKit has a stream to stop only once `startCapture` returns), so it
-        // is stopped here, now that it does; a replacement's fields are left alone.
-        guard state == .streaming else {
-            if self.capture === capture { await stopCapture() } else { await capture.stop() }
-            throw SessionError.closed
+        do {
+            try await encoderStart
+            pipeline.encoderStarted(epoch: epoch)
+        } catch {
+            failure = error // the one the lifecycle counts
         }
-        guard self.capture === capture else {
+        // Detached (`stopCapture` by a teardown, a sleep notice or the stream's own stop) while
+        // they were starting: that stop let go of the encoder, but ran before the capture existed
+        // (ScreenCaptureKit has a stream to stop only once `startCapture` returns), so it is
+        // stopped here, now that it does. A replacement's fields are left alone.
+        guard epoch == captureEpoch, self.capture === capture else {
             await capture.stop()
-            throw CaptureError.stoppedWhileStarting
+            throw state == .streaming ? CaptureError.stoppedWhileStarting : SessionError.closed
+        }
+        // Ended, or one of the two failed: both go.
+        if failure != nil || state != .streaming {
+            await stopCapture()
+            guard state == .streaming else { throw SessionError.closed }
+            throw failure ?? CaptureError.stoppedWhileStarting
         }
 
         startClipboard(scopedTo: window)
@@ -1168,7 +1174,8 @@ actor HostSession {
             return
         }
         let captured = MonotonicClock.nanos()
-        let encoded = await Self.compressStill(image, maxBytes: maxBytes)
+        let (encoded, photo) = await Self.compressStill(image, maxBytes: maxBytes, photo: plan.photo)
+        videoPipeline.rememberStill(photo, epoch: epoch)
         guard videoPipeline.completeStillCapture(epoch: epoch, generation: plan.generation, sequence: plan.sequence) else { return }
         let millis = { (from: UInt64, to: UInt64) in (to - from) / 1_000_000 }
         guard let encoded else {
@@ -1189,8 +1196,11 @@ actor HostSession {
 
     /// PNG or 4:4:4 JPEG, on a background thread: a 5K PNG takes a third of a second.
     @concurrent
-    private nonisolated static func compressStill(_ image: CGImage, maxBytes: Int) async -> StillFrameEncoder.Encoded? {
-        StillFrameEncoder.encode(image, maxBytes: maxBytes)
+    private nonisolated static func compressStill(_ image: CGImage, maxBytes: Int, photo: StillFrameEncoder.PhotoMemory) async
+        -> (StillFrameEncoder.Encoded?, StillFrameEncoder.PhotoMemory) {
+        var photo = photo
+        let encoded = StillFrameEncoder.encode(image, maxBytes: maxBytes, photo: &photo)
+        return (encoded, photo)
     }
 
     /// Keeps one timer on the still screen's sharper re-encode (`VideoPacer.sharpenDeadline`).
@@ -2048,6 +2058,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
         let sequence: UInt64
         let generation: UInt64
         let bitrateKbps: Int
+        let photo: StillFrameEncoder.PhotoMemory
     }
 
     private struct SessionCallbacks: Sendable {
@@ -2131,6 +2142,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
         var collector: ActionCollector?
         var encoder: (any VideoEncoding)?
         var capture: (any FrameSource)?
+        var encoderStarted = false
         var frameArrivedNoted = false
         var encoderWorkedNoted = false
         var encoderFailureNoted = false
@@ -2145,6 +2157,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
         var stillGeneration: UInt64 = 0
         var stillTakenOver: UInt64?
         var stillLinkWaited = 0
+        var stillPhoto = StillFrameEncoder.PhotoMemory()
 
         var actionQueue: [QueuedAction] = []
         var isDraining = false
@@ -2199,6 +2212,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             s.readyToEmit = false
             s.preReadyFrames.removeAll(keepingCapacity: true)
             s.encoder = encoder
+            s.encoderStarted = false
             s.collector = collector
             s.pacer = pacer
             s.frameArrivedNoted = false
@@ -2214,6 +2228,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             s.stillWatchActive = false
             s.stillTakenOver = nil
             s.stillLinkWaited = 0
+            s.stillPhoto.screenChanged()
             s.stillGeneration &+= 1
         }
     }
@@ -2223,6 +2238,22 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             guard s.epoch == epoch else { return }
             s.capture = capture
         }
+    }
+
+    /// The encoder is up. Only from here does a frame count as the picture being back: one from a
+    /// capture whose encoder then fails to start is no picture.
+    func encoderStarted(epoch: UInt64) {
+        let (signals, callbacks): (Signals, SessionCallbacks) = state.withLock { s in
+            guard s.epoch == epoch else { return (Signals(), s.callbacks) }
+            s.encoderStarted = true
+            var signals = Signals()
+            if !s.preReadyFrames.isEmpty, !s.frameArrivedNoted {
+                s.frameArrivedNoted = true
+                signals.frameArrivedEpoch = epoch
+            }
+            return (signals, s.callbacks)
+        }
+        deliver(signals, to: callbacks)
     }
 
     /// Called once `.streamConfig` has been sent: enables video emission and drains any frame that
@@ -2257,7 +2288,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
         let (shouldDrain, signals, callbacks): (Bool, Signals, SessionCallbacks) = state.withLock { s in
             guard s.epoch == epoch, s.isStreaming else { return (false, Signals(), s.callbacks) }
             var signals = Signals()
-            if !s.frameArrivedNoted {
+            if s.encoderStarted, !s.frameArrivedNoted {
                 s.frameArrivedNoted = true
                 signals.frameArrivedEpoch = epoch
             }
@@ -2274,6 +2305,7 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
             if frame.dirtyRatio > VideoPacer.idleDirtyRatio {
                 interruptStillLocked(&s, now: now, signals: &signals)
             }
+            if frame.dirtyRatio >= StillFrameEncoder.PhotoMemory.changedRatio { s.stillPhoto.screenChanged() }
             if let fps = s.pacer?.ingest(frame, now: now) {
                 s.actionQueue.append(QueuedAction(epoch: s.epoch, action: .updateCaptureFPS(fps), encoder: s.encoder, capture: s.capture))
             }
@@ -2536,7 +2568,15 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
                 return nil
             }
             s.stillLinkWaited = 0
-            return StillPlan(capture: capture, sequence: sequence, generation: s.stillGeneration, bitrateKbps: pacer.bitrateKbps)
+            return StillPlan(capture: capture, sequence: sequence, generation: s.stillGeneration, bitrateKbps: pacer.bitrateKbps, photo: s.stillPhoto)
+        }
+    }
+
+    /// What compressing a still taught, unless most of the screen has changed since.
+    func rememberStill(_ photo: StillFrameEncoder.PhotoMemory, epoch: UInt64) {
+        state.withLock { s in
+            guard s.epoch == epoch, s.stillPhoto.isSameScreen(as: photo) else { return }
+            s.stillPhoto = photo
         }
     }
 
@@ -2744,7 +2784,8 @@ private nonisolated final class VideoPipeline: @unchecked Sendable {
 }
 
 /// Nonisolated inbound fast-path handler for `MessageChannel.setFastPathHandler`: consumes
-/// high-rate `.pointerEvent` (`.move` / `.moveBy`), `.scrollEvent`, and `.ping` inline on
+/// high-rate `.pointerEvent` (`.move` / `.moveBy`), `.scrollEvent`, moving fingers (`.touchEvent`
+/// with nothing landing or lifting), a moving Pencil (`.stylusEvent`), and `.ping` inline on
 /// `vantage.channel` ONLY when `pendingSlow == 0` (no earlier control, click, key, clipboard,
 /// pause, or disconnect message is queued or executing on `HostSession`).
 ///
@@ -2760,6 +2801,8 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
         var isPaused = false
         var windowPaused = false
         var windowEnding = false
+        /// `HostSession` is measuring a press against `tapSlop`, so it has to see its moves.
+        var tracksPress = false
         var displayAsleep = false
         var screenLocked = false
         var clientTakesLiveMic = false
@@ -2801,6 +2844,7 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
     func setHasSelectedWindow(_ value: Bool) { state.withLock { $0.hasSelectedWindow = value } }
     func setWindowPaused(_ value: Bool) { state.withLock { $0.windowPaused = value } }
     func setWindowEnding(_ value: Bool) { state.withLock { $0.windowEnding = value } }
+    func setTracksPress(_ value: Bool) { state.withLock { $0.tracksPress = value } }
     func setPaused(_ value: Bool) { state.withLock { $0.isPaused = value } }
     func setDisplayAsleep(_ value: Bool) { state.withLock { $0.displayAsleep = value } }
     func setScreenLocked(_ value: Bool) { state.withLock { $0.screenLocked = value } }
@@ -2855,6 +2899,20 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
             target.injector.handle(event)
             return true
 
+        case .touchEvent(let event) where !event.contacts.isEmpty && event.contacts.allSatisfy { $0.phase == .move }:
+            guard let target = acquireInlineInputTarget(desktopOnly: true) else { return false }
+            videoPipeline.noteInput()
+            agents?.humanInput()
+            target.injector.handle(event)
+            return true
+
+        case .stylusEvent(let event) where event.phase == .move || event.phase == .hover:
+            guard let target = acquireInlineInputTarget(desktopOnly: true) else { return false }
+            videoPipeline.noteInput()
+            agents?.humanInput()
+            target.injector.handle(event)
+            return true
+
         case .disconnect:
             state.withLock { s in
                 s.sawDisconnect = true
@@ -2893,9 +2951,12 @@ private nonisolated final class InboundFastPath: @unchecked Sendable {
         }
     }
 
-    private func acquireInlineInputTarget() -> (injector: any InputSink, isWindow: Bool, stillVisible: (@Sendable () -> Bool)?)? {
+    /// `desktopOnly`: fingers and the Pencil, which a window session doesn't take and a press being
+    /// measured (`tracksPress`) keeps on the actor.
+    private func acquireInlineInputTarget(desktopOnly: Bool = false) -> (injector: any InputSink, isWindow: Bool, stillVisible: (@Sendable () -> Bool)?)? {
         state.withLock { s in
-            guard s.pendingSlow == 0, s.isStreaming, !s.windowEnding, let injector = s.injector else {
+            guard s.pendingSlow == 0, s.isStreaming, !s.windowEnding, let injector = s.injector,
+                  !desktopOnly || !s.isWindowSession && !s.tracksPress else {
                 s.pendingSlow += 1
                 return nil
             }

@@ -28,7 +28,8 @@ actor VirtualDisplayManager {
     /// Short pause after the new virtual display is main and the old one is offline, before
     /// asking Fill Windows to refit windows to its visible frame.
     static let preRefitSettle: Duration = .milliseconds(150)
-    /// Short pause after Fill Windows runs so resized windows paint before capture starts.
+    /// Short pause after Fill Windows runs so resized windows paint before capture starts. Skipped
+    /// when it had nothing to resize.
     static let postRefitSettle: Duration = .milliseconds(200)
     /// How long to wait for the display to show the requested mode.
     static let modeLimit: Duration = .seconds(4)
@@ -272,8 +273,7 @@ actor VirtualDisplayManager {
                     ensureMainAndUnmirrored(helper.displayID)
                     Self.transitioning.store(false, ordering: .relaxed)
                     try await Task.sleep(for: Self.preRefitSettle)
-                    await WindowAssist.shared.virtualDisplayReady()
-                    try await Task.sleep(for: Self.postRefitSettle)
+                    if await WindowAssist.shared.virtualDisplayReady() { try await Task.sleep(for: Self.postRefitSettle) }
                     return helper.displayID
                 } catch {
                     Self.transitioning.store(false, ordering: .relaxed)
@@ -331,8 +331,7 @@ actor VirtualDisplayManager {
             try await listed
             Self.transitioning.store(false, ordering: .relaxed)
             try await Task.sleep(for: Self.preRefitSettle)
-            await WindowAssist.shared.virtualDisplayReady()
-            try await Task.sleep(for: Self.postRefitSettle)
+            if await WindowAssist.shared.virtualDisplayReady() { try await Task.sleep(for: Self.postRefitSettle) }
             return made.displayID
         } catch {
             if let old { await tearDownHelper(old) }

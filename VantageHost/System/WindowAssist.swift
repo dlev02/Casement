@@ -163,6 +163,7 @@ import os
     private var refitVerify: Task<Void, Never>?
     private var fillTask: Task<Void, Never>?
     private var refitTask: Task<Void, Never>?
+    private var refitStarted: ContinuousClock.Instant?
     /// Coalesced scan task for visible window traffic-light buttons.
     private var buttonsScanTimer: Task<Void, Never>?
     private var buttonsScanTask: Task<Void, Never>?
@@ -449,18 +450,19 @@ import os
     /// and any replaced display is offline. Refits immediately (retrying briefly if AppKit's
     /// `NSScreen.screens` hasn't caught up to CoreGraphics yet) instead of waiting behind
     /// `didChangeScreenParametersNotification`'s settle debounce.
-    func virtualDisplayReady() {
+    /// Returns whether windows may be resizing now, so the picture should wait for them.
+    func virtualDisplayReady() -> Bool {
         refreshPrompts()
         refreshAppFocus()
         if wantsButtons {
             scheduleWindowButtonsScan(after: .milliseconds(100))
         }
-        guard wantsFill else { return }
+        guard wantsFill else { return false }
         refitSettle?.cancel()
         refitSettle = nil
         if screenLayout() != nil {
-            refitFilledWindows()
-            return
+            // A screen-change notification may have got here just before and started the same refit.
+            return refitFilledWindows() || refitStarted.map { $0.duration(to: .now) < VirtualDisplayManager.postRefitSettle } == true
         }
         refitSettle = Task { [weak self] in
             for _ in 0..<10 {
@@ -473,14 +475,17 @@ import os
             }
             self?.refitFilledWindows()
         }
+        return true
     }
 
     /// Fills again the windows whose screen changed (`WindowFillLedger.refits`), putting the
     /// frontmost window first so background apps never hold it up, pruning closed windows from the
     /// ledger, and scheduling one short follow-up check if a window didn't reach its target yet.
-    private func refitFilledWindows() {
+    /// Returns whether any window may be resized for it.
+    @discardableResult
+    private func refitFilledWindows() -> Bool {
         guard wantsFill, !VirtualDisplayManager.isTransitioning, let layout = screenLayout(),
-              lastRefitLayout != layout else { return }
+              lastRefitLayout != layout else { return false }
         lastRefitLayout = layout
         let placements = self.placements
         axQueue.async { placements.state.withLock { $0.configure(layout.screenFrames) } }
@@ -494,6 +499,8 @@ import os
         let appBox = observedApp.map(AXElementBox.init)
         let ledgerSnapshot = LedgerSnapshot(ledger: ledger)
         let clickStamp = lastPointerDown
+        let mayResize = observedApp != nil || !ledger.entries.isEmpty
+        if mayResize { refitStarted = .now }
         pendingWrites.enter()
         refitTask = Task { [weak self, pendingWrites] in
             defer { pendingWrites.leave() }
@@ -555,6 +562,7 @@ import os
                 self.restoreUncommitted(outcome.resizedOriginals)
             }
         }
+        return mayResize
     }
 
     /// One-shot verification after `refitFilledWindows`: retries any window that stopped short or
