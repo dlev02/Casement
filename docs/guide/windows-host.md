@@ -468,6 +468,14 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   level 5.1 (NVIDIA ignores the ICodecAPI profile and B-frame keys, as for H.264; the media type
   sets them). Tests: `HevcVideoTests`, `HevcSessionTests`, `NalUnitsTests`, `EncoderNameTests`. An
   iPad decoding the PC's HEVC still needs a device check.
+- **Frames that come too early**: WGC before 24H2 has no minimum interval, so in 30 fps text mode
+  `WgcCaptureStream` turns some frames away. It keeps the newest of them (WGC's own buffer, no copy)
+  and `_heldTimer` delivers it 8 ms after its turn if nothing newer came, so the last change of a
+  burst always arrives; native dirty rectangles of skipped frames add up until one is delivered.
+- **NV12 textures**: `Nv12Converter` starts with 4 (12 MB each at 4K) and adds up to 6 only when the
+  encoder still has all of them: `MfVideoEncoder.IsInUse` counts a frame that hasn't come out (also
+  one reported skipped) and COM references a driver keeps on the sample, buffer or texture. At 6 the
+  oldest is reused, as the fixed ring of 6 always did. The log says when it grows.
 - **Dirty regions before 24H2** (the Mac's SCK dirty rects): WGC reports dirty rectangles only
   from Windows 11 24H2 (build 26100, `DirtyRegionMode.ReportOnly`); older Windows used to say 1.0
   for every frame, so `AdaptiveController` never chose text mode and idle frames were never skipped.

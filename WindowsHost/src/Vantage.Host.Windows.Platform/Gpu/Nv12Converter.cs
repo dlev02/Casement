@@ -9,28 +9,35 @@ namespace Vantage.Host.Windows.Gpu;
 /// BGRA → NV12 on the GPU with <c>ID3D11VideoProcessor</c>: sRGB full-range RGB in
 /// (<c>RGB_FULL_G22_NONE_P709</c>), BT.709 video-range 4:2:0 out (<c>YCBCR_STUDIO_G22_LEFT_P709</c>),
 /// scaling to the encoded size when the desktop is larger than the client can decode (spec §7.3).
-/// Output goes to a small ring of NV12 textures the encoder reads from.
+/// Output goes to a few NV12 textures the encoder reads from: <see cref="InitialOutputs"/>, and more,
+/// up to <see cref="MaxOutputs"/>, only for an encoder that still has all of them in use.
 /// </summary>
 internal sealed class Nv12Converter : IDisposable
 {
     private const int MaxCachedInputViews = 8;
 
+    /// <summary>Enough for two frames in the encoder, the one going in and one it is slow to let go of (12 MB each at 4K).</summary>
+    private const int InitialOutputs = 4;
+
+    /// <summary>Beyond this the oldest is reused even if the encoder never let go of it.</summary>
+    private const int MaxOutputs = 6;
+
     private readonly GpuDevice _gpu;
     private readonly ID3D11VideoProcessorEnumerator? _enumerator;
     private readonly ID3D11VideoProcessor? _processor;
-    private readonly ID3D11Texture2D?[] _outputs;
-    private readonly ID3D11VideoProcessorOutputView?[] _outputViews;
+    private readonly ILogger _log;
+    private readonly List<Output> _outputs = new(MaxOutputs); // least recently used first
     private readonly Dictionary<nint, ID3D11VideoProcessorInputView> _inputViews = [];
-    private int _next;
     private bool _disposed;
 
-    public Nv12Converter(GpuDevice gpu, int inputWidth, int inputHeight, int outputWidth, int outputHeight, int ringSize, ILogger log)
+    private sealed record Output(ID3D11Texture2D Texture, ID3D11VideoProcessorOutputView View);
+
+    public Nv12Converter(GpuDevice gpu, int inputWidth, int inputHeight, int outputWidth, int outputHeight, ILogger log)
     {
         _gpu = gpu.AddReference();
         OutputWidth = outputWidth;
         OutputHeight = outputHeight;
-        _outputs = new ID3D11Texture2D?[ringSize];
-        _outputViews = new ID3D11VideoProcessorOutputView?[ringSize];
+        _log = log;
 
         try
         {
@@ -78,15 +85,7 @@ internal sealed class Nv12Converter : IDisposable
                 context.VideoProcessorSetOutputTargetRect(_processor, true, new RawRect(0, 0, outputWidth, outputHeight));
             }
 
-            var description = new Texture2DDescription(Format.NV12, (uint)outputWidth, (uint)outputHeight, 1, 1,
-                                                       BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None,
-                                                       1, 0, ResourceOptionFlags.None);
-            var viewDescription = new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D };
-            for (var i = 0; i < ringSize; i++)
-            {
-                _outputs[i] = _gpu.Device.CreateTexture2D(description);
-                _outputViews[i] = _gpu.VideoDevice.CreateVideoProcessorOutputView(_outputs[i]!, _enumerator, viewDescription);
-            }
+            while (_outputs.Count < InitialOutputs) _outputs.Add(NewOutput());
             if (inputWidth != outputWidth || inputHeight != outputHeight)
                 log.LogInformation("scaling {InW}×{InH} to {OutW}×{OutH} for the client's decoder", inputWidth, inputHeight, outputWidth, outputHeight);
         }
@@ -103,14 +102,13 @@ internal sealed class Nv12Converter : IDisposable
 
     /// <summary>
     /// Queues the conversion of <paramref name="source"/> (BGRA, the capture size) into the next NV12
-    /// texture of the ring and returns it. The GPU copy is ordered before any later write to the
+    /// texture <paramref name="isInUse"/> says the encoder is done with and returns it. The GPU copy is ordered before any later write to the
     /// source on the same device, so the caller may release the source afterwards.
     /// </summary>
-    public ID3D11Texture2D Convert(ID3D11Texture2D source)
+    public ID3D11Texture2D Convert(ID3D11Texture2D source, Func<ID3D11Texture2D, bool> isInUse)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var index = _next;
-        _next = (_next + 1) % _outputs.Length;
+        var output = NextOutput(isInUse);
 
         using (_gpu.LockContext())
         {
@@ -121,9 +119,54 @@ internal sealed class Nv12Converter : IDisposable
                 InputFrameOrField = 0,
                 InputSurface = InputViewFor(source),
             };
-            _gpu.VideoContext.VideoProcessorBlt(_processor!, _outputViews[index]!, 0, 1, [stream]).CheckError();
+            _gpu.VideoContext.VideoProcessorBlt(_processor!, output.View, 0, 1, [stream]).CheckError();
         }
-        return _outputs[index]!;
+        return output.Texture;
+    }
+
+    private Output NextOutput(Func<ID3D11Texture2D, bool> isInUse)
+    {
+        var index = 0;
+        while (index < _outputs.Count && isInUse(_outputs[index].Texture)) index++;
+        if (index == _outputs.Count)
+        {
+            index = 0;
+            if (_outputs.Count < MaxOutputs)
+            {
+                try
+                {
+                    var added = NewOutput();
+                    _outputs.Add(added);
+                    _log.LogInformation("the encoder holds on to its input; now {Count} NV12 textures", _outputs.Count);
+                    return added;
+                }
+                catch (Exception ex) when (!_gpu.IsLost)
+                {
+                    _log.LogWarning("no memory for another NV12 texture, reusing the oldest: {Message}", ex.Message);
+                }
+            }
+        }
+        var output = _outputs[index];
+        _outputs.RemoveAt(index);
+        _outputs.Add(output);
+        return output;
+    }
+
+    private Output NewOutput()
+    {
+        var texture = _gpu.Device.CreateTexture2D(new Texture2DDescription(Format.NV12, (uint)OutputWidth, (uint)OutputHeight, 1, 1,
+                                                                           BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None,
+                                                                           1, 0, ResourceOptionFlags.None));
+        try
+        {
+            return new Output(texture, _gpu.VideoDevice.CreateVideoProcessorOutputView(
+                texture, _enumerator!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }));
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
+        }
     }
 
     public void Dispose()
@@ -132,8 +175,11 @@ internal sealed class Nv12Converter : IDisposable
         _disposed = true;
         foreach (var view in _inputViews.Values) view.Dispose();
         _inputViews.Clear();
-        foreach (var view in _outputViews) view?.Dispose();
-        foreach (var texture in _outputs) texture?.Dispose();
+        foreach (var output in _outputs)
+        {
+            output.View.Dispose();
+            output.Texture.Dispose();
+        }
         _processor?.Dispose();
         _enumerator?.Dispose();
         _gpu.Dispose();

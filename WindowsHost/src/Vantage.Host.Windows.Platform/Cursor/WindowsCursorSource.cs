@@ -13,7 +13,8 @@ namespace Vantage.Host.Windows.Cursor;
 
 /// <summary>
 /// <see cref="ICursorSource"/> for Windows: polls <c>GetCursorInfo</c> at 120 Hz on a thread of
-/// its own (no hook, so nothing slows the PC's own input) and, when the cursor handle changes,
+/// its own (no hook, so nothing slows the PC's own input), dropping to about 30 Hz after a second
+/// without a change or input from the device and back at once on either, and, when the cursor handle changes,
 /// draws it with <c>DrawIconEx</c> on black and on white to recover its pixels
 /// (<see cref="CursorImage"/>). The same handle is never drawn twice: shapes are cached by handle.
 /// This is what lets the client move its pointer locally, the way Remote Desktop does.
@@ -21,27 +22,52 @@ namespace Vantage.Host.Windows.Cursor;
 public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
 {
     private readonly ILogger _log = logging.CreateLogger("Vantage.Cursor");
+    private readonly List<Watcher> _watchers = [];
 
     /// <inheritdoc />
-    public IDisposable Watch(DisplayInfo display, Action<CursorState> onChange) => new Watcher(display, onChange, _log);
+    public IDisposable Watch(DisplayInfo display, Action<CursorState> onChange)
+    {
+        var watcher = new Watcher(display, onChange, _log, Forget);
+        lock (_watchers) _watchers.Add(watcher);
+        return watcher;
+    }
+
+    /// <inheritdoc />
+    public void NoteInput()
+    {
+        lock (_watchers)
+        {
+            foreach (var watcher in _watchers) watcher.NoteInput();
+        }
+    }
+
+    private void Forget(Watcher watcher)
+    {
+        lock (_watchers) _watchers.Remove(watcher);
+    }
 
     private sealed class Watcher : IDisposable
     {
         private static readonly TimeSpan s_interval = TimeSpan.FromMilliseconds(8);
-        private static readonly long s_intervalTimestamps = (long)(Stopwatch.Frequency * s_interval.TotalSeconds);
+        private static readonly TimeSpan s_idleInterval = TimeSpan.FromMilliseconds(30);
+        private static readonly TimeSpan s_idleAfter = TimeSpan.FromSeconds(1);
         private readonly DisplayInfo _display;
         private readonly Action<CursorState> _onChange;
         private readonly ILogger _log;
         private readonly Dictionary<nint, CursorShape?> _shapes = [];
-        private readonly ManualResetEvent _stopEvent = new(false);
+        private readonly AutoResetEvent _wake = new(false); // stopped, or input while idle
+        private readonly Action<Watcher> _ended;
         private readonly Thread _thread;
+        private long _lastActive = Stopwatch.GetTimestamp();
+        private volatile bool _idle;
         private volatile bool _stopped;
 
-        public Watcher(DisplayInfo display, Action<CursorState> onChange, ILogger log)
+        public Watcher(DisplayInfo display, Action<CursorState> onChange, ILogger log, Action<Watcher> ended)
         {
             _display = display;
             _onChange = onChange;
             _log = log;
+            _ended = ended;
             _thread = new Thread(Run) { IsBackground = true, Name = "Vantage cursor", Priority = ThreadPriority.AboveNormal };
             _thread.Start();
         }
@@ -50,8 +76,20 @@ public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
         {
             if (_stopped) return;
             _stopped = true;
-            try { _stopEvent.Set(); }
-            catch (ObjectDisposedException) { }
+            _ended(this);
+            Wake();
+        }
+
+        public void NoteInput()
+        {
+            Volatile.Write(ref _lastActive, Stopwatch.GetTimestamp());
+            if (_idle) Wake();
+        }
+
+        private void Wake()
+        {
+            try { _wake.Set(); }
+            catch (ObjectDisposedException) { } // the thread has ended
         }
 
         private void Run()
@@ -80,6 +118,7 @@ public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
                                 lastHandle = handle;
                             }
                             lastVisible = visible;
+                            Volatile.Write(ref _lastActive, Stopwatch.GetTimestamp());
                             _onChange(new CursorState(shape, visible && lastHandle != 0, x, y));
                         }
                     }
@@ -87,16 +126,18 @@ public sealed class WindowsCursorSource(ILoggerFactory logging) : ICursorSource
                     {
                         _log.LogDebug("reading the cursor failed: {Message}", error.Message);
                     }
-                    nextTick += s_intervalTimestamps;
+                    _idle = Stopwatch.GetElapsedTime(Volatile.Read(ref _lastActive)) >= s_idleAfter;
+                    var interval = (long)(Stopwatch.Frequency * (_idle ? s_idleInterval : s_interval).TotalSeconds);
+                    nextTick += interval;
                     var now = Stopwatch.GetTimestamp();
-                    if (nextTick < now - s_intervalTimestamps) nextTick = now + s_intervalTimestamps;
+                    if (nextTick < now - interval) nextTick = now + interval;
                     var remaining = Stopwatch.GetElapsedTime(now, nextTick);
-                    if (remaining > TimeSpan.Zero && !timer.Wait(remaining, _stopEvent)) break;
+                    if (remaining > TimeSpan.Zero && !timer.Wait(remaining, _wake)) nextTick = Stopwatch.GetTimestamp();
                 }
             }
             finally
             {
-                _stopEvent.Dispose();
+                _wake.Dispose();
             }
         }
 

@@ -14,6 +14,13 @@ public interface ICursorSource
     /// changes, one call at a time, from any thread. Disposing the result stops it.
     /// </summary>
     IDisposable Watch(DisplayInfo display, Action<CursorState> onChange);
+
+    /// <summary>
+    /// A device is using the pointer or keyboard, so the look may be about to change: a source that
+    /// polls less often while nothing happens goes back to full speed. Called for every input event,
+    /// from any thread.
+    /// </summary>
+    void NoteInput() { }
 }
 
 /// <summary>What the pointer looks like right now.</summary>

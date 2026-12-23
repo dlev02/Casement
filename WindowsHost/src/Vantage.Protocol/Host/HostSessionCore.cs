@@ -342,7 +342,14 @@ public sealed class HostSessionCore
         }
     }
 
-    private InputLane NewInputLane() => new(_env, _listener.Paster, _supervisor, () => _lastStatus, () => _video?.NoteInput(), _log);
+    private InputLane NewInputLane() => new(_env, _listener.Paster, _supervisor, () => _lastStatus, NoteInput, _log);
+
+    /// <summary>On the input lane, for every pointer, touch, scroll and key.</summary>
+    private void NoteInput()
+    {
+        _video?.NoteInput();
+        if (_cursorWatch is not null) _env.Cursor?.NoteInput();
+    }
 
     /// <summary>Whois for the peer, within 2 s; the device name becomes <see cref="ClientName"/>, wherever it shows by then. Never throws.</summary>
     private async Task LookUpPeerAsync()

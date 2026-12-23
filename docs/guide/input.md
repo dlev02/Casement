@@ -601,7 +601,8 @@ the grant and target after any Accessibility call that can block.
   session from an iPad, the lock screen, Raycast's ⌘Space, two displays.
 - **Local pointer** (a PC; the Remote Desktop model): the client says `Hello.features.localCursor`;
   a host with `HostCapabilities.cursorShapes` (the Windows host: `ICursorSource`,
-  `WindowsCursorSource` polls `GetCursorInfo` at 120 Hz and draws a new handle on black and white
+  `WindowsCursorSource` polls `GetCursorInfo` at 120 Hz (every 30 ms after a second without a
+  change or device input; `ICursorSource.NoteInput` ends that at once) and draws a new handle on black and white
   through `CursorImage`, inverting cursors such as the I-beam become black with a white edge)
   captures without the pointer (`CaptureRequest.IncludesCursor`, WGC `IsCursorCaptureEnabled`)
   and sends `cursorShape` on change plus `cursorPosition` for visibility. The client draws it at
