@@ -94,7 +94,7 @@ final class PinnedAppsStore {
     func updateIcon(_ png: Data, for pinID: UUID) -> Bool {
         guard pins.contains(where: { $0.id == pinID }), !png.isEmpty else { return false }
         guard saveIcon(png, for: pinID) else { return false }
-        reloadWidgets()
+        reloadWidgetsAfterWrites()
         return true
     }
 
@@ -220,7 +220,7 @@ final class PinnedAppsStore {
         writeQueue.async {
             PinnedAppsCatalog.save(snapshot, baseURLs: dirs)
         }
-        reloadWidgets()
+        reloadWidgetsAfterWrites()
         publishQuickActions()
         #if os(iOS) && canImport(AppIntents)
         if baseURLs == nil {
@@ -229,9 +229,15 @@ final class PinnedAppsStore {
         #endif
     }
 
-    private func reloadWidgets() {
+    /// Reloads the Pinned Apps widget only after preceding serial `writeQueue` writes complete,
+    /// so the extension never reads a stale `pinned-apps.json` or missing icon PNG.
+    private func reloadWidgetsAfterWrites() {
         guard baseURLs == nil else { return }
-        WidgetCenter.shared.reloadTimelines(ofKind: PinnedAppsCatalog.widgetKind)
+        writeQueue.async {
+            Task { @MainActor in
+                WidgetCenter.shared.reloadTimelines(ofKind: PinnedAppsCatalog.widgetKind)
+            }
+        }
     }
 
     private func publishQuickActions() {

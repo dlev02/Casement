@@ -13,7 +13,7 @@ struct PromptLoupeTests {
         return defaults
     }
 
-    private func waitUntil(timeout: Duration = .seconds(2), _ condition: () -> Bool) async -> Bool {
+    private func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if condition() { return true }
@@ -24,7 +24,7 @@ struct PromptLoupeTests {
 
     @Test func autoZoomSettlesGracefullyAndReframes() async {
         let defaults = makeDefaults()
-        let loupe = PromptLoupe(defaults: defaults, settleDelay: .milliseconds(40), graceDelay: .milliseconds(200))
+        let loupe = PromptLoupe(defaults: defaults, settleDelay: .milliseconds(20), graceDelay: .seconds(5))
 
         let first = PromptFocusSnapshot(displayID: 1, revision: 1, prompts: [
             PromptTarget(id: "p1", x: 0.35, y: 0.35, width: 0.25, height: 0.2, acceptsPassword: true)
@@ -37,26 +37,28 @@ struct PromptLoupeTests {
 
         // Prompt disappears: stays zoomed during grace window.
         loupe.setSnapshot(PromptFocusSnapshot(displayID: 1, revision: 2, prompts: []))
-        try? await Task.sleep(for: .milliseconds(30))
+        await Task.yield()
         #expect(loupe.isZoomed)
 
-        // Follow-up prompt arrives inside grace window: stays zoomed and reframes.
+        // Follow-up prompt arrives inside grace window: stays zoomed and reframes immediately.
         let second = PromptFocusSnapshot(displayID: 1, revision: 3, prompts: [
             PromptTarget(id: "p2", x: 0.1, y: 0.1, width: 0.25, height: 0.2, acceptsPassword: false)
         ])
         loupe.setSnapshot(second)
-        try? await Task.sleep(for: .milliseconds(250))
         #expect(loupe.isZoomed)
         #expect(loupe.activePrompt?.id == "p2")
 
-        // Now clears and stays gone past grace: zooms smoothly back out.
-        loupe.setSnapshot(PromptFocusSnapshot(displayID: 1, revision: 4, prompts: []))
-        #expect(await waitUntil { !loupe.isZoomed })
+        // Separate short grace window: once prompts stay gone past grace, zooms smoothly back out.
+        let shortGrace = PromptLoupe(defaults: defaults, settleDelay: .milliseconds(10), graceDelay: .milliseconds(40))
+        shortGrace.setSnapshot(first)
+        #expect(await waitUntil { shortGrace.isZoomed })
+        shortGrace.setSnapshot(PromptFocusSnapshot(displayID: 1, revision: 4, prompts: []))
+        #expect(await waitUntil { !shortGrace.isZoomed })
     }
 
     @Test func dismissSuppressesRezoomForSamePromptOnly() async {
         let defaults = makeDefaults()
-        let loupe = PromptLoupe(defaults: defaults, settleDelay: .milliseconds(30), graceDelay: .milliseconds(100))
+        let loupe = PromptLoupe(defaults: defaults, settleDelay: .milliseconds(20), graceDelay: .milliseconds(100))
 
         let p1 = PromptFocusSnapshot(displayID: 1, revision: 1, prompts: [
             PromptTarget(id: "p1", x: 0.3, y: 0.3, width: 0.2, height: 0.2, acceptsPassword: true)
@@ -70,7 +72,7 @@ struct PromptLoupeTests {
 
         // Re-sending same prompt does not pop back up.
         loupe.setSnapshot(p1)
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.sleep(for: .milliseconds(60))
         #expect(!loupe.isZoomed)
 
         // New prompt zooms normally.

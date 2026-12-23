@@ -33,11 +33,13 @@ struct RemoteSessionScreen: View {
                     VisibleSessionCover.setAppModeHandler(owner: ObjectIdentifier(created)) { [weak created] bundleID, appName in
                         guard let created, !created.isWindowSession, !created.isInputOnly else { return false }
                         if let bundleID {
-                            return created.switchToApp(bundleID: bundleID, name: appName)
+                            // Even when the host declines App Mode, `switchToApp` already falls
+                            // back in place with a notice; keep the active desktop session open.
+                            _ = created.switchToApp(bundleID: bundleID, name: appName)
                         } else {
                             created.exitAppMode()
-                            return true
                         }
+                        return true
                     }
                 }
                 #endif

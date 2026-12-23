@@ -222,12 +222,16 @@ struct ContentView: View {
             }
             if VisibleSessionCover.sessionKind == .screen {
                 if let handler = VisibleSessionCover.switchAppMode {
+                    pending.destination = nil
+                    pending.restartsOpenSession = false
                     if handler(targetApp?.bundleID, targetApp?.appName) {
-                        pending.destination = nil
-                        pending.restartsOpenSession = false
                         return
                     }
-                    // Handler declined: fall through to replace the cover.
+                    // Stale screen cover for the same computer: reopen in place instead of calling
+                    // `closeForAnotherChoice()`, whose `clearItem` callback clears `selectedDevice`.
+                    pendingInitialApp = targetApp.map { (device.id, $0.bundleID, $0.appName) }
+                    VisibleSessionCover.reopenForANewStart()
+                    return
                 } else {
                     // Screen cover is still mounting its model; retain `pending.destination`
                     // until `VisibleSessionCover.onAppModeHandlerInstalled` fires.
