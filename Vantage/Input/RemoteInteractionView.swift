@@ -710,7 +710,7 @@ final class RemoteInteractionView: UIView {
     }
 
     private enum PanAction {
-        case relativeMove, directDrag, directScroll
+        case relativeMove, directDrag, directScroll, suppressed
     }
 
     private var panAction: PanAction = .relativeMove
@@ -759,7 +759,7 @@ final class RemoteInteractionView: UIView {
         switch recognizer.state {
         case .began:
             if isInFocusTransition {
-                panAction = .relativeMove
+                panAction = .suppressed
                 return
             }
             lastPanPoint = location
@@ -795,6 +795,8 @@ final class RemoteInteractionView: UIView {
                 let translation = CGSize(width: location.x - lastPanPoint.x, height: location.y - lastPanPoint.y)
                 input.moveRelative(translation: translation, action: .move, modifiers: held)
                 lastPanPoint = location
+            case .suppressed:
+                break
             }
         case .ended:
             switch panAction {
@@ -805,7 +807,7 @@ final class RemoteInteractionView: UIView {
             case .directDrag:
                 _ = pressPendingEdgeDrag(force: true, modifiers: held) // a quick drag from the edge that iOS left alone
                 input.moveAbsolute(viewPoint: location, action: .up, modifiers: held)
-            case .relativeMove:
+            case .relativeMove, .suppressed:
                 break
             }
             panAction = .relativeMove
@@ -824,7 +826,7 @@ final class RemoteInteractionView: UIView {
                     return
                 }
                 input.release(modifiers: held)
-            case .relativeMove:
+            case .relativeMove, .suppressed:
                 break
             }
             panAction = .relativeMove

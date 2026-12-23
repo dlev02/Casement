@@ -958,27 +958,46 @@ import os
                 log.error("App Mode scan failed: window list unavailable after \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
                 return (.noWindow, nil, nil)
             }
+            var candidates: [CGRect] = []
             for info in visible {
                 guard !cancelled(), !VirtualDisplayManager.isTransitioning else { return (.noWindow, nil, nil) }
                 guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
                       info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                       let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.intersects(display) else { continue }
+                      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+                candidates.append(frame)
+            }
+            // Prefer a window already on the captured display; otherwise bring the frontmost
+            // eligible window from another display onto it.
+            let ordered = candidates.filter { $0.intersects(display) } + candidates.filter { !$0.intersects(display) }
+            for frame in ordered {
+                guard !cancelled(), !VirtualDisplayManager.isTransitioning else { return (.noWindow, nil, nil) }
+                let onDisplay = frame.intersects(display)
                 let window: AXUIElement
                 switch Self.matchAXWindow(in: windows, to: frame, owner: owner) {
                 case .none: continue
-                case .ambiguous: return (.ready, frame, nil)
+                case .ambiguous:
+                    if onDisplay { return (.ready, frame, nil) }
+                    continue
                 case .matched(let match): window = match
                 }
                 let traits = Self.traits(of: window)
                 guard traits.role == kAXWindowRole, traits.subrole == kAXStandardWindowSubrole,
                       !traits.isModal, !traits.isMinimized else { continue }
                 let key = WindowKey(window)
-                guard !known.contains(key), !placements.state.withLock({ $0.contains(key, screens: layout.screenFrames) }),
-                      WindowFillRule.isEligible(traits), !cancelled(), !VirtualDisplayManager.isTransitioning else {
-                    return (.ready, frame, nil)
+                if onDisplay {
+                    guard !known.contains(key), !placements.state.withLock({ $0.contains(key, screens: layout.screenFrames) }),
+                          WindowFillRule.isEligible(traits), !cancelled(), !VirtualDisplayManager.isTransitioning else {
+                        return (.ready, frame, nil)
+                    }
+                } else {
+                    guard WindowFillRule.isEligible(traits), !cancelled(), !VirtualDisplayManager.isTransitioning else {
+                        continue
+                    }
                 }
                 let actual = WindowFillRule.isSame(frame, target) ? frame : Self.setFrame(target, of: window) ?? frame
+                guard actual.intersects(display) else { continue }
+                if !onDisplay { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
                 return (.ready, actual, FillOutcome(key: key, original: frame, filled: actual, target: target))
             }
             return (.noWindow, nil, nil)
