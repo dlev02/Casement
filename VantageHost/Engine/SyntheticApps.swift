@@ -216,8 +216,10 @@ actor SyntheticWindowAssist: HostWindowAssist {
         let old = requests[holder]
         requests[holder] = request
         requests[holder]?.forcePromptSnapshot = false
+        requests[holder]?.forceAppSnapshot = false
         if request?.reportPrompts != true { promptIDs[holder] = nil }
         guard let request else { lastApps[holder] = nil; return }
+        if request.forceAppSnapshot { lastApps[holder] = nil }
         let display = request.display
         if request.reportPrompts, request.forcePromptSnapshot || old?.reportPrompts != true || old?.display != display {
             revisions[holder, default: 0] += 1

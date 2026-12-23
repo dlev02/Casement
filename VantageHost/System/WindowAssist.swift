@@ -799,7 +799,9 @@ import os
         if request?.reportPrompts != true || request?.forcePromptSnapshot == true {
             wants.prompts.invalidate(clearTokens: request?.reportPrompts != true)
         }
-        if old?.bundleID != request?.bundleID || old?.display != request?.display { wants.lastApp = nil }
+        if old?.bundleID != request?.bundleID || old?.display != request?.display || request?.forceAppSnapshot == true {
+            wants.lastApp = nil
+        }
         sessions[holder] = wants
         update(hadFill: hadFill, hadButtons: wantsButtons)
         if let request, let id = request.bundleID, let deadline = wants.selection.launchDeadline, deadline > .now {

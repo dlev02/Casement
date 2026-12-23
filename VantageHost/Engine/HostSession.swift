@@ -774,12 +774,13 @@ actor HostSession {
         }
     }
 
-    private func updateFocusReporting(forcePromptSnapshot: Bool = false) async {
+    private func updateFocusReporting(forcePromptSnapshot: Bool = false, forceAppSnapshot: Bool = false) async {
         guard state == .streaming, let windows = env.windows, let display = streamFacts?.display else { return }
         let channel = self.channel
         let status = lockMonitor.currentStatus()
         let report = wantsPrompts && !isPaused && status.isDisplayAsleep != true
         let request = HostFocusRequest(display: display, reportPrompts: report, forcePromptSnapshot: forcePromptSnapshot,
+                                       forceAppSnapshot: forceAppSnapshot,
                                        secureInput: status.isSecureInputActive,
                                        bundleID: focusedAppBundleID,
                                        onPrompts: { channel.sendDetached(.promptFocus($0)) },
@@ -816,7 +817,7 @@ actor HostSession {
         }
         guard state == .streaming else { await windows.sessionEnded(ObjectIdentifier(self)); return }
         if hadFocus || wantsPrompts || focusedAppBundleID != nil {
-            await updateFocusReporting(forcePromptSnapshot: wantsPrompts)
+            await updateFocusReporting(forcePromptSnapshot: wantsPrompts, forceAppSnapshot: focusedAppBundleID != nil)
         }
         guard state == .streaming else { return }
         if let reportButtons = options.reportWindowButtons {

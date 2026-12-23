@@ -240,6 +240,7 @@ nonisolated struct HostFocusRequest: Sendable {
     var display: DisplayInfo
     var reportPrompts: Bool
     var forcePromptSnapshot = false
+    var forceAppSnapshot = false
     var secureInput: Bool
     var bundleID: String?
     var onPrompts: @Sendable (PromptFocusSnapshot) -> Void
