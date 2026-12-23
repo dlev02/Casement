@@ -13,6 +13,20 @@ import VantageCore
 /// like a laptop): the same finger gestures as Trackpad mode, always relative, and nothing about
 /// the picture (its size, the local pointer, a mouse's absolute position) is taken from it.
 final class RemoteInteractionView: UIView {
+    private static let inputLog = Log(.input)
+
+    private struct EffectiveInputConfig: Equatable {
+        let mode: String
+        let native: Bool
+        let timestamps: Bool
+        let edgeHoldMs: Int
+        let windowButtons: Bool
+        let frozen: Bool
+        let fallback: String
+    }
+
+    private var lastEffectiveInputConfig: EffectiveInputConfig?
+
     let input: InputController
     private let displayLayer: AVSampleBufferDisplayLayer?
     private var isTrackpadSurface: Bool { displayLayer == nil }
@@ -211,6 +225,51 @@ final class RemoteInteractionView: UIView {
         cancelTrafficLights()
         #endif
         updateGestureBusy()
+    }
+
+    /// Logs one compact initial snapshot of the effective input configuration and subsequent
+    /// transitions only. Does zero string formatting on unchanged SwiftUI updates.
+    func logEffectiveInputConfigIfChanged() {
+        #if os(iOS)
+        let native = takesFingersAsTouches
+        let edgeHoldMs = Int(FingerTouches.edgeHold.components.seconds * 1000) + Int(FingerTouches.edgeHold.components.attoseconds / 1_000_000_000_000_000)
+        let buttons = windowButtonsActive
+        let fallback: String
+        if isFrozen {
+            fallback = "frozen"
+        } else if isTrackpadSurface {
+            fallback = "trackpadSurface"
+        } else if !hostTakesTouch {
+            fallback = "hostUnsupported"
+        } else if !input.preferences.macTouch {
+            fallback = "settingOff"
+        } else if input.relativeOnly {
+            fallback = "relativeOnly"
+        } else if input.mode != .direct && !fingersTouchBesidePointer {
+            fallback = "trackpadMode"
+        } else {
+            fallback = "none"
+        }
+        #else
+        let native = false
+        let edgeHoldMs = 0
+        let buttons = false
+        let fallback = isFrozen ? "frozen" : "platformUnsupported"
+        #endif
+        let mode = input.mode == .direct ? "direct" : "trackpad"
+        let config = EffectiveInputConfig(
+            mode: mode,
+            native: native,
+            timestamps: input.sendTouchTimestamps,
+            edgeHoldMs: edgeHoldMs,
+            windowButtons: buttons,
+            frozen: isFrozen,
+            fallback: fallback
+        )
+        guard config != lastEffectiveInputConfig else { return }
+        let isInitial = lastEffectiveInputConfig == nil
+        lastEffectiveInputConfig = config
+        Self.inputLog.info("input config (\(isInitial ? "initial" : "change", privacy: .public)): mode=\(config.mode, privacy: .public) native=\(config.native ? "yes" : "no", privacy: .public) timestamps=\(config.timestamps ? "yes" : "no", privacy: .public) edgeHoldMs=\(config.edgeHoldMs, privacy: .public) windowButtons=\(config.windowButtons ? "yes" : "no", privacy: .public) frozen=\(config.frozen ? "yes" : "no", privacy: .public) fallback=\(config.fallback, privacy: .public)")
     }
 
     /// ⌃⌥⌘S from a hardware keyboard: Select Text (`ScreenSessionModel.toggleSelectText`). It never
@@ -1368,6 +1427,7 @@ final class RemoteInteractionView: UIView {
                 atSystemEdge: startsAtSystemEdge(point)
             )
             claimedTrafficLightSampleTimeMicros = Self.sampleTimeMicros(for: [touch])
+            Self.inputLog.info("traffic lights claimed (opened)")
             haptics.prepare()
             onTrafficLightsBubbleChange?(bubble)
             return true
@@ -1377,11 +1437,13 @@ final class RemoteInteractionView: UIView {
             return true
         case .perform(let action):
             claimedTrafficLightTouchID = key
+            Self.inputLog.info("traffic lights action performed")
             onTrafficLightsBubbleChange?(nil)
             onWindowButtonAction?(action)
             return true
         case .dismissed:
             claimedTrafficLightTouchID = key
+            Self.inputLog.info("traffic lights dismissed")
             onTrafficLightsBubbleChange?(nil)
             return true
         case .leftOpen(let bubble):
@@ -1428,6 +1490,7 @@ final class RemoteInteractionView: UIView {
                         ))
                     }
                     if !replayBegan.isEmpty {
+                        Self.inputLog.info("traffic lights tentative claim replayed as \(replayBegan.count, privacy: .public) touch(es)")
                         let sampleTime = Self.sampleTimeMicros(for: direct) ?? firstSampleTime
                         sendFingers(fingerTouches.update(began: replayBegan), sampleTimeMicros: sampleTime)
                         if fingerTouches.hasHeldFingers { scheduleHeldFingerRelease() }
@@ -1513,6 +1576,7 @@ final class RemoteInteractionView: UIView {
         claimedTrafficLightBegan = nil
         claimedTrafficLightSampleTimeMicros = nil
         _ = trafficLights.cancel()
+        Self.inputLog.info("traffic lights cancelled by system")
         onTrafficLightsBubbleChange?(nil)
         return touches.subtracting([touch])
     }
@@ -1524,6 +1588,7 @@ final class RemoteInteractionView: UIView {
         activeDirectTouches.removeAll()
         if trafficLights.state != nil {
             _ = trafficLights.cancel()
+            Self.inputLog.info("traffic lights cancelled")
             onTrafficLightsBubbleChange?(nil)
         }
     }
@@ -1578,24 +1643,38 @@ final class RemoteInteractionView: UIView {
     private func fingersCancelled(_ touches: Set<UITouch>) -> Set<UITouch> {
         let fingers = touches.filter { fingerTouches.tracks(ObjectIdentifier($0)) }
         guard !fingers.isEmpty else { return touches }
+        let hadHeld = fingerTouches.hasHeldFingers
         let sampleTime = Self.sampleTimeMicros(for: fingers)
         let cancelled = fingers.map { ObjectIdentifier($0) }
-        sendFingers(fingerTouches.update(cancelled: cancelled), sampleTimeMicros: sampleTime)
+        let events = fingerTouches.update(cancelled: cancelled)
+        if hadHeld && !fingerTouches.hasHeldFingers {
+            Self.inputLog.info("edge-hold finger cancelled before release (count=\(fingers.count, privacy: .public))")
+        }
+        sendFingers(events, sampleTimeMicros: sampleTime)
         return touches.subtracting(fingers)
     }
 
     /// Every finger the host still has, cancelled: the view left the screen, something came in
     /// front of the session, or the host stopped taking touches.
     private func cancelFingerTouches() {
+        let hadHeld = fingerTouches.hasHeldFingers
         heldFingerRelease?.cancel()
-        sendFingers(fingerTouches.cancelAll())
+        let events = fingerTouches.cancelAll()
+        if hadHeld {
+            Self.inputLog.info("edge-hold fingers cancelled on teardown")
+        }
+        sendFingers(events)
     }
 
     private func scheduleHeldFingerRelease() {
         heldFingerRelease?.cancel()
         let release = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.sendFingers(self.fingerTouches.releaseHeld())
+            let events = self.fingerTouches.releaseHeld()
+            if !events.isEmpty {
+                Self.inputLog.info("edge-hold finger released to host")
+            }
+            self.sendFingers(events)
         }
         heldFingerRelease = release
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: release)

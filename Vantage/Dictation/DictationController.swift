@@ -322,7 +322,7 @@ final class DictationController {
                 return
             } catch {
                 guard attempt == self.attempt else { return }
-                self.log.error("dictation couldn't resume: \(error.localizedDescription, privacy: .public)")
+                self.log.error("dictation couldn't resume: \(error)")
                 self.handleCaptureFailure(error)
                 return
             }
@@ -341,6 +341,9 @@ final class DictationController {
     }
 
     func cancel() {
+        if phase != .idle {
+            log.info("dictation dismissed (reason=cancelled, was=\(Self.phaseLabel(self.phase), privacy: .public))")
+        }
         reset(keepingPhase: false)
     }
 
@@ -352,24 +355,27 @@ final class DictationController {
         reset(keepingPhase: false)
         sentText = final
         phase = .sent(pressedReturn: pressReturn)
+        log.info("dictation outcome: sent (return=\(pressReturn ? "yes" : "no", privacy: .public), route=\(Self.routeLabel(self.route), privacy: .public))")
         let attempt = self.attempt
         let linger = sentLinger
         sentTask = Task { [weak self] in
             do { try await Task.sleep(for: linger) } catch { return }
             guard let self, attempt == self.attempt, self.isSent else { return }
-            self.closeSent()
+            self.closeSent(reason: "lingerExpired")
         }
     }
 
     /// Closes the panel if it's only saying the text went (other input reached the computer, or
     /// its time ran out).
-    func closeSent() {
+    func closeSent(reason: String = "otherInput") {
         guard isSent else { return }
+        log.info("dictation dismissed (reason=\(reason, privacy: .public), was=sent)")
         reset(keepingPhase: false)
     }
 
     /// The text was taken back off the computer: it's back in the panel to change and send again.
     func takeBack(_ sent: String) {
+        log.info("dictation dismissed (reason=undo, was=\(Self.phaseLabel(self.phase), privacy: .public))")
         reset(keepingPhase: false)
         text = sent
         phase = .review
@@ -379,6 +385,7 @@ final class DictationController {
     func connectionLost() {
         switch phase {
         case .listening, .paused, .preparing, .transcribing:
+            log.info("dictation outcome: connectionLost (was=\(Self.phaseLabel(self.phase), privacy: .public), route=\(Self.routeLabel(self.route), privacy: .public))")
             if case .mac = route {
                 let preview = recoveredText(recording?.transcript.text ?? "")
                 reset(keepingPhase: false)
@@ -474,8 +481,29 @@ final class DictationController {
             fail(failure)
         } catch {
             guard attempt == self.attempt else { return }
-            log.error("dictation couldn't start: \(error.localizedDescription, privacy: .public)")
+            log.error("dictation couldn't start: \(error)")
             fail(plainFailure(for: error))
+        }
+    }
+
+    private static func routeLabel(_ route: DictationRoute) -> String {
+        switch route {
+        case .iPad: "local"
+        case .onDeviceParakeet: "localParakeet"
+        case .mac(let engine): "host:\(engine.rawValue)"
+        }
+    }
+
+    private static func phaseLabel(_ phase: Phase) -> String {
+        switch phase {
+        case .idle: "idle"
+        case .preparing: "preparing"
+        case .listening: "listening"
+        case .paused: "paused"
+        case .transcribing: "transcribing"
+        case .review: "review"
+        case .sent: "sent"
+        case .failed: "failed"
         }
     }
 
@@ -518,7 +546,7 @@ final class DictationController {
             do {
                 try await transcriber.start()
             } catch {
-                self.log.error("dictation preview couldn't start: \(error.localizedDescription, privacy: .public)")
+                self.log.error("dictation preview couldn't start: \(error)")
                 await transcriber.cancel()
                 self.dropPreview(attempt: attempt)
                 return
@@ -688,10 +716,10 @@ final class DictationController {
         let heardSomething = !transcript.display.isEmpty || recording?.hasAudio == true
         if heardSomething {
             interruption = "The microphone stopped. Check the last words before sending."
-            log.info("microphone stopped mid-dictation (\(error.localizedDescription, privacy: .public)); keeping what was heard")
+            log.info("microphone stopped mid-dictation (\(error)); keeping what was heard")
             stop(then: .review)
         } else {
-            log.error("microphone failed while listening: \(error.localizedDescription, privacy: .public)")
+            log.error("microphone failed while listening: \(error)")
             fail(plainFailure(for: error))
         }
     }
@@ -828,6 +856,10 @@ final class DictationController {
 
     private func fail(_ failure: Failure) {
         let keep = transcript.display
+        let was = Self.phaseLabel(phase)
+        let routeName = Self.routeLabel(route)
+        let reason = failure.settings.map { $0 == .microphone ? "micPermission" : "speechPermission" } ?? "failed"
+        log.info("dictation outcome: failed (reason=\(reason, privacy: .public), was=\(was, privacy: .public), route=\(routeName, privacy: .public))")
         reset(keepingPhase: false)
         phase = .failed(failure)
         text = keep

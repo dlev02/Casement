@@ -139,7 +139,7 @@ private struct SessionMenuItems: View {
         Toggle("Connection", isOn: toggle(\.isShowingConnection) { $0.isShowingConnection.toggle() })
             .keyboardShortcut("i", modifiers: MacCommands.vantageChord)
             .disabled(session == nil || session?.isInputOnly == true)
-        Button(dictateTitle) { session?.dictationPressed(.toggle) }
+        Button(dictateTitle) { session?.dictationPressed(.toggle, source: .shortcut) }
             .keyboardShortcut("d", modifiers: MacCommands.vantageChord)
             .disabled(!canType)
         Button("Dictation History…") { session?.showDictationHistory() }

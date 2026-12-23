@@ -859,7 +859,7 @@ struct RemoteSessionLayout: View {
             onHostCommand: { model.sendHostCommand($0) },
             onDisconnect: { model.disconnect() },
             isDictating: model.dictation.isListening,
-            onDictation: { model.dictationPressed($0) },
+            onDictation: { model.dictationPressed($0, source: .toolbar) },
             onShowDictationHistory: savesDictationHistory ? { model.showDictationHistory() } : nil,
             tapGuard: stripTapGuard,
             entries: entries,
@@ -1721,7 +1721,9 @@ struct RemoteSessionLayout: View {
     private var dictationPanel: some View {
         // Keep the hit-test boundary alive even if SwiftUI retains the outgoing glass panel.
         ZStack {
-            if model.dictation.isActive {
+            DictationPanelHost(isActive: model.dictation.isActive,
+                               floating: showsFloatingControls,
+                               frozen: model.isSelectingText) {
                 DictationPanel(dictation: model.dictation,
                                isTypingBlocked: session.hostStatus?.isSecureInputActive == true,
                                undo: model.sentDictation, route: model.dictationRoute, host: host,
@@ -1730,7 +1732,7 @@ struct RemoteSessionLayout: View {
                                    model.dictationCopied(text)
                                },
                                onShowHistory: { model.showDictationHistory() },
-                               onMicrophone: { model.dictationPressed(.toggle) },
+                               onMicrophone: { model.dictationPressed(.toggle, source: .panel) },
                                onUndo: {
                                    Haptics.play(.tookBack)
                                    model.undoDictation()
@@ -1786,6 +1788,77 @@ struct RemoteSessionLayout: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         #endif
+    }
+
+    private static let dictationPanelLog = Log(.dictation)
+
+    /// Detects a presentation mismatch where `DictationPanel` remains mounted past the normal
+    /// exit transition after `isActive` flips false. Observes `isActive` outside the conditional
+    /// branch so a stuck mounted panel is caught reliably.
+    private struct DictationPanelHost<Panel: View>: View {
+        let isActive: Bool
+        let floating: Bool
+        let frozen: Bool
+        @ViewBuilder let panel: () -> Panel
+
+        @State private var mountedID: UUID?
+        @State private var inactiveAt: ContinuousClock.Instant?
+        @State private var checkTask: Task<Void, Never>?
+        @State private var loggedMismatch = false
+
+        var body: some View {
+            Group {
+                if isActive {
+                    panel()
+                        .onAppear {
+                            let id = UUID()
+                            mountedID = id
+                            inactiveAt = nil
+                            loggedMismatch = false
+                            if !isActive { scheduleCheck(for: id) }
+                        }
+                        .onDisappear {
+                            checkTask?.cancel()
+                            checkTask = nil
+                            if loggedMismatch, let inactiveAt {
+                                RemoteSessionLayout.dictationPanelLog.info("dictation panel removed afterMs=\(Self.elapsedMs(since: inactiveAt), privacy: .public)")
+                            }
+                            mountedID = nil
+                            inactiveAt = nil
+                            loggedMismatch = false
+                        }
+                }
+            }
+            .onChange(of: isActive) { _, active in
+                if active {
+                    checkTask?.cancel()
+                    checkTask = nil
+                    inactiveAt = nil
+                    loggedMismatch = false
+                } else if let id = mountedID {
+                    scheduleCheck(for: id)
+                }
+            }
+        }
+
+        private func scheduleCheck(for currentID: UUID) {
+            checkTask?.cancel()
+            let started = ContinuousClock.now
+            inactiveAt = started
+            let floating = self.floating
+            let frozen = self.frozen
+            checkTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard currentID == mountedID, !isActive else { return }
+                loggedMismatch = true
+                RemoteSessionLayout.dictationPanelLog.warning("dictation panel still mounted afterMs=\(Self.elapsedMs(since: started), privacy: .public) active=no floating=\(floating ? "yes" : "no", privacy: .public) frozen=\(frozen ? "yes" : "no", privacy: .public)")
+            }
+        }
+
+        private static func elapsedMs(since start: ContinuousClock.Instant) -> Int64 {
+            let d = ContinuousClock.now - start
+            return d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000
+        }
     }
 
     /// Runs the Pencil action that needs the session's own state rather than the pointer.

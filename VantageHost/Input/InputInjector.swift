@@ -328,9 +328,9 @@ nonisolated final class InputInjector: @unchecked Sendable {
         pointerEventCount += 1
         if windowTarget == nil {
             if pointerEventCount == 1 {
-                log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) trusted=\(AXIsProcessTrusted()) path cgevent")
+                log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) trusted=\(AXIsProcessTrusted()) path cgevent")
             } else if logsPaths, event.action == .down || event.action == .up {
-                log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path cgevent")
+                log.debug("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path cgevent")
             }
         }
     }
@@ -414,8 +414,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
             }
         }
         pointerEventCount += 1
-        if logsPaths || pointerEventCount == 1 {
-            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path hid\(settledAfterMillis > 0 ? " (pointer there after \(settledAfterMillis) ms)" : "", privacy: .public)")
+        if pointerEventCount == 1 {
+            log.info("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) path hid\(settledAfterMillis > 0 ? " (pointer there after \(settledAfterMillis) ms)" : "", privacy: .public)")
+        } else if logsPaths {
+            log.debug("pointer \(String(describing: event.action), privacy: .public) \(String(describing: event.button), privacy: .public) at \(Int(point.x)),\(Int(point.y)) clicks=\(event.clickCount) path hid\(settledAfterMillis > 0 ? " (pointer there after \(settledAfterMillis) ms)" : "", privacy: .public)")
         }
     }
 
@@ -556,7 +558,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
             pressWithHID(hid, strokes)
         } else {
             post(strokes)
-            if logsPaths, !strokes.isEmpty { log.info("key 0x\(String(event.keyCode, radix: 16), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) path cgevent") }
+            if logsPaths, !strokes.isEmpty { log.debug("key 0x\(String(event.keyCode, radix: 16), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) path cgevent") }
         }
     }
 
@@ -567,12 +569,12 @@ nonisolated final class InputInjector: @unchecked Sendable {
             switch hidKeys.apply(stroke) {
             case .changed:
                 hid.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers | touchModifiers, keys: hidKeys.keys)
-                if logsPaths { log.info("key \(stroke.description, privacy: .public) path hid") }
+                if logsPaths { log.debug("key \(stroke.description, privacy: .public) path hid") }
             case .unchanged:
                 break
             case .unmapped:
                 post([stroke])
-                if logsPaths { log.info("key \(stroke.description, privacy: .public) path cgevent (no HID usage)") }
+                if logsPaths { log.debug("key \(stroke.description, privacy: .public) path cgevent (no HID usage)") }
             }
         }
         currentFlags = keyboard.modifierFlags
@@ -635,6 +637,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
             if touchesDropped == 1 { log.error("touch arrived before the touchscreen was ready; dropped") }
             return
         }
+        if touchesDropped > 0 {
+            log.info("touchscreen ready again after dropping \(touchesDropped, privacy: .public) touch event(s)")
+            touchesDropped = 0
+        }
         stopMomentum()
         let wanted = HIDKeyboardReport.modifierBits(for: event.modifiers)
         let landing = event.contacts.contains { $0.phase == .down || $0.phase == .move }
@@ -647,11 +653,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
             touchModifiers = 0
             hid?.setKeyboard(modifiers: hidKeys.modifiers | hidClickModifiers, keys: hidKeys.keys)
         }
-        // Only for DEBUG `--log-input-events`: where someone touches stays out of the log file, as
-        // clicks and keys do.
+        // Only for DEBUG `--log-input-events` (debug level is never written to LogFile).
         if logsPaths {
             let summary = event.contacts.map { "\($0.id):\($0.phase)@\(Int($0.x)),\(Int($0.y))" }.joined(separator: " ")
-            log.info("touch \(summary, privacy: .public) path touchscreen")
+            log.debug("touch \(summary, privacy: .public) path touchscreen")
         }
     }
 

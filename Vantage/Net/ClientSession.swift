@@ -710,14 +710,14 @@ final class ClientSession {
     /// until the new one comes.
     private(set) var isAwaitingFittedStream = false
     /// A fitted request went out before the first picture: frames before it don't count.
-    var onFitRequested: (() -> Void)?
+    var onFitRequested: ((String) -> Void)?
     private var fitRequestedViewport: Viewport?
     private var fitWaitLimit: Task<Void, Never>?
 
-    private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true) {
+    private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true, reason: String = "refit") {
         isAwaitingFittedStream = holdPicture
         fitRequestedViewport = viewport
-        if holdPicture { onFitRequested?() }
+        if holdPicture { onFitRequested?(reason) }
         fitWaitLimit?.cancel()
         let id = connectionID
         // A host that never answers (an older one, a capture that won't start) still gets its
@@ -745,7 +745,7 @@ final class ClientSession {
     /// let the picture show.
     private func fittedStreamAnswered() {
         if wantsFitDisplay, hostOffersDisplayFitting, !isHeldInBackground, viewport != fitRequestedViewport {
-            awaitFittedStream(for: viewport, holdPicture: isAwaitingFittedStream)
+            awaitFittedStream(for: viewport, holdPicture: isAwaitingFittedStream, reason: "refit")
             sendStreamRequest(useVirtualDisplay: true)
         } else {
             stopAwaitingFittedStream()
@@ -938,7 +938,9 @@ final class ClientSession {
                     // Every new connection needs its own stream request, including reconnects.
                     let request = streamRequest(useVirtualDisplay: wantsFitDisplay)
                     lastRequest = request
-                    if wantsFitDisplay, hostOffersDisplayFitting { awaitFittedStream(for: viewport) }
+                    if wantsFitDisplay, hostOffersDisplayFitting {
+                        awaitFittedStream(for: viewport, reason: self.hasConnected ? "reconnect" : "connect")
+                    }
                     // Windows can open loopback while its display driver settles. Older Macs
                     // open sound on the receive loop, so their display request stays first.
                     let audio = wantsMacAudio && hostOffersAudio
@@ -968,7 +970,9 @@ final class ClientSession {
                 hasConnected = true
                 lastFailure = nil
                 failingSince = nil
-                log.notice("connected: \(self.isInputOnly ? "trackpad and keyboard" : "screen", privacy: .public) session, host \(self.hostPlatform.map { String(describing: $0) } ?? "unknown", privacy: .public), codecs \(self.capabilities?.codecs.map(\.rawValue).joined(separator: ",") ?? "?", privacy: .public), max \(self.capabilities?.maxFPS ?? 0) fps")
+                let sessionKind = self.isWindowSession ? "window" : self.isInputOnly ? "inputOnly" : "screen"
+                let capsSummary = self.capabilities?.diagnosticSummary(sessionKind: sessionKind) ?? "sessionKind=\(sessionKind) capabilities=-"
+                log.notice("connected: \(self.isInputOnly ? "trackpad and keyboard" : "screen", privacy: .public) session, host \(self.hostPlatform.map { String(describing: $0) } ?? "unknown", privacy: .public), codecs \(self.capabilities?.codecs.map(\.rawValue).joined(separator: ",") ?? "?", privacy: .public), max \(self.capabilities?.maxFPS ?? 0) fps (\(capsSummary, privacy: .public))")
                 connectedAt = .now
                 if !isInputOnly {
                     // The file channel goes to the address this connection resolved to, so the

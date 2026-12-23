@@ -310,7 +310,7 @@ struct SessionPanel: View {
                         isOn: model.dictation.isListening, unavailableReason: nil,
                         identifier: "session.panel.microphone") {
                 let on = model.dictation.isListening
-                model.dictationPressed(.toggle)
+                model.dictationPressed(.toggle, source: .panel)
                 switched = ModifierTap(count: switched.count + 1, latched: !on)
                 if !on { close() } // the dictation panel takes its place
             }
