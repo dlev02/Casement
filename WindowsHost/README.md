@@ -125,12 +125,16 @@ Dictation**. For other cables or renamed endpoints, use **Live Mic** in the sess
 On a PC, Casement types a saved PIN or password only at the lock screen, with **Control
 administrator prompts and apps** on. Dictation runs on your device.
 
+### Touch and Trackpad & Keyboard
+
+From version 1.23, Casement on iPhone and iPad supports **Native Touch** (multi-touch input with cursor hiding while touching; toggle in Casement's Settings › Controls › Touch › Native Touch), **Trackpad & Keyboard** mode without a screen session, and Mac-matched scrolling speed (override per PC in Edit Computer › Controls › Speeds).
+
 ### Fitting the display
 
-With the virtual display installed (Settings › Display › Virtual display › Install…, which Windows
+When your copy includes the virtual display driver (Settings › Display › Virtual display › Install…, which Windows
 asks permission for once), a device set to match its screen gets a display of its own size, edge to
 edge, while the PC's monitor stays as it is; the display goes away when the device disconnects, and
-on its own a few seconds after Casement Host stops. Without it, the PC's main display switches to
+on its own a few seconds after Casement Host stops. Otherwise, the PC's main display switches to
 the resolution closest to the device's shape instead (an 11" iPad gets 2048 × 1536 on a 4K monitor,
 with narrow bars at the sides) and goes back when the device disconnects, and on its own if Casement
 Host stops.
