@@ -137,6 +137,43 @@ public class DisplayFittingTests
     }
 
     /// <summary>
+    /// Fitting the display: the stream is opened once, while the desktop redraws, and nothing is shown
+    /// until it has; the first picture is then the newest one, not one from the middle of the redraw.
+    /// </summary>
+    [Fact]
+    public async Task AFittedStreamIsOpenedWhileTheDesktopRedrawsAndShownAfter()
+    {
+        var encoders = new TimedEncoderFactory();
+        await using var host = new TestHost(displayFitter: new RecordingDisplayFitter(), encoders: encoders);
+        var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
+        var asked = HostClock.Nanos;
+        await connection.SendAsync(Fit(s_iPad));
+        await Loopback.Next<StreamConfig>(connection);
+        var shown = HostClock.Nanos;
+        var first = await Loopback.Next<VideoFrame>(connection);
+
+        var redraw = (ulong)DisplayChoice.RedrawDone.TotalNanoseconds;
+        Assert.True(shown - asked >= redraw, $"shown after {(shown - asked) / 1e6:0} ms");
+        Assert.True(Assert.Single(encoders.MadeAt) < shown - redraw / 3, "the encoder was made during the wait");
+        Assert.True(first.IsKeyframe);
+        Assert.True(first.CaptureNanos > shown - redraw / 3, $"the first picture is {(shown - (double)first.CaptureNanos) / 1e6:0} ms old");
+        connection.Close();
+    }
+
+    private sealed class TimedEncoderFactory : IVideoEncoderFactory
+    {
+        private readonly Vantage.SyntheticHost.ClipEncoderFactory _inner = new(new Vantage.SyntheticHost.Clip(VideoTests.ClipPath()));
+        public readonly List<ulong> MadeAt = [];
+        public IReadOnlyList<VideoCodec> SupportedCodecs => _inner.SupportedCodecs;
+
+        public IVideoEncoder Create(ICaptureStream source, VideoEncoderSettings settings)
+        {
+            MadeAt.Add(HostClock.Nanos);
+            return _inner.Create(source, settings);
+        }
+    }
+
+    /// <summary>
     /// Casement never sends <c>viewportChanged</c>: a rotation arrives as a new <c>selectDisplay</c>
     /// (<c>ClientSession.updateViewport</c>). A client that does send it gets a keyframe, as from the
     /// Mac host, and the display is left alone.

@@ -19,10 +19,9 @@ namespace Vantage.Host.Windows.Capture;
 public sealed class WindowsScreenSource : IScreenSource
 {
     private readonly ILogger _log;
-    private readonly SemaphoreSlim _accessGate = new(1, 1);
+    private readonly Lazy<Task<bool>> _borderless;
     private readonly DirtyRegionSource _dirtyRegions;
     private readonly HelperClient? _helper;
-    private bool? _borderless;
 
     /// <param name="logging">Loggers (category <c>Vantage.Capture</c>).</param>
     /// <param name="dirtyRegions">Where dirty ratios come from (<c>--dirty-regions</c>).</param>
@@ -36,6 +35,7 @@ public sealed class WindowsScreenSource : IScreenSource
         _log = logging.CreateLogger("Vantage.Capture");
         _dirtyRegions = dirtyRegions;
         _helper = helper;
+        _borderless = new Lazy<Task<bool>>(RequestBorderlessAccessAsync);
         DirtyRegions = FrameChange.Resolve(dirtyRegions, FrameChange.NativeAvailable);
     }
 
@@ -77,6 +77,19 @@ public sealed class WindowsScreenSource : IScreenSource
         }
     }
 
+    /// <summary>
+    /// Does ahead of time what the first capture would wait for: asks for borderless capture and,
+    /// where frames are compared on the GPU, builds that shader. Never throws; what fails here is
+    /// handled by the capture that needs it.
+    /// </summary>
+    public async Task WarmUpAsync()
+    {
+        await _borderless.Value.ConfigureAwait(false);
+        if (DirtyRegions != DirtyRegionSource.Compare) return;
+        try { FrameComparer.WarmUp(); }
+        catch (Exception ex) { _log.LogDebug("building the frame compare ahead of time failed: {Message}", ex.Message); }
+    }
+
     /// <inheritdoc />
     public async Task<ICaptureStream> StartAsync(CaptureRequest request, Action<ICapturedFrame> onFrame, Action<string> onStopped,
                                                  CancellationToken cancellationToken)
@@ -90,7 +103,7 @@ public sealed class WindowsScreenSource : IScreenSource
 
         var desktop = _helper?.InputDesktop ?? HelperDesktopKind.Default;
         var secure = desktop != HelperDesktopKind.Default;
-        var borderless = !secure && await EnsureBorderlessAccessAsync().ConfigureAwait(false);
+        var borderless = !secure && await _borderless.Value.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         GpuDevice gpu;
@@ -165,33 +178,19 @@ public sealed class WindowsScreenSource : IScreenSource
     /// Asks once per process for borderless capture (no yellow frame around the screen). Windows
     /// grants it to unpackaged desktop apps without a prompt on 11; anything else keeps the border.
     /// </summary>
-    private async Task<bool> EnsureBorderlessAccessAsync()
+    private async Task<bool> RequestBorderlessAccessAsync()
     {
-        if (_borderless is { } known) return known;
-        await _accessGate.WaitAsync().ConfigureAwait(false);
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348)) return false;
         try
         {
-            if (_borderless is { } again) return again;
-            var granted = false;
-            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
-            {
-                try
-                {
-                    var status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
-                    granted = status == AppCapabilityAccessStatus.Allowed;
-                    _log.LogInformation("borderless capture: {Status}", status);
-                }
-                catch (Exception ex)
-                {
-                    _log.LogInformation("borderless capture not available: {Message}", ex.Message);
-                }
-            }
-            _borderless = granted;
-            return granted;
+            var status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
+            _log.LogInformation("borderless capture: {Status}", status);
+            return status == AppCapabilityAccessStatus.Allowed;
         }
-        finally
+        catch (Exception ex)
         {
-            _accessGate.Release();
+            _log.LogInformation("borderless capture not available: {Message}", ex.Message);
+            return false;
         }
     }
 }

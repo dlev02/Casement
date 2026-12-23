@@ -79,6 +79,11 @@ public sealed class HostSessionCore
     private readonly ITimer _ticker;
     private bool _tickerRunning;
     private readonly DisplayChoice _display; // which display to stream, fitted to the device or not, and what to put back
+    private readonly Lock _frameLock = new(); // the frame kept while a stream is set up, from the capture's thread
+    private bool _holdsFrames;
+    private ICapturedFrame? _heldFrame;
+    private int _heldGeneration;
+    private int _stoppedGeneration;
     private int _captureGeneration; // frames and stops can both arrive after a replacement starts
     private int _desktopRevision;
     private IReadOnlyList<DisplayInfo>? _initialDisplays;
@@ -640,7 +645,94 @@ public sealed class HostSessionCore
         if (revision != _desktopRevision || _env.Time.GetElapsedTime(_listedAt) > TimeSpan.FromSeconds(1))
             initial = null;
         _desktopRevision = revision;
-        var chosen = await _display.ChooseAsync(select, initial).ConfigureAwait(false);
+        var first = await _display.ChooseAsync(select, initial).ConfigureAwait(false);
+        StreamSetup? setup = null;
+        DisplayInfo chosen;
+        HoldFrames();
+        try
+        {
+            if (_display.IsSettling)
+            {
+                // The desktop is redrawing at a new mode, which takes longer than opening the capture
+                // and the encoder: do both now, and show nothing until it has finished.
+                if (first is not null) setup = await TryOpenEarlyAsync(select, first).ConfigureAwait(false);
+                chosen = await _display.SettleAsync(select).ConfigureAwait(false);
+                if (setup is not null && !StillFits(setup, first!, chosen))
+                {
+                    _log.LogInformation("the display went on changing after the stream was set up; setting it up again");
+                    await CloseAsync(setup).ConfigureAwait(false);
+                    setup = null;
+                }
+                if (setup is not null) await _display.WaitForRedrawAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                chosen = first!;
+            }
+            setup ??= await OpenAsync(select, chosen, tentative: false).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (setup is not null) await CloseAsync(setup).ConfigureAwait(false);
+            DropHeldFrame();
+            throw;
+        }
+        var (_, video, _, codec, fps, width, height, localCursor) = setup;
+        _capture = setup.Capture;
+        _video = video;
+        SizeSendBuffer();
+        Display = chosen;
+        _input?.SetDisplay(chosen);
+
+        StartClipboardWatch();
+
+        _cursorWatch?.Dispose();
+        _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
+
+        ReleaseFrames(); // onto the queue, so behind streamConfig
+        await _connection.SendAsync(new StreamConfig { Display = chosen, Codec = codec, Fps = fps, BitrateKbps = video.BitrateKbps }).ConfigureAwait(false);
+        _listener.SessionChanged();
+        _log.LogInformation("streaming display {Id} at {Width}x{Height} (encoded {EncodedWidth}x{EncodedHeight}, {Codec}), up to {Fps} fps (asked {Asked}, display {Refresh:0} Hz); stream setup took {Ms} ms",
+                            chosen.Id, chosen.PixelWidth, chosen.PixelHeight, width, height, codec, fps, select.TargetFPS, chosen.RefreshRate, (int)_env.Time.GetElapsedTime(began).TotalMilliseconds);
+        return (chosen, codec);
+    }
+
+    /// <summary>A capture with its encoder, running but not the session's yet.</summary>
+    private sealed record StreamSetup(ICaptureStream Capture, VideoPipeline Video, int Generation, VideoCodec Codec, int Fps, int Width, int Height, bool LocalCursor);
+
+    /// <summary>Opens the stream while the display is still settling; null (and why, in the log) when that has to wait until it has.</summary>
+    private async Task<StreamSetup?> TryOpenEarlyAsync(SelectDisplay select, DisplayInfo chosen)
+    {
+        try
+        {
+            return await OpenAsync(select, chosen, tentative: true).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _log.LogInformation("the stream couldn't be set up while the display changed ({Error}); trying again once it has", error.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether a stream opened on <paramref name="before"/> can carry on with the display as it settled:
+    /// the same pixels, and a capture that is still running and has shown some.
+    /// </summary>
+    private bool StillFits(StreamSetup setup, DisplayInfo before, DisplayInfo now)
+    {
+        if (now.Id != before.Id || now.PixelWidth != before.PixelWidth || now.PixelHeight != before.PixelHeight || now.RefreshRate != before.RefreshRate) return false;
+        lock (_frameLock) return _heldFrame is not null && _heldGeneration == setup.Generation && _stoppedGeneration != setup.Generation;
+    }
+
+    private async Task CloseAsync(StreamSetup setup)
+    {
+        await SafeDisposeAsync(setup.Video).ConfigureAwait(false); // the encoder, before the capture it reads from
+        await SafeDisposeAsync(setup.Capture).ConfigureAwait(false);
+    }
+
+    /// <summary>Starts a capture of <paramref name="chosen"/> and an encoder for it. Throws when either can't be had.</summary>
+    private async Task<StreamSetup> OpenAsync(SelectDisplay select, DisplayInfo chosen, bool tentative)
+    {
         // The display's own refresh rate (after any fitting) bounds it: a 60 Hz mode can't give 120 different frames.
         var fps = AdaptiveController.FpsCap(select.TargetFPS, chosen.RefreshRate);
         var hello = _hello!;
@@ -652,30 +744,32 @@ public sealed class HostSessionCore
         while (_display.CaptureSizedForOldMode(capture.FrameWidth, capture.FrameHeight, chosen))
         {
             await SafeDisposeAsync(capture).ConfigureAwait(false);
+            if (tentative && _display.HasSettled) throw new CaptureUnavailableException("capture is still sized for the old mode");
             await Task.Delay(TimeSpan.FromMilliseconds(100), _env.Time, CancellationToken.None).ConfigureAwait(false);
             capture = await StartCaptureAsync(request).ConfigureAwait(false);
         }
+        var generation = _captureGeneration;
         var (width, height) = VideoGeometry.EncodedSize(capture.FrameWidth, capture.FrameHeight, hello.MaxDecodeWidth, hello.MaxDecodeHeight);
         // Frames at 120 differ less than at 60, so the start bitrate is the 60 fps one; AIMD climbs from there.
         var adaptive = new AdaptiveController(AdaptiveController.StartBitrate(width * height, Math.Min(fps, 60)), _env.Time, select.Quality);
         var codec = ChooseCodec(select.PreferredCodec, _env.Encoders.SupportedCodecs, hello.SupportedCodecs);
-        VideoPipeline video;
         try
         {
+            VideoEncoderSettings Settings() => new(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP, tentative);
             IVideoEncoder encoder;
             try
             {
                 try
                 {
-                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                    encoder = _env.Encoders.Create(capture, Settings());
                 }
-                catch (CaptureUnavailableException error) when (codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
+                catch (CaptureUnavailableException error) when (!tentative && codec != VideoCodec.H264 && _env.Encoders.SupportedCodecs.Contains(VideoCodec.H264))
                 {
                     // Advertised but refused on this capture's GPU (another adapter has the HEVC
                     // encoder, or the driver turned the settings down): H.264 still gets a picture.
                     _log.LogWarning("{Codec} encoder unavailable ({Error}); streaming H.264", codec, DiagnosticLog.SafeError(error));
                     codec = VideoCodec.H264;
-                    encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
+                    encoder = _env.Encoders.Create(capture, Settings());
                 }
             }
             catch (Exception error) when (error is not IOException and not EncoderFailedException)
@@ -683,8 +777,8 @@ public sealed class HostSessionCore
                 // Counted toward the supervisor's EncoderFailureLimit, unlike a missing display.
                 throw new EncoderFailedException("the video encoder couldn't be made: " + error.Message, error);
             }
-            video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
-                                      error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
+            var video = new VideoPipeline(encoder, capture, codec, fps, adaptive, _connection, _queue, _env.Time, _nextSequence,
+                                          error => EncoderFailedAsync(capture, "encoder failed: " + error.Message), _log);
             video.BitrateChanged = stats =>
             {
                 _connection.Post(stats);
@@ -692,29 +786,13 @@ public sealed class HostSessionCore
             };
             video.FirstFrameSent = _supervisor.EncoderWorked;
             video.Start();
+            return new StreamSetup(capture, video, generation, codec, fps, width, height, localCursor);
         }
         catch
         {
             await capture.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-        _capture = capture;
-        _video = video;
-        SizeSendBuffer();
-        Display = chosen;
-
-        _input?.SetDisplay(chosen);
-
-        StartClipboardWatch();
-
-        _cursorWatch?.Dispose();
-        _cursorWatch = localCursor ? _env.Cursor!.Watch(chosen, state => _queue.Post(() => SendCursor(state))) : null;
-
-        await _connection.SendAsync(new StreamConfig { Display = chosen, Codec = codec, Fps = fps, BitrateKbps = video.BitrateKbps }).ConfigureAwait(false);
-        _listener.SessionChanged();
-        _log.LogInformation("streaming display {Id} at {Width}x{Height} (encoded {EncodedWidth}x{EncodedHeight}, {Codec}), up to {Fps} fps (asked {Asked}, display {Refresh:0} Hz); stream setup took {Ms} ms",
-                            chosen.Id, chosen.PixelWidth, chosen.PixelHeight, width, height, codec, fps, select.TargetFPS, chosen.RefreshRate, (int)_env.Time.GetElapsedTime(began).TotalMilliseconds);
-        return (chosen, codec);
     }
 
     /// <summary><c>restoreDisplays</c>: put the mode back now and stream the display as it is.</summary>
@@ -786,7 +864,57 @@ public sealed class HostSessionCore
 
     private void OnCapturedFrame(int generation, ICapturedFrame frame)
     {
+        ICapturedFrame? replaced;
+        lock (_frameLock)
+        {
+            if (!_holdsFrames)
+            {
+                Deliver(generation, frame);
+                return;
+            }
+            replaced = _heldFrame;
+            _heldFrame = frame;
+            _heldGeneration = generation;
+        }
+        replaced?.Dispose();
+    }
+
+    private void Deliver(int generation, ICapturedFrame frame)
+    {
         if (!_queue.Post(() => Ingest(generation, frame))) frame.Dispose();
+    }
+
+    /// <summary>
+    /// From here until <see cref="ReleaseFrames"/> only the newest captured frame is kept: the stream is
+    /// being set up, and until it is there is nothing to show frames on, or nothing finished to show.
+    /// </summary>
+    private void HoldFrames()
+    {
+        DropHeldFrame();
+        lock (_frameLock) _holdsFrames = true;
+    }
+
+    /// <summary>The stream is up: the kept frame goes first, then every one as it comes.</summary>
+    private void ReleaseFrames()
+    {
+        lock (_frameLock)
+        {
+            _holdsFrames = false;
+            if (_heldFrame is { } frame) Deliver(_heldGeneration, frame);
+            _heldFrame = null;
+        }
+    }
+
+    private void DropHeldFrame()
+    {
+        ICapturedFrame? held;
+        lock (_frameLock)
+        {
+            _holdsFrames = false;
+            held = _heldFrame;
+            _heldFrame = null;
+        }
+        held?.Dispose();
     }
 
     /// <summary>Starts a capture whose stop callback is ignored once a newer start has replaced it.</summary>
@@ -799,6 +927,7 @@ public sealed class HostSessionCore
 
     private void OnCaptureStopped(int generation, string reason)
     {
+        lock (_frameLock) _stoppedGeneration = generation;
         _queue.Post(async () =>
         {
             // Only the capture that is current: a stop from a replaced one (posted before it was

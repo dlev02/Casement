@@ -209,6 +209,9 @@ internal sealed class FrameComparer : IDisposable
     }
 
     /// <summary>Compiles the embedded HLSL once per process (<c>cs_5_0</c>: feature level 11.0).</summary>
+    /// <summary>Compiles the shader now (once per process), so the first capture doesn't wait for it.</summary>
+    public static void WarmUp() => _ = s_bytecode.Value;
+
     private static byte[] CompileShader()
     {
         using var stream = typeof(FrameComparer).Assembly.GetManifestResourceStream("Vantage.Host.Windows.Gpu.FrameCompare.hlsl")

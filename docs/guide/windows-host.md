@@ -454,7 +454,8 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
 - **HEVC** (the Mac's `preferredCodec ?? .hevc`): `MfVideoEncoder` (was `MfH264Encoder`) encodes
   H.264 or HEVC with the same MFT plumbing and low-latency settings; HEVC is `MFVideoFormat_HEVC`,
   Main 8-bit 4:2:0 (`eAVEncH265VProfile_Main_420_8`), no CABAC switch. `MediaFoundationEncoderFactory`
-  probes once (`MFTEnum2`, any adapter) and advertises `[hevc, h264]` when the PC has an HEVC
+  probes once (`MFTEnum2`, any adapter; `WindowsHostRuntime.StartAsync` asks in the background, so
+  the first session finds the answer ready) and advertises `[hevc, h264]` when the PC has an HEVC
   encoder, else `[h264]`; Windows ships no software HEVC encoder, so a failure on the capture GPU
   makes `Create` throw, `HostSessionCore` falls back to H.264 for that stream, and the factory stops
   offering HEVC. `HostSessionCore.ChooseCodec`: the client's `preferredCodec` if the host has it
@@ -471,7 +472,8 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   from Windows 11 24H2 (build 26100, `DirtyRegionMode.ReportOnly`); older Windows used to say 1.0
   for every frame, so `AdaptiveController` never chose text mode and idle frames were never skipped.
   There `WgcCaptureStream` runs `FrameComparer` instead: a compute shader (`Gpu/FrameCompare.hlsl`,
-  embedded, compiled once at runtime with Vortice.D3DCompiler, `cs_5_0`) compares each delivered
+  embedded, compiled once at runtime with Vortice.D3DCompiler, `cs_5_0`, ahead of time by
+  `WindowsScreenSource.WarmUpAsync` with the borderless-capture request) compares each delivered
   frame with the last in 32 × 32 blocks, writes the changed pixels into its own R32_UINT copy of
   the previous frame (no extra full-frame copy) and one byte per block (8 KB at 4K) to a ring of 8
   staging textures. The capture thread only queues the compute pass and staging copy without
@@ -587,10 +589,18 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   remembers whether the device wants the display fitted, `ChooseAsync(select)` (with capture
   stopped) reuses a nonempty handshake list once within one second on the same desktop revision
   (refreshes, missing selections and retries list again), fits or restores the mode as wanted, waits ≤ 1 s for the new size
-  so `streamConfig` reports the new mode, then `LayoutSettle` (1200 ms) more so windows and the
-  taskbar have redrawn at the new mode and scale before capture starts (the device used to watch
-  the desktop rearrange itself), and picks the display (explicit id, held virtual target, otherwise main);
-  `CaptureSizedForOldMode` drives the retry below; `StopFitting`/`RestoreNow` serve
+  and picks the display (explicit id, held virtual target, otherwise main). After a change it `IsSettling`: windows and the
+  taskbar need `LayoutSettle` (1200 ms) more to redraw at the new mode and scale, which the device
+  must never watch. `HostSessionCore.StartStreamingAsync` opens the capture and the encoder in that
+  time (`TryOpenEarlyAsync`; `HoldFrames` keeps only the newest captured frame), then
+  `SettleAsync` lists the display again. If it still has the same pixels and refresh rate and the
+  capture is running with a frame to show (`StillFits`), the stream goes on: the frame held at
+  `RedrawDone` (1400 ms after the change: the redraw was measured ending at 1.24–1.33 s, and this
+  capture was already running) is the first one sent, and `streamConfig` goes out then. Otherwise,
+  or when the early setup failed, everything is opened again as before, after the full wait. The
+  early try is `VideoEncoderSettings.Tentative`: a failure then never marks the hardware encoder or
+  HEVC as broken, and there is no H.264 fallback until the real one. Never send a frame from before
+  the settle is over. `CaptureSizedForOldMode` drives the retry below; `StopFitting`/`RestoreNow` serve
   `restoreDisplays` and `RestoreAtEnd` teardown; `HostListener.StopAsync` calls `RestoreAll`.
   **Holds belong to the device** (`Host/DisplayHolds`, one per listener in front of the fitter, which
   sees one owner per client key fingerprint): a session of the same device takes the hold over
@@ -615,7 +625,7 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   (`ClientSession.updateViewport`); **`viewportChanged` only forces a keyframe**, as on the Mac (no
   client sends it; the 500 ms `ScheduleRefit` path and `IDisplayFitter.WouldChange` are gone).
   Right after a change WGC can still size a new capture for the old mode: the start retries until
-  the size matches (≤ 2 s), and a capture's stop callback carries its start's generation so a
+  the size matches (≤ 2 s; the early try gives up when the settle time is over), and a capture's stop callback carries its start's generation so a
   replaced one's late stop is ignored. `canManageVirtualDisplay` follows
   `HostSettings.AllowDisplayFitting` (Display page switch, default on). Checked on the 4K PG32UCDM: a
   1376×1032@2 viewport got 2560×1600 (2048×1536 is listed but too small at 150%), Windows dropped the
