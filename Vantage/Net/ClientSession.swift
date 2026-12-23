@@ -194,6 +194,10 @@ final class ClientSession {
     /// How long the computer may stay silent after the network changed before the route is taken
     /// for dead (tests shorten it).
     var routeCheckLimit: Duration = .seconds(2)
+    /// Reconnects in a row before giving up.
+    private static let reconnectLimit = 40
+    /// Waiting for the next attempt, which `reconnectAttempts` already counts; none is under way.
+    private var isBetweenAttempts = false
     private var lastPathRetry: ContinuousClock.Instant?
     private var pathRetry: Task<Void, Never>?
     private var routeCheck: Task<Void, Never>?
@@ -381,7 +385,11 @@ final class ClientSession {
     func networkPathChanged(isUsable: Bool) {
         routeCheck?.cancel()
         routeCheck = nil
-        guard isUsable else { return }
+        guard isUsable else {
+            pathRetry?.cancel()
+            pathRetry = nil
+            return
+        }
         switch state {
         case .connected where !isHeldInBackground: checkRoute()
         default: retryAfterPathChange()
@@ -403,7 +411,7 @@ final class ClientSession {
         guard wait > .zero else { return reconnectForPathChange() }
         pathRetry = Task { [weak self] in
             do { try await Task.sleep(for: wait) } catch { return }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.pathRetry = nil
             self.reconnectForPathChange()
         }
@@ -411,9 +419,14 @@ final class ClientSession {
 
     private func reconnectForPathChange() {
         guard isRetryableOnPathChange, let device else { return }
+        // Nobody asked for this one, so the count goes on, and an attempt cut short is spent: a
+        // flapping network reaches the limit too. The last attempt is left to run its course.
+        let attempts = isBetweenAttempts ? reconnectAttempts : reconnectAttempts + 1
+        guard attempts <= Self.reconnectLimit else { return }
         lastPathRetry = .now
         log.info("the network changed; reconnecting now")
         connect(to: device, viewport: viewport, pairingCode: pairingCode, inputOnly: isInputOnly)
+        reconnectAttempts = attempts
     }
 
     /// Pings the computer and lets go of the connection when nothing at all comes back, instead of
@@ -603,6 +616,7 @@ final class ClientSession {
         routeCheck = nil
         connectionTask?.cancel()
         connectionTask = nil
+        isBetweenAttempts = false
         holdGeneration &+= 1
         let generation = holdGeneration
         isHeldInBackground = false
@@ -1179,17 +1193,20 @@ final class ClientSession {
             let wasHealthy = connectedAt.map { $0.duration(to: .now) > healthyAfter } == true
             if wasHealthy { reconnectAttempts = 0 }
             reconnectAttempts += 1
-            guard reconnectAttempts <= 40 else {
-                log.error("gave up reconnecting after 40 attempts")
+            guard reconnectAttempts <= Self.reconnectLimit else {
+                log.error("gave up reconnecting after \(Self.reconnectLimit) attempts")
                 fileLink.screenDidEnd(ObjectIdentifier(self))
                 state = .failed("Couldn’t reach the Mac. Check that Casement Host and Tailscale are running on both devices.")
                 return
             }
             state = .reconnecting
             let delay = wasHealthy ? quickReconnectDelay : reconnectDelay(reconnectAttempts)
-            log.info("reconnecting: attempt \(self.reconnectAttempts) of 40 in \(Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18, format: .fixed(precision: 1)) s")
+            log.info("reconnecting: attempt \(self.reconnectAttempts) of \(Self.reconnectLimit) in \(Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18, format: .fixed(precision: 1)) s")
+            isBetweenAttempts = true
             do { try await Task.sleep(for: delay) }
             catch { return }
+            guard connectionID == id else { return }
+            isBetweenAttempts = false
         }
     }
 

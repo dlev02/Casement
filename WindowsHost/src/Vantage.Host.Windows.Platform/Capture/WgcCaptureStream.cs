@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Vantage.Host.Windows.Gpu;
@@ -52,6 +53,8 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
     private long _minIntervalTicks;
     private long _lastDeliveredTicks = long.MinValue;
     private Direct3D11CaptureFrame? _held; // came before the interval was up; one of the pool's buffers
+    private long _heldSince; // Stopwatch's clock
+    private TimeSpan _heldWait; // from _heldSince to when _held goes
     private readonly Timer _heldTimer;
     private bool _nativeDirtyValid = true; // _dirtyScratch covers everything since the last delivered frame
     private bool _stopped;
@@ -242,8 +245,9 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
                 {
                     _held = frame;
                     frame = null;
-                    var wait = TimeSpan.FromTicks(Math.Max(0, _lastDeliveredTicks + interval + s_heldGraceTicks - time));
-                    _heldTimer.Change(wait, Timeout.InfiniteTimeSpan);
+                    _heldSince = Stopwatch.GetTimestamp();
+                    _heldWait = TimeSpan.FromTicks(Math.Max(0, _lastDeliveredTicks + interval + s_heldGraceTicks - time));
+                    _heldTimer.Change(_heldWait, Timeout.InfiniteTimeSpan);
                     return;
                 }
                 DeliverLocked(frame, time);
@@ -265,6 +269,14 @@ internal sealed class WgcCaptureStream : IGpuCaptureStream
         lock (_gate)
         {
             if (_stopped || _held is not { } frame) return;
+            var remaining = _heldWait - Stopwatch.GetElapsedTime(_heldSince);
+            if (remaining > TimeSpan.Zero)
+            {
+                // This callback was for an earlier held frame, already queued when that one was
+                // replaced. Rounded up: the timer drops fractions of a millisecond.
+                _heldTimer.Change((long)Math.Ceiling(remaining.TotalMilliseconds), Timeout.Infinite);
+                return;
+            }
             _held = null;
             try
             {

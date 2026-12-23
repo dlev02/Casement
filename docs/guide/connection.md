@@ -539,7 +539,8 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   for the app, no view needed) reports a different interface, gateway or Tailscale address, not
   every path update. On a change with a usable network, a session waiting to reconnect tries at
   once, at most every 2 s; a change inside those 2 s is answered when they end, since Tailscale
-  comes up a moment after Wi-Fi. A connected session is never dropped for the change alone: it
+  comes up a moment after Wi-Fi. Those tries count towards the 40 before it gives up; only the person
+  trying again or a healthy connection starts the count over. A connected session is never dropped for the change alone: it
   pings, and closes only when no byte at all arrives in about 2 s (`receivedByteCount`; TCP's
   keepalive would take 11 s). While the host is still answering a stream request it waits longer,
   because older hosts answer pings after their display work. Held in the background, nothing is

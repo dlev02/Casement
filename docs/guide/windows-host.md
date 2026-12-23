@@ -155,7 +155,10 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   `selectDisplay` and every other `hostCommand` go through `InputLane.Hold` (what was sent before is
   injected first, what was sent after waits until the work is done, so a click never lands on the old
   layout and a password never beats Lock), and input after a clipboard waits until it is written. Pure
-  moves go on past a clipboard or a settle. A secure desktop blocks new input as soon as the status
+  moves go on past a clipboard or a settle. `releaseAllInput` waits for nothing: it lets go at once and
+  cancels the clicks, keys and text still waiting (holds and clipboards keep their place), since the
+  device sends it when it leaves. A session's end waits for a clipboard still being written, so it
+  can't replace the next session's. A secure desktop blocks new input as soon as the status
   source reports it, not once the device has been told. The session's queue may wait for the lane, never
   the other way round. The loop stops reading at 256 messages in hand. Test:
   `HostListenerTests.InputAndPingsDoNotWaitForTheEncoder`.
@@ -470,12 +473,17 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   iPad decoding the PC's HEVC still needs a device check.
 - **Frames that come too early**: WGC before 24H2 has no minimum interval, so in 30 fps text mode
   `WgcCaptureStream` turns some frames away. It keeps the newest of them (WGC's own buffer, no copy)
-  and `_heldTimer` delivers it 8 ms after its turn if nothing newer came, so the last change of a
+  and `_heldTimer` delivers it 8 ms after its turn (each held frame has its own deadline, checked
+  when the timer runs) if nothing newer came, so the last change of a
   burst always arrives; native dirty rectangles of skipped frames add up until one is delivered.
 - **NV12 textures**: `Nv12Converter` starts with 4 (12 MB each at 4K) and adds up to 6 only when the
   encoder still has all of them: `MfVideoEncoder.IsInUse` counts a frame that hasn't come out (also
-  one reported skipped) and COM references a driver keeps on the sample, buffer or texture. At 6 the
-  oldest is reused, as the fixed ring of 6 always did. The log says when it grows.
+  one reported skipped) and COM references a driver keeps on the sample, buffer or texture. With none
+  free (6 in use, or no memory for more) `CanAcceptInput` is false and the newest frame waits in the
+  pipeline; a texture in use is never written. A reference kept 250 ms after its frame came out counts
+  as the driver's own cache: the texture gets a new sample and is used again. An encoder whose frames
+  never come out runs into `VideoPipeline`'s readiness limit and is replaced. The log says when the
+  pool grows and when references are given up on.
 - **Dirty regions before 24H2** (the Mac's SCK dirty rects): WGC reports dirty rectangles only
   from Windows 11 24H2 (build 26100, `DirtyRegionMode.ReportOnly`); older Windows used to say 1.0
   for every frame, so `AdaptiveController` never chose text mode and idle frames were never skipped.

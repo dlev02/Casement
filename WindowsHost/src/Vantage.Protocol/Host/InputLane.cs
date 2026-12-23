@@ -16,7 +16,8 @@ namespace Vantage.Protocol.Host;
 /// Two things make input wait, in order: a message that changes what input lands on (a
 /// <c>selectDisplay</c>, Lock, Sleep) through <see cref="Hold"/>, and a clipboard from the device
 /// still being written, since the paste after it needs it. Pointer moves alone go on past the
-/// clipboard and the settle, so the pointer never freezes.
+/// clipboard and the settle, so the pointer never freezes. <c>releaseAllInput</c> waits for nothing: it
+/// lets go of everything at once and cancels the input still waiting.
 /// </para>
 /// <para>
 /// The session's queue may wait for this one; this one never waits for the session's.
@@ -46,6 +47,7 @@ internal sealed class InputLane
     private bool _ended;
     private bool _held;
     private bool _clipboardBusy;
+    private Task _clipboardWrite = Task.CompletedTask;
     private DateTimeOffset? _textSettleUntil;
     private readonly LinkedList<Waiting> _deferred = new();
     private bool _movesWait; // a pointer button or a hold is deferred: later moves mustn't pass it
@@ -160,7 +162,10 @@ internal sealed class InputLane
     /// <summary>The connection is gone under a message being handled: nothing still queued is injected.</summary>
     public void Abandon() => _abandoned = true;
 
-    /// <summary>The session is over: what already arrived is dealt with, anything still waiting is dropped, everything held is released.</summary>
+    /// <summary>
+    /// The session is over: what already arrived is dealt with, anything still waiting is dropped, everything
+    /// held is released, and a clipboard being written is finished, so it can't replace the next session's.
+    /// </summary>
     public async Task EndAsync()
     {
         await _queue.RunAsync(() =>
@@ -169,6 +174,7 @@ internal sealed class InputLane
             return Task.CompletedTask;
         }).ConfigureAwait(false);
         _queue.Complete();
+        await _clipboardWrite.ConfigureAwait(false); // none starts once ended
     }
 
     // MARK: On the lane
@@ -228,9 +234,15 @@ internal sealed class InputLane
             return;
         }
         if (next.Message is PointerEvent or ScrollEvent or TouchEvent or KeyEvent) _noteInput();
-        // Release now, not after what only waits on a settle.
-        if (next.Message is HostCommandMessage && !_held && !_clipboardBusy && _deferred.All(waiting => waiting.Message is not null)) DropDeferred();
-        else if (_held || _clipboardBusy || _deferred.Count > 0)
+        if (next.Message is HostCommandMessage)
+        {
+            // The device let go (it went to the background, say): nothing it sent before may land any more.
+            CancelDeferredInput();
+            Inject(next);
+            FlushDeferred();
+            return;
+        }
+        if (_held || _clipboardBusy || _deferred.Count > 0)
         {
             Defer(next);
             return;
@@ -271,6 +283,24 @@ internal sealed class InputLane
         _deferred.Clear();
         _movesWait = false;
         _textSettleUntil = null;
+    }
+
+    /// <summary>Drops the input that waits, as dealt with. Holds and the device's clipboard keep their place: they aren't input.</summary>
+    private void CancelDeferredInput()
+    {
+        _movesWait = false;
+        _textSettleUntil = null;
+        for (var node = _deferred.First; node is not null;)
+        {
+            var next = node.Next;
+            if (node.Value.Message is null) _movesWait = true;
+            else if (node.Value.Message is not ClipboardPayload)
+            {
+                _deferred.Remove(node);
+                node.Value.Done?.Invoke();
+            }
+            node = next;
+        }
     }
 
     /// <summary>Whatever input waited for may be over: injects what can go, in order.</summary>
@@ -359,7 +389,7 @@ internal sealed class InputLane
     private void WriteClipboard(ClipboardPayload clipboard, Action? done)
     {
         _clipboardBusy = true;
-        _ = Task.Run(() =>
+        _clipboardWrite = Task.Run(() =>
         {
             try
             {

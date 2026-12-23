@@ -10,7 +10,8 @@ namespace Vantage.Host.Windows.Gpu;
 /// (<c>RGB_FULL_G22_NONE_P709</c>), BT.709 video-range 4:2:0 out (<c>YCBCR_STUDIO_G22_LEFT_P709</c>),
 /// scaling to the encoded size when the desktop is larger than the client can decode (spec §7.3).
 /// Output goes to a few NV12 textures the encoder reads from: <see cref="InitialOutputs"/>, and more,
-/// up to <see cref="MaxOutputs"/>, only for an encoder that still has all of them in use.
+/// up to <see cref="MaxOutputs"/>, only for an encoder that still has all of them in use. A texture in
+/// use is never written: with none free the frame waits (<see cref="EnsureFreeOutput"/>).
 /// </summary>
 internal sealed class Nv12Converter : IDisposable
 {
@@ -19,7 +20,7 @@ internal sealed class Nv12Converter : IDisposable
     /// <summary>Enough for two frames in the encoder, the one going in and one it is slow to let go of (12 MB each at 4K).</summary>
     private const int InitialOutputs = 4;
 
-    /// <summary>Beyond this the oldest is reused even if the encoder never let go of it.</summary>
+    /// <summary>Beyond this a frame waits until the encoder lets go of one.</summary>
     private const int MaxOutputs = 6;
 
     private readonly GpuDevice _gpu;
@@ -28,6 +29,7 @@ internal sealed class Nv12Converter : IDisposable
     private readonly ILogger _log;
     private readonly List<Output> _outputs = new(MaxOutputs); // least recently used first
     private readonly Dictionary<nint, ID3D11VideoProcessorInputView> _inputViews = [];
+    private int _outputLimit = MaxOutputs; // what the pool has when the GPU had no memory for more
     private bool _disposed;
 
     private sealed record Output(ID3D11Texture2D Texture, ID3D11VideoProcessorOutputView View);
@@ -101,8 +103,35 @@ internal sealed class Nv12Converter : IDisposable
     public int OutputHeight { get; }
 
     /// <summary>
+    /// Whether <see cref="Convert"/> has a texture the encoder is done with, adding one if the pool may
+    /// still grow. Called from one thread at a time with <see cref="Convert"/>.
+    /// </summary>
+    public bool EnsureFreeOutput(Func<ID3D11Texture2D, bool> isInUse)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        foreach (var output in _outputs)
+        {
+            if (!isInUse(output.Texture)) return true;
+        }
+        if (_outputs.Count >= _outputLimit) return false;
+        try
+        {
+            _outputs.Add(NewOutput());
+        }
+        catch (Exception ex) when (!_gpu.IsLost)
+        {
+            _outputLimit = _outputs.Count;
+            _log.LogWarning("no memory for another NV12 texture; staying at {Count}: {Message}", _outputs.Count, ex.Message);
+            return false;
+        }
+        _log.LogInformation("the encoder holds on to its input; now {Count} NV12 textures", _outputs.Count);
+        return true;
+    }
+
+    /// <summary>
     /// Queues the conversion of <paramref name="source"/> (BGRA, the capture size) into the next NV12
-    /// texture <paramref name="isInUse"/> says the encoder is done with and returns it. The GPU copy is ordered before any later write to the
+    /// texture <paramref name="isInUse"/> says the encoder is done with and returns it. Throws when there
+    /// is none (<see cref="EnsureFreeOutput"/> says so first). The GPU copy is ordered before any later write to the
     /// source on the same device, so the caller may release the source afterwards.
     /// </summary>
     public ID3D11Texture2D Convert(ID3D11Texture2D source, Func<ID3D11Texture2D, bool> isInUse)
@@ -128,24 +157,7 @@ internal sealed class Nv12Converter : IDisposable
     {
         var index = 0;
         while (index < _outputs.Count && isInUse(_outputs[index].Texture)) index++;
-        if (index == _outputs.Count)
-        {
-            index = 0;
-            if (_outputs.Count < MaxOutputs)
-            {
-                try
-                {
-                    var added = NewOutput();
-                    _outputs.Add(added);
-                    _log.LogInformation("the encoder holds on to its input; now {Count} NV12 textures", _outputs.Count);
-                    return added;
-                }
-                catch (Exception ex) when (!_gpu.IsLost)
-                {
-                    _log.LogWarning("no memory for another NV12 texture, reusing the oldest: {Message}", ex.Message);
-                }
-            }
-        }
+        if (index == _outputs.Count) throw new InvalidOperationException("The encoder is still using every NV12 texture.");
         var output = _outputs[index];
         _outputs.RemoveAt(index);
         _outputs.Add(output);
