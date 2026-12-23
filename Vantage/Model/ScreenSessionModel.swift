@@ -134,6 +134,12 @@ final class ScreenSessionModel {
     /// Cached physical Mac menu-bar height (in points), kept separate from `appFocusSnapshot`
     /// across app switches and `.launching` states so switching apps never bounces display height.
     @ObservationIgnored private var lastMeasuredMenuBarHeight: Double?
+    /// True when a new connection started in App Mode and still needs its taller viewport once
+    /// host capabilities confirm App Mode support (in-place App Mode switches keep the current display).
+    @ObservationIgnored private var needsInitialAppModeViewport = false
+    /// True once the initial App Mode viewport used the fallback menu-bar height before the host
+    /// reported its measured menu bar; cleared after the first measurement.
+    @ObservationIgnored private var pendingInitialMenuBarRefit = false
     /// Temporarily reveals the Mac's menu bar while in App Mode.
     var isPeekingMenuBar = false
     /// Whether this connected session can run native App Mode and pin Mac apps.
@@ -436,6 +442,7 @@ final class ScreenSessionModel {
         self.initialAppName = (!window && !inputOnly) ? initialAppName : nil
         self.requestedAppBundleID = self.initialAppBundleID
         self.requestedAppName = self.initialAppName
+        self.needsInitialAppModeViewport = self.initialAppBundleID != nil
         self.device = device
         self.store = store
         self.fileLink = fileLink
@@ -621,6 +628,8 @@ final class ScreenSessionModel {
         promptLoupe.reset()
         pendingPinIconBundleIDs.removeAll()
         lastMeasuredMenuBarHeight = nil
+        needsInitialAppModeViewport = false
+        pendingInitialMenuBarRefit = false
         appFocusSnapshot = nil
         isGestureActive = false
         // Before the picture is still there.
@@ -1047,7 +1056,7 @@ final class ScreenSessionModel {
         if isWindowSession { return viewport }
         var scaled = displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
         if isAppModeActive {
-            let menuBar = lastMeasuredMenuBarHeight ?? 32
+            let menuBar = lastMeasuredMenuBarHeight ?? 30
             scaled.heightPoints += max(0, menuBar)
         }
         return scaled
@@ -2424,6 +2433,8 @@ final class ScreenSessionModel {
         appFocusSnapshot = nil
         isPeekingMenuBar = false
         openedAppBundleOnConnection = nil
+        needsInitialAppModeViewport = false
+        pendingInitialMenuBarRefit = false
         didAutoCollapseForAppMode = false
         sendWindowOptions(force: true)
     }
@@ -2440,6 +2451,8 @@ final class ScreenSessionModel {
         requestedAppBundleID = nil
         requestedAppName = nil
         openedAppBundleOnConnection = nil
+        needsInitialAppModeViewport = false
+        pendingInitialMenuBarRefit = false
         appFocusSnapshot = nil
         isPeekingMenuBar = false
         didAutoCollapseForAppMode = false
@@ -2459,6 +2472,14 @@ final class ScreenSessionModel {
         guard isConnected else { return }
         if requestedAppBundleID != nil && !canOfferAppMode {
             fallbackFromUnsupportedAppMode()
+        }
+        if isAppModeActive, needsInitialAppModeViewport {
+            needsInitialAppModeViewport = false
+            pendingInitialMenuBarRefit = (lastMeasuredMenuBarHeight == nil)
+            session.updateViewport(requestedViewport)
+        } else if !isAppModeActive {
+            needsInitialAppModeViewport = false
+            pendingInitialMenuBarRefit = false
         }
         sendWindowOptions(force: true)
         if isAppModeActive, session.hostOffersApps, session.hostOffersAppMode,
@@ -2623,7 +2644,14 @@ final class ScreenSessionModel {
             let previousState = appFocusSnapshot?.state
             appFocusSnapshot = snapshot
             if let menuBar = snapshot.menuBarHeight, menuBar > 0, menuBar <= 120 {
+                let previous = lastMeasuredMenuBarHeight
                 lastMeasuredMenuBarHeight = menuBar
+                if pendingInitialMenuBarRefit {
+                    pendingInitialMenuBarRefit = false
+                    if abs(menuBar - (previous ?? 30)) >= 2 {
+                        session.updateViewport(requestedViewport)
+                    }
+                }
             }
             if previousState != snapshot.state {
                 let appName = activeAppDisplayName ?? "App"
@@ -3204,6 +3232,8 @@ final class ScreenSessionModel {
             promptLoupe.reset()
             appFocusSnapshot = nil
             lastMeasuredMenuBarHeight = nil
+            needsInitialAppModeViewport = requestedAppBundleID != nil && !isWindowSession && !isInputOnly
+            pendingInitialMenuBarRefit = false
             pendingPinIconBundleIDs.removeAll()
             openedAppBundleOnConnection = nil
             reconcileConnectionAndAppMode()
