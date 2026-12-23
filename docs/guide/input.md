@@ -460,7 +460,7 @@ the grant and target after any Accessibility call that can block.
   macOS is concerned, so Raycast should answer it, but that hasn't been tried (it opens a launcher on
   the Mac's screen), so the host still opens `raycast://` itself while Spotlight's shortcut (hot
   key 64) is off and Raycast is running (`SearchShortcut`), whichever path keys take. That's a heuristic:
-  When Skydive is running and its saved launcher binding is ⌘Space, the host sends the keys
+  When Skydive (or its background helper `com.openai.sky.dive.agent`) is running and its saved launcher binding is ⌘Space, the host sends the keys
   through instead. Raycast keeps its hotkey out of readable defaults (only `initialSpotlightHotkey`), so if something
   else ever owns ⌘Space while Spotlight's is off and Raycast runs, the button still opens Raycast.
   The URL only ever shows Raycast, so a second ⌘Space while Raycast is the front app closes it
