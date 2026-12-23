@@ -10,6 +10,7 @@ using Vantage.Host.Windows.Input;
 using Vantage.Host.Windows.Interop;
 using Vantage.Protocol.Auth;
 using Vantage.Protocol.DesktopHelper;
+using Vantage.Protocol.Host;
 using Vantage.Protocol.Input;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -43,6 +44,8 @@ public sealed class SecureDesktopHelper
     private CaptureLoop? _capture;
     private int _returning;
     private volatile bool _cancelTouches;
+    private readonly RepeatSuppressor _inputOverflowSuppressor = new();
+    private readonly RepeatSuppressor _touchOverflowSuppressor = new();
     private string? _lastReturnRefusal;
 
     private SecureDesktopHelper(ILogger log, uint session, byte[] seed, SecurityIdentifier user)
@@ -257,11 +260,38 @@ public sealed class SecureDesktopHelper
                 switch (message)
                 {
                     case HelperInput input:
-                        if (!_input.TryAdd(input)) _log.LogWarning("input backed up; dropped {Count} events", input.Actions.Length);
+                        if (!_input.TryAdd(input))
+                        {
+                            if (_inputOverflowSuppressor.ShouldLog("inputQueueFull", Environment.TickCount64, out var suppressed))
+                            {
+                                if (suppressed > 0)
+                                    _log.LogWarning("input queue overflow; dropped {Count} events (suppressed {Suppressed})", input.Actions.Length, suppressed);
+                                else
+                                    _log.LogWarning("input queue overflow; dropped {Count} events", input.Actions.Length);
+                            }
+                        }
+                        else if (_inputOverflowSuppressor.TryRecover(out _, out var recovered))
+                        {
+                            _log.LogInformation("input queue overflow recovered (suppressed {Count})", recovered);
+                        }
                         break;
                     case HelperTouch touch:
                         // A lost lift would leave the finger down for good, so a full queue cancels them all.
-                        if (!_input.TryAdd(touch)) _cancelTouches = true;
+                        if (!_input.TryAdd(touch))
+                        {
+                            _cancelTouches = true;
+                            if (_touchOverflowSuppressor.ShouldLog("touchQueueFull", Environment.TickCount64, out var suppressed))
+                            {
+                                if (suppressed > 0)
+                                    _log.LogWarning("touch queue overflow; cancelling active touches (suppressed {Count})", suppressed);
+                                else
+                                    _log.LogWarning("touch queue overflow; cancelling active touches");
+                            }
+                        }
+                        else if (_touchOverflowSuppressor.TryRecover(out _, out var recovered))
+                        {
+                            _log.LogInformation("touch queue overflow recovered (suppressed {Count})", recovered);
+                        }
                         break;
                     case HelperStartCapture start:
                         lock (_lock)
@@ -366,6 +396,7 @@ public sealed class SecureDesktopHelper
             if (_cancelTouches)
             {
                 _cancelTouches = false;
+                if (fingersDown) _log.LogInformation("helper cancelling active touches");
                 touch?.CancelAll();
                 fingersDown = false;
             }

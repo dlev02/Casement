@@ -90,6 +90,7 @@ public sealed class HostSessionCore
     private IInputSink? _input;
     private DateTimeOffset? _textSettleUntil;
     private readonly Queue<IMessage> _deferredInput = new();
+    private readonly RepeatSuppressor _touchBlockSuppressor = new();
     private bool _deferredHasPointerButton;
     private readonly ITimer _settleTimer;
     private bool _settleArmed;
@@ -190,7 +191,7 @@ public sealed class HostSessionCore
         }
         catch (Exception error)
         {
-            _log.LogError("session error: {Error}", error.Message);
+            _log.LogError("session error: {Error}", DiagnosticLog.SafeError(error));
         }
         await TeardownAsync().ConfigureAwait(false);
     }
@@ -261,19 +262,21 @@ public sealed class HostSessionCore
                 var token = _listener.AttachTokens.Issue(this, Peer);
                 State = SessionState.FilesOnly;
                 ConnectedAt = _env.Time.GetUtcNow();
-                await _connection.SendAsync(admission.Accept(SessionKind.FilesOnly, token, null)).ConfigureAwait(false);
-                _log.LogInformation("files-only session for {Client}", hello.ClientName);
+                var filesCaps = admission.Accept(SessionKind.FilesOnly, token, null);
+                await _connection.SendAsync(filesCaps).ConfigureAwait(false);
+                _log.LogInformation("files-only session authenticated ({Capabilities})", DiagnosticLog.CapabilitiesSummary(filesCaps.Capabilities, "filesOnly"));
                 return true;
             case SessionKind.InputOnly:
                 State = SessionState.InputOnly;
                 ConnectedAt = _env.Time.GetUtcNow();
                 _input = new MomentumInputSink(_env.CreateInputSink(), _env.Time, work => _queue.Post(work));
-                await _connection.SendAsync(admission.Accept(SessionKind.InputOnly, null, null)).ConfigureAwait(false);
+                var inputCaps = admission.Accept(SessionKind.InputOnly, null, null);
+                await _connection.SendAsync(inputCaps).ConfigureAwait(false);
                 StartMonitoring();
                 StartClipboardWatch();
                 _ = _supervisor.StatusChanged(_env.Status.Current.IsDisplayAsleep);
                 SendStatus(force: true);
-                _log.LogInformation("input-only session for {Client}", hello.ClientName);
+                _log.LogInformation("input-only session authenticated ({Capabilities})", DiagnosticLog.CapabilitiesSummary(inputCaps.Capabilities, "inputOnly"));
                 return true;
             default:
                 await _listener.ScreenAdmission.WaitAsync(deadline).ConfigureAwait(false);
@@ -305,8 +308,9 @@ public sealed class HostSessionCore
         var sessionToken = _clientTakesFiles ? _listener.AttachTokens.Issue(this, Peer) : null;
         State = SessionState.Streaming;
         ConnectedAt = _env.Time.GetUtcNow();
-        await _connection.SendAsync(admission.Accept(SessionKind.Screen, sessionToken, displays)).ConfigureAwait(false);
-        _log.LogInformation("client authenticated: {Client}", hello.ClientName);
+        var screenResult = admission.Accept(SessionKind.Screen, sessionToken, displays);
+        await _connection.SendAsync(screenResult).ConfigureAwait(false);
+        _log.LogInformation("client authenticated ({Capabilities})", DiagnosticLog.CapabilitiesSummary(screenResult.Capabilities, "screen"));
         // A curtain left up by a session that ended: this one takes it on and can lower it.
         if (admission.ClientKnowsCurtain && _env.Curtain?.Adopt(Id, _connection.Post) == true)
             _connection.Post(new CurtainStatus { IsUp = true });
@@ -344,7 +348,7 @@ public sealed class HostSessionCore
         }
         catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            _log.LogDebug("whois failed: {Error}", error.Message);
+            _log.LogDebug("whois failed: {Error}", DiagnosticLog.SafeError(error));
         }
     }
 
@@ -369,7 +373,7 @@ public sealed class HostSessionCore
                 case UndecodableMessage bad:
                     if (bad.MessageKind == MessageKind.TouchEvent && State == SessionState.Streaming)
                         await _queue.RunAsync(() => HandleAsync(new TouchEvent { Contacts = [] })).ConfigureAwait(false);
-                    if (undecodable++ < 5) _log.LogError("dropping a {Kind} that didn't decode: {Error}", bad.MessageKind, bad.Error.Message);
+                    if (undecodable++ < 5) _log.LogError("dropping a {Kind} that didn't decode: {Error}", bad.MessageKind, DiagnosticLog.SafeError(bad.Error));
                     continue;
                 case PointerEvent move when PointerMoveCoalescer.IsCoalescable(move.Action):
                     PointerEvent? flushed;
@@ -407,7 +411,7 @@ public sealed class HostSessionCore
                         if (pending is DisconnectMessage) _saidGoodbye = true;
                     return;
                 }
-                _log.LogError("handling {Kind} failed: {Error}", message.Kind, error.Message);
+                _log.LogError("handling {Kind} failed: {Error}", message.Kind, DiagnosticLog.SafeError(error));
             }
         }
     }
@@ -592,8 +596,24 @@ public sealed class HostSessionCore
     private void InjectTouch(TouchEvent touch)
     {
         var lifting = touch.Contacts.All(c => c.Phase is TouchPhase.Up or TouchPhase.Cancel);
-        if (AdmitsInput(lifting)) _input?.Touch(touch);
-        else _input?.Touch(new TouchEvent { Contacts = [] }); // a blocked mixed frame may contain lifts
+        if (AdmitsInput(lifting))
+        {
+            if (_touchBlockSuppressor.TryRecover(out var prev, out var suppressed))
+                _log.LogInformation("touch input admitted again (was {Reason}, suppressed {Count})", prev, suppressed);
+            _input?.Touch(touch);
+        }
+        else
+        {
+            var reason = _lastStatus?.IsSecureInputActive == true ? "secureInput" : "displayAsleep";
+            if (_touchBlockSuppressor.ShouldLog(reason, _env.Time.GetUtcNow().ToUnixTimeMilliseconds(), out var suppressed))
+            {
+                if (suppressed > 0)
+                    _log.LogInformation("touch event blocked and cancelled ({Reason}, suppressed {Count})", reason, suppressed);
+                else
+                    _log.LogInformation("touch event blocked and cancelled ({Reason})", reason);
+            }
+            _input?.Touch(new TouchEvent { Contacts = [] }); // a blocked mixed frame may contain lifts
+        }
     }
 
     private void HandleWindowOptions(WindowOptions options)
@@ -648,6 +668,11 @@ public sealed class HostSessionCore
 
     private void ClearDeferredInput()
     {
+        if (_deferredInput.Count > 0)
+        {
+            var droppedTouches = _deferredInput.Count(m => m is TouchEvent);
+            _log.LogInformation("cleared {Count} deferred input event(s) ({Touches} touch)", _deferredInput.Count, droppedTouches);
+        }
         _deferredInput.Clear();
         _deferredHasPointerButton = false;
         _textSettleUntil = null;
@@ -663,6 +688,11 @@ public sealed class HostSessionCore
         _settleArmed = false;
         if (State is not (SessionState.Streaming or SessionState.InputOnly))
         {
+            if (_deferredInput.Count > 0)
+            {
+                var droppedTouches = _deferredInput.Count(m => m is TouchEvent);
+                _log.LogInformation("dropped {Count} deferred input event(s) after session left streaming ({Touches} touch)", _deferredInput.Count, droppedTouches);
+            }
             _deferredInput.Clear();
             _deferredHasPointerButton = false;
             _textSettleUntil = null;
@@ -726,7 +756,7 @@ public sealed class HostSessionCore
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            _log.LogError("the curtain failed: {Error}", error.Message);
+            _log.LogError("the curtain failed: {Error}", DiagnosticLog.SafeError(error));
             problem = $"Casement Host couldn't black out this {HostNoun}'s screen.";
         }
         _log.LogInformation("curtain request {Enabled}: {Result}", enabled, problem ?? "done");
@@ -849,7 +879,7 @@ public sealed class HostSessionCore
                 {
                     // Advertised but refused on this capture's GPU (another adapter has the HEVC
                     // encoder, or the driver turned the settings down): H.264 still gets a picture.
-                    _log.LogWarning("{Codec} encoder unavailable ({Reason}); streaming H.264", codec, error.Message);
+                    _log.LogWarning("{Codec} encoder unavailable ({Error}); streaming H.264", codec, DiagnosticLog.SafeError(error));
                     codec = VideoCodec.H264;
                     encoder = _env.Encoders.Create(capture, new VideoEncoderSettings(codec, width, height, fps, adaptive.BitrateKbps, adaptive.MaxQP));
                 }
@@ -1182,7 +1212,7 @@ public sealed class HostSessionCore
         }
         catch (Exception error)
         {
-            _log.LogError("stopping {Type} failed: {Error}", disposable.GetType().Name, error.Message);
+            _log.LogError("stopping {Type} failed: {Error}", disposable.GetType().Name, DiagnosticLog.SafeError(error));
         }
     }
 
@@ -1318,7 +1348,7 @@ public sealed class HostSessionCore
             await encoder.DisposeAsync().ConfigureAwait(false);
             if (error is OperationCanceledException) return; // the session ended meanwhile
             if (error is not AudioUnavailableException) throw;
-            _log.LogError("audio didn't start: {Reason}", error.Message);
+            _log.LogError("audio didn't start: {Error}", DiagnosticLog.SafeError(error));
             _connection.Post(AudioConfig.UnavailableBecause(error.Message));
             return;
         }
@@ -1401,7 +1431,7 @@ public sealed class HostSessionCore
                     }
                     catch (Exception error)
                     {
-                        _log.LogError("releasing input failed: {Error}", error.Message);
+                        _log.LogError("releasing input failed: {Error}", DiagnosticLog.SafeError(error));
                     }
                     _input = null;
                 }

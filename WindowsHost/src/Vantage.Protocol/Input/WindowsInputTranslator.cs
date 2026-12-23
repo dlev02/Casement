@@ -37,6 +37,7 @@ public sealed class WindowsInputTranslator : IInputSink
     private readonly HashSet<PointerButton> _heldButtons = [];
     private readonly Dictionary<PointerButton, List<ushort>> _impliedForButton = [];
     private readonly List<ushort> _impliedForTouch = [];
+    private readonly RepeatSuppressor _touchDropSuppressor = new();
     private bool _hasActiveTouches;
     private KeyModifiers _touchModifiers;
     private readonly List<InputAction> _batch = [];
@@ -293,11 +294,37 @@ public sealed class WindowsInputTranslator : IInputSink
     /// <inheritdoc />
     public void Touch(TouchEvent touchEvent)
     {
-        if (_display is null || _touchInjector is null) return;
-        if (!_touchInjector.IsAvailable || touchEvent.Contacts.Count is 0 or > TouchEvent.MaxContacts)
+        if (_display is null)
         {
+            LogTouchDrop("missingDisplay");
+            return;
+        }
+        if (_touchInjector is null)
+        {
+            LogTouchDrop("absentInjector");
+            return;
+        }
+        if (!_touchInjector.IsAvailable)
+        {
+            LogTouchDrop("deviceUnavailable");
             CancelTouches();
             return;
+        }
+        if (touchEvent.Contacts.Count == 0)
+        {
+            // Intentional empty-snapshot cancellation (not an error).
+            CancelTouches();
+            return;
+        }
+        if (touchEvent.Contacts.Count > TouchEvent.MaxContacts)
+        {
+            LogTouchDrop("tooManyContacts");
+            CancelTouches();
+            return;
+        }
+        if (_touchDropSuppressor.TryRecover(out var previousDrop, out var suppressedDrops))
+        {
+            _log.LogInformation("touch input accepted again (was {Reason}, suppressed {Count})", previousDrop, suppressedDrops);
         }
         var hasActive = false;
         Span<TouchPoint> points = stackalloc TouchPoint[touchEvent.Contacts.Count];
@@ -321,6 +348,15 @@ public sealed class WindowsInputTranslator : IInputSink
         }
         _hasActiveTouches = _touchInjector.SendTouch(points);
         if (!_hasActiveTouches) ReleaseTouchModifiers();
+    }
+
+    private void LogTouchDrop(string reason)
+    {
+        if (!_touchDropSuppressor.ShouldLog(reason, Environment.TickCount64, out var suppressed)) return;
+        if (suppressed > 0)
+            _log.LogWarning("touch event dropped ({Reason}, suppressed {Count})", reason, suppressed);
+        else
+            _log.LogWarning("touch event dropped ({Reason})", reason);
     }
 
     private void CancelTouches()

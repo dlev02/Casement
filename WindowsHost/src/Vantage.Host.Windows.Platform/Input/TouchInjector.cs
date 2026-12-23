@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using Vantage.Protocol.Host;
 using Vantage.Protocol.Input;
 using Vantage.Protocol.Messages;
 using Windows.Win32;
@@ -38,8 +39,9 @@ public sealed class WindowsTouchInjector : ITouchInjector
     private readonly Dictionary<byte, (int X, int Y)> _active = [];
     private HSYNTHETICPOINTERDEVICE _device;
     private readonly Timer? _refresh;
+    private readonly RepeatSuppressor _injectErrorSuppressor = new();
+    private readonly RepeatSuppressor _refreshErrorSuppressor = new();
     private bool _disposed;
-    private long _lastErrorLog;
 
     /// <summary>Creates a synthetic Windows touch device (up to 10 simultaneous fingers).</summary>
     /// <param name="logger">Input logs.</param>
@@ -55,14 +57,16 @@ public sealed class WindowsTouchInjector : ITouchInjector
             POINTER_INPUT_TYPE.PT_TOUCH,
             MaxContacts,
             POINTER_FEEDBACK_MODE.POINTER_FEEDBACK_DEFAULT);
+        var refreshPolicy = refreshesItself ? "selfTimer" : "helperThread";
         if (_device.IsNull)
         {
-            _log.LogWarning("CreateSyntheticPointerDevice(PT_TOUCH) failed (error {Error}); native Windows touch disabled",
-                            Marshal.GetLastPInvokeError());
+            _log.LogWarning("CreateSyntheticPointerDevice(PT_TOUCH) failed (error {Error}); native Windows touch disabled (refresh={Policy}, intervalMs={Interval})",
+                            Marshal.GetLastPInvokeError(), refreshPolicy, (int)RefreshInterval.TotalMilliseconds);
         }
         else
         {
-            _log.LogInformation("synthetic Windows touch device ready (up to {Max} contacts)", MaxContacts);
+            _log.LogInformation("synthetic Windows touch device ready (up to {Max} contacts, refresh={Policy}, intervalMs={Interval})",
+                                MaxContacts, refreshPolicy, (int)RefreshInterval.TotalMilliseconds);
         }
     }
 
@@ -102,7 +106,18 @@ public sealed class WindowsTouchInjector : ITouchInjector
         {
             if (_disposed || _device.IsNull || _active.Count == 0) return;
             Span<TouchPoint> plan = stackalloc TouchPoint[(int)MaxContacts];
-            SendLocked(plan[..Resting(_active, plan)]);
+            if (SendLocked(plan[..Resting(_active, plan)], isRefresh: true))
+            {
+                if (_refreshErrorSuppressor.TryRecover(out var prev, out var suppressed))
+                    _log.LogInformation("touch refresh recovered (was {Reason}, suppressed {Count})", prev, suppressed);
+            }
+            else if (_refreshErrorSuppressor.ShouldLog("refreshFailed", Environment.TickCount64, out var suppressed))
+            {
+                if (suppressed > 0)
+                    _log.LogWarning("touch refresh failed (suppressed {Count})", suppressed);
+                else
+                    _log.LogWarning("touch refresh failed");
+            }
             if (_active.Count == 0) _refresh?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
     }
@@ -156,7 +171,7 @@ public sealed class WindowsTouchInjector : ITouchInjector
         return count;
     }
 
-    private bool SendLocked(ReadOnlySpan<TouchPoint> plan)
+    private bool SendLocked(ReadOnlySpan<TouchPoint> plan, bool isRefresh = false)
     {
         if (plan.IsEmpty) return true;
         var originX = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN);
@@ -179,7 +194,7 @@ public sealed class WindowsTouchInjector : ITouchInjector
         if (!InjectLocked(frame) && !InjectLocked(frame))
         {
             var fresh = _active.Count == 0;
-            ResetDeviceLocked();
+            ResetDeviceLocked(isRefresh ? "refreshFailed" : "injectFailed");
             if (!fresh || _device.IsNull || !InjectLocked(frame)) return false;
         }
         foreach (var c in plan)
@@ -207,19 +222,33 @@ public sealed class WindowsTouchInjector : ITouchInjector
         }
     }
 
-    private void ResetDeviceLocked()
+    private void ResetDeviceLocked(string reason)
     {
+        var activeCount = _active.Count;
         _active.Clear();
         if (!_device.IsNull)
         {
             PInvoke.DestroySyntheticPointerDevice(_device);
             _device = default;
         }
-        if (_disposed) return;
+        if (_disposed)
+        {
+            _log.LogInformation("touch device reset skipped while disposed (reason={Reason}, activeContacts={Active})", reason, activeCount);
+            return;
+        }
         _device = PInvoke.CreateSyntheticPointerDevice(
             POINTER_INPUT_TYPE.PT_TOUCH,
             MaxContacts,
             POINTER_FEEDBACK_MODE.POINTER_FEEDBACK_DEFAULT);
+        if (_device.IsNull)
+        {
+            _log.LogWarning("touch device reset failed (reason={Reason}, activeContacts={Active}, error={Error})",
+                            reason, activeCount, Marshal.GetLastPInvokeError());
+        }
+        else
+        {
+            _log.LogInformation("touch device recreated (reason={Reason}, activeContacts={Active})", reason, activeCount);
+        }
     }
 
     private unsafe bool InjectLocked(ReadOnlySpan<POINTER_TYPE_INFO> frame)
@@ -227,20 +256,33 @@ public sealed class WindowsTouchInjector : ITouchInjector
         fixed (POINTER_TYPE_INFO* ptr = frame)
         {
             if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length))
+            {
+                if (_injectErrorSuppressor.TryRecover(out var prev, out var suppressed))
+                    _log.LogInformation("InjectSyntheticPointerInput recovered (was {Reason}, suppressed {Count})", prev, suppressed);
                 return true;
-            if (Marshal.GetLastPInvokeError() == ErrorNotReady)
+            }
+            var error = Marshal.GetLastPInvokeError();
+            if (error == ErrorNotReady)
             {
                 // Two reports within 0.1 ms (a move just after a refresh): the same one again is taken.
                 var since = Stopwatch.GetTimestamp();
                 while (Stopwatch.GetElapsedTime(since) < TimeSpan.FromMilliseconds(0.2)) Thread.SpinWait(20);
-                if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length)) return true;
+                if (PInvoke.InjectSyntheticPointerInput(_device, ptr, (uint)frame.Length))
+                {
+                    if (_injectErrorSuppressor.TryRecover(out var prev, out var suppressed))
+                        _log.LogInformation("InjectSyntheticPointerInput recovered (was {Reason}, suppressed {Count})", prev, suppressed);
+                    return true;
+                }
+                error = Marshal.GetLastPInvokeError();
             }
-            var now = Environment.TickCount64;
-            if (now - _lastErrorLog > 1000)
+            if (_injectErrorSuppressor.ShouldLog(error.ToString(), Environment.TickCount64, out var suppressedCount))
             {
-                _lastErrorLog = now;
-                _log.LogWarning("InjectSyntheticPointerInput failed (error {Error}) for {Count} contact(s)",
-                                Marshal.GetLastPInvokeError(), frame.Length);
+                if (suppressedCount > 0)
+                    _log.LogWarning("InjectSyntheticPointerInput failed (error {Error}, contacts {Count}, suppressed {Suppressed})",
+                                    error, frame.Length, suppressedCount);
+                else
+                    _log.LogWarning("InjectSyntheticPointerInput failed (error {Error}, contacts {Count})",
+                                    error, frame.Length);
             }
             return false;
         }
