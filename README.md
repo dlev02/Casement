@@ -94,7 +94,7 @@
 </p>
 
 <details>
-  <summary>More screenshots (iPhone session, iPad with Windows, Covers picker, iPhone Duo open flat)</summary>
+  <summary>More screenshots (iPhone session, iPad with Windows, Covers picker, iPhone Duo open flat &amp; desk setup)</summary>
   <br>
   <table>
     <tr>
@@ -114,6 +114,11 @@
       <td align="center">iPhone Duo (open flat)</td>
     </tr>
   </table>
+  <p align="center">
+    <img src="docs/images/iphone-duo-desk-setup.png" width="680" alt="Casement on an unfolded iPhone Duo on a stand with a compact Mac keyboard and wireless mouse">
+    <br>
+    <sub>iPhone Duo on a stand with a compact keyboard and mouse</sub>
+  </p>
 </details>
 
 <br>
