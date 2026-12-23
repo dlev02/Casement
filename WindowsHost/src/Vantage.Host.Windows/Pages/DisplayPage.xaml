@@ -14,7 +14,6 @@
                 </tk:SettingsCard.HeaderIcon>
             </tk:SettingsCard>
             <tk:SettingsCard
-                Description="Everything goes back when the device disconnects."
                 Header="Let devices fit this PC's display to their screen">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE740;" />

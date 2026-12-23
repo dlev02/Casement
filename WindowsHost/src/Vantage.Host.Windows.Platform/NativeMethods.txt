@@ -159,6 +159,7 @@ IsIconic
 GetWindow
 GetWindowLongW
 GetClassNameW
+GetWindowRect
 GetWindowPlacement
 SetWindowPlacement
 MonitorFromWindow

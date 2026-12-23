@@ -172,6 +172,11 @@ public class VirtualDisplayTests
         var before = driver.Calls.Count;
         Assert.Equal(DisplayFitResult.Failed, fitter.Fit(owner, s_monitor, View(1210, 834, 2)));
         Assert.Equal(["restore", "remove 2420x1668", "restore"], driver.Calls.Skip(before));
+        time.Advance(TimeSpan.FromMilliseconds(300));
+        Assert.Equal(["restore"], driver.Calls.Skip(before + 3));
+        time.Advance(TimeSpan.FromMilliseconds(300));
+        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(["restore", "restore"], driver.Calls.Skip(before + 3));
         fitter.Dispose();
     }
 

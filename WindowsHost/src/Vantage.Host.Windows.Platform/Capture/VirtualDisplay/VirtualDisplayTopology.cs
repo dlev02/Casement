@@ -72,7 +72,8 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
         }
         else if (!layout.ShowOnly(target))
         {
-            log.LogWarning("couldn't confirm virtual-only mode; PC monitors may still be on");
+            log.LogWarning("couldn't confirm virtual-only mode; falling back to the extended desktop");
+            if (!MakeMain(target)) return false;
         }
         gdiName = FindSource(target) ?? gdiName;
         if (DisplayScales.Read(gdiName) is { } now && now.Percent != Math.Min(spec.ScalePercent, now.MaximumPercent)
@@ -202,7 +203,7 @@ public sealed unsafe class VirtualDisplayTopology(ILogger log) : IVirtualDisplay
             AccessDenied = result == (int)WIN32_ERROR.ERROR_ACCESS_DENIED;
             if (AccessDenied) return false;
             if (Restored()) return true;
-            if (afterRemoval) log.LogWarning("couldn't verify the original monitor layout after removal ({Error})", result);
+            if (afterRemoval) log.LogDebug("monitor layout still pending after removal ({Error})", result);
             else log.LogDebug("monitor layout pending virtual display removal ({Error})", result);
             return false;
         }

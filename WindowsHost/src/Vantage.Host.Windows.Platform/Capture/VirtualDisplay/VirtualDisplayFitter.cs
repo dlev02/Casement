@@ -46,12 +46,18 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     private readonly Func<bool>? _exclusive;
     private IDisplayLayout? _layout;
     private ITimer? _restoreRetry;
+    private int _restoreAttempts;
     internal VirtualDisplayWindowMover? WindowMover { get; init; }
 
     internal void OnForeground(nint window)
     {
         if (!_lock.TryEnter()) return; // the next desktop poll will try again
-        try { WindowMover?.Foreground(window); }
+        try
+        {
+            if (WindowMover is not { } mover || _hold is not { } hold) return;
+            if (mover.NeedsTarget) mover.MoveTo(_topology.FindSource(hold.Target));
+            else mover.Foreground(window);
+        }
         finally { _lock.Exit(); }
     }
 
@@ -146,7 +152,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                 }
                 _log.LogInformation("the virtual display for {Spec} is no longer active; replacing it", spec);
                 // Never snapshot a partially restored desktop as the replacement's baseline.
-                if (!ReleaseLocked(same)) return DisplayFitResult.Failed;
+                if (!ReleaseLocked(same, replacing: true)) return DisplayFitResult.Failed;
             }
 
             // Snapshot before Add changes the topology. Keep the original across rotations.
@@ -157,7 +163,8 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
                 layout = _topology.Snapshot();
                 if (layout is null) _log.LogWarning("no monitor layout to restore; leaving PC monitors on");
             }
-            else if (_hold is null) WindowMover?.Begin();
+            // Even a validated exclusive switch can fail. Capture before Add in either mode.
+            if (_hold is null) WindowMover?.Begin();
             if (Show(driver, spec, layout) is not { } target)
             {
                 if (_hold is not null) return DisplayFitResult.Unchanged; // the display it has stays
@@ -171,7 +178,7 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
             if (_hold is { } previous && previous.Spec.MonitorId != spec.MonitorId) RemoveLocked(driver, previous);
             _hold = new Hold(owner, spec, target);
             // Removing the old target invalidates monitor handles. Refit on the final desktop.
-            if (layout is null) WindowMover?.MoveTo(_topology.FindSource(target));
+            WindowMover?.MoveTo(_topology.FindSource(target));
             return DisplayFitResult.Changed;
         }
     }
@@ -278,13 +285,13 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
         return target;
     }
 
-    private bool ReleaseLocked(Hold hold)
+    private bool ReleaseLocked(Hold hold, bool replacing = false)
     {
         var restored = _layout?.Restore(afterRemoval: false) ?? true;
         if (_driver is { } driver) RemoveLocked(driver, hold);
-        WindowMover?.Restore();
         if (!restored) restored = RetryRestore(_layout);
         else _layout = null;
+        if (!replacing || !restored) WindowMover?.Restore();
         _hold = null;
         _pinger?.Dispose();
         _pinger = null;
@@ -299,18 +306,22 @@ public sealed class VirtualDisplayFitter : IDisplayFitter, IDisposable
     }
 
     // If the secure desktop denied access, remove the virtual monitor anyway so Windows
-    // can wake local displays. Retry only while denied, never over a subsequent fit.
+    // can wake local displays. Other failures get two more checks for a slow link.
     private bool RetryRestore(IDisplayLayout? pending)
     {
         lock (_lock)
         {
             if (_layout is null || _layout != pending) return false;
             var restored = _layout.Restore(afterRemoval: true);
-            if (!restored && _layout.AccessDenied)
+            if (!restored && (_layout.AccessDenied || ++_restoreAttempts <= 2))
             {
-                _restoreRetry ??= _time.CreateTimer(_ => RetryRestore(pending), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+                var delay = _layout.AccessDenied ? TimeSpan.FromSeconds(2) : TimeSpan.FromMilliseconds(300);
+                _restoreRetry ??= _time.CreateTimer(_ => RetryRestore(pending), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _restoreRetry.Change(delay, Timeout.InfiniteTimeSpan);
                 return false;
             }
+            if (!restored) _log.LogWarning("couldn't verify the original monitor layout after removal and retries");
+            _restoreAttempts = 0;
             _layout = null;
             _restoreRetry?.Dispose();
             _restoreRetry = null;

@@ -19,24 +19,45 @@ internal sealed unsafe class VirtualDisplayWindowMover
     private MonitorEntry? _target;
     private HWND _foreground;
     private bool _active;
+    private long? _restoredAt;
+    internal bool NeedsTarget { get; private set; }
 
     // Record workspace coordinates before Add can move the primary origin or the taskbar.
     public void Begin()
     {
+        if (_active) return; // replacing a displaced virtual monitor
         _active = true;
         _monitors = DisplayEnumerator.Enumerate();
+        // A new owner can arrive while asynchronous placements are still queued.
+        var recent = _restoredAt is { } at && Environment.TickCount64 - at < 1000;
+        _restoredAt = null;
+        if (!recent) _original.Clear();
         foreach (var window in Windows())
-            if (Read(window) is { } saved) _original[window] = saved;
+        {
+            if (Read(window) is not { } saved) continue;
+            if (_original.TryGetValue(window, out var prior) && prior.Process == saved.Process && prior.Thread == saved.Thread) continue;
+            _original[window] = saved;
+        }
     }
 
     public void MoveTo(string? source)
     {
         if (!_active) return;
-        _monitors = DisplayEnumerator.Enumerate();
-        _target = _monitors.FirstOrDefault(m => m.Info.IsVirtual && m.GdiName == source);
+        NeedsTarget = true;
+        var monitors = DisplayEnumerator.Enumerate();
+        if (monitors.FirstOrDefault(m => m.Info.IsVirtual && m.GdiName == source) is not { } target) return;
+        NeedsTarget = false;
         _foreground = default;
-        if (_target is null) return;
-        // Bottom to top so the foreground maximized window is placed last.
+        if (monitors.Count == 1)
+        {
+            // Windows owns migration in exclusive mode. Keep only placements we already changed.
+            _target = null;
+            if (_moved.Count == 0) _original.Clear();
+            return;
+        }
+        _monitors = monitors;
+        _target = target;
+        // Owners precede their dialogs in reverse Z order.
         foreach (var window in Windows().AsEnumerable().Reverse()) Move(window);
     }
 
@@ -44,41 +65,44 @@ internal sealed unsafe class VirtualDisplayWindowMover
     public void Foreground(nint handle)
     {
         if (_target is null || _foreground == (HWND)handle) return;
+        _foreground = default;
         var window = (HWND)handle;
-        if (PInvoke.IsIconic(window)) return;
-        _foreground = window;
-        if (_moved.Contains(window)) return;
-        // A display change can invalidate every HMONITOR. Refresh only for a new
-        // foreground window outside the streamed monitor, never on every poll.
+        if (PInvoke.IsIconic(window) || _moved.Contains(window)) return;
         var monitor = PInvoke.MonitorFromWindow(window, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL);
         if ((nint)monitor == _target.Monitor) return;
-        var source = _target.GdiName;
-        _monitors = DisplayEnumerator.Enumerate();
-        _target = _monitors.FirstOrDefault(m => m.Info.IsVirtual && m.GdiName == source);
-        Move(window);
+        // A transient lookup failure must not disable foreground handling for the session.
+        var monitors = DisplayEnumerator.Enumerate();
+        if (monitors.FirstOrDefault(m => m.Info.IsVirtual && m.GdiName == _target.GdiName) is not { } target) return;
+        _monitors = monitors;
+        _target = target;
+        if (Move(window)) _foreground = window;
     }
 
-    private void Move(HWND window)
+    private bool Move(HWND window)
     {
-        if (_target is not { } target || Read(window) is not { } current) return;
+        if (_target is not { } target || Read(window) is not { } current) return false;
+        var owner = PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER);
+        if (!owner.IsNull && PInvoke.IsWindowVisible(owner) && !_moved.Contains(owner) &&
+            (nint)PInvoke.MonitorFromWindow(owner, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL) != target.Monitor) return false;
         // Windows can already have moved a tracked window during rotation. Fit it
         // to the new shape without replacing the original physical placement.
-        if (current.Monitor == target.GdiName && !_moved.Contains(window)) return;
+        if (current.Monitor == target.GdiName && !_moved.Contains(window)) return true;
         if (!_original.TryGetValue(window, out var saved) || saved.Process != current.Process || saved.Thread != current.Thread)
         {
-            // A new window on the outgoing virtual monitor has no physical placement to restore.
             saved = current;
             if (_monitors.Any(m => !m.Info.IsVirtual && m.GdiName == current.Monitor)) _original[window] = saved;
         }
         var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-        if (!PInvoke.GetMonitorInfo((HMONITOR)target.Monitor, ref info)) return;
+        if (!PInvoke.GetMonitorInfo((HMONITOR)target.Monitor, ref info)) return false;
         var placement = current.Placement;
         // Non-tool WINDOWPLACEMENT coordinates already exclude top/left app bars.
         var work = new Rectangle(info.rcMonitor.left, info.rcMonitor.top, info.rcWork.Width, info.rcWork.Height);
-        if (work.Width <= 0 || work.Height <= 0) return;
+        if (work.Width <= 0 || work.Height <= 0) return false;
         placement.rcNormalPosition = Fit(saved.Placement.rcNormalPosition, saved.Origin, work, target.Info.Scale / saved.Scale);
         placement.ptMaxPosition = new Point(-1, -1);
+        // A refusal from an eligible elevated window should not trigger another move every poll.
         if (Place(window, placement) && _original.ContainsKey(window)) _moved.Add(window);
+        return true;
     }
 
     internal static Rectangle Fit(Rectangle rect, Point origin, Rectangle work, double scale)
@@ -116,8 +140,10 @@ internal sealed unsafe class VirtualDisplayWindowMover
                 Place(window, placement);
             }
         }
-        _original.Clear();
+        foreach (var window in _original.Keys.Where(w => !_moved.Contains(w)).ToArray()) _original.Remove(window);
+        _restoredAt = Environment.TickCount64;
         _moved.Clear();
+        NeedsTarget = false;
         _monitors = [];
         _target = null;
         _active = false;
@@ -128,21 +154,29 @@ internal sealed unsafe class VirtualDisplayWindowMover
         // Post across input queues, including to unresponsive apps. UIPI can refuse either operation.
         placement.flags |= WINDOWPLACEMENT_FLAGS.WPF_ASYNCWINDOWPLACEMENT;
         var maximize = placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED;
+        if (PInvoke.IsIconic(window))
+        {
+            // Update the restore rectangle without opening an app minimized during the session.
+            var minimized = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
+            if (!PInvoke.GetWindowPlacement(window, ref minimized)) return false;
+            minimized.showCmd = SHOW_WINDOW_CMD.SW_SHOWMINIMIZED;
+            minimized.rcNormalPosition = placement.rcNormalPosition;
+            minimized.flags = WINDOWPLACEMENT_FLAGS.WPF_ASYNCWINDOWPLACEMENT;
+            if (maximize) minimized.flags |= WINDOWPLACEMENT_FLAGS.WPF_RESTORETOMAXIMIZED;
+            return PInvoke.SetWindowPlacement(window, in minimized);
+        }
+        // The first request crosses monitors and can trigger WM_DPICHANGED. Reapply
+        // the exact rectangle on the destination queue after the app has rescaled.
         placement.showCmd = SHOW_WINDOW_CMD.SW_SHOWNOACTIVATE;
         if (!PInvoke.SetWindowPlacement(window, in placement)) return false;
-        if (maximize)
-        {
-            // A still-maximized window can keep its old monitor when only its restore rect changes.
-            placement.showCmd = SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED;
-            PInvoke.SetWindowPlacement(window, in placement);
-        }
+        if (maximize) placement.showCmd = SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED;
+        PInvoke.SetWindowPlacement(window, in placement);
         return true;
     }
 
     private Saved? Read(HWND window)
     {
-        if (!PInvoke.IsWindowVisible(window) || PInvoke.IsIconic(window) ||
-            !PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER).IsNull) return null;
+        if (!PInvoke.IsWindowVisible(window) || PInvoke.IsIconic(window)) return null;
         uint pid;
         var thread = PInvoke.GetWindowThreadProcessId(window, &pid);
         if (thread == 0 || pid == Environment.ProcessId ||
@@ -161,7 +195,36 @@ internal sealed unsafe class VirtualDisplayWindowMover
         var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
         if (monitor is null || !PInvoke.GetWindowPlacement(window, ref placement) ||
             placement.showCmd is not (SHOW_WINDOW_CMD.SW_SHOWNORMAL or SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED)) return null;
+        // Snapped windows report their pre-snap normal rect. Preserve the visible tile,
+        // converting screen pixels to the workspace coordinates used by WINDOWPLACEMENT.
+        if (placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWNORMAL && Arranged.Check != null &&
+            Arranged.Check(window) && PInvoke.GetWindowRect(window, out var rect))
+        {
+            var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+            if (PInvoke.GetMonitorInfo(handle, ref info))
+            {
+                Rectangle tile = rect;
+                tile.Offset(info.rcMonitor.left - info.rcWork.left, info.rcMonitor.top - info.rcWork.top);
+                placement.rcNormalPosition = tile;
+            }
+        }
         return new Saved(pid, thread, monitor.GdiName, new Point((int)monitor.Info.OriginX, (int)monitor.Info.OriginY), monitor.Info.Scale, placement);
+    }
+
+    private static class Arranged
+    {
+        // Optional user32 export. NativeLibrary.TryGetExport uses GetProcAddress on Windows.
+        internal static readonly delegate* unmanaged[Stdcall]<HWND, BOOL> Check;
+
+        static Arranged()
+        {
+            fixed (char* name = "user32.dll")
+            {
+                var module = PInvoke.GetModuleHandle(name);
+                if (!module.IsNull && NativeLibrary.TryGetExport((nint)module, "IsWindowArranged", out var proc))
+                    Check = (delegate* unmanaged[Stdcall]<HWND, BOOL>)proc;
+            }
+        }
     }
 
     private static bool Cloaked(HWND window)

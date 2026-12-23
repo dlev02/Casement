@@ -486,25 +486,35 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   GDI source, even if another monitor became primary. A missing held target retries capture.
   No driver or a refused initial fit falls back to the monitor's own modes.
 
-  **Extended mode** (default) keeps PC monitors on. Before Add, `VirtualDisplayWindowMover`
-  records visible app windows' workspace placements, monitor names, origins and scales in memory.
-  After making the virtual monitor primary and scaling it, the host fits normal rectangles to its
-  work area at the new DPI. Maximized windows get a normal placement first, then maximize again.
-  Cross-queue requests use `WPF_ASYNCWINDOWPLACEMENT`. Elevated apps may refuse them. Owned,
-  tool, no-activate, shell, unframed overlay, cloaked and host windows are skipped. Minimized apps
-  stay minimized. The existing 500 ms desktop poll checks a newly foregrounded window, including
-  one restored from the taskbar, without installing hooks or repeatedly pulling back moved windows.
-  Rotation keeps the original placements. After removal, the host replays them for surviving
-  visible windows on the same desktop whose process, thread and source monitor still match.
-  A crash loses these placements. Check maximized Chromium windows, mixed DPI and rotation on Windows.
+  **Extended mode** (default) keeps PC monitors on. Before Add in either mode,
+  `VirtualDisplayWindowMover` records visible app windows' workspace placements, monitor names,
+  origins and scales in memory. Snapped windows use their visible tile in workspace coordinates
+  when user32 exports `IsWindowArranged`. This preserves geometry, not Windows snap groups.
+  After scaling, the host fits normal rectangles to the virtual work area. It posts the placement
+  twice with `WPF_ASYNCWINDOWPLACEMENT` so the second request reapplies the intended rectangle
+  after a cross-monitor DPI change, or maximizes on the destination. Windows minimized during
+  the session stay minimized on return, with their original restore rectangle.
+
+  A hidden owner doesn't exclude an app. Visible dialogs follow their owners. Tool, no-activate,
+  shell, cloaked and host windows are skipped. Borderless full-screen windows without a caption
+  or resize frame (some F11 browsers and games) stay on the PC. Elevated apps may refuse moves.
+  The existing 500 ms desktop poll checks newly foregrounded windows, including apps restored
+  from the taskbar, and retries transient monitor or window lookup misses.
+  Rotation and replacement keep original placements. After removal, the host replays them for
+  surviving visible windows on the same desktop whose process, thread and source monitor still
+  match. A handoff within one second reuses those records while queued moves finish. A crash
+  loses them. Check snapped, maximized and minimized windows at mixed DPI on Windows.
 
   **Turn off PC monitors while using the virtual display** (opt-in, read on a new fit) leaves
   window migration to Windows. Snapshot and validate active paths and modes before Add. Set the
   virtual mode, apply only its path at the origin in one topology change (skip extended MakeMain),
-  then scale the resulting source. With no usable snapshot the PC monitors stay on.
+  then scale the resulting source. Discard unused window placements when it is the only monitor.
+  If the snapshot or switch fails, make the virtual display primary in extended mode and move
+  windows when the PC monitors remain active.
   Rotation retains the original snapshot. Try a strict restore before removal. On failure (including
   error 31), remove the virtual monitor and check for automatic restoration for up to 300 ms before
-  one `SDC_ALLOW_CHANGES` fallback. Check target identities, rotation, resolution, position and
+  an `SDC_ALLOW_CHANGES` fallback. Two further attempts, spaced 300 ms apart, each check
+  for automatic recovery first. Check target identities, rotation, resolution, position and
   reported refresh within 0.5 Hz. Access denied retries every two seconds and on reconnect.
   Stop a replacement fit if the original layout remains unverified.
 
