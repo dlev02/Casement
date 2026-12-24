@@ -16,10 +16,10 @@ The Mac version of Casement can connect to Casement Host on the same Mac at its 
 WHAT CASEMENT DOES AND DOESN'T DO
 - It mirrors the whole desktop of a computer the user owns and has set up. It isn't a mirror of specific software or a cloud service, has no store or catalog, and never browses, sells, or launches software.
 - No in-app purchases, subscriptions, ads, analytics, tracking, or accounts. It's free and open source (GPL-3.0).
-- Camera is used only to scan Casement Host's pairing QR code in Add Computer. Microphone and Speech Recognition are used only for dictation after the user taps the microphone. Local Network is used to reach the user's computers. Face ID, Touch ID, or Optic ID is used only for the optional app lock and saved password confirmation.
-- Add from Tailscale is optional (uses a read-only API key the user creates in Tailscale's console and keeps in the Keychain). Add Manually and pairing QR codes work without it.
-- Type Password and Log In with Screen Sharing type the user's saved Mac password through macOS's built-in Screen Sharing on the user's own Mac (port 5900), for the lock screen and password fields.
-- Encryption: uses only Apple's CryptoKit and CommonCrypto, for device authentication, integrity checks, and end-to-end encryption on local and VPN connections outside Tailscale.
+- Camera scans Casement Host's pairing QR code. Microphone/Speech Recognition power dictation and Live Mic (manual or optional Auto-Start). Photos add-only saves a pinned Mac app icon on request. Background audio keeps Picture in Picture alive across app switches and stops on App Lock. Local Network reaches the user's computers. Face ID/Touch ID/Optic ID protect App Lock and saved passwords. The Apple Watch app relays Wake/Unlock/Lock/Sleep via iPhone.
+- Add from Tailscale is optional (read-only API key stored in Keychain). Add Manually and QR codes work without it.
+- Type Password and Log In with Screen Sharing type the user's saved Mac password via macOS Screen Sharing (port 5900).
+- Encryption: Apple's CryptoKit and CommonCrypto only (auth, integrity, and E2EE on local/VPN connections).
 
 LINKS
 Source code: https://github.com/dlev02/Casement
