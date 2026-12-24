@@ -1,0 +1,19 @@
+Casement 1.7 (24): iPhone, iPad, Mac, and Apple Vision Pro
+
+Pairs with Casement Host 1.25 for Mac and Windows: https://github.com/dlev02/Casement/releases/tag/host-1.25
+
+NEW SINCE BUILD 22/23
+- App Mode, Mini Dock & Prompt Loupe (iPhone & iPad): pin Mac apps from the Apps rail or session panel to launch them full-screen from the mini Dock above your computers, Home Screen widgets, or Shortcuts. Prompt Loupe auto-zooms into Mac password and permission prompts (Settings > Controls), and Zoom to Area zooms anywhere from the session panel.
+- Faster 120 Hz encoding, connections & streaming: Mac 120 Hz HEVC encoding keeps up smoothly (thanks to @jainnam-1993, #85), paired connections start video a round trip sooner, reconnects recover much faster after brief drops or network switches, and Windows Host 1.25 runs clicks and typing on a dedicated input lane without extra keyframe stalls.
+- 14 more iPad keyboard shortcuts: hardware keyboards now forward ⌘B, ⌘F, ⌘I, ⌘U, and ten more shortcuts to your computer (thanks to @jainnam-1993, #84).
+- Windows Host 1.25 upgrades: fitted virtual displays stay active across setup and rotations, automatically bring open app windows onto the fitted screen and restore them on disconnect, and add an opt-in Turn off PC monitors while using the virtual display toggle (Display settings). Native Touch adds resting-finger touch-and-hold menus (#76) and administrator-window/UAC support via Casement Host Service (#77).
+- Fixes & polish: taps work immediately after closing Dictate (@Jingyan-Hsu, #80); Picture in Picture returns cleanly to full screen and stays floating across Control Center when started manually (@jainnam-1993, #81); accurate Mac colors on macOS 26 (@jainnam-1993, #82); stopped Mac Universal Clipboard echo (@jainnam-1993, #83); Live Mic refreshes after Mac unlock and keeps mute on automatic restarts; Skydive ⌘Space works even when only Skydive Helper is running; Apple Watch connects cleanly right on open; Japanese partial IME conversions fixed (#57); iPhone Duo tabletop keyboard, outer-display width, and trackpad click haptics; and richer privacy-safe diagnostic logs.
+
+WHAT TO TEST
+1. Update Casement Host to 1.25 on your Mac and/or PC.
+2. On Mac: test App Mode from the mini Dock, Prompt Loupe on a password/permission dialog, 120 Hz scrolling/colors, Skydive ⌘Space with Raycast installed, and Live Mic across lock/unlock.
+3. On iPhone/iPad: open Dictate, send or cancel, and tap immediately where the panel was; start Picture in Picture manually and open Control Center; test ⌘B/⌘F/⌘I/⌘U on an iPad hardware keyboard.
+4. On Windows PC: test connecting with a virtual display (open/snapped/maximized windows moving onto the fitted screen and returning on disconnect), optional Turn off PC monitors toggle, touch-and-hold menus, and touch in elevated apps with Casement Host Service enabled.
+5. Check reconnect speed after briefly toggling Wi-Fi or switching networks, and review Settings > What's New.
+
+Report anything broken from Settings > Report a Problem.
