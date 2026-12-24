@@ -5,7 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Adds a pinned Mac app to the Home Screen or iPad Dock with its own icon, through the
-/// "Open Mac App" action in Shortcuts. Each step holds the button that does it.
+/// "Open Pinned App" action in Shortcuts. Each step holds the button that does it.
 struct AddAppToHomeScreenSheet: View {
     let pin: PinnedMacApp
     /// Asks the connected computer for the full-size icon; false when it can't be asked.
@@ -72,7 +72,7 @@ struct AddAppToHomeScreenSheet: View {
     private var steps: some View {
         VStack(alignment: .leading, spacing: 16) {
             step(1, "Save the icon") { saveButton }
-            step(2, "In Shortcuts, add “Open Mac App” and choose \(pin.appName)") {
+            step(2, "In Shortcuts, add “Open Pinned App” and choose \(pin.appName)") {
                 Button {
                     if let url = URL(string: "shortcuts://create-shortcut") { UIApplication.shared.open(url) }
                 } label: {

@@ -55,7 +55,7 @@ struct VantageShortcuts: AppShortcutsProvider {
                 "Open \(\.$target) in \(.applicationName)",
                 "Open \(\.$target) with \(.applicationName)",
             ],
-            shortTitle: "Open Mac App",
+            shortTitle: "Open Pinned App",
             systemImageName: "app.fill"
         )
         #endif

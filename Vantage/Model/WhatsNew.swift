@@ -91,7 +91,7 @@ nonisolated enum WhatsNewCatalog {
 
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(
-            id: "1.7-24", version: "1.7", dateLabel: "December 2026",
+            id: "1.7-25", version: "1.7", dateLabel: "December 2026",
             title: "App Mode, Picture in Picture, Live Mic & Faster 120 Hz",
             subtitle: "Pin Mac apps to a mini Dock, keep sessions floating in Picture in Picture, stream Live Mic, control computers from Apple Watch, and enjoy faster 120 Hz streaming and reconnects. Pairs best with Casement Host 1.25 on Mac and Windows.",
             sections: [

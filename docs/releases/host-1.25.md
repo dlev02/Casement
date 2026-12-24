@@ -1,6 +1,6 @@
 # Casement Host 1.25 for Mac and Windows
 
-Host 1.25 brings faster **120 Hz Mac encoding** and accurate **macOS 26 colors**, eliminates **Universal Clipboard echo**, adds **one-round-trip-faster video startup** on paired devices, and delivers a major **Windows Host** upgrade covering **virtual display window relocation**, an opt-in **virtual-only monitor toggle**, **resting-finger touch-and-hold menus**, **touch in administrator windows**, and a **dedicated low-latency input lane**. Pairs with **Casement 1.7 (build 24)** on iPhone, iPad, Mac, and Apple Vision Pro.
+Host 1.25 brings faster **120 Hz Mac encoding** and accurate **macOS 26 colors**, eliminates **Universal Clipboard echo**, adds **one-round-trip-faster video startup** on paired devices, and delivers a major **Windows Host** upgrade covering **virtual display window relocation**, an opt-in **virtual-only monitor toggle**, **resting-finger touch-and-hold menus**, **touch in administrator windows**, and a **dedicated low-latency input lane**. Pairs with **Casement 1.7 (build 25)** on iPhone, iPad, Mac, and Apple Vision Pro.
 
 ## Which file do I need?
 
