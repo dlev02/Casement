@@ -25,6 +25,7 @@ no host dictation engines and exposes no saved-password action.
   both hosts (`HostSession`, the Windows host's `InputLane`) also enforce a short settle window (`60 ms` after
   typed text, `150 ms` after pasted text) before injecting a following key down so a HID Return
   cannot overtake CGEvent Unicode text or arrive before an Electron/Chromium app commits a paste.
+  The Mac host also holds typed text `60 ms` after a key, for the same reason the other way round (#57).
   A tap on the live words stops listening and opens them for
   editing (also an Edit accessibility action). **Mute** is Pause/Resume as one button where Drew
   drew it: `mic.fill` with a red ring that follows the level while listening (none with Reduce

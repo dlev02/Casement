@@ -17,6 +17,16 @@ the grant and target after any Accessibility call that can block.
   (`SoftwareKeyboardBuffer`, `SoftwareKeyboardBufferTests`) so multistage IME composition
   (Japanese, Chinese, Korean, dead keys) and third-party keyboards compose locally and forward
   committed text once confirmed while Backspace still reaches the computer on an empty buffer.
+  Edits go out once per main-thread turn as their net change (`emit`,
+  `SoftwareKeyboardBuffer.endTurn`). A third-party keyboard may type its kana as plain text and convert
+  by deleting them and inserting the candidate in one go; on a custom `UITextInput` view (not a
+  `UITextView`) UIKit then plays each delete as "select two characters, delete, type the first one
+  back", and the last one takes the sentinel and types *it* back. Sent as they came, those calls
+  typed a real space and mixed Backspaces with text (#57, Simeji's 「き 今日」). A returning sentinel
+  is dropped (`sentinelOwed`, only in the turn that deleted it), and a character deleted and typed
+  back is never sent: the computer's caret may have moved to another field since. Known gap: the sentinel is in
+  `documentContextBeforeInput`, so a keyboard that deletes that many characters sends one Backspace too
+  many, and one that types the whole context back types a space.
 - **Input routing** (`RemoteInteractionView`): finger and Pencil gestures go through gesture
   recognizers restricted by `allowedTouchTypes`; trackpad/mouse input goes through
   `touchesBegan/Moved/Ended`, diffing `UIEvent.buttonMask` so right- and middle-button drags work.
@@ -570,7 +580,11 @@ the grant and target after any Accessibility call that can block.
   so the click lands there and macOS applies no acceleration. That avoids the absolute-HID question
   entirely (whether an absolute device maps to one display or all of them; untested here, this Mac
   had one display). Reports go out synchronously through the device's `IOHIDUserDevice`
-  (`IOHIDUserDeviceHandleReportWithTimeStamp`), so they keep their order with the CGEvents. **What
+  (`IOHIDUserDeviceHandleReportWithTimeStamp`), but **a CGEvent posted right behind one can reach the
+  app first**: on macOS 26 text overtook a Backspace sent before it, most often on a busy Mac (#57), so
+  `HostSession` waits 60 ms between a key and typed text, either way round
+  (`keySettleDeadline`, `textSettleDeadline`). A client on the same Mac has no virtual HID and never
+  shows it: test over a non-loopback address. **What
   stays on CGEvents**: scrolling (phases and momentum), the Pencil (pressure, tilt, proximity),
   Unicode text (`typeText`, dictation, emoji), Fn on its own (no page-7 usage), every event until
   the devices are ready, and everything for a client on this same Mac (`makeInputSink`'s

@@ -19,6 +19,12 @@ nonisolated struct SoftwareKeyboardBuffer {
     private(set) var text: String = Self.sentinel
     private(set) var selectedRange = NSRange(location: Self.sentinelLength, length: 0)
     private(set) var markedRange: NSRange?
+    /// The selection asked for reached back over the sentinel (`setSelectedRange` keeps it out).
+    private var selectionCoversSentinel = false
+    /// Text was deleted together with the sentinel, which UIKit is about to type back.
+    private var sentinelOwed = false
+    /// The committed text when this turn began: what the computer has before its caret.
+    private var sentText = ""
 
     var utf16Length: Int { text.utf16.count }
     var hasText: Bool { true }
@@ -31,6 +37,7 @@ nonisolated struct SoftwareKeyboardBuffer {
 
     mutating func setSelectedRange(_ range: NSRange) {
         let clamped = clampRange(range)
+        selectionCoversSentinel = clamped.location < Self.sentinelLength && clamped.upperBound > Self.sentinelLength
         let loc = max(Self.sentinelLength, clamped.location)
         let end = max(loc, clamped.upperBound)
         selectedRange = NSRange(location: loc, length: end - loc)
@@ -75,6 +82,10 @@ nonisolated struct SoftwareKeyboardBuffer {
     }
 
     mutating func insertText(_ inserted: String) -> [Action] {
+        if sentinelOwed {
+            sentinelOwed = false
+            if inserted == Self.sentinel { return [] }
+        }
         if let marked = markedRange {
             markedRange = nil
             text = (text as NSString).replacingCharacters(in: marked, with: inserted)
@@ -105,6 +116,8 @@ nonisolated struct SoftwareKeyboardBuffer {
     }
 
     mutating func deleteBackward() -> [Action] {
+        sentinelOwed = selectionCoversSentinel
+        selectionCoversSentinel = false
         if let marked = markedRange {
             if selectedRange.length > 0, selectedRange.location >= marked.location,
                selectedRange.upperBound <= marked.upperBound {
@@ -225,10 +238,54 @@ nonisolated struct SoftwareKeyboardBuffer {
         return actions
     }
 
+    /// Ends one main-thread turn of edits and returns what they come to. When a third-party keyboard
+    /// deletes its kana and inserts the candidate in one go, UIKit plays each delete on a custom text
+    /// view as "delete two characters, type the first one back". Only the characters really gone and
+    /// the new text travel: a character typed back is never touched on the computer, where the caret
+    /// may have moved to another field since. UIKit types the sentinel back in the turn it deleted
+    /// it, so a space in a later turn is the person's own.
+    mutating func endTurn(_ actions: [Action]) -> [Action] {
+        var result: [Action] = []
+        var typed = ""
+        func flush() {
+            // Backspaces so far took the end of `sentText`; what `typed` puts back of it stays put.
+            let erased = sentText.suffix(result.count)
+            if erased.count == result.count, result.allSatisfy({ $0 == .key(Self.backspaceKeyCode) }) {
+                let kept = zip(erased, typed).prefix { $0 == $1 }.count
+                result.removeLast(kept)
+                typed.removeFirst(kept)
+            }
+            if !typed.isEmpty { result.append(.text(typed)) }
+            typed = ""
+        }
+        for action in actions {
+            switch action {
+            case .text(let text):
+                typed += text
+            case .key(Self.backspaceKeyCode) where !typed.isEmpty:
+                typed.removeLast()
+            case .key:
+                flush()
+                result.append(action)
+            }
+        }
+        flush()
+        startTurn()
+        return result
+    }
+
+    private mutating func startTurn() {
+        selectionCoversSentinel = false
+        sentinelOwed = false
+        let end = markedRange?.location ?? utf16Length
+        sentText = (text as NSString).substring(with: NSRange(location: Self.sentinelLength, length: end - Self.sentinelLength))
+    }
+
     mutating func reset() {
         text = Self.sentinel
         selectedRange = NSRange(location: Self.sentinelLength, length: 0)
         markedRange = nil
+        startTurn()
     }
 
     // MARK: Helpers

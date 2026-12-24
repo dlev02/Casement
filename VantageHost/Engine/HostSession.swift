@@ -186,6 +186,9 @@ actor HostSession {
     /// When the next key press may go out after a `textInput`: typed text travels on CGEvents while
     /// keys can travel on Virtual HID, and pasted text triggers an async ⌘V read in Electron apps.
     private var textSettleDeadline: ContinuousClock.Instant?
+    /// When typed text may go out after a key, for the same reason: text posted right behind a
+    /// Virtual HID Backspace reaches the app first, and the Backspace then deletes the new text.
+    private var keySettleDeadline: ContinuousClock.Instant?
     static let typeTextSettleDelay: Duration = .milliseconds(60)
     static let pasteSettleDelay: Duration = .milliseconds(150)
     /// The device or Mac ended this session deliberately (`.disconnect`, Disconnect in the menu,
@@ -562,6 +565,7 @@ actor HostSession {
                 }
                 if admitsInput(isRelease: !event.isDown) {
                     injector?.handle(event)
+                    keySettleDeadline = now + Self.typeTextSettleDelay
                     if event.mayMoveFocus, usesWindowAssist {
                         env.windows?.keyPressed(ObjectIdentifier(self), checkFocus: true)
                     }
@@ -625,6 +629,13 @@ actor HostSession {
                     await clipboard.paste(input.text) { injector.pressPaste() }
                     textSettleDeadline = now + Self.pasteSettleDelay
                 } else {
+                    if let deadline = keySettleDeadline {
+                        keySettleDeadline = nil
+                        if deadline > now {
+                            try? await env.clock.sleep(for: deadline - now)
+                            guard state == .streaming else { return }
+                        }
+                    }
                     injector.typeText(input.text)
                     textSettleDeadline = now + Self.typeTextSettleDelay
                 }
