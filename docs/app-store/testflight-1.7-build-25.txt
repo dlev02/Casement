@@ -1,4 +1,4 @@
-Casement 1.7 (24): iPhone, iPad, Mac, and Apple Vision Pro
+Casement 1.7 (25): iPhone, iPad, Mac, and Apple Vision Pro
 
 Pairs with Casement Host 1.25 for Mac and Windows: https://github.com/dlev02/Casement/releases/tag/host-1.25
 

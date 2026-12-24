@@ -3,7 +3,7 @@ import Foundation
 
 /// A pinned Mac app as Siri, Shortcuts, and widget configuration see it.
 struct PinnedMacAppEntity: AppEntity {
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Pinned Mac App")
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Pinned App")
     static let defaultQuery = PinnedMacAppQuery()
 
     let id: UUID

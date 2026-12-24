@@ -19,7 +19,7 @@ struct PinnedAppWidget: Widget {
 
 struct SelectPinnedAppIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose Pinned App"
-    static let description = IntentDescription("Which pinned Mac app the small widget opens.")
+    static let description = IntentDescription("Which pinned app the small widget opens.")
 
     @Parameter(title: "Pinned App")
     var app: PinnedMacAppEntity?
