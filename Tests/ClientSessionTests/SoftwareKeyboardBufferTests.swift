@@ -3,6 +3,60 @@ import Testing
 @testable import VantageClientLogic
 
 struct SoftwareKeyboardBufferTests {
+    private static let backspace = SoftwareKeyboardBuffer.Action.key(SoftwareKeyboardBuffer.backspaceKeyCode)
+
+    /// What UIKit calls on `RemoteKeyboardView` when a third-party keyboard (Simeji) that types its
+    /// kana as plain text deletes them and inserts the candidate at once, recorded from a keyboard
+    /// extension on iOS 27.2: each delete takes two characters and types the first back, and the
+    /// last one takes the sentinel, or the character before the kana, with it. #57 got 「き 今日」
+    /// from this. A character typed back must not travel: the Mac's caret may be in another field.
+    @Test(arguments: ["", "は"]) func thirdPartyKeyboardConversionReplacesOnlyTheKana(before: String) {
+        var buffer = SoftwareKeyboardBuffer()
+        _ = buffer.endTurn(buffer.insertText(before))
+        for kana in ["き", "ょ", "う", "は"] {
+            #expect(buffer.endTurn(buffer.insertText(kana)) == [.text(kana)])
+        }
+
+        var turn: [SoftwareKeyboardBuffer.Action] = []
+        let first = before.isEmpty ? SoftwareKeyboardBuffer.sentinel : before
+        for (location, restored) in [(3, "う"), (2, "ょ"), (1, "き"), (0, first)] {
+            buffer.setSelectedRange(NSRange(location: before.utf16.count + location, length: 2))
+            turn += buffer.deleteBackward()
+            turn += buffer.insertText(restored)
+        }
+        turn += buffer.insertText("今日は")
+
+        #expect(buffer.endTurn(turn) == Array(repeating: Self.backspace, count: 4) + [.text("今日は")])
+        #expect(buffer.text(in: NSRange(location: 0, length: buffer.utf16Length)) == " \(before)今日は")
+    }
+
+    /// A space typed after deleting everything is the person's own, not the sentinel coming back.
+    @Test func spaceTypedAfterDeletingEverythingIsSent() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.endTurn(buffer.insertText("ab")) == [.text("ab")])
+        buffer.setSelectedRange(NSRange(location: 0, length: 3))
+        #expect(buffer.endTurn(buffer.deleteBackward()) == [Self.backspace, Self.backspace])
+        #expect(buffer.endTurn(buffer.insertText(" ")) == [.text(" ")])
+    }
+
+    /// A mark typed onto a sent character and deleted in the same turn takes that character with it.
+    @Test func deletingAMarkTypedOntoASentCharacterDeletesBoth() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.endTurn(buffer.insertText("👍")) == [.text("👍")])
+        #expect(buffer.endTurn(buffer.insertText("🏽") + buffer.deleteBackward()) == [Self.backspace])
+        #expect(buffer.utf16Length == SoftwareKeyboardBuffer.sentinelLength)
+        #expect(buffer.endTurn(buffer.insertText("👍")) == [.text("👍")])
+        #expect(buffer.endTurn(buffer.insertText("🏽")) == [.text("🏽")])
+    }
+
+    /// Backspaces past what the buffer knows, and other keys, travel as they came.
+    @Test func endTurnKeepsPlainDeletesAndReturnInOrder() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.endTurn(buffer.deleteBackward() + buffer.deleteBackward()) == [Self.backspace, Self.backspace])
+        let enter = SoftwareKeyboardBuffer.Action.key(SoftwareKeyboardBuffer.returnKeyCode)
+        #expect(buffer.endTurn([.text("a"), enter, Self.backspace, .text("b")]) == [.text("a"), enter, Self.backspace, .text("b")])
+    }
+
     @Test func conversionAcrossCommittedAndMarkedKanaPreservesTheLastClause() {
         var buffer = SoftwareKeyboardBuffer()
         #expect(buffer.insertText("き") == [.text("き")])

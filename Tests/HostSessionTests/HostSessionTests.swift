@@ -1008,6 +1008,35 @@ extension HostSessionTests {
         await connection.close()
     }
 
+    /// The other way round (#57): a third-party Japanese keyboard deletes its kana and types the
+    /// candidate at once, and text posted right behind a HID Backspace overtook it.
+    @Test func textAfterAKeyWaitsForTheKeyToLand() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(makeInputSink: { _, _ in sink })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x33, isDown: true, modifiers: [])))
+        try await connection.send(.keyEvent(KeyEvent(keyCode: 0x33, isDown: false, modifiers: [])))
+        try await connection.send(.textInput(TextInput(text: "今日は")))
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while sink.recorded.count < 3, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let log = sink.recorded
+        guard log.count == 3, case .key(_, let releasedAt) = log[1], case .text("今日は", let typedAt) = log[2] else {
+            Issue.record("unexpected injection order: \(log)")
+            await connection.close()
+            return
+        }
+        #expect(typedAt - releasedAt >= HostSession.typeTextSettleDelay - .milliseconds(15))
+        await connection.close()
+    }
+
     /// Fast-path inline handling of pointer moves, scrolls, and pings must preserve strict wire
     /// FIFO ordering relative to clicks, releases, keys, and control messages.
     @Test func fastPathInputPreservesStrictFIFOOrderWithClicksAndKeys() async throws {

@@ -19,6 +19,12 @@ nonisolated struct SoftwareKeyboardBuffer {
     private(set) var text: String = Self.sentinel
     private(set) var selectedRange = NSRange(location: Self.sentinelLength, length: 0)
     private(set) var markedRange: NSRange?
+    /// The selection asked for reached back over the sentinel (`setSelectedRange` keeps it out).
+    private var selectionCoversSentinel = false
+    /// Text was deleted together with the sentinel, which UIKit is about to type back.
+    private var sentinelOwed = false
+    /// The committed text when this turn began: what the computer has before its caret.
+    private var sentText = ""
 
     var utf16Length: Int { text.utf16.count }
     var hasText: Bool { true }
@@ -31,6 +37,7 @@ nonisolated struct SoftwareKeyboardBuffer {
 
     mutating func setSelectedRange(_ range: NSRange) {
         let clamped = clampRange(range)
+        selectionCoversSentinel = clamped.location < Self.sentinelLength && clamped.upperBound > Self.sentinelLength
         let loc = max(Self.sentinelLength, clamped.location)
         let end = max(loc, clamped.upperBound)
         selectedRange = NSRange(location: loc, length: end - loc)
@@ -69,18 +76,22 @@ nonisolated struct SoftwareKeyboardBuffer {
         markedRange = nil
         selectedRange = NSRange(location: marked.upperBound, length: 0)
         let actions = emitCommitted(committed)
-        if committed.contains("\n") || committed.contains("\r") { reset() }
+        if committed.contains("\n") || committed.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
 
     mutating func insertText(_ inserted: String) -> [Action] {
+        if sentinelOwed {
+            sentinelOwed = false
+            if inserted == Self.sentinel { return [] }
+        }
         if let marked = markedRange {
             markedRange = nil
             text = (text as NSString).replacingCharacters(in: marked, with: inserted)
             selectedRange = NSRange(location: marked.location + inserted.utf16.count, length: 0)
             let actions = emitCommitted(inserted)
-            if inserted.contains("\n") || inserted.contains("\r") { reset() }
+            if inserted.contains("\n") || inserted.contains("\r") { clear() }
             else { trimCommittedTail() }
             return actions
         }
@@ -93,18 +104,20 @@ nonisolated struct SoftwareKeyboardBuffer {
         }
         if inserted == "\n" || inserted == "\r" {
             actions.append(.key(Self.returnKeyCode))
-            reset()
+            clear()
             return actions
         }
         text = (text as NSString).replacingCharacters(in: target, with: inserted)
         selectedRange = NSRange(location: target.location + inserted.utf16.count, length: 0)
         actions.append(contentsOf: emitCommitted(inserted))
-        if inserted.contains("\n") || inserted.contains("\r") { reset() }
+        if inserted.contains("\n") || inserted.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
 
     mutating func deleteBackward() -> [Action] {
+        sentinelOwed = selectionCoversSentinel
+        selectionCoversSentinel = false
         if let marked = markedRange {
             if selectedRange.length > 0, selectedRange.location >= marked.location,
                selectedRange.upperBound <= marked.upperBound {
@@ -170,7 +183,7 @@ nonisolated struct SoftwareKeyboardBuffer {
                 markedRange = nil
                 selectedRange = NSRange(location: target.location + newLen, length: 0)
                 actions.append(contentsOf: emitCommitted(replacement))
-                if replacement.contains("\n") || replacement.contains("\r") { reset() }
+                if replacement.contains("\n") || replacement.contains("\r") { clear() }
                 else { trimCommittedTail() }
                 return actions
             }
@@ -208,7 +221,7 @@ nonisolated struct SoftwareKeyboardBuffer {
             markedRange = nil
             selectedRange = NSRange(location: target.location + newLen, length: 0)
             let actions = emitCommitted(replacement)
-            if replacement.contains("\n") || replacement.contains("\r") { reset() }
+            if replacement.contains("\n") || replacement.contains("\r") { clear() }
             else { trimCommittedTail() }
             return actions
         }
@@ -220,15 +233,76 @@ nonisolated struct SoftwareKeyboardBuffer {
         text = (text as NSString).replacingCharacters(in: target, with: replacement)
         selectedRange = NSRange(location: target.location + newLen, length: 0)
         let actions = diffActions(replacing: removed + trailing, with: replacement + trailing)
-        if replacement.contains("\n") || replacement.contains("\r") { reset() }
+        if replacement.contains("\n") || replacement.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
 
+    /// Ends one main-thread turn of edits and returns what they come to. When a third-party keyboard
+    /// deletes its kana and inserts the candidate in one go, UIKit plays each delete on a custom text
+    /// view as "delete two characters, type the first one back". Only the characters really gone and
+    /// the new text travel: a character typed back is never touched on the computer, where the caret
+    /// may have moved to another field since. UIKit types the sentinel back in the turn it deleted
+    /// it, so a space in a later turn is the person's own.
+    mutating func endTurn(_ actions: [Action]) -> [Action] {
+        var result: [Action] = []
+        // The computer's text before its caret, played forward. Backspace takes a whole character
+        // there, so one deleted with a mark just typed onto it (👍 then 🏽) counts as sent text gone.
+        var before = sentText
+        var after = sentText
+        var beyondKnown = 0
+        func flush() {
+            var gone = Substring(before)
+            var new = Substring(after)
+            if beyondKnown == 0 {
+                if after.unicodeScalars.starts(with: before.unicodeScalars) {
+                    gone = ""
+                    new = Substring(after.unicodeScalars.dropFirst(before.unicodeScalars.count))
+                } else {
+                    let kept = zip(before, after).prefix { $0 == $1 }.count
+                    gone = gone.dropFirst(kept)
+                    new = new.dropFirst(kept)
+                }
+            }
+            result += repeatElement(.key(Self.backspaceKeyCode), count: gone.count + beyondKnown)
+            if !new.isEmpty { result.append(.text(String(new))) }
+            (before, after, beyondKnown) = ("", "", 0)
+        }
+        for action in actions {
+            switch action {
+            case .text(let text):
+                after += text
+            case .key(Self.backspaceKeyCode):
+                if after.isEmpty { beyondKnown += 1 } else { after.removeLast() }
+            case .key:
+                flush()
+                result.append(action)
+            }
+        }
+        flush()
+        startTurn()
+        return result
+    }
+
+    private mutating func startTurn() {
+        selectionCoversSentinel = false
+        sentinelOwed = false
+        let end = markedRange?.location ?? utf16Length
+        sentText = (text as NSString).substring(with: NSRange(location: Self.sentinelLength, length: end - Self.sentinelLength))
+    }
+
     mutating func reset() {
+        clear()
+        startTurn()
+    }
+
+    /// Return ends the line mid-turn; `sentText` stays, as `endTurn` still has to compare with it.
+    private mutating func clear() {
         text = Self.sentinel
         selectedRange = NSRange(location: Self.sentinelLength, length: 0)
         markedRange = nil
+        selectionCoversSentinel = false
+        sentinelOwed = false
     }
 
     // MARK: Helpers
