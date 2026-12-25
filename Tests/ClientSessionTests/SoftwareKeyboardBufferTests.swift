@@ -39,6 +39,16 @@ struct SoftwareKeyboardBufferTests {
         #expect(buffer.endTurn(buffer.insertText(" ")) == [.text(" ")])
     }
 
+    /// A mark typed onto a sent character and deleted in the same turn takes that character with it.
+    @Test func deletingAMarkTypedOntoASentCharacterDeletesBoth() {
+        var buffer = SoftwareKeyboardBuffer()
+        #expect(buffer.endTurn(buffer.insertText("👍")) == [.text("👍")])
+        #expect(buffer.endTurn(buffer.insertText("🏽") + buffer.deleteBackward()) == [Self.backspace])
+        #expect(buffer.utf16Length == SoftwareKeyboardBuffer.sentinelLength)
+        #expect(buffer.endTurn(buffer.insertText("👍")) == [.text("👍")])
+        #expect(buffer.endTurn(buffer.insertText("🏽")) == [.text("🏽")])
+    }
+
     /// Backspaces past what the buffer knows, and other keys, travel as they came.
     @Test func endTurnKeepsPlainDeletesAndReturnInOrder() {
         var buffer = SoftwareKeyboardBuffer()

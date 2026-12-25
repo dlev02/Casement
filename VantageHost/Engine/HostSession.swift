@@ -634,6 +634,8 @@ actor HostSession {
                         if deadline > now {
                             try? await env.clock.sleep(for: deadline - now)
                             guard state == .streaming else { return }
+                            // The window may have paused meanwhile, and typing would raise it.
+                            guard admitsInput(isRelease: false) else { break }
                         }
                     }
                     injector.typeText(input.text)

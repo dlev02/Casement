@@ -76,7 +76,7 @@ nonisolated struct SoftwareKeyboardBuffer {
         markedRange = nil
         selectedRange = NSRange(location: marked.upperBound, length: 0)
         let actions = emitCommitted(committed)
-        if committed.contains("\n") || committed.contains("\r") { reset() }
+        if committed.contains("\n") || committed.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
@@ -91,7 +91,7 @@ nonisolated struct SoftwareKeyboardBuffer {
             text = (text as NSString).replacingCharacters(in: marked, with: inserted)
             selectedRange = NSRange(location: marked.location + inserted.utf16.count, length: 0)
             let actions = emitCommitted(inserted)
-            if inserted.contains("\n") || inserted.contains("\r") { reset() }
+            if inserted.contains("\n") || inserted.contains("\r") { clear() }
             else { trimCommittedTail() }
             return actions
         }
@@ -104,13 +104,13 @@ nonisolated struct SoftwareKeyboardBuffer {
         }
         if inserted == "\n" || inserted == "\r" {
             actions.append(.key(Self.returnKeyCode))
-            reset()
+            clear()
             return actions
         }
         text = (text as NSString).replacingCharacters(in: target, with: inserted)
         selectedRange = NSRange(location: target.location + inserted.utf16.count, length: 0)
         actions.append(contentsOf: emitCommitted(inserted))
-        if inserted.contains("\n") || inserted.contains("\r") { reset() }
+        if inserted.contains("\n") || inserted.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
@@ -183,7 +183,7 @@ nonisolated struct SoftwareKeyboardBuffer {
                 markedRange = nil
                 selectedRange = NSRange(location: target.location + newLen, length: 0)
                 actions.append(contentsOf: emitCommitted(replacement))
-                if replacement.contains("\n") || replacement.contains("\r") { reset() }
+                if replacement.contains("\n") || replacement.contains("\r") { clear() }
                 else { trimCommittedTail() }
                 return actions
             }
@@ -221,7 +221,7 @@ nonisolated struct SoftwareKeyboardBuffer {
             markedRange = nil
             selectedRange = NSRange(location: target.location + newLen, length: 0)
             let actions = emitCommitted(replacement)
-            if replacement.contains("\n") || replacement.contains("\r") { reset() }
+            if replacement.contains("\n") || replacement.contains("\r") { clear() }
             else { trimCommittedTail() }
             return actions
         }
@@ -233,7 +233,7 @@ nonisolated struct SoftwareKeyboardBuffer {
         text = (text as NSString).replacingCharacters(in: target, with: replacement)
         selectedRange = NSRange(location: target.location + newLen, length: 0)
         let actions = diffActions(replacing: removed + trailing, with: replacement + trailing)
-        if replacement.contains("\n") || replacement.contains("\r") { reset() }
+        if replacement.contains("\n") || replacement.contains("\r") { clear() }
         else { trimCommittedTail() }
         return actions
     }
@@ -246,24 +246,34 @@ nonisolated struct SoftwareKeyboardBuffer {
     /// it, so a space in a later turn is the person's own.
     mutating func endTurn(_ actions: [Action]) -> [Action] {
         var result: [Action] = []
-        var typed = ""
+        // The computer's text before its caret, played forward. Backspace takes a whole character
+        // there, so one deleted with a mark just typed onto it (👍 then 🏽) counts as sent text gone.
+        var before = sentText
+        var after = sentText
+        var beyondKnown = 0
         func flush() {
-            // Backspaces so far took the end of `sentText`; what `typed` puts back of it stays put.
-            let erased = sentText.suffix(result.count)
-            if erased.count == result.count, result.allSatisfy({ $0 == .key(Self.backspaceKeyCode) }) {
-                let kept = zip(erased, typed).prefix { $0 == $1 }.count
-                result.removeLast(kept)
-                typed.removeFirst(kept)
+            var gone = Substring(before)
+            var new = Substring(after)
+            if beyondKnown == 0 {
+                if after.unicodeScalars.starts(with: before.unicodeScalars) {
+                    gone = ""
+                    new = Substring(after.unicodeScalars.dropFirst(before.unicodeScalars.count))
+                } else {
+                    let kept = zip(before, after).prefix { $0 == $1 }.count
+                    gone = gone.dropFirst(kept)
+                    new = new.dropFirst(kept)
+                }
             }
-            if !typed.isEmpty { result.append(.text(typed)) }
-            typed = ""
+            result += repeatElement(.key(Self.backspaceKeyCode), count: gone.count + beyondKnown)
+            if !new.isEmpty { result.append(.text(String(new))) }
+            (before, after, beyondKnown) = ("", "", 0)
         }
         for action in actions {
             switch action {
             case .text(let text):
-                typed += text
-            case .key(Self.backspaceKeyCode) where !typed.isEmpty:
-                typed.removeLast()
+                after += text
+            case .key(Self.backspaceKeyCode):
+                if after.isEmpty { beyondKnown += 1 } else { after.removeLast() }
             case .key:
                 flush()
                 result.append(action)
@@ -282,10 +292,17 @@ nonisolated struct SoftwareKeyboardBuffer {
     }
 
     mutating func reset() {
+        clear()
+        startTurn()
+    }
+
+    /// Return ends the line mid-turn; `sentText` stays, as `endTurn` still has to compare with it.
+    private mutating func clear() {
         text = Self.sentinel
         selectedRange = NSRange(location: Self.sentinelLength, length: 0)
         markedRange = nil
-        startTurn()
+        selectionCoversSentinel = false
+        sentinelOwed = false
     }
 
     // MARK: Helpers
