@@ -215,10 +215,12 @@ private let viewport = Viewport(widthPoints: 800, heightPoints: 600, scale: 2)
 
 // MARK: Tests
 
-@Suite(.timeLimit(.minutes(1)), .serialized)
+// Swift Testing uses the shortest inherited limit. Keep deadlines on the tests so the
+// 1,500-file queue can use its three minutes without extending any other test.
+@Suite(.serialized)
 struct FileTransferSessionTests {
     /// A 3 MiB file from the iPad to the Mac's folder and back to the iPad's Received folder.
-    @Test @MainActor func roundTripsThreeMebibytesBothWays() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func roundTripsThreeMebibytesBothWays() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let clientDir = try scratchDirectory("client"), sourceDir = try scratchDirectory("source")
@@ -266,7 +268,7 @@ struct FileTransferSessionTests {
         #expect(felt == [.success, .success], "and a file received")
     }
 
-    @Test @MainActor func refusedOfferShowsTheReason() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func refusedOfferShowsTheReason() async throws {
         let host = try await MockFileHost(maxIncomingBytes: 1 << 20)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -292,7 +294,7 @@ struct FileTransferSessionTests {
     /// A small file on a fast link is sent and settled before the engine's "started" and progress
     /// for it get through the event stream (the main thread was busy): arriving late, they must
     /// not put the finished row back in progress, where it stayed for good.
-    @Test @MainActor func lateEventsDontReviveAFinishedSend() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func lateEventsDontReviveAFinishedSend() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -315,7 +317,7 @@ struct FileTransferSessionTests {
 
     /// The same for a send waiting its turn (after a drop, before the channel is back): a late
     /// start would mark it moving, and the queue would never send it.
-    @Test @MainActor func lateStartLeavesAWaitingSendQueued() throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func lateStartLeavesAWaitingSendQueued() throws {
         let sourceDir = try scratchDirectory("source")
         defer { try? FileManager.default.removeItem(at: sourceDir) }
         let files = FileTransferController(receiveDirectory: try scratchDirectory("client"))
@@ -329,7 +331,7 @@ struct FileTransferSessionTests {
         #expect(files.transfers.first?.bytesDone == 0)
     }
 
-    @Test @MainActor func cancelMidTransferReachesTheMac() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func cancelMidTransferReachesTheMac() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -352,7 +354,7 @@ struct FileTransferSessionTests {
 
     /// The Mac claims a checksum that doesn't match: the iPad answers `fileResult.ok == false`
     /// and keeps nothing.
-    @Test @MainActor func badChecksumFromTheMacIsRefused() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func badChecksumFromTheMacIsRefused() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let clientDir = try scratchDirectory("client")
@@ -384,7 +386,7 @@ struct FileTransferSessionTests {
 
     /// The Mac drops the session mid-queue; the client reconnects both connections, and the
     /// queued file goes through on the new file channel.
-    @Test @MainActor func fileChannelComesBackWithTheSession() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func fileChannelComesBackWithTheSession() async throws {
         let host = try await MockFileHost(behaviour: .dropOnceAfterAttach)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -406,7 +408,7 @@ struct FileTransferSessionTests {
 
     /// The network drops mid-upload: the row pauses where it stopped, the session reconnects,
     /// and the same file carries on from the Mac's partial instead of starting over.
-    @Test @MainActor func interruptedUploadResumesWhereItStopped() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func interruptedUploadResumesWhereItStopped() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -445,7 +447,7 @@ struct FileTransferSessionTests {
 
     /// Disconnect mid-upload on a Mac that keeps files: the screen goes, the file carries on to
     /// the end on the same channel (never restarted), and the channel closes once idle.
-    @Test @MainActor func transferKeepsGoingAfterTheSessionEnds() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func transferKeepsGoingAfterTheSessionEnds() async throws {
         let host = try await MockFileHost(keepsFiles: true)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -477,7 +479,7 @@ struct FileTransferSessionTests {
 
     /// Send Files from the device list: no screen session at all. The iPad opens a files-only
     /// session that never asks for the screen, sends everything queued, and closes once idle.
-    @Test @MainActor func sendsFilesWithoutOpeningTheScreen() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func sendsFilesWithoutOpeningTheScreen() async throws {
         let host = try await MockFileHost(keepsFiles: true)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -501,7 +503,7 @@ struct FileTransferSessionTests {
 
     /// The file channel alone drops while the screen stays up: it comes back through a
     /// files-only session and the file resumes.
-    @Test @MainActor func droppedFileChannelComesBackWithoutTheScreen() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func droppedFileChannelComesBackWithoutTheScreen() async throws {
         let host = try await MockFileHost(keepsFiles: true)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -527,7 +529,7 @@ struct FileTransferSessionTests {
 
     /// A Mac from before files-only sessions: nothing is sent without a screen, and the files say
     /// why; the connection it answered is closed at once.
-    @Test @MainActor func olderMacExplainsItNeedsTheScreenForFiles() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func olderMacExplainsItNeedsTheScreenForFiles() async throws {
         let host = try await MockFileHost(keepsFiles: false)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -550,7 +552,7 @@ struct FileTransferSessionTests {
 
     /// Disconnect from an older Mac still takes the file channel down with the screen (and the
     /// session screen asks first, see `ScreenSessionModel.disconnect`).
-    @Test @MainActor func olderMacsFileChannelEndsWithTheSession() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func olderMacsFileChannelEndsWithTheSession() async throws {
         let host = try await MockFileHost(keepsFiles: false)
         defer { host.stop() }
         let files = FileTransferController(receiveDirectory: try scratchDirectory("client"))
@@ -565,7 +567,7 @@ struct FileTransferSessionTests {
     }
 
     /// A Mac that doesn't know this iPad yet: files-only sessions can't pair, so the files say how.
-    @Test @MainActor func filesOnlyNeedsAPairedMac() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func filesOnlyNeedsAPairedMac() async throws {
         let host = try await MockFileHost(keepsFiles: true, refusesFilesOnlyUnpaired: true)
         defer { host.stop() }
         let sourceDir = try scratchDirectory("source")
@@ -617,7 +619,7 @@ struct FileTransferSessionTests {
         #expect(late < early + 24 << 20, "memory stays flat along the queue (\(early >> 20) → \(late >> 20) MiB)")
     }
 
-    @Test @MainActor func olderHostNeverSeesAFileChannel() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func olderHostNeverSeesAFileChannel() async throws {
         let host = try await MockFileHost(offersFiles: false)
         defer { host.stop() }
         let files = FileTransferController(receiveDirectory: try scratchDirectory("client"))
@@ -632,7 +634,7 @@ struct FileTransferSessionTests {
     }
 
     /// A second connection with a made-up token (or a replayed one) is closed without joining.
-    @Test func forgedAndReplayedTokensAreRefused() async throws {
+    @Test(.timeLimit(.minutes(1))) func forgedAndReplayedTokensAreRefused() async throws {
         let host = try await MockFileHost()
         defer { host.stop() }
         let connection = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: host.port)!, using: VantageNetwork.bulkParameters())
@@ -648,7 +650,7 @@ struct FileTransferSessionTests {
 @MainActor struct SharedFileInboxTests {
     /// "Open in Vantage": the file is copied out (the original stays with its app) and waits for
     /// a session; one queued for a Mac that can't take files fails with the reason.
-    @Test func openedFilesAreCopiedAndQueued() throws {
+    @Test(.timeLimit(.minutes(1))) func openedFilesAreCopiedAndQueued() throws {
         let sourceDir = try scratchDirectory("shared")
         defer { try? FileManager.default.removeItem(at: sourceDir) }
         let original = try randomFile(bytes: 10_000, in: sourceDir, name: "From Mail.pdf")
@@ -674,7 +676,7 @@ struct FileTransferSessionTests {
 
     /// A file from a folder nobody shares from (the App Group container another app on the team
     /// can write to, the app's own Library) is never offered, and Don't Send removes the copy.
-    @Test func filesFromPrivateFoldersAreRefusedAndDeclinedOnesAreRemoved() throws {
+    @Test(.timeLimit(.minutes(1))) func filesFromPrivateFoldersAreRefusedAndDeclinedOnesAreRemoved() throws {
         let group = try scratchDirectory("group")
         let elsewhere = try scratchDirectory("shared")
         defer { try? FileManager.default.removeItem(at: group); try? FileManager.default.removeItem(at: elsewhere) }
@@ -694,7 +696,7 @@ struct FileTransferSessionTests {
 
     /// Picked Photos assets keep meaningful filenames (`IMG_4821.HEIC`), replace bare UUID temp
     /// names from PhotosUI with `Photo` / `Video`, and preserve original extensions.
-    @Test func photoTransferNamePreservesCleanNamesAndCleansUUIDs() {
+    @Test(.timeLimit(.minutes(1))) func photoTransferNamePreservesCleanNamesAndCleansUUIDs() {
         #expect(FileTransferController.photoTransferName(for: "IMG_4821.HEIC", types: [.heic], index: 1, total: 1) == "IMG_4821.HEIC")
         #expect(FileTransferController.photoTransferName(for: "F3A1B2C4-1234-5678-90AB-CDEF12345678.png", types: [.png], index: 1, total: 1) == "Photo.png")
         #expect(FileTransferController.photoTransferName(for: "F3A1B2C4-1234-5678-90AB-CDEF12345678.heic", types: [.heic], index: 2, total: 3) == "Photo 2.heic")
