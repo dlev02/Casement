@@ -384,7 +384,7 @@ struct RemoteSessionLayout: View {
                             .allowsHitTesting(false)
                     }
                     if model.liveMic.isActive {
-                        LiveMicPill(liveMic: model.liveMic)
+                        LiveMicPill(liveMic: model.liveMic, host: host)
                             .padding(.top, 12)
                             .transition(bannerTransition)
                     }

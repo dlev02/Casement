@@ -8,7 +8,6 @@ struct DictationSettingsTab: View {
     /// An engine's raw value, or empty for Automatic (`HostTranscriber.preferredEngineKey`).
     @AppStorage(HostTranscriber.preferredEngineKey) private var preferred = ""
     @State private var engines: [DictationEngineID]?
-    @AppStorage(VirtualMicManager.autoSwitchDefaultInputKey) private var switchesDefaultInput = false
     @State private var driver = CasementMicInstaller()
 
     private static let choices: [(DictationEngineID, String)] = [(.macWhisper, "MacWhisper"), (.parakeet, "Parakeet"), (.apple, "Apple Speech")]
@@ -96,14 +95,11 @@ struct DictationSettingsTab: View {
                     .foregroundStyle(.orange)
             }
 
-            Toggle("Switch Default Input While Connected", isOn: $switchesDefaultInput)
-                .onChange(of: switchesDefaultInput) { VirtualMicOutput.shared.monitor.settingChanged() }
+            LiveMicInputToggle()
         } header: {
             Text("Live Microphone (Casement Microphone)")
         } footer: {
-            Footer(switchesDefaultInput
-                   ? "While a device that can use Live Mic is connected, Casement Microphone is this Mac's default input. Casement Host puts the previous input back when the session ends, unless you pick another meanwhile."
-                   : "Select Casement Microphone in any app you want to use it with, or turn this on to make it this Mac's default input while a device is connected.")
+            Footer("Choose Casement Microphone in each app, or turn this on for all apps that use the default input. An app that keeps the input open can keep Live Mic on. Casement Host restores the previous input when you disconnect unless you choose another one.")
         }
     }
 
@@ -228,5 +224,20 @@ struct DictationSettingsTab: View {
             }
         }
         .labelStyle(.titleAndIcon)
+    }
+}
+
+/// Installing the driver and choosing the Mac's default input are separate decisions.
+struct LiveMicInputToggle: View {
+    @AppStorage(VirtualMicManager.autoSwitchDefaultInputKey) private var enabled = false
+
+    var body: some View {
+        Toggle("Switch Default Input While Connected", isOn: Binding(
+            get: { enabled },
+            set: { value in
+                enabled = value
+                VirtualMicOutput.shared.monitor.settingChanged()
+            }
+        ))
     }
 }

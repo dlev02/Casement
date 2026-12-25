@@ -158,11 +158,22 @@ struct SetupView: View {
                             .transition(.opacity)
                     }
                 }
-                section("Live Mic", footer: model.microphone.error) {
-                    StepRow(symbol: "mic", title: "Casement Microphone",
-                            subtitle: "Use your iPhone or iPad as this Mac's mic — optional",
-                            done: model.microphone.status?.isReady == true) {
-                        microphoneAction
+                let microphoneReady = model.microphone.status?.isReady == true
+                section(microphoneReady ? "Live Mic · Casement Microphone Ready" : "Live Mic",
+                        footer: model.microphone.error) {
+                    if microphoneReady {
+                        StepRow(symbol: "mic", title: "Switch Default Input While Connected",
+                                subtitle: "Leave off to choose Casement Microphone in each app.", done: false) {
+                            LiveMicInputToggle()
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .disabled(model.preview)
+                        }
+                    } else {
+                        StepRow(symbol: "mic", title: "Casement Microphone",
+                                subtitle: "Use your iPhone or iPad as this Mac's mic — optional", done: false) {
+                            microphoneAction
+                        }
                     }
                 }
             }
@@ -302,7 +313,7 @@ struct SetupView: View {
         } else {
             switch model.microphone.status {
             case .ready:
-                AllowedLabel(text: "Ready")
+                EmptyView()
             case .notInstalled:
                 Button("Install…") { model.microphone.confirming = .install(isUpdate: false) }
                     .buttonStyle(.glass)

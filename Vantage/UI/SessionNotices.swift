@@ -283,6 +283,12 @@ struct SessionHintNotice: View {
 /// streaming this device's microphone into Casement Microphone on the computer.
 struct LiveMicPill: View {
     @Bindable var liveMic: LiveMicController
+    let host: HostNoun
+    @State private var showingInputHelp = false
+
+    private var showRoutingHint: Bool {
+        !host.isWindows && liveMic.needsInputSelection && !liveMic.isMuted
+    }
 
     private var statusText: String {
         if liveMic.state == .starting { return "Starting Live Mic…" }
@@ -313,9 +319,28 @@ struct LiveMicPill: View {
                     .accessibilityHidden(true)
             }
 
-            Text(statusText)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
+            if showRoutingHint {
+                Button {
+                    showingInputHelp = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Live Mic")
+                            .font(.callout.weight(.medium))
+                        Label("No app listening", systemImage: "info.circle")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Live Mic. No Mac app is listening.")
+                .accessibilityHint("Shows how to select Casement Microphone.")
+                .accessibilityIdentifier("session.liveMic.inputHelp")
+            } else {
+                Text(statusText)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+            }
 
             Button {
                 liveMic.toggleMute()
@@ -349,7 +374,12 @@ struct LiveMicPill: View {
         .platformGlass(in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.liveMic.pill")
-        .announcing(liveMic.state == .live ? "Live Mic is active" : "Starting Live Mic")
+        .announcing(showRoutingHint ? "Live Mic. No Mac app is listening." : statusText)
+        .alert("Use Live Mic on the Mac", isPresented: $showingInputHelp) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Choose Casement Microphone as the app’s input. For apps that use the default input, open Casement Host → Settings → Dictation and turn on Switch Default Input While Connected. Then start dictation or recording again.")
+        }
     }
 }
 
