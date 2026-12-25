@@ -106,14 +106,7 @@ nonisolated final class VirtualMicMonitor: @unchecked Sendable {
         }
         wasReady = connected ? ready : nil
         guard !isHeld else { return }
-        let wanted = connected && UserDefaults.standard.bool(forKey: VirtualMicManager.autoSwitchDefaultInputKey)
-        if !wanted {
-            defaultInput.restore()
-        } else if ready {
-            defaultInput.switchToCasement()
-        } else {
-            defaultInput.casementWentAway()
-        }
+        defaultInput.refresh(connected: connected, ready: ready)
     }
 
     private func inputChanged() {
@@ -190,7 +183,18 @@ nonisolated final class DefaultInputSwitch {
         self.defaults = defaults
     }
 
-    func switchToCasement() {
+    func refresh(connected: Bool, ready: Bool) {
+        let wanted = connected && defaults.bool(forKey: VirtualMicManager.autoSwitchDefaultInputKey)
+        if !wanted {
+            restore()
+        } else if ready {
+            switchToCasement()
+        } else {
+            casementWentAway()
+        }
+    }
+
+    private func switchToCasement() {
         guard !hasSwitched else { return }
         let casement = VirtualMicManager.inputDeviceUID
         let current = inputs.defaultInput()

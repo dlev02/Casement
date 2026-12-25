@@ -972,7 +972,10 @@ before showing a picture. A browser link opens directly in a browser and needs n
   the Control Strip's mic button stays **Dictation**; the session panel adds a **Live Mic** tile
   (showing `"Install Casement Microphone in Casement Host Settings."` if the Mac driver isn't
   installed yet). While starting or live, `LiveMicPill` floats unmistakably at the top of the
-  session with a live level meter, Mute button, and Stop button. Foreground-only: stops on leaving,
+  session with a local level meter, Mute button, and Stop button. On a Mac, **No app listening**
+  opens input selection help when the feed is live and unmuted but the public input has no listener.
+  A stream reply without `hostListening` preserves the last explicit report for this connection.
+  Older hosts that never report it show no warning. Foreground-only: stops on leaving,
   PiP entry, App Lock, or disconnect. The tile beside it is **Dictate**
   (`session.panel.microphone`). **Auto-Start Live Mic** (Settings → Dictation,
   `vantage.liveMic.autoStart`, on): while the Mac says an app is listening to Casement Microphone,

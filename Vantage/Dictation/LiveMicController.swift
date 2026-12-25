@@ -82,8 +82,9 @@ final class LiveMicController {
     private(set) var level: Float = 0
     private(set) var startedAt: Date?
     private(set) var currentStreamID: UUID?
-    /// An app on the computer is using Casement Microphone; false for a host that doesn't say.
-    private(set) var hostListening = false
+    /// A stream acknowledgement can omit the listener flag. Keep the last explicit report
+    /// for this connection, distinguishing an idle input from a host that never reports it.
+    private var hostListening: Bool?
     private(set) var startedAutomatically = false
     /// Stopped by the person, or refused, while an app was listening: not started by itself again
     /// until nothing listens. Kept through a reconnect, so a dropped connection doesn't undo Stop.
@@ -104,6 +105,8 @@ final class LiveMicController {
     var isLive: Bool {
         state == .live
     }
+
+    var needsInputSelection: Bool { isLive && hostListening == false }
 
     var unavailableReason: String? {
         guard let hostStatus else { return nil }
@@ -169,14 +172,14 @@ final class LiveMicController {
 
     /// The person pressed Stop: the app still listening doesn't bring it back.
     func stopByPerson() {
-        if hostListening { suppressedForCurrentListeningBurst = true }
+        if hostListening == true { suppressedForCurrentListeningBurst = true }
         stop()
     }
 
     /// Starts Live Mic if an app on the computer is listening and nothing stands in the way. Called
     /// whenever one of those may have changed: a host status, or the session coming back on screen.
     func startAutomaticallyIfNeeded() {
-        guard autoStartEnabled, hostListening, !isActive, !suppressedForCurrentListeningBurst,
+        guard autoStartEnabled, hostListening == true, !isActive, !suppressedForCurrentListeningBurst,
               hostStatus?.state == .ready, hostSupportsLiveMic(), canStartAutomatically(), !isMicrophoneDenied() else { return }
         log.info("live mic starting by itself: an app on the computer is listening")
         begin(automatically: true)
@@ -298,7 +301,7 @@ final class LiveMicController {
     /// Stops immediately on disconnect without attempting to write `.stop` on a dead socket.
     func connectionLost() {
         hostStatus = nil
-        hostListening = false
+        hostListening = nil
         stop(sendStopToHost: false)
     }
 
@@ -331,7 +334,7 @@ final class LiveMicController {
     private func refuse(_ failure: State, tellHost: Bool, mayRetry: Bool = false) {
         let quietly = startedAutomatically
         stop(sendStopToHost: tellHost)
-        if hostListening, !mayRetry { suppressedForCurrentListeningBurst = true }
+        if hostListening == true, !mayRetry { suppressedForCurrentListeningBurst = true }
         if !quietly { state = failure }
     }
 
@@ -433,7 +436,7 @@ final class LiveMicController {
                     Task { @MainActor [weak self] in
                         guard let self, self.attempt == myAttempt, self.isActive else { return }
                         self.log.error("live mic capture failed: \(message, privacy: .public)")
-                        if self.hostListening { self.suppressedForCurrentListeningBurst = true }
+                        if self.hostListening == true { self.suppressedForCurrentListeningBurst = true }
                         self.stop(sendStopToHost: true)
                         self.state = .failed(message)
                     }

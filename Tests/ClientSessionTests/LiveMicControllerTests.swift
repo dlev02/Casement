@@ -1,5 +1,7 @@
 import Foundation
+import Synchronization
 import Testing
+@testable import VantageHostSession
 @testable import VantageClientLogic
 import VantageCore
 
@@ -229,6 +231,60 @@ import VantageCore
         controller.handle(ready)
         try await goLive(controller)
         #expect(controller.isMuted)
+        controller.stop()
+    }
+
+    @Test func manualFeedNeedsAListenerEvenWhenTheMeterMoves() async throws {
+        let stub = StubCapture()
+        let controller = makeAutomatic(stub)
+        let suite = "LiveMicTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = Mutex("built-in")
+        let route = DefaultInputSwitch(inputs: AudioInputs(
+            defaultInput: { input.withLock { $0 } },
+            setDefaultInput: { uid in input.withLock { $0 = uid }; return true },
+            builtInInput: { "built-in" }), defaults: defaults)
+
+        func opensCasementInput() -> Bool {
+            input.withLock { $0 == VirtualMicManager.inputDeviceUID }
+        }
+
+        // A default-following app opens the Mac mic. The stream ack says nothing about listeners.
+        route.refresh(connected: true, ready: true)
+        #expect(input.withLock { $0 } == "built-in")
+        controller.handle(LiveMicStatus(state: .ready, hostListening: opensCasementInput()))
+        controller.start()
+        let id = try #require(controller.currentStreamID)
+        controller.handle(LiveMicStatus(state: .active, streamID: id))
+        try await waitUntil { controller.isLive }
+        stub.onLevel?(0.6)
+        try await waitUntil { controller.level > 0 }
+        #expect(controller.needsInputSelection)
+
+        // Opting in mid-session changes the default. Only reopening the app input clears the warning.
+        defaults.set(true, forKey: VirtualMicManager.autoSwitchDefaultInputKey)
+        route.refresh(connected: true, ready: true)
+        #expect(input.withLock { $0 } == VirtualMicManager.inputDeviceUID)
+        #expect(controller.needsInputSelection)
+        controller.handle(LiveMicStatus(state: .active, streamID: id, hostListening: opensCasementInput()))
+        #expect(!controller.needsInputSelection)
+        controller.handle(LiveMicStatus(state: .active, streamID: id, hostListening: false))
+        #expect(controller.isLive && controller.needsInputSelection)
+        controller.connectionLost()
+        route.refresh(connected: false, ready: false)
+        #expect(input.withLock { $0 } == "built-in")
+
+        // Older hosts don't report listening. A manual input change must survive disconnect.
+        route.refresh(connected: true, ready: true)
+        input.withLock { $0 = "headset" }
+        route.refresh(connected: true, ready: true)
+        route.refresh(connected: false, ready: false)
+        #expect(input.withLock { $0 } == "headset")
+        controller.start()
+        controller.handle(LiveMicStatus(state: .active, streamID: controller.currentStreamID))
+        try await waitUntil { controller.isLive }
+        #expect(!controller.needsInputSelection)
         controller.stop()
     }
 

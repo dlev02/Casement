@@ -318,10 +318,14 @@ no host dictation engines and exposes no saved-password action.
   denied microphone never starts or shows a notice. On Mac unlock the host sends the current Live Mic
   status again, even when the same app kept listening. Automatic restarts in the same session keep
   the person's mute choice. An explicit Start begins unmuted. **Switch Default Input While Connected** (Mac host
-  Settings → Dictation, `liveMic.autoSwitchDefaultInput`, off): `DefaultInputSwitch` saves the current
+  setup once the driver is ready, or Settings → Dictation, `liveMic.autoSwitchDefaultInput`, off): `DefaultInputSwitch` saves the current
   input's UID (`liveMic.previousDefaultInputUID`), switches once per connection, and restores it when
   the last such session ends, the switch goes off, the driver is uninstalled, the host quits, or at
   the next launch after a crash; an input the person picked meanwhile is left alone, and if the saved
   one is gone the built-in microphone is used. With it on, anything that keeps the default input
-  open keeps Live Mic on. Live `coreaudiod` installation and end-to-end audio loopback still need a
-  hardware check on a Mac with the driver installed.
+  open keeps Live Mic on. Changing the toggle refreshes routing in the current session. Reopen
+  dictation or recording so the app picks up the new default. Apps with a fixed input must choose
+  Casement Microphone directly. The device meter and host packet peak can both move while no app
+  listens. Check for the public input's “in use” event separately from the hidden feed starting.
+  The [driver loopback](../../CasementMic/README.md) exercises readers that select the input directly.
+  It does not check which device a dictation app opens.
