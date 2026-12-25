@@ -51,6 +51,9 @@ final class RemoteKeyboardView: UIView, UITextInput {
     /// swipe down) back into SwiftUI's `isPresented`, so an intervening update can't re-raise it.
     var hasPendingDismiss = false
     private var buffer = SoftwareKeyboardBuffer()
+    /// This turn's edits, sent together as their net change (`SoftwareKeyboardBuffer.endTurn`).
+    private var turnActions: [SoftwareKeyboardBuffer.Action] = []
+    private var turnEndScheduled = false
 
     override var canBecomeFirstResponder: Bool { true }
     override var textInputContextIdentifier: String? { "casement.remoteKeyboard" }
@@ -68,6 +71,7 @@ final class RemoteKeyboardView: UIView, UITextInput {
         if resigned {
             let inFront = SessionKeyboardGate.isInFront(self)
             if inFront { emit(buffer.unmarkText()) }
+            endTurn()
             buffer.reset()
             if inFront, wantsKeyboard, !hasPendingDismiss {
                 hasPendingDismiss = true
@@ -274,6 +278,16 @@ final class RemoteKeyboardView: UIView, UITextInput {
     // MARK: Helpers
 
     private func emit(_ actions: [SoftwareKeyboardBuffer.Action]) {
+        turnActions += actions
+        guard !turnEndScheduled else { return }
+        turnEndScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.endTurn() }
+    }
+
+    private func endTurn() {
+        turnEndScheduled = false
+        let actions = buffer.endTurn(turnActions)
+        turnActions = []
         for action in actions {
             switch action {
             case .text(let text): onText?(text)
