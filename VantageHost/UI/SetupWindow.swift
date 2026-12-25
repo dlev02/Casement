@@ -41,11 +41,8 @@ final class HostSetup: NSObject, NSWindowDelegate {
         let model = SetupModel(startAtLogin: Self.isCompleted ? controller.loginItem.isEnabled : true, preview: preview)
         self.model = model
         let view = SetupView(controller: controller, model: model, onDone: { [weak self] in self?.window?.close() })
-        let hosting = NSHostingController(rootView: view)
-        hosting.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: hosting)
+        let window = NSWindow.sized(to: view, styleMask: [.titled, .closable, .fullSizeContentView])
         window.title = "Set Up Casement Host"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true

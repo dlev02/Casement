@@ -79,6 +79,10 @@ let package = Package(
                 path: "VantageHost/System", exclude: windowObservers, sources: ["ClipboardBridge.swift"]),
         .testTarget(name: "HostClipboardTests", dependencies: ["VantageHostClipboard", .product(name: "VantageCore", package: "VantageCore")],
                     path: "Tests/HostClipboardTests"),
+        // The setup window's sizing: SwiftUI content that grows must not send AppKit round in circles.
+        .target(name: "VantageHostWindowSizing", path: "VantageHost/UI", sources: ["ContentSizedWindow.swift"],
+                swiftSettings: [.defaultIsolation(MainActor.self)]),
+        .testTarget(name: "HostWindowSizingTests", dependencies: ["VantageHostWindowSizing"], path: "Tests/HostWindowSizingTests"),
         // Agents: the local MCP endpoint's security gate and both protocol eras, the policy that
         // keeps agents out of security UI, the hub (pause, approvals, the lease), the tool runner,
         // the log and reports, and the pretend desktop a synthetic host gives agents. Nothing here
