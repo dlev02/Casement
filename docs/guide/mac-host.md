@@ -93,6 +93,10 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   Casement Host with − and add it again (a stale TCC entry from another signature, e.g. a Debug
   build: the switch looks on but `AXIsProcessTrusted()` is false). Never run `tccutil` from the
   app. `--open-setup` (DEBUG) shows it as a preview that saves nothing.
+  `NSWindow.sized(to:styleMask:)` sizes it to its content, rounded up to whole points: content ending
+  on half a point (Retina only) made SwiftUI and AppKit resize each other until AppKit threw, which
+  quit the app when the pairing code appeared (Host 1.25, macOS 26 and 27). Use it for any window
+  sized by `preferredContentSize` with its content under the title bar.
 - **Curtain** (`curtainRequest` 65, `curtainStatus` 75; gated on `HostCapabilities.curtain`, and a
   client with `Hello.features.curtain` is told of one already up and takes it on): the computer's
   panels go black and its physical input stops; the picture stays the real desktop. Per device,
