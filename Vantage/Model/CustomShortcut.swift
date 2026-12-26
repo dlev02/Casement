@@ -44,6 +44,7 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
     var keyCode: UInt16
     var modifiers: KeyModifiers
     var scope: ShortcutScope
+    var keepWhenCollapsed = false
     /// The kind of computer it was made for, so Settings writes it the way it was written ("Ctrl+D"
     /// for one made in a PC's session); nil is a Mac. It still applies to every computer.
     var madeFor: HostPlatform?
@@ -93,7 +94,7 @@ nonisolated struct CustomShortcut: Hashable, Identifiable, Sendable {
 
 extension CustomShortcut: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, symbol, key, modifiers, app, appName, platform
+        case id, name, symbol, key, modifiers, app, appName, platform, keepWhenCollapsed
     }
 
     init(from decoder: any Decoder) throws {
@@ -109,11 +110,13 @@ extension CustomShortcut: Codable {
         } else {
             scope = .everyApp
         }
+        keepWhenCollapsed = try container.decodeIfPresent(Bool.self, forKey: .keepWhenCollapsed) ?? false
         madeFor = try container.decodeIfPresent(String.self, forKey: .platform) == "windows" ? .windows : nil
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        if keepWhenCollapsed { try container.encode(true, forKey: .keepWhenCollapsed) }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
         try container.encodeIfPresent(symbol, forKey: .symbol)

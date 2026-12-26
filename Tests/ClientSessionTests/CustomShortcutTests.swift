@@ -22,6 +22,16 @@ import VantageCore
         }
     }
 
+    @Test func collapsedShortcutFlagIsOptional() throws {
+        var shortcut = CustomShortcut.blank(for: .macOS)
+        let legacy = try JSONEncoder().encode(shortcut)
+        #expect(!String(decoding: legacy, as: UTF8.self).contains("keepWhenCollapsed"))
+        #expect(try !JSONDecoder().decode(CustomShortcut.self, from: legacy).keepWhenCollapsed)
+        shortcut.keepWhenCollapsed = true
+        let saved = try JSONEncoder().encode(shortcut)
+        #expect(try JSONDecoder().decode(CustomShortcut.self, from: saved) == shortcut)
+    }
+
     @Test func encodesModifiersByNameAndRoundTrips() throws {
         let shortcut = CustomShortcut(name: "Reopen Tab", symbol: "arrow.uturn.backward", keyCode: 0x11,
                                       modifiers: [.shift, .command, .function], scope: safari)

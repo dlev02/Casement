@@ -286,11 +286,15 @@ extension SettingsSearchItem {
         #endif
         items += [
             .init("Customize Control Strip", .controls, section: "Control Strip", keywords: "toolbar buttons controls edit layout"),
-            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command skydive"),
-            .init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"),
+            .init("Shortcuts", .controls, section: "Control Strip", keywords: "keyboard shortcut hotkey keys app keys custom command skydive keep when collapsed"),
         ]
-        #if os(iOS)
+        #if os(visionOS)
+        items.append(.init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"))
+        #elseif os(macOS)
+        items.append(.init("Collapse Automatically", .controls, section: "Control Strip", keywords: "hide minimise minimize collapse live mic skydive automatic"))
+        #else
         items += [
+            .init("Collapse Automatically", .controls, section: "Control Strip", keywords: "hide minimise minimize collapse keyboard mouse trackpad live mic skydive automatic"),
             .init("Position", .controls, section: "Control Strip", keywords: "corner move dock top bottom left right"),
         ]
         if UIDevice.current.userInterfaceIdiom == .phone {

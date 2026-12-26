@@ -439,7 +439,7 @@ final class ScreenSessionModel {
         isWindowSession = window
         #if os(macOS)
         // A remote app has its own toolbar. Leave the whole picture free for the app.
-        areControlsHidden = window
+        areControlsHidden = window || UserDefaults.standard.bool(forKey: "vantage.mac.controlsHidden")
         #endif
         self.isInputOnly = inputOnly && !window
         self.initialAppBundleID = (!window && !inputOnly) ? initialAppBundleID : nil

@@ -260,6 +260,14 @@ struct ShortcutEditor: View {
                 }
             }
 
+            Section {
+                Toggle("Keep When Collapsed", isOn: $draft.keepWhenCollapsed)
+                    .disabled(!draft.keepWhenCollapsed && library.shortcuts.filter { $0.id != draft.id && $0.keepWhenCollapsed }.count >= 2)
+                    .accessibilityIdentifier("shortcutEditor.keepWhenCollapsed")
+            } footer: {
+                Text("Up to two shortcuts on the control strip can stay visible when it collapses.")
+            }
+
             Section("Symbol") {
                 SymbolGrid(selection: $draft.symbol, chord: draft.hasKey ? chord : "", platform: platform)
             }

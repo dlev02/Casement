@@ -15,6 +15,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
     var pencilSqueeze: PencilAction = .collapseControls
     var pencilDoubleTap: PencilAction = .rightClick
     var pencilHoverMovesPointer = true
+    var onHardwareInput: (() -> Void)?
     var onPencilAction: (PencilAction) -> Void = { _ in }
     /// The host takes Pencil pressure and tilt (`HostCapabilities.stylus`).
     var stylus = false
@@ -57,6 +58,7 @@ struct RemoteSessionRepresentable: UIViewControllerRepresentable {
         view.pencilSqueezeAction = pencilSqueeze
         view.pencilDoubleTapAction = pencilDoubleTap
         view.pencilHoverMovesPointer = pencilHoverMovesPointer
+        view.onHardwareInput = onHardwareInput
         view.onPencilAction = onPencilAction
         view.stylusEnabled = stylus
         view.hostTakesTouch = touch

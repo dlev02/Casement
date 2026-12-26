@@ -1,5 +1,10 @@
 # Input: pointer, touch, keyboard and passwords
 
+On iPhone and iPad, **Collapse Automatically** responds to the first mapped non-modifier key
+forwarded from the picture or indirect pointer activity with a connected keyboard. Modifier
+downs alone can precede a local shortcut such as Select Text. Connecting devices, finger taps
+and Pencil hover never count. The [session rules](client.md) also cover Live Mic and manual expansion.
+
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
 **A selected window** uses `WindowInputTarget`. Match one unambiguous live Accessibility window

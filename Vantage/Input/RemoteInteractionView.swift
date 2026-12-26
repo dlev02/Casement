@@ -67,6 +67,14 @@ final class RemoteInteractionView: UIView {
     /// The same, for a mouse read outside the view (`GameControllerMouse`).
     var currentModifiers: KeyModifiers { modifiersWithoutEvent }
 
+    var onHardwareInput: (() -> Void)?
+
+    private func pointerActivity() {
+        #if os(iOS)
+        if let onHardwareInput, ConnectedInputDevices.shared.hasKeyboard { onHardwareInput() }
+        #endif
+    }
+
     /// Runs the action the user assigned to an Apple Pencil squeeze or double-tap.
     var onPencilAction: ((PencilAction) -> Void)?
     var pencilSqueezeAction: PencilAction = .collapseControls
@@ -899,6 +907,7 @@ final class RemoteInteractionView: UIView {
     /// a finger scroll; wheel notches are discrete, so they go over as line deltas with no phase.
     @objc private func handleIndirectScroll(_ recognizer: UIPanGestureRecognizer) {
         guard !isSelectingManualFocus else { return }
+        if recognizer.state == .began || recognizer.state == .changed { pointerActivity() }
         guard recognizer !== discreteScrollRecognizer else {
             let translation = recognizer.translation(in: self)
             guard recognizer.state == .changed || recognizer.state == .began else { return }
@@ -1145,6 +1154,7 @@ final class RemoteInteractionView: UIView {
         guard !isSelectingManualFocus else { return }
         guard recognizer.state == .began || recognizer.state == .changed else { return }
         guard lastButtonMask.isEmpty else { return } // a drag is in progress; touchesMoved owns it
+        pointerActivity()
         input.moveAbsolute(viewPoint: recognizer.location(in: self), action: .move, modifiers: modifiers(of: recognizer))
     }
 
@@ -1232,6 +1242,7 @@ final class RemoteInteractionView: UIView {
             updateGestureBusy()
             return
         }
+        pointerActivity()
         updateButtons(mask: event.buttonMask, touch: touch, modifiers: held)
     }
 
@@ -1255,6 +1266,7 @@ final class RemoteInteractionView: UIView {
             super.touchesMoved(touches, with: event)
             return
         }
+        pointerActivity()
         updateButtons(mask: event.buttonMask, touch: touch, modifiers: held)
     }
 
@@ -1384,6 +1396,7 @@ final class RemoteInteractionView: UIView {
     private func sideButton(_ button: PointerButton, isDown: Bool) {
         guard !isSelectingManualFocus else { return }
         if isDown && isInFocusTransition { return }
+        if isDown { pointerActivity() }
         if input.sendsShortcut(for: button, isDown: isDown) { return }
         if isDown { input.press(button: button, modifiers: modifiersWithoutEvent) } else { input.release(button: button, modifiers: modifiersWithoutEvent) }
     }
@@ -1742,6 +1755,10 @@ final class RemoteInteractionView: UIView {
             }
             heldKeyUsages.insert(usage)
             input.key(hidUsage: usage, isDown: true, modifiers: held)
+            // Modifier downs can still turn into a local chord such as Select Text.
+            if let onHardwareInput, !KeyboardModifiers.isModifierUsage(usage), HIDKeyMap.virtualKey(forHIDUsage: usage) != nil {
+                onHardwareInput()
+            }
             handled = true
         }
         if !handled { super.pressesBegan(presses, with: event) }

@@ -66,6 +66,8 @@ struct ControlStrip: View {
     /// Whether the collapse/expand button sits at the trailing end of the strip (always on in
     /// floating sessions; omitted on a deck while a keyboard is showing to keep one compact row).
     var showsCollapseButton = true
+    var isLiveMicActive = false
+    var onAutoCollapse: () -> Void = {}
     /// A picture of the strip for the controls editor: plain glass, and nothing for VoiceOver
     /// (the editor describes it instead).
     var isPreview = false
@@ -187,10 +189,26 @@ struct ControlStrip: View {
 
     // MARK: States
 
-    /// Dictate, Keyboard and the session menu stay reachable while collapsed.
+    private var compactItems: [StripItem] {
+        #if os(iOS)
+        let keyboard = !ConnectedInputDevices.shared.hasKeyboard
+        #else
+        let keyboard = !StripItem.unavailableHere.contains(.keyboard)
+        #endif
+        return items.filter { ($0 == .dictate && !isLiveMicActive) || ($0 == .keyboard && keyboard) }
+    }
+
+    private var keptShortcuts: ArraySlice<CustomShortcut> {
+        slots.compactMap { slot -> CustomShortcut? in
+            guard case .shortcut(let shortcut) = slot, shortcut.keepWhenCollapsed else { return nil }
+            return shortcut
+        }.prefix(2)
+    }
+
     private var compact: some View {
         HStack(spacing: 0) {
-            ForEach(items.filter { $0 == .dictate || $0 == .keyboard }) { item in
+            ForEach(keptShortcuts) { ownShortcutButton($0) }
+            ForEach(compactItems) { item in
                 itemView(item)
             }
             sessionMenu
@@ -613,7 +631,7 @@ struct ControlStrip: View {
         guard item.collapsesStrip, !isCollapsed, !isPreview,
               horizontalSizeClass == .compact || verticalSizeClass == .compact else { return }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.1)) {
-            isCollapsed = true
+            onAutoCollapse()
         }
         #endif
     }
