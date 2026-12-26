@@ -241,8 +241,8 @@ final class HostController {
         listener.onAccept = { [weak self] connection in
             Task { @MainActor in self?.accept(connection) }
         }
-        listener.onStateChange = { [weak self] state in
-            Task { @MainActor in self?.handleListenerState(state) }
+        listener.onStateChange = { [weak self] source, state in
+            Task { @MainActor in self?.handleListenerState(state, from: source) }
         }
         startListener()
         agents.start()
@@ -973,7 +973,11 @@ final class HostController {
         UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
-    private func handleListenerState(_ state: NWListener.State) {
+    /// Only the listener running now counts. The check is here, on the main actor that starts and
+    /// stops listeners, so a late word from a replaced one can't take away the new one's ready
+    /// file, mark it as failed or restart it.
+    private func handleListenerState(_ state: NWListener.State, from source: NWListener) {
+        guard listener.isCurrent(source) else { return }
         switch state {
         case .failed(let error):
             removeReadyFile()
@@ -999,11 +1003,10 @@ final class HostController {
         }
     }
 
-    /// `--ready-file` (DEBUG): the port, once the listener takes connections. State changes arrive
-    /// a hop late, so a listener stopped or replaced since then is asked again before writing.
+    /// `--ready-file` (DEBUG): the port, once the listener takes connections.
     private func writeReadyFile() {
         #if DEBUG
-        guard let path = HostOptions.shared.readyFile, listener.isReady else { return }
+        guard let path = HostOptions.shared.readyFile else { return }
         let url = URL(fileURLWithPath: path)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

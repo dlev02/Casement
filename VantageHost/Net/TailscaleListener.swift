@@ -22,14 +22,15 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
 
     private let log = Log(.listener)
     private let port: UInt16
-    /// The listener running now. Its state reaches `onStateChange`; a replaced one's doesn't, so
-    /// a late word from it can't mark the one that replaced it as failed.
+    /// The listener running now; nil once stopped.
     private let current = Mutex<NWListener?>(nil)
     private let queue = DispatchQueue(label: "vantage.listener")
     /// Set before `start`; nil keeps the listener on the tailnet only.
     var localAdvertisement: LocalAdvertisement?
     var onAccept: ((NWConnection) -> Void)?
-    var onStateChange: ((NWListener.State) -> Void)?
+    /// Called on the listener's queue with the listener the state belongs to. Whoever hops to
+    /// another actor checks `isCurrent` after the hop: the listener may be replaced on the way.
+    var onStateChange: ((NWListener, NWListener.State) -> Void)?
 
     init(port: UInt16 = VantageProtocol.defaultPort) {
         self.port = port
@@ -48,8 +49,8 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
         }
         let acceptsLocal = localAdvertisement != nil
         listener.stateUpdateHandler = { [weak self, weak listener] state in
-            guard let self, let listener, self.current.withLock({ $0 === listener }) else { return }
-            self.onStateChange?(state)
+            guard let self, let listener else { return }
+            self.onStateChange?(listener, state)
         }
         listener.newConnectionHandler = { [weak self] connection in
             self?.evaluate(connection, acceptsLocal: acceptsLocal)
@@ -59,8 +60,8 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
         log.info("listening on port \(self.port)\(acceptsLocal ? " (tailnet, local and VPN)" : "", privacy: .public)")
     }
 
-    /// Whether the listener running now is taking connections.
-    var isReady: Bool { current.withLock { $0?.state == .ready } }
+    /// Whether `listener` is the one running now, not one stopped or replaced since.
+    func isCurrent(_ listener: NWListener) -> Bool { current.withLock { $0 === listener } }
 
     func stop() {
         current.withLock { listener in
