@@ -3,6 +3,7 @@ import Network
 import Testing
 import VantageCore
 @testable import VantageClientLogic
+@testable import VantageHostSession
 
 // MARK: A loopback host for the screen session model
 
@@ -608,5 +609,97 @@ struct ScreenSessionModelTests {
             #expect(up.keyCode == 0x31 && up.modifiers == .command && !up.isDown)
             model.stop()
         }
+    }
+
+    /// End-to-end `ClientSession` ↔ `HostSession` window launch: wakes a sleeping display, fetches
+    /// lazy app icons, shows a notice if an app opens no window, and promotes a launched app into a
+    /// live window stream when it opens one.
+    @Test @MainActor func windowSessionWakesDisplayFetchesIconsAndLaunchesAppEndToEnd() async throws {
+        let hostIdentity = DeviceIdentity()
+        final class MemoryTrust: HostTrust, @unchecked Sendable {
+            private let lock = NSLock()
+            private var trusted: Set<String> = []
+            private var code: String? = "246810"
+            func isTrusted(_ publicKey: Data) -> Bool { lock.withLock { trusted.contains(DeviceIdentity.fingerprint(of: publicKey)) } }
+            func consumePairingCode(_ code: String) -> PairingCheck {
+                lock.withLock {
+                    guard let active = self.code else { return .unavailable }
+                    guard active == code else { return .incorrect }
+                    self.code = nil
+                    return .accepted
+                }
+            }
+            func trust(_ publicKey: Data, name: String, model: String?) {
+                lock.withLock { _ = trusted.insert(DeviceIdentity.fingerprint(of: publicKey)) }
+            }
+            func name(ofFingerprint fingerprint: String) -> String? { nil }
+            func adoptTailnetName(_ name: String, fingerprint: String) {}
+        }
+        let display = FakeDisplay(asleep: true)
+        let apps = SyntheticApps()
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "window-e2e-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var env = SyntheticHostEnvironment.make(hostName: "Sleepy Mac", display: display, fileDestination: {
+            FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
+        }, apps: apps)
+        env.makeWindowSession = { SyntheticWindowSession(apps: apps, picture: nil, unopenableAppName: "Preview") }
+        let environment = env
+
+        let trust = MemoryTrust()
+        let attachTokens = AttachTokenRegistry<HostSession>()
+        let handoff = ScreenHandoff()
+        let listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
+        listener.newConnectionHandler = { connection in
+            let channel = MessageChannel(connection: connection)
+            let session = HostSession(channel: channel, identity: hostIdentity, trust: trust, environment: environment,
+                                      peerDescription: "127.0.0.1", peerHost: "127.0.0.1", attachTokens: attachTokens,
+                                      onFileChannel: { _ in }, handoff: handoff, onEnded: { _ in })
+            Task {
+                do {
+                    try await channel.start()
+                    guard case .hello(let hello)? = try await channel.receive() else { return await channel.close() }
+                    await session.run(hello: hello)
+                } catch {
+                    await channel.close()
+                }
+            }
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            listener.stateUpdateHandler = { [listener] state in
+                if case .ready = state { listener.stateUpdateHandler = nil; continuation.resume() }
+                else if case .failed(let error) = state { listener.stateUpdateHandler = nil; continuation.resume(throwing: error) }
+            }
+            listener.start(queue: .global())
+        }
+        defer { listener.cancel() }
+
+        let port = listener.port!.rawValue
+        let device = SavedDevice(name: "Sleepy Mac", host: "127.0.0.1", port: port, os: "macOS")
+        let session = ClientSession(identity: DeviceIdentity())
+        session.connect(to: device, viewport: viewport, pairingCode: "246810", window: true)
+
+        try await waitUntil("window picker loaded after wake") { session.windowChoices != nil }
+        #expect(!display.isAsleep)
+        let choices = try #require(session.windowChoices)
+        let messages = try #require(choices.apps?.first { $0.name == "Messages" })
+        let preview = try #require(choices.apps?.first { $0.name == "Preview" })
+
+        session.requestWindowIcon(messages.iconID)
+        try await waitUntil("lazy app icon received") { session.windowAppIcons[messages.iconID] != nil }
+
+        // App that opens no window refreshes the picker and sets a notice without disconnecting.
+        session.launchApp(preview)
+        #expect(session.launchingApp == preview)
+        try await waitUntil("fallback refresh returned") { session.launchingApp == nil && session.windowLaunchNotice != nil }
+        #expect(session.state == .connected && session.selectedWindow == nil)
+
+        // Launching an app that opens a window promotes it into the live window stream.
+        let messagesAgain = try #require(session.windowChoices?.apps?.first { $0.name == "Messages" })
+        session.launchApp(messagesAgain)
+        try await waitUntil("launched app streaming") { session.selectedWindow != nil && session.activeConfig != nil }
+        #expect(session.selectedWindow?.id == messagesAgain.id)
+        #expect(session.selectedWindow?.app == "Messages")
+        #expect(session.launchingApp == nil && session.windowLaunchNotice == nil)
+        session.disconnect()
     }
 }

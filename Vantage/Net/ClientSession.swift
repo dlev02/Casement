@@ -146,7 +146,14 @@ final class ClientSession {
     private(set) var isWindowSession = false
     private(set) var windowChoices: WindowList?
     private(set) var selectedWindow: SharedWindow?
+    private(set) var launchingApp: LaunchableApp?
+    private(set) var windowLaunchNotice: String?
     private(set) var windowIcon: Data?
+    /// Lazy PNG icons fetched for `windowChoices.apps` while the picker is open.
+    private(set) var windowAppIcons: [String: Data] = [:]
+    @ObservationIgnored private var requestedWindowIcons: Set<String> = []
+    @ObservationIgnored private var pendingWindowIconIDs: [String] = []
+    @ObservationIgnored private var windowIconBatchTask: Task<Void, Never>?
     private var windowFPS: Int?
     @ObservationIgnored private var windowCopyDeadline: ContinuousClock.Instant?
     var windowPaused: Bool { isWindowSession && hostStatus?.isWindowPaused == true }
@@ -686,25 +693,93 @@ final class ClientSession {
     private func clearWindow() {
         windowChoices = nil
         selectedWindow = nil
+        launchingApp = nil
+        windowLaunchNotice = nil
         windowIcon = nil
+        windowAppIcons.removeAll()
+        requestedWindowIcons.removeAll()
+        pendingWindowIconIDs.removeAll()
+        windowIconBatchTask?.cancel()
+        windowIconBatchTask = nil
         windowFPS = nil
         windowCopyDeadline = nil
     }
 
     func refreshWindows() {
-        guard isWindowSession, state == .connected, selectedWindow == nil else { return }
+        guard isWindowSession, state == .connected, selectedWindow == nil, launchingApp == nil else { return }
         windowChoices = nil
+        windowLaunchNotice = nil
+        windowAppIcons.removeAll()
+        requestedWindowIcons.removeAll()
+        pendingWindowIconIDs.removeAll()
+        windowIconBatchTask?.cancel()
+        windowIconBatchTask = nil
         send(.windowRequest(WindowRequest()))
     }
 
     func chooseWindow(_ choice: SharedWindow) {
-        guard isWindowSession, state == .connected, selectedWindow == nil,
+        guard isWindowSession, state == .connected, selectedWindow == nil, launchingApp == nil,
               let windowChoices, windowChoices.windows.contains(choice) else { return }
+        windowIconBatchTask?.cancel()
+        windowIconBatchTask = nil
+        pendingWindowIconIDs.removeAll()
+        windowLaunchNotice = nil
         selectedWindow = choice
         windowIcon = windowChoices.icons[choice.iconID]
         self.windowChoices = nil
+        windowAppIcons.removeAll()
+        requestedWindowIcons.removeAll()
         requestWindow()
         if wantsMacAudio, hostOffersAudio { send(.audioRequest(AudioRequest(enabled: true))) }
+    }
+
+    func launchApp(_ app: LaunchableApp) {
+        guard isWindowSession, state == .connected, selectedWindow == nil, launchingApp == nil,
+              let windowChoices, windowChoices.apps?.contains(app) == true else { return }
+        windowIconBatchTask?.cancel()
+        windowIconBatchTask = nil
+        pendingWindowIconIDs.removeAll()
+        launchingApp = app
+        windowLaunchNotice = nil
+        windowIcon = windowChoices.icons[app.iconID] ?? windowAppIcons[app.iconID]
+        let fps = min(120, max(1, DisplayFrameRate.current()))
+        windowFPS = fps
+        send(.windowRequest(WindowRequest(quality: wantsQuality, targetFPS: fps,
+                                          preferredCodec: device?.preferredCodec, launchAppID: app.id)))
+    }
+
+    /// Requests an icon for a `LaunchableApp` in the current picker list, coalescing visible rows
+    /// into small batches so scrolling doesn't flood the connection.
+    func requestWindowIcon(_ iconID: String) {
+        guard isWindowSession, state == .connected, selectedWindow == nil, launchingApp == nil,
+              windowChoices?.icons[iconID] == nil, windowAppIcons[iconID] == nil,
+              requestedWindowIcons.insert(iconID).inserted else { return }
+        pendingWindowIconIDs.append(iconID)
+        guard windowIconBatchTask == nil else { return }
+        windowIconBatchTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.flushPendingWindowIcons()
+        }
+    }
+
+    private func flushPendingWindowIcons() {
+        windowIconBatchTask = nil
+        guard isWindowSession, state == .connected, selectedWindow == nil, launchingApp == nil,
+              !pendingWindowIconIDs.isEmpty else {
+            pendingWindowIconIDs.removeAll()
+            return
+        }
+        let batch = Array(pendingWindowIconIDs.prefix(24))
+        pendingWindowIconIDs.removeFirst(batch.count)
+        send(.windowRequest(WindowRequest(iconIDs: batch)))
+        if !pendingWindowIconIDs.isEmpty {
+            windowIconBatchTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.flushPendingWindowIcons()
+            }
+        }
     }
 
     func bringWindowForward() {
@@ -1463,9 +1538,40 @@ final class ClientSession {
             }
             onClipboard?(payload)
         case .windowList(let list):
-            if isWindowSession, selectedWindow == nil { windowChoices = list }
+            if isWindowSession, selectedWindow == nil {
+                if let failed = launchingApp {
+                    launchingApp = nil
+                    windowIcon = nil
+                    windowLaunchNotice = "\(failed.name) didn’t open a window. Refresh if it’s still starting."
+                }
+                windowIconBatchTask?.cancel()
+                windowIconBatchTask = nil
+                pendingWindowIconIDs.removeAll()
+                requestedWindowIcons.removeAll()
+                let validIDs = Set((list.apps ?? []).map(\.iconID))
+                windowAppIcons = windowAppIcons.filter { validIDs.contains($0.key) }
+                windowChoices = list
+            }
         case .streamConfig(let config):
-            guard !isWindowSession || selectedWindow != nil && config.windowControl != nil else { return }
+            if isWindowSession {
+                guard config.windowControl != nil else { return }
+                if selectedWindow == nil {
+                    guard let launching = launchingApp else { return }
+                    selectedWindow = SharedWindow(id: launching.id, app: launching.name, title: launching.name, iconID: launching.iconID)
+                    if windowIcon == nil {
+                        windowIcon = windowChoices?.icons[launching.iconID] ?? windowAppIcons[launching.iconID]
+                    }
+                    launchingApp = nil
+                    windowLaunchNotice = nil
+                    windowChoices = nil
+                    windowAppIcons.removeAll()
+                    requestedWindowIcons.removeAll()
+                    pendingWindowIconIDs.removeAll()
+                    windowIconBatchTask?.cancel()
+                    windowIconBatchTask = nil
+                    if wantsMacAudio, hostOffersAudio { send(.audioRequest(AudioRequest(enabled: true))) }
+                }
+            }
             if let previousDisplay = activeConfig?.display.id, previousDisplay != config.display.id {
                 recordPromptFocus(nil)
             }
@@ -1507,7 +1613,14 @@ final class ClientSession {
                 }
             }
             onApps?(message)
-        case .appList, .appIcon, .textFocus, .windowButtons, .appFocus:
+        case .appIcon(let icon):
+            if isWindowSession, selectedWindow == nil {
+                windowAppIcons[icon.iconID] = icon.png
+                if launchingApp?.iconID == icon.iconID { windowIcon = icon.png }
+            } else {
+                onApps?(message)
+            }
+        case .appList, .textFocus, .windowButtons, .appFocus:
             onApps?(message)
         case .agentState(let state):
             onAgents?(state)

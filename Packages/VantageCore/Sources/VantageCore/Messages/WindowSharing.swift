@@ -26,18 +26,39 @@ public struct SharedWindow: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// One small PNG per app, even for a browser with many windows. No previews or document paths.
-public struct WindowList: Codable, Equatable, Sendable {
-    public let windows: [SharedWindow]
-    public let icons: [String: Data]
+/// An installed or running app with no currently visible window, offered by the Mac's picker so
+/// the user can launch it and stream its window without touching the Mac. Session-local handle only;
+/// never carries a bundle identifier, path or process ID over the wire.
+public struct LaunchableApp: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let iconID: String
 
-    public init(windows: [SharedWindow], icons: [String: Data] = [:]) {
-        self.windows = windows
-        self.icons = icons
+    public init(id: UUID, name: String, iconID: String) {
+        self.id = id
+        self.name = name
+        self.iconID = iconID
     }
 }
 
-/// A nil id refreshes the picker. After selection the same id adjusts the running stream.
+/// One small PNG per app, even for a browser with many windows. No previews or document paths.
+/// Optional `apps` lists installed or hidden/minimized apps that can be opened into a window
+/// session; nil from older hosts and browser guest shares.
+public struct WindowList: Codable, Equatable, Sendable {
+    public let windows: [SharedWindow]
+    public let icons: [String: Data]
+    public let apps: [LaunchableApp]?
+
+    public init(windows: [SharedWindow], icons: [String: Data] = [:], apps: [LaunchableApp]? = nil) {
+        self.windows = windows
+        self.icons = icons
+        self.apps = apps
+    }
+}
+
+/// A nil id with no launch or icon request refreshes the picker. `launchAppID` launches an app
+/// from `WindowList.apps` and opens its window in this session; `iconIDs` asks for lazy app icons
+/// (`appIcon`) while the picker is open. After selection the same id adjusts the running stream.
 /// Only an explicit size asks the Mac to resize the source window.
 public struct WindowRequest: Codable, Equatable, Sendable {
     public let id: UUID?
@@ -47,14 +68,21 @@ public struct WindowRequest: Codable, Equatable, Sendable {
     public let preferredCodec: VideoCodec?
     /// An explicit request to restore this window from Stage Manager. No resize or stream change.
     public let bringForward: Bool?
+    /// Launch this app from `WindowList.apps` by its session-local handle and stream its window.
+    public let launchAppID: UUID?
+    /// Fetch PNG icons (`appIcon`) for these `LaunchableApp.iconID`s while the picker is open.
+    public let iconIDs: [String]?
 
     public init(id: UUID? = nil, resize: Viewport? = nil, quality: QualityPreset = .auto, targetFPS: Int = 60,
-                preferredCodec: VideoCodec? = nil, bringForward: Bool? = nil) {
+                preferredCodec: VideoCodec? = nil, bringForward: Bool? = nil,
+                launchAppID: UUID? = nil, iconIDs: [String]? = nil) {
         self.id = id
         self.resize = resize
         self.quality = quality
         self.targetFPS = targetFPS
         self.preferredCodec = preferredCodec
         self.bringForward = bringForward
+        self.launchAppID = launchAppID
+        self.iconIDs = iconIDs
     }
 }

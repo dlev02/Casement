@@ -377,7 +377,7 @@ import os
     /// comes back, then the main window (else the first one showing) is raised and the app made
     /// frontmost. Answers within a quarter second or not at all, so a hung app can't hold the host.
     @concurrent
-    private nonisolated static func raiseWindow(pid: pid_t, name: String, log: Log) async {
+    nonisolated static func raiseWindow(pid: pid_t, name: String, log: Log) async {
         guard AXIsProcessTrusted(), let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.25)

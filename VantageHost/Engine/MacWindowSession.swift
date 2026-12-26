@@ -1,8 +1,38 @@
 import AppKit
 import ImageIO
 import ScreenCaptureKit
+import Synchronization
 import UniformTypeIdentifiers
 import VantageCore
+
+/// Bounded in-memory cache of rendered launchable-app icons (72 px PNG), keyed by bundle path
+/// and modification timestamp so reopening the window picker doesn't re-render icons from disk.
+private nonisolated final class WindowAppIconCache: Sendable {
+    static let shared = WindowAppIconCache()
+
+    private struct State: Sendable {
+        var entries: [String: Data] = [:]
+        var order: [String] = []
+    }
+
+    private let state = Mutex(State())
+    private static let limit = 256
+
+    func get(_ key: String) -> Data? {
+        state.withLock { $0.entries[key] }
+    }
+
+    func set(_ data: Data, for key: String) {
+        state.withLock { state in
+            if state.entries.updateValue(data, forKey: key) == nil {
+                state.order.append(key)
+                if state.order.count > Self.limit {
+                    state.entries.removeValue(forKey: state.order.removeFirst())
+                }
+            }
+        }
+    }
+}
 
 /// The Mac keeps all WindowServer identifiers to itself. An authenticated session sees
 /// only one short-lived set of choices, and from then on has exactly one source.
@@ -24,9 +54,28 @@ import VantageCore
         let id: String
         let bundleURL: URL?
         let pid: pid_t
+        let cacheKey: String?
+    }
+
+    private nonisolated struct LaunchableCandidate: Sendable {
+        let bundleID: String
+        let name: String
+        let bundleURL: URL?
+        let isRunning: Bool
+        let pid: pid_t
+        let cacheKey: String?
+    }
+
+    private nonisolated struct RunningAppSeed: Sendable {
+        let bundleID: String
+        let name: String
+        let bundleURL: URL?
+        let pid: pid_t
     }
 
     private var choices: [UUID: Candidate] = [:]
+    private var launchChoices: [UUID: LaunchableCandidate] = [:]
+    private var appIconRequests: [String: IconRequest] = [:]
     private var selected: UUID?
     private var sourceSize: CGSize?
     private var stopped = false
@@ -50,7 +99,7 @@ import VantageCore
         return true
     }
 
-    private static func label(_ value: String) -> String {
+    private nonisolated static func label(_ value: String) -> String {
         String(value.unicodeScalars.prefix(192).filter {
             !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0)
         }).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,26 +121,250 @@ import VantageCore
         var items = [SharedWindow]()
         var iconRequests: [IconRequest] = []
         var iconIDs: [String: String] = [:]
+        var openBundleIDs: Set<String> = []
         choices.removeAll()
+        launchChoices.removeAll()
+        appIconRequests.removeAll()
         for source in visible where source.isOnScreen && source.windowLayer == 0 {
             guard let owner = source.owningApplication, numbers[source.windowID] == owner.processID,
                   let app = NSRunningApplication(processIdentifier: owner.processID), Self.mayList(app, owner: owner) else { continue }
             let appName = Self.label(owner.applicationName)
             guard !appName.isEmpty else { continue }
             let bundleID = owner.bundleIdentifier
+            openBundleIDs.insert(bundleID)
             let iconID = iconIDs[bundleID] ?? UUID().uuidString
             if iconIDs[bundleID] == nil {
                 iconIDs[bundleID] = iconID
-                iconRequests.append(IconRequest(id: iconID, bundleURL: app.bundleURL, pid: owner.processID))
+                iconRequests.append(IconRequest(id: iconID, bundleURL: app.bundleURL, pid: owner.processID, cacheKey: nil))
             }
             let window = SharedWindow(id: UUID(), app: appName, title: Self.label(source.title ?? ""), iconID: iconID)
             choices[window.id] = Candidate(app: app, bundleID: bundleID, number: source.windowID)
             items.append(window)
             if items.count == 128 { break }
         }
-        let icons = await Self.renderIcons(iconRequests, pixels: 96, byteLimit: 700_000)
+        var icons = await Self.renderIcons(iconRequests, pixels: 96, byteLimit: 700_000)
         guard !stopped, selected == nil else { throw WindowSessionError.unavailable }
-        return WindowList(windows: items, icons: icons)
+        guard !browser else { return WindowList(windows: items, icons: icons) }
+
+        let ownPID = getpid()
+        let runningSeeds: [RunningAppSeed] = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard !app.isTerminated, app.activationPolicy == .regular, app.processIdentifier != ownPID,
+                  let id = app.bundleIdentifier, !id.isEmpty, !openBundleIDs.contains(id) else { return nil }
+            let rawName = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? ""
+            let name = Self.label(rawName)
+            guard !name.isEmpty, id != AgentPolicy.systemSettingsBundleID,
+                  RunningApps.permitsWindowSharing(id, name: name) else { return nil }
+            return RunningAppSeed(bundleID: id, name: name, bundleURL: app.bundleURL, pid: app.processIdentifier)
+        }
+        let discovered = await Self.discoverLaunchableApps(excluding: openBundleIDs, running: runningSeeds)
+        guard !stopped, selected == nil else { throw WindowSessionError.unavailable }
+
+        var launchItems: [LaunchableApp] = []
+        var eagerAppIcons: [IconRequest] = []
+        var extraBytes = 0
+        for candidate in discovered.prefix(256) {
+            let entryID = UUID()
+            let iconID = UUID().uuidString
+            let request = IconRequest(id: iconID, bundleURL: candidate.bundleURL, pid: candidate.pid, cacheKey: candidate.cacheKey)
+            launchChoices[entryID] = candidate
+            appIconRequests[iconID] = request
+            launchItems.append(LaunchableApp(id: entryID, name: candidate.name, iconID: iconID))
+            if let key = candidate.cacheKey, let cached = WindowAppIconCache.shared.get(key), extraBytes + cached.count <= 250_000 {
+                icons[iconID] = cached
+                extraBytes += cached.count
+            } else if candidate.isRunning, extraBytes < 250_000 {
+                eagerAppIcons.append(request)
+            }
+        }
+        if !eagerAppIcons.isEmpty {
+            let rendered = await Self.renderCachedAppIcons(eagerAppIcons, pixels: 72, byteLimit: max(0, 250_000 - extraBytes))
+            guard !stopped, selected == nil else { throw WindowSessionError.unavailable }
+            for (id, data) in rendered { icons[id] = data }
+        }
+        return WindowList(windows: items, icons: icons, apps: launchItems)
+    }
+
+    @MainActor func icon(_ iconID: String) async -> Data? {
+        guard !stopped, !browser, selected == nil, let request = appIconRequests[iconID] else { return nil }
+        let rendered = await Self.renderCachedAppIcons([request], pixels: 72, byteLimit: 128_000)
+        guard !stopped, selected == nil else { return nil }
+        return rendered[iconID]
+    }
+
+    @MainActor func launch(_ appID: UUID) async throws -> Bool {
+        guard !stopped, !browser, selected == nil, WindowInputTarget.unlocked, !DisplayPower.isAsleep(),
+              let target = launchChoices[appID],
+              target.bundleID != AgentPolicy.systemSettingsBundleID,
+              RunningApps.permitsWindowSharing(target.bundleID, name: target.name) else {
+            throw WindowSessionError.unavailable
+        }
+        let log = Log(.session)
+        let started = ContinuousClock.now
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.addsToRecentItems = false
+
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first {
+            !$0.isTerminated && $0.activationPolicy == .regular && $0.processIdentifier != getpid()
+        }
+        if let running {
+            if running.isHidden { running.unhide() }
+            if let url = running.bundleURL ?? target.bundleURL {
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            } else {
+                running.activate(options: [.activateAllWindows])
+            }
+            await RunningApps.raiseWindow(pid: running.processIdentifier, name: target.name, log: log)
+        } else {
+            guard let url = target.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleID) else {
+                log.error("window launch: bundle not found for \(target.name, privacy: .public)")
+                return false
+            }
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            } catch {
+                log.error("window launch: openApplication failed for \(target.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+
+        let deadline = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < deadline {
+            guard !stopped, selected == nil, WindowInputTarget.unlocked, !DisplayPower.isAsleep() else {
+                throw WindowSessionError.unavailable
+            }
+            if let found = try await firstEligibleWindow(bundleID: target.bundleID) {
+                // Brief settle so apps that open a small initial frame or animate into place report final bounds.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !stopped, selected == nil, WindowInputTarget.unlocked, !DisplayPower.isAsleep() else {
+                    throw WindowSessionError.unavailable
+                }
+                let finalCandidate = (try? await firstEligibleWindow(bundleID: target.bundleID)) ?? found
+                guard finalCandidate.frame != nil else { continue }
+                let elapsed = ContinuousClock.now - started
+                let millis = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+                log.info("window launch: \(target.name, privacy: .public) ready in \(millis) ms")
+                choices[appID] = finalCandidate
+                launchChoices.removeAll()
+                appIconRequests.removeAll()
+                return true
+            }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { throw WindowSessionError.unavailable }
+        }
+        guard !stopped, selected == nil, WindowInputTarget.unlocked, !DisplayPower.isAsleep() else {
+            throw WindowSessionError.unavailable
+        }
+        log.info("window launch: \(target.name, privacy: .public) did not show a window within 8 s")
+        return false
+    }
+
+    private func firstEligibleWindow(bundleID: String) async throws -> Candidate? {
+        let visible = try await visibleWindows()
+        guard let numbers = await Self.eligibleWindowPIDs(), !stopped, selected == nil else {
+            throw WindowSessionError.unavailable
+        }
+        for source in visible where source.isOnScreen && source.windowLayer == 0 {
+            guard let owner = source.owningApplication, owner.bundleIdentifier == bundleID,
+                  numbers[source.windowID] == owner.processID,
+                  let app = NSRunningApplication(processIdentifier: owner.processID),
+                  Self.mayList(app, owner: owner) else { continue }
+            let candidate = Candidate(app: app, bundleID: bundleID, number: source.windowID)
+            guard let frame = candidate.frame, !WindowInputTarget.mayBeTile(frame) || app.isActive else { continue }
+            return candidate
+        }
+        return nil
+    }
+
+    @concurrent private nonisolated static func discoverLaunchableApps(excluding openBundleIDs: Set<String>,
+                                                                       running: [RunningAppSeed]) async -> [LaunchableCandidate] {
+        let fm = FileManager.default
+        let directories = [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true),
+            URL(fileURLWithPath: "/System/Volumes/Preboot/Cryptexes/App/System/Applications", isDirectory: true),
+            fm.homeDirectoryForCurrentUser.appending(path: "Applications", directoryHint: .isDirectory),
+        ]
+        var seen = openBundleIDs
+        var results: [LaunchableCandidate] = []
+
+        func isBackgroundApp(_ info: [String: Any]) -> Bool {
+            for key in ["LSUIElement", "LSBackgroundOnly"] {
+                if let flag = info[key] as? Bool, flag { return true }
+                if let num = info[key] as? Int, num != 0 { return true }
+                if let str = info[key] as? String, str == "1" || str.lowercased() == "true" { return true }
+            }
+            return false
+        }
+
+        func cacheKey(for url: URL?) -> String? {
+            guard let url else { return nil }
+            let info = url.appending(path: "Contents/Info.plist")
+            let modified = (try? info.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            return "\(url.path(percentEncoded: false))|\(modified?.timeIntervalSince1970 ?? 0)"
+        }
+
+        for app in running {
+            guard seen.insert(app.bundleID).inserted else { continue }
+            results.append(LaunchableCandidate(bundleID: app.bundleID, name: app.name, bundleURL: app.bundleURL,
+                                               isRunning: true, pid: app.pid, cacheKey: cacheKey(for: app.bundleURL)))
+        }
+
+        for dir in directories {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+            for url in items where url.pathExtension == "app" {
+                guard let bundle = Bundle(url: url),
+                      let id = bundle.bundleIdentifier, !id.isEmpty,
+                      id != AgentPolicy.systemSettingsBundleID,
+                      !seen.contains(id) else { continue }
+                let info = bundle.infoDictionary ?? [:]
+                if isBackgroundApp(info) { continue }
+                var displayName = fm.displayName(atPath: url.path(percentEncoded: false))
+                if displayName.hasSuffix(".app") { displayName = String(displayName.dropLast(4)) }
+                let rawName = displayName.isEmpty
+                    ? (info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? url.deletingPathExtension().lastPathComponent)
+                    : displayName
+                let name = Self.label(rawName)
+                guard !name.isEmpty, RunningApps.permitsWindowSharing(id, name: name) else { continue }
+                seen.insert(id)
+                results.append(LaunchableCandidate(bundleID: id, name: name, bundleURL: url,
+                                                   isRunning: false, pid: 0, cacheKey: cacheKey(for: url)))
+            }
+        }
+
+        return results.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    @concurrent private nonisolated static func renderCachedAppIcons(_ requests: [IconRequest], pixels: Int, byteLimit: Int) async -> [String: Data] {
+        var icons: [String: Data] = [:]
+        var iconBytes = 0
+        for request in requests {
+            guard iconBytes < byteLimit, !Task.isCancelled else { break }
+            if let key = request.cacheKey, let cached = WindowAppIconCache.shared.get(key) {
+                icons[request.id] = cached
+                iconBytes += cached.count
+                continue
+            }
+            let data: Data? = autoreleasepool {
+                let image: NSImage?
+                if let url = request.bundleURL {
+                    image = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
+                } else if request.pid > 0 {
+                    image = NSRunningApplication(processIdentifier: request.pid)?.icon
+                } else {
+                    image = nil
+                }
+                guard let image else { return nil }
+                return png(of: image, pixels: pixels)
+            }
+            if let data {
+                if let key = request.cacheKey { WindowAppIconCache.shared.set(data, for: key) }
+                icons[request.id] = data
+                iconBytes += data.count
+            }
+        }
+        return icons
     }
 
     @concurrent private nonisolated static func eligibleWindowPIDs() async -> [CGWindowID: pid_t]? {
@@ -160,6 +433,8 @@ import VantageCore
         let first = selected == nil
         selected = id
         choices = [id: candidate]
+        launchChoices.removeAll()
+        appIconRequests.removeAll()
         monitor?.cancel()
         monitor = nil
         visibility?.invalidate()
@@ -298,6 +573,8 @@ import VantageCore
         clipboard?.stop()
         clipboard = nil
         choices.removeAll()
+        launchChoices.removeAll()
+        appIconRequests.removeAll()
     }
 }
 

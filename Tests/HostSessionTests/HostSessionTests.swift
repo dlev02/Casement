@@ -43,6 +43,38 @@ struct HostSessionTests {
         await desktop.close()
     }
 
+    @Test func aWindowSessionWakesASleepingDisplayAndCanLaunchAnApp() async throws {
+        let host = try await TestHost(displayAsleep: true, unopenableAppName: "Preview")
+        defer { host.stop() }
+        let client = TestClient()
+        let (channel, result) = try await client.connect(to: host.port, pairingCode: "246810", window: true)
+        #expect(result.status == .ok && result.capabilities?.windowSharing == true)
+        #expect(!host.display.isAsleep, "connecting a window session wakes a sleeping display")
+
+        try await channel.send(.windowRequest(WindowRequest()))
+        guard case .windowList(let list)? = try await channel.receive() else { throw Failure.unexpected }
+        let apps = try #require(list.apps)
+        let messages = try #require(apps.first { $0.name == "Messages" })
+        let preview = try #require(apps.first { $0.name == "Preview" })
+
+        // Lazy app icon lookup returns an `appIcon` while the picker is open.
+        try await channel.send(.windowRequest(WindowRequest(iconIDs: [messages.iconID])))
+        guard case .appIcon(let icon) = try await next(.appIcon, on: channel) else { throw Failure.unexpected }
+        #expect(icon.iconID == messages.iconID && !icon.png.isEmpty)
+
+        // An app that doesn't open a window refreshes the picker instead of disconnecting.
+        try await channel.send(.windowRequest(WindowRequest(targetFPS: 60, launchAppID: preview.id)))
+        guard case .windowList(let refreshed)? = try await channel.receive() else { throw Failure.unexpected }
+        let messagesAgain = try #require(refreshed.apps?.first { $0.name == "Messages" })
+
+        // Launching an app that opens a window binds its handle and streams immediately.
+        try await channel.send(.windowRequest(WindowRequest(targetFPS: 60, launchAppID: messagesAgain.id)))
+        guard case .streamConfig(let config) = try await next(.streamConfig, on: channel) else { throw Failure.unexpected }
+        #expect(config.windowControl == true && config.windowResize == true)
+        _ = try await next(.videoFrame, on: channel)
+        await channel.close()
+    }
+
     @Test func openSearchCommandRunsDedicatedLauncherOrChord() async throws {
         let handledCount = Mutex(0)
         do {
@@ -591,15 +623,20 @@ final class TestHost: Sendable {
     init(displayAsleep: Bool = false, prompt: Bool? = nil, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          failingEncoder: FailingEncoder.Mode? = nil,
+         unopenableAppName: String? = nil,
          openSearch: (@Sendable () -> HostSearchAction)? = nil,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
         self.display = display
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "HostSessionTests-\(UUID().uuidString)")
+        let apps = SyntheticApps()
         var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, fileDestination: {
             FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
-        }, captureFailsFor: captureFailsFor, prompt: prompt)
+        }, captureFailsFor: captureFailsFor, apps: apps, prompt: prompt)
+        if let unopenableAppName {
+            made.makeWindowSession = { SyntheticWindowSession(apps: apps, picture: nil, unopenableAppName: unopenableAppName) }
+        }
         if let openSearch { made.openSearch = openSearch }
         if let makeInputSink { made.makeInputSink = makeInputSink }
         if let makeClipboard { made.makeClipboard = makeClipboard }

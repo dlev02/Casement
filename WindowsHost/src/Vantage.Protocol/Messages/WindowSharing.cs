@@ -12,11 +12,19 @@ public sealed record SharedWindow
     [JsonPropertyName("iconID")] public required string IconID { get; init; }
 }
 
+public sealed record LaunchableApp
+{
+    [JsonPropertyName("id")] public required Guid Id { get; init; }
+    [JsonPropertyName("name")] public required string Name { get; init; }
+    [JsonPropertyName("iconID")] public required string IconID { get; init; }
+}
+
 public sealed record WindowList : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.WindowList;
     [JsonPropertyName("windows")] public required IReadOnlyList<SharedWindow> Windows { get; init; }
     [JsonPropertyName("icons")] public required IReadOnlyDictionary<string, byte[]> Icons { get; init; }
+    [JsonPropertyName("apps")] public IReadOnlyList<LaunchableApp>? Apps { get; init; }
 }
 
 public sealed record WindowRequest : IMessage
@@ -28,4 +36,6 @@ public sealed record WindowRequest : IMessage
     [JsonPropertyName("targetFPS")] public required int TargetFPS { get; init; }
     [JsonPropertyName("preferredCodec")] public VideoCodec? PreferredCodec { get; init; }
     [JsonPropertyName("bringForward")] public bool? BringForward { get; init; }
+    [JsonPropertyName("launchAppID")] public Guid? LaunchAppID { get; init; }
+    [JsonPropertyName("iconIDs")] public IReadOnlyList<string>? IconIDs { get; init; }
 }

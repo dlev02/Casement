@@ -739,9 +739,9 @@ answered with `AuthResult.DisplaySelected` and handled at the start of `ReceiveL
 `selectDisplay` that arrived first (see The first request in [connection.md](connection.md)).
 `audioRequest` is taken by the receive loop itself, so sound still opens while the display is fitted.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 111 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 114 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`, `authResultSearch`, `hostCommandOpenSearch`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`, `windowListWithApps`, `windowLaunch`, `windowIcons`, `authResultSearch`, `hostCommandOpenSearch`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.

@@ -3,8 +3,12 @@
 Part of the project guide; [`CLAUDE.md`](../../CLAUDE.md) has the naming, layout and repo rules this assumes.
 
 **Open a Window…** in a Mac's actions or **Open a Window** in Info uses `RemoteWindowPicker`.
-Search filters the authenticated list of icons and titles locally. Refresh invalidates the old
-handles. iPhone and iPad present one selection in the normal session surface. Vision Pro opens a
+Search filters the authenticated list of open windows and launchable apps (`WindowList.apps`) locally.
+Apps with no currently visible window (closed, hidden, or minimized) appear under **Apps** with icons
+loaded lazily on demand (`WindowRequest.iconIDs` → `appIcon`); choosing one launches or reopens it on
+the Mac (`WindowRequest.launchAppID`) and streams its new window as soon as it appears, or refreshes the
+picker with a notice if no window opened. Refresh invalidates the old handles. iPhone and iPad present
+one selection in the normal session surface. Vision Pro opens a
 separate window. The window session removes desktop-only controls, the Apps rail and saved-password
 actions. **Resize to Fit** asks a resizable source to fit the device. **App Audio** starts off.
 A Stage Manager pause offers **Bring Forward**. A disconnected session asks for a new selection

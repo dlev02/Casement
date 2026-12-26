@@ -47,6 +47,7 @@ actor HostSession {
     private var windowEnding = false { didSet { fastPath.setWindowEnding(windowEnding) } }
     private var windowPaused = false { didSet { fastPath.setWindowPaused(windowPaused) } }
     private var windowStillVisible: (@Sendable () -> Bool)? { didSet { fastPath.setWindowStillVisible(windowStillVisible) } }
+    private var windowIconSender: Task<Void, Never>?
     private var windowInputPaused: Bool { windowSession != nil && (isPaused || windowPaused || windowEnding) }
     private let onEnded: @Sendable (HostSession) -> Void
 
@@ -394,8 +395,9 @@ actor HostSession {
                 guard await handoff.claim(self, name: hello.clientName, model: hello.deviceModel),
                       state == .handshaking else { return false }
             }
-            // A sleeping display lists no displays at all, so wake it before looking.
-            if kind == .screen, power.isDisplayAsleep { await wakeDisplayForStreaming() }
+            // A sleeping display lists no displays or windows at all, so wake it before looking.
+            // Window sessions still skip `power.keepAwake()` so an idle window allows display sleep.
+            if power.isDisplayAsleep { await wakeDisplayForStreaming() }
             let displays = kind == .screen ? try await env.screen.displays() : nil
             guard state == .handshaking else { return false }
             clientTakesAudio = hello.features?.macAudio == true
@@ -899,8 +901,38 @@ actor HostSession {
     private func handleWindowRequest(_ request: WindowRequest) async throws {
         guard let windowSession else { return }
         do {
+            if let iconIDs = request.iconIDs, request.id == nil, request.launchAppID == nil {
+                guard windowID == nil else { return }
+                sendWindowIcons(iconIDs, from: windowSession)
+                return
+            }
+            if let appID = request.launchAppID, request.id == nil {
+                guard windowID == nil, (1...120).contains(request.targetFPS) else {
+                    throw WindowSessionError.unavailable
+                }
+                windowIconSender?.cancel()
+                windowIconSender = nil
+                if power.isDisplayAsleep { await wakeDisplayForStreaming() }
+                let opened = try await windowSession.launch(appID)
+                guard state == .streaming, !windowEnding else { return }
+                if opened {
+                    windowID = appID
+                    pendingResize = request.resize
+                    let selection = SelectDisplay(selection: .display(0), targetFPS: request.targetFPS, quality: request.quality,
+                                                  preferredCodec: request.preferredCodec)
+                    await dispatch(.selectionRequested(selection))
+                } else {
+                    let list = try await windowSession.list()
+                    guard state == .streaming, !windowEnding else { return }
+                    try await channel.send(.windowList(list))
+                }
+                return
+            }
             guard let id = request.id else {
                 guard windowID == nil else { return }
+                windowIconSender?.cancel()
+                windowIconSender = nil
+                if power.isDisplayAsleep { await wakeDisplayForStreaming() }
                 let list = try await windowSession.list()
                 guard state == .streaming, !windowEnding else { return }
                 try await channel.send(.windowList(list))
@@ -914,6 +946,8 @@ actor HostSession {
                 await windowSession.bringForward()
                 return
             }
+            windowIconSender?.cancel()
+            windowIconSender = nil
             windowID = id
             pendingResize = request.resize
             // The lifecycle still manages retries and encoder pressure. Its display selector
@@ -923,6 +957,23 @@ actor HostSession {
             await dispatch(.selectionRequested(selection))
         } catch is WindowSessionError {
             await windowChanged(.unavailable)
+        }
+    }
+
+    private func sendWindowIcons(_ ids: [String], from windowSession: any HostWindowSession) {
+        windowIconSender?.cancel()
+        guard !ids.isEmpty else { windowIconSender = nil; return }
+        let channel = self.channel
+        windowIconSender = Task { [clock = env.clock] in
+            for id in ids.prefix(24) {
+                guard !Task.isCancelled else { return }
+                guard let png = await windowSession.icon(id) else { continue }
+                guard !Task.isCancelled else { return }
+                do {
+                    try await channel.send(.appIcon(AppIcon(iconID: id, png: png)))
+                    try await clock.sleep(for: .milliseconds(6))
+                } catch { return }
+            }
         }
     }
 
@@ -1973,6 +2024,8 @@ actor HostSession {
         }
         iconSender?.cancel()
         iconSender = nil
+        windowIconSender?.cancel()
+        windowIconSender = nil
         sizedIconSender?.cancel()
         sizedIconSender = nil
         sizedIconQueue.removeAll()

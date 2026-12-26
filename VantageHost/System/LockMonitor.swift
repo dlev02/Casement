@@ -59,7 +59,10 @@ nonisolated final class LockMonitor: @unchecked Sendable {
     }
 
     func currentStatus() -> HostStatus {
-        queue.sync { status(secure: IsSecureEventInputEnabled(), asleep: DisplayPower.isAsleep()) }
+        queue.sync {
+            locked = Self.screenIsLocked()
+            return status(secure: IsSecureEventInputEnabled(), asleep: DisplayPower.isAsleep())
+        }
     }
 
     /// Checks again now (after a sleep or wake command) instead of waiting for the next tick.

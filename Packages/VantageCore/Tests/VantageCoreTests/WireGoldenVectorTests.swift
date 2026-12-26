@@ -121,8 +121,13 @@ import Testing
                                            platform: .macOS, windowSharing: true)))),
         ("windowList", .windowList(WindowList(windows: [SharedWindow(id: id, app: "Safari", title: "Welcome", iconID: "a")],
                                               icons: ["a": Data([1, 2, 3])]))),
+        ("windowListWithApps", .windowList(WindowList(windows: [SharedWindow(id: id, app: "Safari", title: "Welcome", iconID: "a")],
+                                                      icons: ["a": Data([1, 2, 3])],
+                                                      apps: [LaunchableApp(id: id, name: "Notes", iconID: "b")]))),
         ("windowRefresh", .windowRequest(WindowRequest())),
         ("windowForward", .windowRequest(WindowRequest(id: id, bringForward: true))),
+        ("windowLaunch", .windowRequest(WindowRequest(quality: .text, targetFPS: 120, preferredCodec: .h264, launchAppID: id))),
+        ("windowIcons", .windowRequest(WindowRequest(iconIDs: ["b", "c"]))),
         ("windowPaused", .hostStatus(HostStatus(isScreenLocked: false, isSecureInputActive: false, inputPath: .native,
                                                 isWindowPaused: true))),
         ("windowRequest", .windowRequest(WindowRequest(id: id, resize: Viewport(widthPoints: 820, heightPoints: 610, scale: 2),
@@ -432,5 +437,16 @@ import Testing
         #expect(SessionAdmission.capabilities(for: .availabilityCheck, hello: hello, host: abilities).search == nil)
         #expect(SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities).search == nil)
         #expect(SessionAdmission.capabilities(for: .window, hello: hello, host: abilities).search == nil)
+    }
+
+    @Test func windowLaunchOmitsAbsentFields() throws {
+        let legacyList = try Message.windowList(WindowList(windows: [])).encodedPayload()
+        let legacyListJSON = try #require(JSONSerialization.jsonObject(with: legacyList) as? [String: Any])
+        #expect(legacyListJSON["apps"] == nil)
+
+        let legacyReq = try Message.windowRequest(WindowRequest()).encodedPayload()
+        let legacyReqJSON = try #require(JSONSerialization.jsonObject(with: legacyReq) as? [String: Any])
+        #expect(legacyReqJSON["launchAppID"] == nil)
+        #expect(legacyReqJSON["iconIDs"] == nil)
     }
 }

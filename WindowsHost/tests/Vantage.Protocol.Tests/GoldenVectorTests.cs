@@ -252,8 +252,16 @@ public class GoldenVectorTests
             Windows = [new SharedWindow { Id = Id, App = "Safari", Title = "Welcome", IconID = "a" }],
             Icons = new Dictionary<string, byte[]> { ["a"] = [1, 2, 3] },
         }),
+        ("windowListWithApps", new WindowList
+        {
+            Windows = [new SharedWindow { Id = Id, App = "Safari", Title = "Welcome", IconID = "a" }],
+            Icons = new Dictionary<string, byte[]> { ["a"] = [1, 2, 3] },
+            Apps = [new LaunchableApp { Id = Id, Name = "Notes", IconID = "b" }],
+        }),
         ("windowRefresh", new WindowRequest { Quality = QualityPreset.Auto, TargetFPS = 60 }),
         ("windowForward", new WindowRequest { Id = Id, Quality = QualityPreset.Auto, TargetFPS = 60, BringForward = true }),
+        ("windowLaunch", new WindowRequest { Quality = QualityPreset.Text, TargetFPS = 120, PreferredCodec = VideoCodec.H264, LaunchAppID = Id }),
+        ("windowIcons", new WindowRequest { Quality = QualityPreset.Auto, TargetFPS = 60, IconIDs = ["b", "c"] }),
         ("windowPaused", new HostStatus
         {
             IsScreenLocked = false, IsSecureInputActive = false, InputPath = HostInputPath.Native, IsWindowPaused = true,

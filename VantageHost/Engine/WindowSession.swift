@@ -33,10 +33,21 @@ nonisolated enum WindowSessionError: Error { case unavailable }
 
 nonisolated protocol HostWindowSession: Sendable {
     func list() async throws -> WindowList
+    /// Launch or reopen an app from the last picker list and bind its new window to `appID`.
+    /// Returns true once an eligible window is ready to resolve under `appID`, false if the app
+    /// did not show a window in time while the Mac remained awake and unlocked.
+    func launch(_ appID: UUID) async throws -> Bool
+    /// Render a single app icon referenced by `WindowList.apps`, or nil if unknown or unavailable.
+    func icon(_ iconID: String) async -> Data?
     /// Revalidate the original object even on a capture restart. A missing window is terminal.
     func resolve(_ id: UUID, resize: Viewport?, changed: @escaping @Sendable (WindowChange) -> Void) async throws -> WindowTarget
     func bringForward() async
     func stop() async
+}
+
+nonisolated extension HostWindowSession {
+    func launch(_ appID: UUID) async throws -> Bool { false }
+    func icon(_ iconID: String) async -> Data? { nil }
 }
 
 nonisolated enum WindowGeometry {

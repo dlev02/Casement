@@ -156,9 +156,12 @@ message. The host must **never send** a kind the client didn't opt into.
 `StreamConfig.windowControl`, `StreamConfig.windowResize` and `HostStatus.isWindowPaused`.
 The Windows host refuses a hello asking for a window. Only a successful Mac window login exchanges
 `WindowRequest` and `WindowList`. Requests carry `quality`, `targetFPS`, optional `preferredCodec`,
-`id` (UUID), `resize` (Viewport) and `bringForward`. No ID refreshes the picker until the client
-selects one. The response carries `windows` (each with a fresh `id`, `app`, `title` and `iconID`)
-and `icons` keyed by icon ID (base64 PNGs). A bound session cannot select another ID or display.
+`id` (UUID), `resize` (Viewport), `bringForward`, optional `launchAppID` (UUID from `WindowList.apps`
+to launch or reopen an app and stream its new window), and optional `iconIDs` (`[String]` to fetch
+lazy `appIcon` PNGs while the picker is open). No ID, launchAppID or iconIDs refreshes the picker until
+the client selects one. The response carries `windows` (each with a fresh `id`, `app`, `title` and `iconID`),
+`icons` keyed by icon ID (base64 PNGs), and optional `apps` (each a `LaunchableApp` with session-local `id`,
+`name`, and `iconID` for apps with no visible window; omitted for older hosts and browser guests). A bound session cannot select another ID or display.
 Browser guests connect over an independent protocol described in [ADR-0008](../adr/0008-individual-windows-and-browser-links.md).
 
 - Keys are the Swift property names exactly, in camelCase. Key order doesn't matter. Unknown keys
