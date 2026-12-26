@@ -1,0 +1,50 @@
+name: Check released fixes
+
+on:
+  schedule:
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  check:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    concurrency: check-released-fixes
+    steps:
+      - uses: actions/stale@v10
+        with:
+          only-labels: fix-released
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          days-before-stale: 7
+          days-before-close: 7
+          close-issue-reason: completed
+          stale-issue-label: awaiting-verification
+          stale-issue-message: |
+            Have you had a chance to try the new build? If you're still seeing the problem, please reply here. I'll close this in a week if I don't hear back.
+          close-issue-message: |
+            I haven't heard back, so I'm closing this for now. If the problem returns, please let me know what happened and which version you're using.
+
+  reply:
+    if: >-
+      github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' && github.event.comment.user.type != 'Bot' &&
+      github.event.comment.user.login != github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'fix-released')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            for (const name of ['fix-released', 'awaiting-verification']) {
+              try {
+                await github.rest.issues.removeLabel({ ...context.repo, issue_number: context.issue.number, name })
+              } catch (error) {
+                if (error.status !== 404) throw error
+              }
+            }

@@ -54,3 +54,16 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (see **Count open blockers**, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+
+## Verify released fixes
+
+Use `Refs #N` for reporter-submitted bugs in commits and PRs. `Fixes #N` and `Closes #N` close
+the report at merge, before anyone can try the build.
+
+Once the fix is available on TestFlight or in a published Casement Host release, comment with
+the version and ask the reporter to try it. Then apply `fix-released`. Never apply it to an
+unfixed issue. Remove any old `awaiting-verification` label before starting a new cycle.
+
+The daily check applies `awaiting-verification` and asks again after seven quiet days. After
+seven more it closes the issue. Any non-owner human reply on the open report removes both labels and
+leaves it open for follow-up. Bot comments and the repository owner's own comments don't cancel verification.
