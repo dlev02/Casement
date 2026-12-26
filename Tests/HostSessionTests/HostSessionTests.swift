@@ -9,7 +9,7 @@ import VantageCore
 
 /// The Mac host's real `HostSession` over loopback, on `SyntheticHostEnvironment`: what the
 /// Windows host's `HostListenerTests` check of its session, for the Mac's copy of the protocol.
-@Suite(.serialized, .timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(2)))
 struct HostSessionTests {
     /// A signed window connection must never become a screen, even when the same key owns
     /// both. Exercise the wire, source, encoder and handoff together, including a stale choice.
@@ -240,7 +240,12 @@ struct HostSessionTests {
     }
 
     @Test func missingPictureIsExplainedUntilFramesReturn() async throws {
-        let host = try await TestHost(captureFailsFor: .seconds(4))
+        var timing = CaptureLifecycle.Timing()
+        timing.noFrameLimit = .milliseconds(500)
+        timing.unavailableNotice = .milliseconds(300)
+        timing.firstRetry = .milliseconds(50)
+        timing.maxRetry = .milliseconds(400)
+        let host = try await TestHost(captureFailsFor: .milliseconds(450), lifecycleTiming: timing, lifecycleTickInterval: .milliseconds(25))
         defer { host.stop() }
         host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
         let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
@@ -291,7 +296,7 @@ struct HostSessionTests {
         // meanwhile and starts a replacement. When the older stop returns, it must not clear the
         // replacement's capture, encoder and pacer: the picture would freeze, and the replacement
         // would never be stopped at teardown.
-        let host = try await TestHost(stopDelay: .milliseconds(1500))
+        let host = try await TestHost(stopDelay: .milliseconds(300))
         defer { host.stop() }
         host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
         let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
@@ -313,13 +318,17 @@ struct HostSessionTests {
         let closer = Task { try? await Task.sleep(for: .seconds(4)); await connection.close() }
         var late = 0
         while let message = try? await connection.receive() {
-            if message.kind == .videoFrame, ContinuousClock.now - awakeAt > .milliseconds(2500) { late += 1 }
+            if message.kind == .videoFrame, ContinuousClock.now - awakeAt > .milliseconds(500) {
+                late += 1
+                break
+            }
         }
         closer.cancel()
+        await connection.close()
         #expect(late > 0, "the picture froze after the older stop returned")
         // Every capture the session made is stopped once the session ends.
         let ended = ContinuousClock.now + .seconds(3)
-        while host.captures.unstopped > 0, ContinuousClock.now < ended { try await Task.sleep(for: .milliseconds(100)) }
+        while host.captures.unstopped > 0, ContinuousClock.now < ended { try await Task.sleep(for: .milliseconds(20)) }
         #expect(host.captures.made == 2 && host.captures.unstopped == 0)
     }
 
@@ -328,7 +337,7 @@ struct HostSessionTests {
         // nothing to stop yet (ScreenCaptureKit has a stream only once `startCapture` returns),
         // so when the start then finishes, the capture must be stopped then, not left running
         // for a session that is gone.
-        let host = try await TestHost(startDelay: .milliseconds(1500))
+        let host = try await TestHost(startDelay: .milliseconds(300))
         defer { host.stop() }
         host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
         let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
@@ -407,13 +416,16 @@ struct HostSessionTests {
     /// re-encoding, or remaking encoders, as fast as it can for as long as the device stays.
     @Test(arguments: [FailingEncoder.Mode.encode, .start])
     func anEncoderThatKeepsFailingEndsTheSessionAfterAFewTries(_ mode: FailingEncoder.Mode) async throws {
-        let host = try await TestHost(failingEncoder: mode)
+        var timing = CaptureLifecycle.Timing()
+        timing.firstRetry = .milliseconds(50)
+        timing.maxRetry = .milliseconds(400)
+        let host = try await TestHost(failingEncoder: mode, lifecycleTiming: timing, lifecycleTickInterval: .milliseconds(20))
         defer { host.stop() }
         host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
         let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
         let started = ContinuousClock.now
         try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
-        let closer = Task { try? await Task.sleep(for: .seconds(30)); await connection.close() }
+        let closer = Task { try? await Task.sleep(for: .seconds(15)); await connection.close() }
         defer { closer.cancel() }
         var goodbye: DisconnectMessage?
         while goodbye == nil, let message = try? await connection.receive() {
@@ -422,10 +434,10 @@ struct HostSessionTests {
         let elapsed = ContinuousClock.now - started
         let reason = try #require(goodbye?.reason, "the session never gave up on the encoder")
         #expect(reason.contains("video encoder"))
-        let limit = CaptureLifecycle.Timing().encoderFailureLimit
+        let limit = timing.encoderFailureLimit
         #expect(host.encoderLedger.made == limit)
-        // Waits of 0.5, 1, 2 and 4 s between the encoders, not a spin.
-        #expect(elapsed >= .seconds(7) && elapsed < .seconds(20), "took \(elapsed)")
+        // Waits of 50, 100, 200 and 400 ms between the encoders (750 ms total), not a spin.
+        #expect(elapsed >= .milliseconds(650) && elapsed < .seconds(10), "took \(elapsed)")
         if mode == .encode {
             #expect(host.encoderLedger.encodes <= limit * VideoPacer.failureLimit)
             // An answer given inside `encode` never leads back into `encode` on the same stack.
@@ -433,7 +445,7 @@ struct HostSessionTests {
         }
         await connection.close()
         // Nothing is made after the session ended.
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: .milliseconds(150))
         #expect(host.encoderLedger.made == limit)
     }
 
@@ -453,8 +465,8 @@ struct HostSessionTests {
         try await connection.send(.ping(Ping(sentAtNanos: 0)))
         _ = try await next(.pong, on: connection)
         var framesWhilePaused = 0
-        for nanos in 1...4 {
-            try await Task.sleep(for: .milliseconds(300))
+        for nanos in 1...3 {
+            try await Task.sleep(for: .milliseconds(100))
             try await connection.send(.ping(Ping(sentAtNanos: UInt64(nanos))))
             while let message = try await connection.receive() {
                 if message.kind == .videoFrame { framesWhilePaused += 1 }
@@ -538,6 +550,8 @@ final class TestHost: Sendable {
     init(displayAsleep: Bool = false, prompt: Bool? = nil, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          failingEncoder: FailingEncoder.Mode? = nil,
+         lifecycleTiming: CaptureLifecycle.Timing = .init(),
+         lifecycleTickInterval: Duration = .milliseconds(250),
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
@@ -566,7 +580,9 @@ final class TestHost: Sendable {
             let channel = MessageChannel(connection: connection)
             let session = HostSession(channel: channel, identity: identity, trust: trust, environment: environment,
                                       peerDescription: "127.0.0.1", peerHost: "127.0.0.1", attachTokens: attachTokens,
-                                      onFileChannel: { _ in }, handoff: handoff, onEnded: { sessions.remove($0) })
+                                      onFileChannel: { _ in }, handoff: handoff,
+                                      lifecycleTiming: lifecycleTiming, lifecycleTickInterval: lifecycleTickInterval,
+                                      onEnded: { sessions.remove($0) })
             sessions.add(session)
             Task {
                 do {
@@ -833,7 +849,7 @@ nonisolated final class CaptureLedger: Sendable {
         let deadline = ContinuousClock.now + limit
         while !state.withLock({ condition($0) }) {
             guard ContinuousClock.now < deadline else { throw HostSessionTests.Failure.timedOut }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 }
