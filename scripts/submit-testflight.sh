@@ -76,14 +76,21 @@ submit_platform() {
 
   local blockers
   blockers=$(asc builds list --app $APP_ID --version "$version" --platform "$platform" \
-    --beta-review-state WAITING_FOR_REVIEW,IN_REVIEW --exclude-expired --output json | ids | grep -vx "$build_id" || true)
+    --beta-review-state WAITING_FOR_REVIEW,IN_REVIEW --exclude-expired --output json | ids | awk -v id="$build_id" '$0 != id')
   if [[ -n $blockers ]]; then
     print "  skipped: build ${blockers//$'\n'/, } is still in beta review"
     print "$platform: once that review ends, asc testflight review submit --build-id $build_id --confirm" > "$skip_file"
     return 0
   fi
   run asc testflight review submit --build-id "$build_id" --confirm
-  (( dry_run )) || print "  submitted; external state $(external_state "$build_id")"
+  if (( ! dry_run )); then
+    local final_state
+    final_state=$(external_state "$build_id") || {
+      print -u2 "  submitted build $build_id but couldn't verify its external state"
+      return 1
+    }
+    print "  submitted; external state $final_state"
+  fi
 }
 
 # Run the three independent platform pipelines concurrently and print in deterministic order.

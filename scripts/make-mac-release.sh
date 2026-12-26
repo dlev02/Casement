@@ -52,7 +52,7 @@ tag="host-$version"
 repo=https://github.com/dlev02/Casement
 out="build/mac-release/$version"
 derived=.deriveddata
-sparkle_bin="$derived/SourcePackages/artifacts/sparkle/Sparkle/bin"
+sparkle_bin="${CASEMENT_SOURCE_PACKAGES:-$derived/SourcePackages}/artifacts/sparkle/Sparkle/bin"
 dmg="Casement-Host-$version-mac.dmg"
 zip="Casement-Host-$version-mac.zip"
 
@@ -101,6 +101,8 @@ xcodebuild archive -project Vantage.xcodeproj -scheme VantageHost -configuration
   -destination generic/platform=macOS -derivedDataPath "$derived" -archivePath "$out/Host.xcarchive" \
   "${pkg_flags[@]}" COMPILER_INDEX_STORE_ENABLE=NO \
   "${overrides[@]}" > "$out/archive.log" 2>&1 || { tail -30 "$out/archive.log"; die "the archive failed; see $out/archive.log"; }
+
+[[ -x "$sparkle_bin/generate_appcast" ]] || die "missing or non-executable Sparkle tool at $sparkle_bin/generate_appcast"
 
 step "Signing with Developer ID"
 # The export signs nested code from the inside out, Sparkle's helpers included.
