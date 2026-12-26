@@ -355,6 +355,7 @@ final class ScreenSessionModel {
     /// `-VantageMacAudio` (DEBUG) until the user flips the toggle.
     private var macAudioOverride = ClientOptions.macAudio
     private var viewport: Viewport
+    @ObservationIgnored private var viewportResizes = ViewportResizeCoalescer()
     private var viewportDebounce: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
     private var heldTicks = 0
@@ -1061,8 +1062,9 @@ final class ScreenSessionModel {
             session.updateViewport(requestedViewport)
             return
         }
+        let delay = viewportResizes.delay()
         viewportDebounce = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self else { return }
             if isSelectingText { viewportHeldForSelectText = true; return }
             session.updateViewport(requestedViewport)

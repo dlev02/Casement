@@ -264,11 +264,13 @@ actor VirtualDisplayManager {
                 }
                 return helper.displayID
             }
-            if let mode = Self.hiDPIMode(of: helper.displayID, points) {
+            if let mode = Self.hiDPIMode(in: Self.displayModes(helper.displayID), points) {
                 // A smaller size of the same shape (Display Size): switched in place, so windows stay.
                 Self.transitioning.store(true, ordering: .relaxed)
                 do {
-                    try configure { CGConfigureDisplayWithDisplayMode($0, helper.displayID, mode, nil) }
+                    var modeStatus: CGError = .success
+                    try configure { modeStatus = CGConfigureDisplayWithDisplayMode($0, helper.displayID, mode, nil) }
+                    guard modeStatus == .success else { throw VirtualDisplayError.configurationFailed }
                     try await waitForMode(helper.displayID, points)
                     ensureMainAndUnmirrored(helper.displayID)
                     Self.transitioning.store(false, ordering: .relaxed)
@@ -474,17 +476,48 @@ actor VirtualDisplayManager {
                              switchingIfNeeded: Bool = false) async throws {
         let started = ContinuousClock.now
         var lastSwitch: ContinuousClock.Instant?
+        var missingSince: ContinuousClock.Instant?
+        var lastSwitchError: String?
         while !Self.shows(id, points) {
             let now = ContinuousClock.now
-            guard now - started < Self.modeLimit else {
+            let modes = switchingIfNeeded || now - started >= Self.modeLimit ? Self.displayModes(id) : []
+            let match = Self.hiDPIMode(in: modes, points)
+            if switchingIfNeeded, match == nil, !modes.isEmpty, Self.isOnline(id) {
+                missingSince = missingSince ?? now
+            } else {
+                missingSince = nil
+            }
+            let settled = missingSince.map { now - $0 >= .milliseconds(450) } ?? false
+            if settled || now - started >= Self.modeLimit {
                 let mode = CGDisplayCopyDisplayMode(id)
-                log.error("virtual display \(id) shows \(mode?.width ?? 0)×\(mode?.height ?? 0) pt (\(mode?.pixelWidth ?? 0) px), not \(points.description, privacy: .public) at 2×; streaming it as it is")
+                let retina = modes.filter(Self.isHiDPI)
+                func distance(_ mode: CGDisplayMode) -> Int {
+                    abs(mode.width - points.width) + abs(mode.height - points.height)
+                }
+                let closest = retina.min { distance($0) < distance($1) }.map { "\($0.width)×\($0.height)" } ?? "none"
+                let switchDetail = lastSwitchError.map { ", switch error \($0)" } ?? ""
+                log.error("virtual display \(id) shows \(mode?.width ?? 0)×\(mode?.height ?? 0) pt (\(mode?.pixelWidth ?? 0) px), not \(points.description, privacy: .public) at 2× after \(String(describing: now - started), privacy: .public); \(retina.count)/\(modes.count) HiDPI, closest \(closest, privacy: .public)\(switchDetail, privacy: .public); streaming as is")
                 return
             }
-            if switchingIfNeeded, lastSwitch == nil || now - lastSwitch! >= .milliseconds(250),
-               let mode = Self.hiDPIMode(of: id, points) {
+            if switchingIfNeeded, let match, lastSwitch.map({ now - $0 >= .milliseconds(250) }) ?? true {
                 lastSwitch = now
-                try? configure { CGConfigureDisplayWithDisplayMode($0, id, mode, nil) }
+                var modeStatus: CGError = .success
+                do {
+                    try configure { modeStatus = CGConfigureDisplayWithDisplayMode($0, id, match, nil) }
+                    if modeStatus != .success {
+                        let detail = "CGConfigureDisplayWithDisplayMode=\(modeStatus.rawValue)"
+                        if detail != lastSwitchError {
+                            log.error("virtual display \(id) mode switch to \(points.description, privacy: .public) returned \(detail, privacy: .public)")
+                        }
+                        lastSwitchError = detail
+                    }
+                } catch {
+                    let detail = String(describing: error)
+                    if detail != lastSwitchError {
+                        log.error("virtual display \(id) mode switch to \(points.description, privacy: .public) failed: \(detail, privacy: .public)")
+                    }
+                    lastSwitchError = detail
+                }
             }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -590,14 +623,20 @@ actor VirtualDisplayManager {
     private static func shows(_ id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size, tolerance: Int = 1) -> Bool {
         guard let mode = CGDisplayCopyDisplayMode(id) else { return false }
         return abs(mode.width - points.width) <= tolerance && abs(mode.height - points.height) <= tolerance
-            && mode.pixelWidth >= mode.width * 2 - 2
+            && isHiDPI(mode)
     }
 
-    /// The display's 2× mode at this size, if it has one.
-    private static func hiDPIMode(of id: CGDirectDisplayID, _ points: VirtualDisplayGeometry.Size) -> CGDisplayMode? {
+    private static func displayModes(_ id: CGDirectDisplayID) -> [CGDisplayMode] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
-        let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
-        return modes.first { abs($0.width - points.width) <= 1 && abs($0.height - points.height) <= 1 && $0.pixelWidth >= $0.width * 2 - 2 }
+        return (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+    }
+
+    private static func isHiDPI(_ mode: CGDisplayMode) -> Bool {
+        mode.pixelWidth >= mode.width * 2 - 2
+    }
+
+    private static func hiDPIMode(in modes: [CGDisplayMode], _ points: VirtualDisplayGeometry.Size) -> CGDisplayMode? {
+        modes.first { abs($0.width - points.width) <= 1 && abs($0.height - points.height) <= 1 && isHiDPI($0) }
     }
 
     /// In the online list (`CGDisplayIsOnline` answers -1, not 0, for a display that has gone).

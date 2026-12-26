@@ -392,7 +392,10 @@ choose a display. The browser relay speaks a separate protocol and never enters 
     lives until `SIGTERM` or its standard input closes, so the display goes with the host even
     on a crash. 120 Hz when the device streams above 60 fps. Casement Host then: waits for the
     2× mode (≤ 4 s, retrying `CGConfigureDisplayWithDisplayMode` as the 2× twin appears if macOS
-    brought a portrait display up in 1×), makes
+    brought a portrait display up in 1×). If an online new display lists modes without a match
+    for 450 ms, the host logs the current mode, counts and closest Retina size and streams as is.
+    Initial viewport updates go immediately. Once a picture arrives, the client waits 150 ms
+    for an isolated change or 450 ms for changes less than 1.2 s apart. The host makes
     the display main (origins moved so it's at 0, 0, `.forSession`) and never a mirror's
     secondary (ScreenCaptureKit drops those; a reconfiguration callback undoes a mirror macOS adds
     later), waits for ScreenCaptureKit to list it (≤ 6 s, polling at 50 ms for the first 500 ms)

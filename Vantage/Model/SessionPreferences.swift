@@ -204,3 +204,13 @@ nonisolated enum TouchModeMigration {
         defaults.set(true, forKey: migratedKey)
     }
 }
+
+nonisolated struct ViewportResizeCoalescer {
+    private var previous: ContinuousClock.Instant?
+
+    mutating func delay(at now: ContinuousClock.Instant = .now) -> Duration {
+        defer { previous = now }
+        guard let previous, now - previous < .milliseconds(1200) else { return .milliseconds(150) }
+        return .milliseconds(450)
+    }
+}
