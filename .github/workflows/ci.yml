@@ -141,18 +141,51 @@ jobs:
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CASEMENT_CAS_MACOS: .deriveddata-unsigned/CompilationCache-macos.noindex
+      CASEMENT_CAS_LIMIT: 2G
     steps:
       - uses: actions/checkout@v4
+      - name: Show the toolchain
+        id: xcode
+        run: |
+          xcodebuild -version
+          build=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Restore Swift packages
         id: spm-cache
         uses: actions/cache/restore@v4
         with:
           path: .deriveddata-unsigned/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Show the toolchain
-        run: xcodebuild -version
+      - name: Restore macOS compilation cache
+        id: cas-macos
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-macos.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-macos-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'VantageHost/**/*.swift', 'Shared/**/*.swift', 'CasementMic/**/*', 'Tests/VantageMacUITests/**/*.swift') }}
+          restore-keys: |
+            cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-macos-
       - name: Build macOS host, client, and UI tests
         run: scripts/check.sh --skip-lint --only macos
+      - name: Check macOS compilation cache size
+        id: cas-macos-size
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-macos.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$CASEMENT_CAS_MACOS" ]; then
+            mb=$(du -sm "$CASEMENT_CAS_MACOS" | awk '{print $1}')
+            echo "macOS CAS size: ${mb} MB"
+            if [ "$mb" -le 2200 ]; then
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Skipping CAS upload because ${mb} MB exceeds 2200 MB cap."
+            fi
+          fi
+      - name: Save macOS compilation cache
+        if: steps.cas-macos-size.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-macos.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-macos-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'VantageHost/**/*.swift', 'Shared/**/*.swift', 'CasementMic/**/*', 'Tests/VantageMacUITests/**/*.swift') }}
       - name: Save Swift packages
         if: steps.spm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -169,15 +202,38 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SKIP_IOS: ${{ needs.rules.outputs.skip_apple_ios }}
       SKIP_VISIONOS: ${{ needs.rules.outputs.skip_apple_visionos }}
+      CASEMENT_CAS_IOS: .deriveddata-unsigned/CompilationCache-ios.noindex
+      CASEMENT_CAS_VISIONOS: .deriveddata-unsigned/CompilationCache-visionos.noindex
+      CASEMENT_CAS_LIMIT: 2G
     steps:
       - uses: actions/checkout@v4
+      - name: Show the toolchain
+        id: xcode
+        run: |
+          xcodebuild -version
+          build=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Restore Swift packages
         uses: actions/cache/restore@v4
         with:
           path: .deriveddata-unsigned/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Show the toolchain
-        run: xcodebuild -version
+      - name: Restore iOS compilation cache
+        if: needs.rules.outputs.skip_apple_ios != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-ios.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-ios-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'VantageWidgets/**/*.swift', 'VantageWatch/**/*.swift', 'Shared/**/*.swift') }}
+          restore-keys: |
+            cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-ios-
+      - name: Restore visionOS compilation cache
+        if: needs.rules.outputs.skip_apple_visionos != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-visionos.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-visionos-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'Shared/**/*.swift') }}
+          restore-keys: |
+            cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-visionos-
       - name: Build affected simulator clients
         run: |
           if [ "$SKIP_IOS" != "true" ] && [ "$SKIP_VISIONOS" != "true" ]; then
@@ -195,17 +251,50 @@ jobs:
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CASEMENT_CAS_IOS: .deriveddata-unsigned/CompilationCache-ios.noindex
+      CASEMENT_CAS_LIMIT: 2G
     steps:
       - uses: actions/checkout@v4
+      - name: Show the toolchain
+        id: xcode
+        run: |
+          xcodebuild -version
+          build=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Restore Swift packages
         uses: actions/cache/restore@v4
         with:
           path: .deriveddata-unsigned/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Show the toolchain
-        run: xcodebuild -version
+      - name: Restore iOS compilation cache
+        id: cas-ios
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-ios.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-ios-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'VantageWidgets/**/*.swift', 'VantageWatch/**/*.swift', 'Shared/**/*.swift') }}
+          restore-keys: |
+            cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-ios-
       - name: Build iOS client
         run: scripts/check.sh --skip-lint --only ios
+      - name: Check iOS compilation cache size
+        id: cas-ios-size
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-ios.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$CASEMENT_CAS_IOS" ]; then
+            mb=$(du -sm "$CASEMENT_CAS_IOS" | awk '{print $1}')
+            echo "iOS CAS size: ${mb} MB"
+            if [ "$mb" -le 2200 ]; then
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Skipping CAS upload because ${mb} MB exceeds 2200 MB cap."
+            fi
+          fi
+      - name: Save iOS compilation cache
+        if: steps.cas-ios-size.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-ios.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-ios-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'VantageWidgets/**/*.swift', 'VantageWatch/**/*.swift', 'Shared/**/*.swift') }}
 
   apple-visionos:
     needs: rules
@@ -214,17 +303,50 @@ jobs:
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CASEMENT_CAS_VISIONOS: .deriveddata-unsigned/CompilationCache-visionos.noindex
+      CASEMENT_CAS_LIMIT: 1G
     steps:
       - uses: actions/checkout@v4
+      - name: Show the toolchain
+        id: xcode
+        run: |
+          xcodebuild -version
+          build=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Restore Swift packages
         uses: actions/cache/restore@v4
         with:
           path: .deriveddata-unsigned/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Show the toolchain
-        run: xcodebuild -version
+      - name: Restore visionOS compilation cache
+        id: cas-visionos
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-visionos.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-visionos-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'Shared/**/*.swift') }}
+          restore-keys: |
+            cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-visionos-
       - name: Build visionOS client
         run: scripts/check.sh --skip-lint --only visionos
+      - name: Check visionOS compilation cache size
+        id: cas-visionos-size
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-visionos.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$CASEMENT_CAS_VISIONOS" ]; then
+            mb=$(du -sm "$CASEMENT_CAS_VISIONOS" | awk '{print $1}')
+            echo "visionOS CAS size: ${mb} MB"
+            if [ "$mb" -le 1500 ]; then
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Skipping CAS upload because ${mb} MB exceeds 1500 MB cap."
+            fi
+          fi
+      - name: Save visionOS compilation cache
+        if: steps.cas-visionos-size.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .deriveddata-unsigned/CompilationCache-visionos.noindex
+          key: cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-visionos-${{ hashFiles('Vantage.xcodeproj/project.pbxproj', 'Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/VantageCore/Sources/**/*.swift', 'Vantage/**/*.swift', 'Shared/**/*.swift') }}
 
   apple:
     needs: [rules, apple-tests, apple-macos, apple-simulators, apple-ios, apple-visionos]

@@ -67,18 +67,35 @@ run_swift_test() {
         xcrun swift test --disable-index-store "$@"
     fi
 }
+cas_flags() {
+    local cas_dir="$1"
+    [[ -n $cas_dir ]] || return 0
+    mkdir -p "$cas_dir"
+    local cas_abs="${cas_dir:A}"
+    reply=(
+        COMPILATION_CACHE_ENABLE_CACHING=YES
+        "COMPILATION_CACHE_CAS_PATH=$cas_abs"
+        "COMPILATION_CACHE_LIMIT_SIZE=${CASEMENT_CAS_LIMIT:-2G}"
+    )
+}
 run_macos() {
+    local reply=()
+    cas_flags "${CASEMENT_CAS_MACOS:-}"
     # VantageMacUITests builds Casement Host, the macOS client, and the Mac UI tests together in one pass.
-    xcodebuild build-for-testing "${common_xcode[@]}" -scheme VantageMacUITests -destination 'platform=macOS'
+    xcodebuild build-for-testing "${common_xcode[@]}" "${reply[@]}" -scheme VantageMacUITests -destination 'platform=macOS'
 }
 run_ios() {
+    local reply=()
+    cas_flags "${CASEMENT_CAS_IOS:-}"
     # Generic simulator destinations ignore ONLY_ACTIVE_ARCH and build both arm64 and x86_64 unless ARCHS is set.
-    xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=iOS Simulator' "${simulator_flags[@]}"
+    xcodebuild build "${common_xcode[@]}" "${reply[@]}" -scheme Vantage -destination 'generic/platform=iOS Simulator' "${simulator_flags[@]}"
 }
 run_visionos() {
+    local reply=()
+    cas_flags "${CASEMENT_CAS_VISIONOS:-}"
     # UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.
     if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
-        xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=visionOS Simulator' "${simulator_flags[@]}"
+        xcodebuild build "${common_xcode[@]}" "${reply[@]}" -scheme Vantage -destination 'generic/platform=visionOS Simulator' "${simulator_flags[@]}"
     elif [[ -n ${CI:-} ]]; then
         echo "visionOS Simulator SDK is unavailable in CI." >&2
         exit 1
