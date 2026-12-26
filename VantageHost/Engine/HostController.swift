@@ -987,6 +987,12 @@ final class HostController {
             if listenerError != nil { log.info("listener ready again") }
             listenerError = nil
             listenerRetryDelay = Self.firstListenerRetry
+            #if DEBUG
+            if let readyPath = HostOptions.shared.readyFile {
+                let url = URL(fileURLWithPath: readyPath)
+                try? "\(HostOptions.shared.port)\n".write(to: url, atomically: true, encoding: .utf8)
+            }
+            #endif
             refreshStatus()
         default: break
         }

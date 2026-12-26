@@ -158,6 +158,8 @@ nonisolated final class HostOptions: @unchecked Sendable {
     let inputScript: String?
     /// Quit this long after launch (DEBUG only).
     let exitAfterSeconds: Double?
+    /// Write the bound port to this file atomically once the listener is ready (DEBUG only).
+    let readyFile: String?
     /// A pretend display that starts asleep (DEBUG only).
     let fakeDisplaySleep: Bool
     /// Seconds each session's capture fails for, from its first stream request (DEBUG only).
@@ -292,6 +294,11 @@ nonisolated final class HostOptions: @unchecked Sendable {
         } else {
             exitAfterSeconds = nil
         }
+        if let index = args.firstIndex(of: "--ready-file"), index + 1 < args.count, !args[index + 1].isEmpty {
+            readyFile = args[index + 1]
+        } else {
+            readyFile = nil
+        }
         fakeDisplaySleep = args.contains("--display-asleep")
         if let index = args.firstIndex(of: "--capture-fails-for"), index + 1 < args.count,
            let seconds = Double(args[index + 1]), seconds > 0 {
@@ -395,6 +402,7 @@ nonisolated final class HostOptions: @unchecked Sendable {
         inputPath = nil
         inputScript = nil
         exitAfterSeconds = nil
+        readyFile = nil
         fakeDisplaySleep = false
         captureFailsForSeconds = nil
         platform = .macOS

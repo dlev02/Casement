@@ -12,12 +12,36 @@ skip=${1:-0}
 block=$(( $(printf '%s' "$root" | cksum | cut -d' ' -f1) % 100 ))
 base=$(( 47900 + block * 10 ))
 
-for offset in $(seq "$skip" 9); do
-    port=$(( base + offset ))
-    if ! lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
-        echo "$port"
-        exit 0
-    fi
-done
-echo "test-port: every port in $base–$(( base + 9 )) is taken" >&2
-exit 1
+exec python3 -I - "$base" "$skip" <<'PY'
+import socket, sys
+
+base = int(sys.argv[1])
+skip = int(sys.argv[2])
+
+
+def is_in_use(port: int) -> bool:
+    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.05)
+                if s.connect_ex((addr, port)) == 0:
+                    return True
+        except OSError:
+            pass
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.bind((addr, port))
+        except OSError:
+            return True
+    return False
+
+
+for offset in range(skip, 10):
+    port = base + offset
+    if not is_in_use(port):
+        print(port)
+        sys.exit(0)
+
+print(f"test-port: every port in {base}–{base + 9} is taken", file=sys.stderr)
+sys.exit(1)
+PY
