@@ -10,6 +10,9 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [.package(path: "Packages/VantageCore")],
     targets: [
+        // Run the core suite against the same build the client and host tests use.
+        .testTarget(name: "VantageCoreTests", dependencies: [.product(name: "VantageCore", package: "VantageCore")],
+                    path: "Packages/VantageCore/Tests/VantageCoreTests"),
         .target(name: "VantageShared", path: "Shared",
                 exclude: ["ConnectToRecentMacIntent.swift", "ConnectWidgetView.swift", "MacEntity.swift",
                           "MacAppIcon.swift", "PinnedMacAppEntity.swift", "WatchBridgeProtocol.swift"],
