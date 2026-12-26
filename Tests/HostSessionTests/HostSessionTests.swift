@@ -364,14 +364,18 @@ struct HostSessionTests {
         guard case .challenge(let challenge)? = try await channel.receive() else { throw Failure.unexpected }
         #expect(challenge.isPaired)
 
-        await host.removeDevice(DeviceIdentity.fingerprint(of: device.publicKeyData))
-
         let signature = try device.sign(AuthTranscript.clientBytes(clientNonce: nonce, hostNonce: challenge.nonce, hostPublicKey: challenge.hostPublicKey,
                                                                    clientPublicKey: device.publicKeyData, purpose: .screen))
-        try? await channel.send(.authenticate(Authenticate(signature: signature)))
-        // The removal's goodbye, not the answer to a sign-in.
+        await host.removeDevice(DeviceIdentity.fingerprint(of: device.publicKeyData))
+
+        // Drain the removal's goodbye before writing on the closed socket, so a TCP RST from a
+        // post-close authenticate can't discard the unread disconnect frame in the kernel buffer.
         let answer = try? await channel.receive()
-        #expect(answer?.kind == .disconnect, "a removed device got \(String(describing: answer?.kind)) after its answer")
+        #expect(answer?.kind == .disconnect, "a removed device got \(String(describing: answer?.kind)) after removal")
+        try? await channel.send(.authenticate(Authenticate(signature: signature)))
+        let afterAuth = try? await channel.receive()
+        #expect(afterAuth == nil, "a removed device got \(String(describing: afterAuth?.kind)) after its answer")
+        #expect(host.liveSessions.isEmpty)
         await channel.close()
     }
 
