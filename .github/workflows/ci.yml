@@ -66,6 +66,8 @@ jobs:
               Tests/GuestHandshake/*) skip_apple_tests=false ;;
               # GuestRelay is standalone .NET 10; scope it independently of Windows host tests.
               GuestRelay/*|scripts/build-guest-relay.sh) skip_guest_relay=false ;;
+              # Shared .NET SDK pin used by both WindowsHost and GuestRelay builds.
+              WindowsHost/global.json) skip_windows_tests=false; skip_guest_relay=false ;;
               # Windows host sources, tests, tools, scripts, driver, installer, and solution files.
               WindowsHost/*) skip_windows_tests=false ;;
               # Apple-only targets and test suites.
