@@ -186,14 +186,46 @@ nonisolated enum SearchShortcut {
         return flags == .maskCommand
     }
 
+    /// What the dedicated Spotlight/Search button (`HostCommand.openSearch`) should trigger on this Mac.
+    enum DedicatedAction: Equatable, Sendable {
+        case openRaycast
+        case pressChord(keyCode: UInt16, modifiers: KeyModifiers)
+    }
+
+    /// Spotlight's configured hotkey from `AppleSymbolicHotKeys` (id 64), or nil when Spotlight's
+    /// shortcut is disabled. A missing entry means macOS's default (enabled, ⌘Space).
+    static func spotlightHotKey(_ symbolicHotKeys: [String: Any]?) -> (keyCode: UInt16, modifiers: KeyModifiers)? {
+        guard let entry = symbolicHotKeys?[spotlightHotKeyID] as? [String: Any] else { return (0x31, .command) }
+        if let enabled = entry["enabled"] as? Bool, !enabled { return nil }
+        if let enabled = entry["enabled"] as? Int, enabled == 0 { return nil }
+        guard let value = entry["value"] as? [String: Any], let parameters = value["parameters"] as? [Int],
+              parameters.count >= 3, (0...0xFFFF).contains(parameters[1]) else { return (0x31, .command) }
+        let rawFlags = CGEventFlags(rawValue: UInt64(bitPattern: Int64(parameters[2])))
+        var modifiers: KeyModifiers = []
+        if rawFlags.contains(.maskCommand) { modifiers.insert(.command) }
+        if rawFlags.contains(.maskShift) { modifiers.insert(.shift) }
+        if rawFlags.contains(.maskControl) { modifiers.insert(.control) }
+        if rawFlags.contains(.maskAlternate) { modifiers.insert(.option) }
+        if rawFlags.contains(.maskSecondaryFn) { modifiers.insert(.function) }
+        return (UInt16(parameters[1]), modifiers)
+    }
+
+    /// Decides what the dedicated Search / Spotlight button (`HostCommand.openSearch`) should run.
+    /// When Spotlight's own shortcut is enabled, press that exact chord; when Spotlight is off and
+    /// Raycast is running, open/toggle Raycast directly even if another launcher (such as Skydive)
+    /// owns ⌘Space; otherwise fall back to ⌘Space for Alfred and other launchers.
+    static func dedicatedAction(symbolicHotKeys: [String: Any]?, raycastRunning: Bool) -> DedicatedAction {
+        if let hotKey = spotlightHotKey(symbolicHotKeys) {
+            return .pressChord(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers)
+        }
+        if raycastRunning { return .openRaycast }
+        return .pressChord(keyCode: 0x31, modifiers: .command)
+    }
+
     /// Whether Spotlight still has ⌘Space, from `AppleSymbolicHotKeys` in
     /// `com.apple.symbolichotkeys` (missing means the default: on, ⌘Space).
     static func spotlightOwnsCommandSpace(_ symbolicHotKeys: [String: Any]?) -> Bool {
-        guard let entry = symbolicHotKeys?[spotlightHotKeyID] as? [String: Any] else { return true }
-        if let enabled = entry["enabled"] as? Bool, !enabled { return false }
-        if let enabled = entry["enabled"] as? Int, enabled == 0 { return false }
-        guard let value = entry["value"] as? [String: Any], let parameters = value["parameters"] as? [Int],
-              parameters.count >= 3 else { return true }
-        return parameters[1] == 0x31 && UInt64(parameters[2]) & 0x00FF_0000 == CGEventFlags.maskCommand.rawValue
+        guard let hotKey = spotlightHotKey(symbolicHotKeys) else { return false }
+        return hotKey.keyCode == 0x31 && hotKey.modifiers == .command
     }
 }

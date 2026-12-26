@@ -1011,7 +1011,8 @@ public sealed class HostSessionCore
             case HostCommand.ReleaseAllInput:
                 break; // the input lane's
             case HostCommand.OpenSiri:
-                break; // a Mac's; this host never advertises it
+            case HostCommand.OpenSearch:
+                break; // a Mac's; this host never advertises them
         }
     }
 

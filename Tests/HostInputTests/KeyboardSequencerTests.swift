@@ -161,4 +161,22 @@ import VantageCore
         let moved: [String: Any] = ["64": ["enabled": true, "value": ["parameters": [32, 49, 1_572_864]]]] // ⌥⌘Space
         #expect(!SearchShortcut.spotlightOwnsCommandSpace(moved))
     }
+
+    @Test func dedicatedSearchPrefersSpotlightChordThenRaycastThenCommandSpace() {
+        let disabled: [String: Any] = ["64": ["enabled": 0, "value": ["parameters": [32, 49, 1_048_576], "type": "standard"]]]
+        let remapped: [String: Any] = ["64": ["enabled": 1, "value": ["parameters": [32, 49, 524_288], "type": "standard"]]] // ⌥Space
+
+        // Default or enabled Spotlight: press Spotlight's configured hotkey even if Raycast runs.
+        #expect(SearchShortcut.dedicatedAction(symbolicHotKeys: nil, raycastRunning: true)
+                == .pressChord(keyCode: 0x31, modifiers: .command))
+        #expect(SearchShortcut.dedicatedAction(symbolicHotKeys: remapped, raycastRunning: true)
+                == .pressChord(keyCode: 0x31, modifiers: .option))
+
+        // Spotlight disabled + Raycast running (e.g. Raycast on ⌥Space, Skydive on ⌘Space): open Raycast directly.
+        #expect(SearchShortcut.dedicatedAction(symbolicHotKeys: disabled, raycastRunning: true) == .openRaycast)
+
+        // Spotlight disabled + Raycast not running: fall back to ⌘Space for Alfred / other launchers.
+        #expect(SearchShortcut.dedicatedAction(symbolicHotKeys: disabled, raycastRunning: false)
+                == .pressChord(keyCode: 0x31, modifiers: .command))
+    }
 }

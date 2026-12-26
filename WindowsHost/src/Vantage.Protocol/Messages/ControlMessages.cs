@@ -60,6 +60,8 @@ public enum HostCommand
     [JsonStringEnumMemberName("restoreDisplays")] RestoreDisplays,
     /// <summary>Starts Siri on a Mac; only sent to a host whose capabilities say <c>siri</c>, which this host never does.</summary>
     [JsonStringEnumMemberName("openSiri")] OpenSiri,
+    /// <summary>Opens the Mac's search launcher (Spotlight or Raycast); only sent to a host whose capabilities say <c>search</c>, which this host never does.</summary>
+    [JsonStringEnumMemberName("openSearch")] OpenSearch,
 }
 
 /// <summary>Modifier bits (an OptionSet in Swift), sent as a plain JSON number and as a u32 in binary.</summary>
@@ -261,6 +263,8 @@ public sealed record HostCapabilities
     [JsonPropertyName("textFocus")] public bool? TextFocus { get; init; }
     /// <summary>Starts Siri (<see cref="HostCommand.OpenSiri"/>; the Mac host only).</summary>
     [JsonPropertyName("siri")] public bool? Siri { get; init; }
+    /// <summary>Opens the Mac's search launcher (<see cref="HostCommand.OpenSearch"/>; the Mac host only).</summary>
+    [JsonPropertyName("search")] public bool? Search { get; init; }
     /// <summary>Agents on the computer (<see cref="AgentControl"/>, <see cref="AgentState"/>; the Mac host only).</summary>
     [JsonPropertyName("agents")] public bool? Agents { get; init; }
     /// <summary>

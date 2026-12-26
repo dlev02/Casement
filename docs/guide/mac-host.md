@@ -200,7 +200,7 @@ It cannot wake a sleeping display. Keep that distinction when changing desktop r
   assertion unless DEBUG `--keep-awake` (on without writing the setting). Checked with `pmset -g
   assertions` on a synthetic host with `--keep-awake`: the assertion is listed while it runs and gone
   after it quits.
-- **Siri** (`HostCommand.openSiri`): opens Siri's launcher app; see Siri in [connection.md](connection.md).
+- **Siri and Search** (`HostCommand.openSiri`, `HostCommand.openSearch`): `openSiri` opens Siri's launcher app; `openSearch` presses Spotlight's configured hotkey (hot key 64) when enabled, or toggles Raycast directly when Spotlight is disabled and Raycast is running (independent of whether Skydive owns ⌘Space for raw keystrokes).
 - **Running apps** (`System/RunningApps.swift`, for the Apps rail): one list per Mac, kept only while
   a session is subscribed, of `.regular` apps (Dock icons) less the host itself: the front app, then
   most recently activated, seeded from the on-screen window order (`CGWindowListCopyWindowInfo`

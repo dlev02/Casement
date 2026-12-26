@@ -27,6 +27,14 @@ extension SearchShortcut {
               !skydiveOwnsCommandSpace() else { return nil }
         return URL(string: raycastURL)
     }
+
+    /// What the dedicated Spotlight/Search control (`HostCommand.openSearch`) should trigger on
+    /// this Mac, distinct from a raw ⌘Space press.
+    nonisolated static func dedicatedSearchAction() -> DedicatedAction {
+        let hotKeys = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+        let raycastRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: raycastBundleID).isEmpty
+        return dedicatedAction(symbolicHotKeys: hotKeys, raycastRunning: raycastRunning)
+    }
 }
 
 /// ⌘Space for Raycast, opened by its URL: a second press closes it again, as it does from a real

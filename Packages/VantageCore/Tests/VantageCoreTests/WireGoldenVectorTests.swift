@@ -57,6 +57,9 @@ import Testing
         ("authResultSiri", .authResult(AuthResult(status: .ok,
                                                   capabilities: HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
                                                                                  platform: .macOS, siri: true)))),
+        ("authResultSearch", .authResult(AuthResult(status: .ok,
+                                                    capabilities: HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: false, clipboard: true, maxFPS: 120,
+                                                                                   platform: .macOS, search: true)))),
         ("authResultOk", .authResult(AuthResult(status: .ok, sessionToken: token, displays: [display],
                                                 capabilities: HostCapabilities(codecs: [.h264], canManageVirtualDisplay: false, clipboard: true, maxFPS: 60,
                                                                                fileTransfer: true, filesOnlySessions: true, platform: .windows,
@@ -158,6 +161,7 @@ import Testing
                                                   rtf: Data("{\\rtf1 hi}".utf8)))),
         ("hostCommand", .hostCommand(HostCommandMessage(command: .sleepDisplay))),
         ("hostCommandOpenSiri", .hostCommand(HostCommandMessage(command: .openSiri))),
+        ("hostCommandOpenSearch", .hostCommand(HostCommandMessage(command: .openSearch))),
         ("streamStats", .streamStats(StreamStats(captureFPS: 59.5, encodeMillis: 4.25, bitrateKbps: 8_400, targetBitrateKbps: 20_000,
                                                  framesSent: 9_007_199_254_740_993, framesSkipped: 12))),
         ("ping", .ping(Ping(sentAtNanos: 18_446_744_073_709_551_615))),
@@ -416,5 +420,17 @@ import Testing
         #expect(throws: BinaryDecodingError.self) {
             _ = try TouchEvent.decode(tooManyTrailing)
         }
+    }
+
+    @Test func searchCapabilityGatesBySession() {
+        let hello = Hello(clientName: "iPad", deviceModel: "iPad16,6", appVersion: "1.0", clientPublicKey: Self.key32,
+                          supportedCodecs: [.hevc], maxDecodeWidth: 4096, maxDecodeHeight: 2304, viewport: nil)
+        let abilities = SessionAdmission.HostAbilities(platform: .macOS, screenRecordingGranted: true, accessibilityGranted: true,
+                                                       canManageVirtualDisplay: true, dictationEngines: [], search: true)
+        #expect(SessionAdmission.capabilities(for: .screen, hello: hello, host: abilities).search == true)
+        #expect(SessionAdmission.capabilities(for: .inputOnly, hello: hello, host: abilities).search == true)
+        #expect(SessionAdmission.capabilities(for: .availabilityCheck, hello: hello, host: abilities).search == nil)
+        #expect(SessionAdmission.capabilities(for: .filesOnly, hello: hello, host: abilities).search == nil)
+        #expect(SessionAdmission.capabilities(for: .window, hello: hello, host: abilities).search == nil)
     }
 }

@@ -344,6 +344,7 @@ actor HostSession {
                                                        canManageVirtualDisplay: env.screen.canManageVirtualDisplay, dictationEngines: dictationEngines,
                                                        naturalScroll: env.naturalScroll(), inputOnlyAndStylus: true, streamPause: true,
                                                        appsAndWindows: env.apps != nil && env.windows != nil, siri: env.openSiri != nil,
+                                                       search: env.openSearch != nil,
                                                        agents: env.agents?.isOn == true, cursorVisibility: env.platform == .macOS,
                                                        stillFrame: env.platform == .macOS, touch: env.takesTouch(isLoopbackPeer),
                                                        windowButtons: env.platform == .macOS && env.windows != nil,
@@ -1352,6 +1353,19 @@ actor HostSession {
             guard let openSiri = env.openSiri else { return } // never advertised, so never sent
             log.info("open Siri")
             openSiri()
+        case .openSearch:
+            guard let openSearch = env.openSearch else { return } // never advertised, so never sent
+            guard admitsInput(isRelease: false) else { return }
+            env.agents?.humanInput()
+            videoPipeline.interruptStill()
+            switch openSearch() {
+            case .handled:
+                log.info("open search (launcher)")
+            case .pressChord(let keyCode, let modifiers):
+                log.info("open search (chord 0x\(String(keyCode, radix: 16), privacy: .public))")
+                injector?.handle(KeyEvent(keyCode: keyCode, isDown: true, modifiers: modifiers))
+                injector?.handle(KeyEvent(keyCode: keyCode, isDown: false, modifiers: modifiers))
+            }
         }
     }
 

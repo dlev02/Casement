@@ -739,9 +739,9 @@ answered with `AuthResult.DisplaySelected` and handled at the start of `ReceiveL
 `selectDisplay` that arrived first (see The first request in [connection.md](connection.md)).
 `audioRequest` is taken by the receive loop itself, so sound still opens while the display is fitted.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 109 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 111 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
-`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
+`WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`, `authResultSearch`, `hostCommandOpenSearch`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);
 `VANTAGE_WRITE_GOLDEN=1` rewrites a side's files (the Swift wire encoder sorts JSON keys, so only
 messages that changed show up in the diff). A change to any message must update both lists.
@@ -770,9 +770,10 @@ a Mac's link and reaches a PC falls back to the six-digit code; `PairingLinkProo
 Swift proof (`PairingProofMatchesSwift`). Showing links, `SessionCrypto` and a private-network mode
 on Windows are a workstream of their own. Needs a PC check: the own-address rule on Windows 11 with
 Tailscale (`socket.LocalEndPoint` against the adapter's addresses).
-**Stream stats and Siri** (2026-11-29): `VideoPipeline.BitrateChanged` posts `StreamStats` (kind 22)
+**Stream stats, Siri, and Search** (2026-11-29; Search 2026-12-26): `VideoPipeline.BitrateChanged` posts `StreamStats` (kind 22)
 whenever the bitrate moves (see Quality in [connection.md](connection.md)); `HostCommand.OpenSiri`
-is in the codec and vectors (`hostCommandOpenSiri`, `authResultSiri`), never advertised, and ignored.
+and `HostCommand.OpenSearch` are in the codec and vectors (`hostCommandOpenSiri`, `authResultSiri`,
+`hostCommandOpenSearch`, `authResultSearch`), never advertised, and ignored.
 **Stream pause** (`StreamPause`, kind 66, 2026-11-29): in the codec and the golden vectors
 (`streamPause`, `authResultStreamPause`) only. The PC never advertises `HostCapabilities.streamPause`,
 so a device leaving for a moment keeps the connection and drops what the PC still sends, then asks

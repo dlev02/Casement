@@ -1143,7 +1143,11 @@ final class ScreenSessionModel {
             adminShortcutToConfirm = shortcut
             return
         }
-        input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
+        if shortcut.id == HostShortcut.spotlight.id, hostPlatform != .windows, session.capabilities?.search == true {
+            sendHostCommand(.openSearch)
+        } else {
+            input.tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
+        }
         if shortcut.expectsTextInput {
             noteShortcutForKeyboard(expectsTextInput: true)
         } else {

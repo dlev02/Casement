@@ -66,10 +66,19 @@ nonisolated struct HostEnvironment: Sendable {
     var makeWindowSession: (@Sendable () -> any HostWindowSession)? = nil
     /// Starts Siri on this computer (`HostCommand.openSiri`); nil advertises no `siri`.
     var openSiri: (@Sendable () -> Void)? = nil
+    /// Opens Spotlight or the Mac's search launcher (`HostCommand.openSearch`); nil advertises no `search`.
+    var openSearch: (@Sendable () -> HostSearchAction)? = nil
     /// Agents on this computer (Settings → Agents); nil on a host without them.
     var agents: (any HostAgents)? = nil
     /// Live microphone virtual device feed (`Casement Microphone`); nil advertises no `liveMic`.
     var liveMic: (any HostLiveMic)? = nil
+}
+
+/// How `HostCommand.openSearch` runs on this Mac: either the launcher itself was opened directly
+/// (such as Raycast via `raycast://`), or the session injects Spotlight's configured hotkey chord.
+nonisolated enum HostSearchAction: Equatable, Sendable {
+    case handled
+    case pressChord(keyCode: UInt16, modifiers: KeyModifiers)
 }
 
 /// Displays and the frames captured from them.

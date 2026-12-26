@@ -27,7 +27,8 @@ nonisolated enum SyntheticHostEnvironment {
                         fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
                         apps: apps, windows: SyntheticWindowAssist(apps: apps, textFocusOnClick: textFocusOnClick, prompt: prompt),
                         makeWindowSession: { SyntheticWindowSession(apps: apps, picture: picture) },
-                        openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") })
+                        openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") },
+                        openSearch: { Log(.session).info("open search (synthetic: nothing to open)"); return .handled })
     }
 
     /// Where a synthetic host keeps what is its own (its identity), beside the real host's folder

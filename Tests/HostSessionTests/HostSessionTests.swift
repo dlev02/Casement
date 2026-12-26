@@ -43,6 +43,59 @@ struct HostSessionTests {
         await desktop.close()
     }
 
+    @Test func openSearchCommandRunsDedicatedLauncherOrChord() async throws {
+        let handledCount = Mutex(0)
+        do {
+            let host = try await TestHost(openSearch: {
+                handledCount.withLock { $0 += 1 }
+                return .handled
+            })
+            defer { host.stop() }
+            let (channel, result) = try await TestClient().connect(to: host.port, pairingCode: "246810")
+            #expect(result.capabilities?.search == true)
+            try await channel.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto)))
+            _ = try await next(.videoFrame, on: channel)
+            try await channel.send(.hostCommand(HostCommandMessage(command: .openSearch)))
+            try await channel.send(.ping(Ping(sentAtNanos: 1)))
+            _ = try await next(.pong, on: channel)
+            #expect(handledCount.withLock { $0 } == 1)
+            await channel.close()
+        }
+
+        final class RecordingInput: InputSink, @unchecked Sendable {
+            private let keys = Mutex<[KeyEvent]>([])
+            var recorded: [KeyEvent] { keys.withLock { $0 } }
+            func updateDisplayFrame(_ frame: CGRect) {}
+            func updateDisplay(id: UInt32, frame: CGRect) {}
+            func followPointer() {}
+            func handle(_ event: PointerEvent) {}
+            func handle(_ event: StylusEvent) {}
+            func handle(_ event: TouchEvent) {}
+            func handle(_ event: ScrollEvent) {}
+            func handle(_ event: KeyEvent) { keys.withLock { $0.append(event) } }
+            func typeText(_ text: String) {}
+            func pressPaste() {}
+            func releaseAll() {}
+        }
+        let recorder = RecordingInput()
+        do {
+            let host = try await TestHost(openSearch: { .pressChord(keyCode: 0x31, modifiers: .option) },
+                                          makeInputSink: { _, _ in recorder })
+            defer { host.stop() }
+            let (channel, _) = try await TestClient().connect(to: host.port, pairingCode: "246810")
+            try await channel.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto)))
+            _ = try await next(.videoFrame, on: channel)
+            try await channel.send(.hostCommand(HostCommandMessage(command: .openSearch)))
+            try await channel.send(.ping(Ping(sentAtNanos: 2)))
+            _ = try await next(.pong, on: channel)
+            #expect(recorder.recorded == [
+                KeyEvent(keyCode: 0x31, isDown: true, modifiers: .option),
+                KeyEvent(keyCode: 0x31, isDown: false, modifiers: .option),
+            ])
+            await channel.close()
+        }
+    }
+
     @Test func openingBeforeDisplaySelectionPreservesLaunchingUntilTheWindowAppears() async throws {
         let host = try await TestHost()
         defer { host.stop() }
@@ -538,6 +591,7 @@ final class TestHost: Sendable {
     init(displayAsleep: Bool = false, prompt: Bool? = nil, captureFailsFor: Duration? = nil, stopDelay: Duration? = nil, startDelay: Duration? = nil,
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          failingEncoder: FailingEncoder.Mode? = nil,
+         openSearch: (@Sendable () -> HostSearchAction)? = nil,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
@@ -546,6 +600,7 @@ final class TestHost: Sendable {
         var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, fileDestination: {
             FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
         }, captureFailsFor: captureFailsFor, prompt: prompt)
+        if let openSearch { made.openSearch = openSearch }
         if let makeInputSink { made.makeInputSink = makeInputSink }
         if let makeClipboard { made.makeClipboard = makeClipboard }
         if stopDelay != nil || startDelay != nil || frameLimit != nil {

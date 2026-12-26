@@ -196,7 +196,8 @@ Browser guests connect over an independent protocol described in [ADR-0008](../a
 - `HostInputPath`: `"native"`, `"screenSharingBridge"` (Windows always sends `"native"`)
 - `HostCommand`: `"lockScreen"`, `"sleepDisplay"`, `"wakeDisplay"`, `"releaseAllInput"`,
   `"refreshDisplays"`, `"restoreDisplays"`, `"openSiri"` (only to a host whose capabilities say
-  `siri`; Windows never advertises it and ignores it)
+  `siri`; Windows never advertises it and ignores it), `"openSearch"` (only to a host whose
+  capabilities say `search`; Windows never advertises it and ignores it)
 - `KeyModifiers` bits: capsLock `1<<0`, shift `1<<1`, control `1<<2`, option `1<<3` (Alt), command
   `1<<4` (Win), function `1<<5` (Fn; no Windows equivalent)
 
@@ -875,6 +876,7 @@ Windows mapping:
 | refreshDisplays | send `displayList` | same |
 | restoreDisplays | disconnect the virtual display | put back the display mode this session fitted (§7.2) |
 | openSiri | open `/System/Applications/Siri.app` (Siri's launcher) | not advertised; ignored |
+| openSearch | press Spotlight hotkey (64) when enabled, else toggle Raycast if running, else ⌘Space | not advertised; ignored |
 
 Synthetic mode on the Mac ignores commands except sleep/wake with the pretend display. While any
 session is active the Mac prevents idle display sleep. On Windows, hold

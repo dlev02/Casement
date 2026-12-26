@@ -289,6 +289,8 @@ public enum SessionAdmission {
         public var appsAndWindows: Bool
         /// Starts Siri (`HostCommand.openSiri`; Casement Host for Mac).
         public var siri: Bool
+        /// Opens the Mac's search launcher (`HostCommand.openSearch`; Casement Host for Mac).
+        public var search: Bool
         /// Agents are on (`agents`; Casement Host for Mac with Let Agents Use This Mac on).
         public var agents: Bool
         /// Leaves the pointer out of the picture on request (`cursorVisibility`; Casement Host for Mac).
@@ -310,7 +312,7 @@ public enum SessionAdmission {
 
         public init(platform: HostPlatform?, screenRecordingGranted: Bool, accessibilityGranted: Bool, canManageVirtualDisplay: Bool,
                     dictationEngines: [DictationEngineID], naturalScroll: Bool? = nil, inputOnlyAndStylus: Bool = false,
-                    streamPause: Bool = false, appsAndWindows: Bool = false, siri: Bool = false, agents: Bool = false,
+                    streamPause: Bool = false, appsAndWindows: Bool = false, siri: Bool = false, search: Bool = false, agents: Bool = false,
                     cursorVisibility: Bool = false, stillFrame: Bool = false, touch: Bool = false, windowButtons: Bool = false,
                     promptFocus: Bool = false, appMode: Bool = false,
                     liveMic: Bool = false, model: String? = nil) {
@@ -324,6 +326,7 @@ public enum SessionAdmission {
             self.streamPause = streamPause
             self.appsAndWindows = appsAndWindows
             self.siri = siri
+            self.search = search
             self.agents = agents
             self.cursorVisibility = cursorVisibility
             self.stillFrame = stillFrame
@@ -594,6 +597,7 @@ public enum SessionAdmission {
                                     streamPause: host.streamPause ? true : nil,
                                     apps: host.appsAndWindows ? true : nil, windowFill: host.appsAndWindows ? true : nil,
                                     textFocus: host.appsAndWindows ? true : nil, siri: host.siri ? true : nil,
+                                    search: host.search ? true : nil,
                                     agents: host.agents ? true : nil, cursorVisibility: host.cursorVisibility ? true : nil,
                                     stillFrame: host.stillFrame ? true : nil, touch: host.touch ? true : nil,
                                     touchTimestamps: host.touch ? true : nil,
@@ -605,7 +609,8 @@ public enum SessionAdmission {
             // No picture: no codecs, display fitting, audio, curtain or Pencil canvas.
             return HostCapabilities(codecs: [], canManageVirtualDisplay: false, clipboard: true, maxFPS: 0,
                                     dictationEngines: hello.features?.dictation == true ? host.dictationEngines : nil,
-                                    platform: host.platform, inputOnlySessions: true, siri: host.siri ? true : nil)
+                                    platform: host.platform, inputOnlySessions: true,
+                                    siri: host.siri ? true : nil, search: host.search ? true : nil)
         }
     }
 }

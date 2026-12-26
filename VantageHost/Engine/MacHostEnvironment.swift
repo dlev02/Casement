@@ -34,7 +34,23 @@ nonisolated enum MacHostEnvironment {
                         naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
                         makeWindowSession: { MacWindowSession() },
                         openSiri: { Task { @MainActor in openSiri() } },
+                        openSearch: { openSearch() },
                         liveMic: VirtualMicOutput.shared)
+    }
+
+    /// Dedicated Spotlight/Search control (`HostCommand.openSearch`): presses Spotlight's own
+    /// configured shortcut when enabled, else opens/toggles Raycast if running (even when another
+    /// launcher such as Skydive owns ⌘Space), else falls back to ⌘Space.
+    private static func openSearch() -> HostSearchAction {
+        switch SearchShortcut.dedicatedSearchAction() {
+        case .openRaycast:
+            if let url = URL(string: SearchShortcut.raycastURL) {
+                Task { @MainActor in RaycastToggle.press(opening: url) }
+            }
+            return .handled
+        case .pressChord(let keyCode, let modifiers):
+            return .pressChord(keyCode: keyCode, modifiers: modifiers)
+        }
     }
 
     /// Fingers as real touches: only where a touchscreen can be made (macOS 27 and the virtual HID

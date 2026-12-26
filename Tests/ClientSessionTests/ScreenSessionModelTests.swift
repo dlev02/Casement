@@ -30,6 +30,7 @@ private final class MockScreenHost: @unchecked Sendable {
     private let curtainRefusal: String?
     private let canManageVirtualDisplay: Bool
     private let platform: HostPlatform?
+    private let supportsSearch: Bool
     enum DisplayEvent: Equatable, Sendable {
         case select(SelectDisplay)
         case restoreDisplays
@@ -55,12 +56,13 @@ private final class MockScreenHost: @unchecked Sendable {
     var receivedInputEvents: [(message: Message, at: ContinuousClock.Instant)] { lock.withLock { inputEvents } }
 
     init(keepsFiles: Bool, behaviour: ScreenBehaviour = .stay, curtainRefusal: String? = nil,
-         canManageVirtualDisplay: Bool = false, platform: HostPlatform? = nil) async throws {
+         canManageVirtualDisplay: Bool = false, platform: HostPlatform? = nil, supportsSearch: Bool = false) async throws {
         self.keepsFiles = keepsFiles
         self.behaviour = behaviour
         self.curtainRefusal = curtainRefusal
         self.canManageVirtualDisplay = canManageVirtualDisplay
         self.platform = platform
+        self.supportsSearch = supportsSearch
         directory = FileManager.default.temporaryDirectory.appending(path: "screen-mock-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         listener = try NWListener(using: VantageNetwork.tcpParameters(), on: .any)
@@ -113,7 +115,8 @@ private final class MockScreenHost: @unchecked Sendable {
         let owner = MockOwner()
         let token = registry.issue(for: owner, peer: peer)
         let capabilities = HostCapabilities(codecs: [.hevc], canManageVirtualDisplay: canManageVirtualDisplay, clipboard: true, maxFPS: 60,
-                                            fileTransfer: true, filesOnlySessions: keepsFiles ? true : nil, platform: platform, curtain: true)
+                                            fileTransfer: true, filesOnlySessions: keepsFiles ? true : nil, platform: platform, curtain: true,
+                                            search: supportsSearch ? true : nil)
         try await channel.send(.authResult(AuthResult(status: .ok, sessionToken: token, capabilities: capabilities)))
         guard case .selectDisplay(let initial)? = try await channel.receive() else { throw ChannelError.closed }
         lock.withLock { displayEvents.append(.select(initial)) }
@@ -128,6 +131,8 @@ private final class MockScreenHost: @unchecked Sendable {
                 lock.withLock { displayEvents.append(.select(select)) }
             case .hostCommand(let command) where command.command == .restoreDisplays:
                 lock.withLock { displayEvents.append(.restoreDisplays) }
+            case .hostCommand(let command) where command.command == .openSearch:
+                lock.withLock { inputEvents.append((message, .now)) }
             case .textInput, .keyEvent:
                 lock.withLock { inputEvents.append((message, .now)) }
             default:
@@ -561,5 +566,47 @@ struct ScreenSessionModelTests {
         #expect(model.dictation.phase == .sent(pressedReturn: true))
         #expect(model.sentDictation?.method == nil)
         model.stop()
+    }
+
+    /// Spotlight uses `HostCommand.openSearch` on a Mac host that advertises it (so Raycast can
+    /// open even when Skydive owns ⌘Space), and falls back to ⌘Space on older hosts.
+    @Test @MainActor func spotlightUsesOpenSearchWhenAdvertisedAndFallsBackToCommandSpace() async throws {
+        do {
+            let host = try await MockScreenHost(keepsFiles: true, platform: .macOS, supportsSearch: true)
+            defer { host.stop() }
+            let store = FakeStore(device: SavedDevice(name: "Studio Mac", host: "127.0.0.1", port: host.port, os: "macOS"))
+            let model = try makeModel(host: host, store: store)
+            model.start(viewport: viewport)
+            try await waitUntil("connected") { model.isConnected }
+            model.sendShortcut(.spotlight)
+            try await waitUntil("openSearch received") { host.receivedInputEvents.count == 1 }
+            guard case .hostCommand(let cmd) = host.receivedInputEvents[0].message else {
+                Issue.record("expected openSearch host command, got \(host.receivedInputEvents)")
+                model.stop()
+                return
+            }
+            #expect(cmd.command == .openSearch)
+            model.stop()
+        }
+
+        do {
+            let host = try await MockScreenHost(keepsFiles: true, platform: .macOS, supportsSearch: false)
+            defer { host.stop() }
+            let store = FakeStore(device: SavedDevice(name: "Studio Mac", host: "127.0.0.1", port: host.port, os: "macOS"))
+            let model = try makeModel(host: host, store: store)
+            model.start(viewport: viewport)
+            try await waitUntil("connected") { model.isConnected }
+            model.sendShortcut(.spotlight)
+            try await waitUntil("⌘Space received") { host.receivedInputEvents.count == 2 }
+            guard case .keyEvent(let down) = host.receivedInputEvents[0].message,
+                  case .keyEvent(let up) = host.receivedInputEvents[1].message else {
+                Issue.record("expected ⌘Space fallback, got \(host.receivedInputEvents)")
+                model.stop()
+                return
+            }
+            #expect(down.keyCode == 0x31 && down.modifiers == .command && down.isDown)
+            #expect(up.keyCode == 0x31 && up.modifiers == .command && !up.isDown)
+            model.stop()
+        }
     }
 }

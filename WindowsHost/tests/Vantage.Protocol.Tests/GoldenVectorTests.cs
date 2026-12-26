@@ -122,6 +122,15 @@ public class GoldenVectorTests
                 Siri = true,
             },
         }),
+        ("authResultSearch", new AuthResult
+        {
+            Status = AuthStatus.Ok,
+            Capabilities = new HostCapabilities
+            {
+                Codecs = [VideoCodec.Hevc], CanManageVirtualDisplay = false, Clipboard = true, MaxFPS = 120, Platform = "macos",
+                Search = true,
+            },
+        }),
         ("authResultOk", new AuthResult
         {
             Status = AuthStatus.Ok, SessionToken = Token, Displays = [Display],
@@ -326,6 +335,7 @@ public class GoldenVectorTests
         ("clipboard", new ClipboardPayload { Text = "Line one\nLíne two ✓", ImagePNG = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE], Rtf = Encoding.UTF8.GetBytes("{\\rtf1 hi}") }),
         ("hostCommand", new HostCommandMessage { Command = HostCommand.SleepDisplay }),
         ("hostCommandOpenSiri", new HostCommandMessage { Command = HostCommand.OpenSiri }),
+        ("hostCommandOpenSearch", new HostCommandMessage { Command = HostCommand.OpenSearch }),
         ("streamStats", new StreamStats
         {
             CaptureFPS = 59.5, EncodeMillis = 4.25, BitrateKbps = 8_400, TargetBitrateKbps = 20_000,

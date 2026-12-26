@@ -282,6 +282,10 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
     /// The host starts Siri on its computer (`HostCommand.openSiri`). Nil from older hosts and the
     /// Windows host, which would drop the session on that command.
     public var siri: Bool?
+    /// The host opens its search launcher on its computer (`HostCommand.openSearch`: Spotlight at
+    /// its configured shortcut, or Raycast when Spotlight is off and Raycast is running, even when
+    /// another launcher owns ⌘Space). Nil from older hosts and the Windows host.
+    public var search: Bool?
     /// Casement Host lets agents on the computer use it and reports them (`agentState`), and
     /// takes `agentControl`. Nil from older hosts, the Windows host, and a Mac with agents off.
     public var agents: Bool?
@@ -318,7 +322,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
                 audio: Bool? = nil, fileTransfer: Bool? = nil, filesOnlySessions: Bool? = nil, platform: HostPlatform? = nil, cursorShapes: Bool? = nil,
                 curtain: Bool? = nil, naturalScroll: Bool? = nil, canControlAdminApps: Bool? = nil,
                 inputOnlySessions: Bool? = nil, stylus: Bool? = nil, streamPause: Bool? = nil,
-                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, agents: Bool? = nil,
+                apps: Bool? = nil, windowFill: Bool? = nil, textFocus: Bool? = nil, siri: Bool? = nil, search: Bool? = nil, agents: Bool? = nil,
                 cursorVisibility: Bool? = nil, stillFrame: Bool? = nil, touch: Bool? = nil, touchTimestamps: Bool? = nil,
                 windowSharing: Bool? = nil, windowButtons: Bool? = nil,
                 promptFocus: Bool? = nil, appMode: Bool? = nil, liveMic: Bool? = nil) {
@@ -342,6 +346,7 @@ public struct HostCapabilities: Codable, Sendable, Equatable {
         self.windowFill = windowFill
         self.textFocus = textFocus
         self.siri = siri
+        self.search = search
         self.agents = agents
         self.cursorVisibility = cursorVisibility
         self.stillFrame = stillFrame
@@ -598,6 +603,9 @@ public enum HostCommand: String, Codable, Sendable {
     /// Starts Siri on the Mac, as if its own Siri key were pressed. Only sent to a host whose
     /// capabilities say `siri`: an older host, or a PC, would fail to decode it and drop the session.
     case openSiri
+    /// Opens Spotlight or the Mac's search launcher (such as Raycast when Spotlight is disabled),
+    /// distinct from a literal ⌘Space key press. Only sent to a host whose capabilities say `search`.
+    case openSearch
 }
 
 public struct HostCommandMessage: Codable, Sendable {
