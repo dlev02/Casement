@@ -153,14 +153,7 @@ public class DisplayFittingTests
     public async Task AFittedStreamIsOpenedWhileTheDesktopRedrawsAndShownAfter()
     {
         var encoders = new TimedEncoderFactory();
-        var timing = new DisplayChoiceTiming
-        {
-            ModeSettleLimit = TimeSpan.FromMilliseconds(40),
-            ModePollInterval = TimeSpan.FromMilliseconds(10),
-            LayoutSettle = TimeSpan.FromMilliseconds(220),
-            RedrawDone = TimeSpan.FromMilliseconds(300),
-            CaptureCatchUp = TimeSpan.FromMilliseconds(500),
-        };
+        var timing = DisplayChoiceTiming.Default;
         await using var host = new TestHost(displayFitter: new RecordingDisplayFitter(), encoders: encoders, displayTiming: timing);
         var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
         var asked = HostClock.Nanos;
