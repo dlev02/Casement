@@ -413,7 +413,7 @@ public static class HelperCodec
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(payload);
+            ArrayPool<byte>.Shared.Return(payload, clearArray: true);
         }
     }
 
@@ -596,7 +596,7 @@ public sealed class HelperChannel(Stream stream) : IDisposable
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(rented);
+                ArrayPool<byte>.Shared.Return(rented, clearArray: true);
             }
             return;
         }
@@ -652,7 +652,7 @@ public sealed class HelperChannel(Stream stream) : IDisposable
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(rented);
+            ArrayPool<byte>.Shared.Return(rented, clearArray: true);
         }
     }
 
