@@ -1052,14 +1052,14 @@ struct RemoteSessionLayout: View {
             draggableStrip(in: size)
             if showsInlineLiveMic && !liveMicFirst { liveMicByStrip }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
+            if toolbarOffset == .zero { toolbarFrame = frame }
+        }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: prefersHorizontal)
     }
 
     private func draggableStrip(in size: CGSize) -> some View {
         controlStrip
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
-                if toolbarOffset == .zero { toolbarFrame = frame }
-            }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 if toolbarOffset == .zero { stripScreenFrame = frame }
             }

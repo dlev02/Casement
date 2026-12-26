@@ -250,7 +250,7 @@ struct ControlSettings: View {
             } header: {
                 Text("Control Strip")
             } footer: {
-                Text("The strip folds once per session when you type on a hardware keyboard, use a mouse or trackpad with it, or start Live Mic. Tap the arrow to expand it for the rest of the session.")
+                Text("Folds once per session when you type on a hardware keyboard, use a mouse or trackpad with it, or start Live Mic. Expanding it keeps keyboards and Live Mic from folding it again in that session.")
             }
 
             #if os(iOS)

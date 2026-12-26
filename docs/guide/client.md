@@ -985,8 +985,9 @@ before showing a picture. A browser link opens directly in a browser and needs n
   installed yet). While starting or live, `LiveMicPill` floats by the Control
   Strip, in whichever corner the strip is (`showsLiveMicByStrip`), with a local level meter, Mute
   button, and Stop button; once live it drops its words unless it's muted or no app is listening.
-  A collapsed strip keeps its corner with the live pill 12 pt inward on separate glass.
-  It stacks for status or routing text, accessibility sizes, narrow windows and expanded controls.
+  A collapsed strip keeps its corner with the live pill 12 pt inward on separate glass (starting at
+  420 pt width when live, or 560 pt while starting or muted). It stacks for routing help,
+  accessibility sizes, narrower windows and expanded controls.
   With no strip on screen (controls hidden, a compact screen's keyboard up, Select Text, the deck)
   it shows at the top of the session instead, so a live microphone never goes unseen. It isn't at
   the top otherwise: that covered the Mac's menu bar and the panels listening apps hang there. On a Mac, **No app listening**
