@@ -76,14 +76,24 @@ if [ "$mode" != commits ]; then
   user_docs=(README.md PRIVACY.md TERMS.md SECURITY.md CONTRIBUTING.md WindowsHost/README.md 'docs/releases/*.md')
   report "A link or picture in a user-facing document points at a file that isn't there" \
     "$(grep_files '\]\(|(src|href|srcset)="' "${user_docs[@]}" | allowed | grep -vE '^[^:]+:[0-9]+:[[:space:]]*<!--' \
-       | while IFS= read -r line; do
-           dir="$(dirname "${line%%:*}")"
-           cut -d: -f3- <<< "$line" | grep -oE '\]\([^)[:space:]]+\)|(src|href|srcset)="[^"]+"' \
-             | sed -E 's/^\]\(//; s/\)$//; s/^(src|href|srcset)="//; s/"$//; s/[[:space:]].*//; s/#.*//' \
-             | grep -vE '^(https?:|mailto:|$)' \
-             | while IFS= read -r target; do
-                 [ -e "$dir/$target" ] || printf '%s → %s\n' "${line%%:*}" "$target"
-               done
+       | awk '
+           {
+             file = $0
+             sub(/:.*/, "", file)
+             sub(/^[^:]+:[0-9]+:/, "")
+             while (match($0, /\]\([^)[:space:]]+\)|(src|href|srcset)="[^"]+"/)) {
+               target = substr($0, RSTART, RLENGTH)
+               $0 = substr($0, RSTART + RLENGTH)
+               sub(/^\]\(|^(src|href|srcset)="/, "", target)
+               sub(/[)"]$/, "", target)
+               sub(/[[:space:]#].*/, "", target)
+               if (target !~ /^(https?:|mailto:|$)/) print file "\t" target
+             }
+           }' \
+       | while IFS=$'\t' read -r file target; do
+           dir=${file%/*}
+           [ "$dir" != "$file" ] || dir=.
+           [ -e "$dir/$target" ] || printf '%s → %s\n' "$file" "$target"
          done || true)"
 
   # --- Code rules (docs/guide/*.md say why) --------------------------------------------
