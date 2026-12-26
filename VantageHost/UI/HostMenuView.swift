@@ -614,11 +614,17 @@ struct PairingQRCode: View {
         .accessibilityLabel("Pairing QR code")
     }
 
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private static var cached: (url: URL, image: CGImage)?
+
     static func image(for url: URL) -> CGImage? {
+        if let cached, cached.url == url { return cached.image }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(url.absoluteString.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        guard let output = filter.outputImage,
+              let rendered = context.createCGImage(output, from: output.extent) else { return nil }
+        cached = (url, rendered)
+        return rendered
     }
 }
