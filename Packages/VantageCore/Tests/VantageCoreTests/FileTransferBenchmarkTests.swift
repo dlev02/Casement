@@ -58,15 +58,12 @@ struct FileTransferBenchmark {
         for run in runs { await run.value }
     }
 
-    /// A 64 MiB random block repeated, so writing the file isn't the slow part.
+    /// A random block of up to 64 MiB repeated, so writing the file isn't the slow part.
     private func writePattern(bytes: Int, to url: URL) throws {
-        let blockSize = 64 << 20
-        var generator = SystemRandomNumberGenerator()
+        let blockSize = min(64 << 20, max(1, bytes))
         var block = Data(count: blockSize)
         block.withUnsafeMutableBytes { raw in
-            for offset in stride(from: 0, to: blockSize, by: 8) {
-                raw.storeBytes(of: generator.next() as UInt64, toByteOffset: offset, as: UInt64.self)
-            }
+            if let base = raw.baseAddress { arc4random_buf(base, raw.count) }
         }
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let handle = try FileHandle(forWritingTo: url)
