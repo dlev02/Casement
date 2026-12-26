@@ -1,0 +1,105 @@
+#!/bin/zsh
+# Fast local xcodebuild wrapper for Casement:
+# - Pin DEVELOPER_DIR to regular Xcode (not Xcode-beta).
+# - Disable IDE index-store writes (COMPILER_INDEX_STORE_ENABLE=NO) for CLI builds.
+# - Lock SwiftPM resolution to Package.resolved (-onlyUsePackageVersionsFromResolvedFile).
+# - Build only the host architecture for Simulator destinations (generic Simulator builds otherwise
+#   compile both arm64 and x86_64) unless GITHUB_REF is refs/heads/main or the caller sets ARCHS.
+# - Seed a fresh worktree's .deriveddata/SourcePackages from a local APFS copy-on-write cache
+#   ($HOME/Library/Caches/Casement/SourcePackages) without workspace-state.json so remote packages
+#   never re-clone over the network while local Packages/VantageCore resolves to this checkout.
+#
+#   scripts/xcb build -scheme VantageHost -destination 'platform=macOS'
+#   scripts/xcb build -scheme Vantage -destination 'generic/platform=iOS Simulator'
+set -euo pipefail
+cd "${0:A:h:h}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+dd=.deriveddata
+[[ -n ${CI:-} ]] && dd=.deriveddata-unsigned
+
+has_project=0
+has_derived=0
+has_resolved=0
+has_index=0
+has_archs=0
+has_jobs=0
+has_source_packages=0
+is_simulator=0
+
+args=("$@")
+for (( i = 1; i <= $#args; i++ )); do
+    arg="${args[$i]}"
+    case "$arg" in
+        -project|-workspace) has_project=1 ;;
+        -derivedDataPath)
+            has_derived=1
+            if (( i < $#args )); then dd="${args[$((i + 1))]}"; fi
+            ;;
+        -onlyUsePackageVersionsFromResolvedFile) has_resolved=1 ;;
+        -clonedSourcePackagesDirPath) has_source_packages=1 ;;
+        -jobs) has_jobs=1 ;;
+        COMPILER_INDEX_STORE_ENABLE=*) has_index=1 ;;
+        ARCHS=*|ONLY_ACTIVE_ARCH=*) has_archs=1 ;;
+        -destination)
+            if (( i < $#args )) && [[ "${args[$((i + 1))]}" == *Simulator* ]]; then
+                is_simulator=1
+            fi
+            ;;
+        *Simulator*) is_simulator=1 ;;
+    esac
+done
+
+extra=()
+(( has_project )) || extra+=(-project Vantage.xcodeproj)
+(( has_derived )) || extra+=(-derivedDataPath "$dd")
+(( has_resolved )) || extra+=(-onlyUsePackageVersionsFromResolvedFile)
+(( has_index )) || extra+=(COMPILER_INDEX_STORE_ENABLE=NO)
+if (( is_simulator && !has_archs )) && [[ ${GITHUB_REF:-} != refs/heads/main ]]; then
+    extra+=(ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES)
+fi
+if (( !has_jobs )) && [[ -n ${CHECK_JOBS:-} ]]; then
+    [[ $CHECK_JOBS == <1-> ]] || { echo "CHECK_JOBS must be a positive integer" >&2; exit 2; }
+    extra+=(-jobs "$CHECK_JOBS")
+fi
+if (( !has_source_packages )) && [[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]]; then
+    extra+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
+    has_source_packages=1
+fi
+
+cache_dir="${CASEMENT_SOURCE_PACKAGES_CACHE:-$HOME/Library/Caches/Casement/SourcePackages}"
+seed_source_packages() {
+    local target="$dd/SourcePackages"
+    [[ -n ${CI:-} || $has_source_packages -eq 1 || -d "$target" ]] && return 0
+    [[ -d "$cache_dir/repositories" || -d "$cache_dir/checkouts" ]] || return 0
+    mkdir -p "$dd"
+    local tmp="$dd/.SourcePackages.seed.$$"
+    rm -rf "$tmp"
+    mkdir -p "$tmp"
+    local sub
+    for sub in repositories checkouts artifacts; do
+        [[ -d "$cache_dir/$sub" ]] && cp -cR "$cache_dir/$sub" "$tmp/$sub" 2>/dev/null || true
+    done
+    mv "$tmp" "$target" 2>/dev/null || rm -rf "$tmp"
+}
+
+populate_cache() {
+    local target="$dd/SourcePackages"
+    [[ -n ${CI:-} || $has_source_packages -eq 1 ]] && return 0
+    [[ -d "$cache_dir/repositories" ]] && return 0
+    [[ -d "$target/repositories" ]] || return 0
+    local parent="${cache_dir:h}"
+    mkdir -p "$parent" 2>/dev/null || return 0
+    local tmp="$parent/.SourcePackages.tmp.$$"
+    rm -rf "$tmp"
+    mkdir -p "$tmp"
+    local sub
+    for sub in repositories checkouts artifacts; do
+        [[ -d "$target/$sub" ]] && cp -cR "$target/$sub" "$tmp/$sub" 2>/dev/null || true
+    done
+    mv "$tmp" "$cache_dir" 2>/dev/null || rm -rf "$tmp"
+}
+
+seed_source_packages
+xcodebuild "${args[@]}" "${extra[@]}"
+populate_cache

@@ -174,25 +174,26 @@ test-first work or a regression test for every fix.
 ## Build & test
 
 ```
-# Shared core (fast, no simulator)
-xcrun swift test --package-path Packages/VantageCore
+# Shared core (fast, no simulator; reuses the root .build tree instead of compiling a second copy)
+xcrun swift test --filter VantageCoreTests
 
 # All SwiftPM tests including the core suite (actual source, loopback mock host)
 xcrun swift test
 # The root Package.swift lists client sources one by one; add new Model/Net files there or the
 # test target won't see them.
 
-# Host (macOS)
-xcodebuild build -project Vantage.xcodeproj -scheme VantageHost -destination 'platform=macOS' -derivedDataPath .deriveddata
+# Host (macOS) — scripts/xcb skips IDE indexing, locks Package.resolved, builds single-arch on
+# simulators, and seeds fresh worktrees' .deriveddata/SourcePackages via APFS copy-on-write.
+scripts/xcb build -scheme VantageHost -destination 'platform=macOS'
 
 # Client (iOS Simulator)
-xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=iOS Simulator' -derivedDataPath .deriveddata
+scripts/xcb build -scheme Vantage -destination 'generic/platform=iOS Simulator'
 
 # Client (visionOS Simulator; test on the "Vantage Vision Pro" simulator)
-xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=visionOS Simulator' -derivedDataPath .deriveddata
+scripts/xcb build -scheme Vantage -destination 'generic/platform=visionOS Simulator'
 
 # Client (macOS; same target, sandboxed, one window per session)
-xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'platform=macOS' -derivedDataPath .deriveddata
+scripts/xcb build -scheme Vantage -destination 'platform=macOS'
 ```
 
 Every pull request runs the rules and guest handshake checks. CI skips platform builds for
