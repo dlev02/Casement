@@ -177,7 +177,7 @@ test-first work or a regression test for every fix.
 # Shared core (fast, no simulator)
 xcrun swift test --package-path Packages/VantageCore
 
-# Client session regression tests (actual source, loopback mock host)
+# All SwiftPM tests including the core suite (actual source, loopback mock host)
 xcrun swift test
 # The root Package.swift lists client sources one by one; add new Model/Net files there or the
 # test target won't see them.
@@ -205,7 +205,11 @@ pointer lock, `minimumIncompleteLength`, `tccutil`, `print`, …); `check.sh` an
 `claude/…` branches and commits from before the history rewrites. Reviews judge a diff against
 `CODING_STANDARDS.md`.
 
-Reuse `.deriveddata`; do not create per-task DerivedData trees. Use regular Xcode 27, not Xcode-beta. Set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for shell builds and `xcrun swift` for tests. `scripts/check.sh` runs both test suites, the host build, and the iOS and macOS client builds. It also builds the visionOS client when its Simulator SDK is available and compiles the Mac UI tests.
+When sharing the Mac with other builds, `CHECK_JOBS=4 scripts/check.sh` caps concurrent build
+jobs for SwiftPM and Xcode. Leave it unset for toolchain defaults. Run focused checks while
+iterating and have one person run the full check on the integrated changes.
+
+Reuse `.deriveddata`; do not create per-task DerivedData trees. Use regular Xcode 27, not Xcode-beta. Set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for shell builds and `xcrun swift` for tests. `scripts/check.sh` runs the combined SwiftPM suite, the host build, and the iOS and macOS client builds. It also builds the visionOS client when its Simulator SDK is available and compiles the Mac UI tests.
 
 ## Research
 
