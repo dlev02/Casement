@@ -51,6 +51,11 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: .deriveddata-unsigned/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Show the toolchain
         run: xcodebuild -version
       - name: Test and build
@@ -62,6 +67,7 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
+      NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
     defaults:
       run:
         working-directory: WindowsHost
@@ -70,6 +76,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: WindowsHost/global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('WindowsHost/**/*.csproj', 'WindowsHost/Directory.Build.props', 'GuestRelay/GuestRelay.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
       - name: Build the guest relay and embedded viewer
         run: dotnet build ../GuestRelay/GuestRelay.csproj --configuration Release
       - name: Test
