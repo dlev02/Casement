@@ -992,6 +992,7 @@ final class HostController {
             refreshStatus()
             log.error("listener waiting: \(error)")
         case .ready:
+            guard source.state == .ready else { return }
             if listenerError != nil { log.info("listener ready again") }
             listenerError = nil
             listenerRetryDelay = Self.firstListenerRetry
