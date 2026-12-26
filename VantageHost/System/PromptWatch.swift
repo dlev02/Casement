@@ -127,7 +127,9 @@ nonisolated struct PromptWatch {
         guard let process = Process(pid) else { return false }
         if verifiedAgent.withLock({ $0 == process }) { return true }
         if nonLittleSnitchProcesses.withLock({ $0[pid] == process }) { return false }
-        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == littleSnitchID else {
+        // Launch Services can return nil while an application is starting.
+        guard let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+        guard bundleID == littleSnitchID else {
             nonLittleSnitchProcesses.withLock { cache in
                 if cache.count >= maxCachedProcesses { cache.removeAll(keepingCapacity: true) }
                 cache[pid] = process
