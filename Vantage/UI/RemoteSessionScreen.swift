@@ -83,6 +83,8 @@ struct RemoteSessionLayout: View {
     /// Where the strip's stack of app icons is, on screen, for the rail's icons to fly out of.
     @State private var appsStackFrame: CGRect?
     @State private var stripScreenFrame: CGRect?
+    /// Where Live Mic's pill last sat by the strip, on screen.
+    @State private var liveMicScreenFrame: CGRect?
     /// The bottom of the agents' banner and approval cards, on screen, while they're up.
     @State private var agentBannerBottom: CGFloat?
     /// Width of the visible top-banner stack, used to clear a colliding top-docked control strip.
@@ -383,7 +385,7 @@ struct RemoteSessionLayout: View {
                             .padding(.top, 12)
                             .allowsHitTesting(false)
                     }
-                    if model.liveMic.isActive {
+                    if model.liveMic.isActive, !showsLiveMicByStrip {
                         LiveMicPill(liveMic: model.liveMic, host: host)
                             .padding(.top, 12)
                             .transition(bannerTransition)
@@ -946,6 +948,7 @@ struct RemoteSessionLayout: View {
             // Only visible controls contribute spacing. The dictation wrapper stays mounted.
             let showsStrip = !model.areControlsHidden && !stripStepsAsideForKeyboard
             let hasCardBase = showsStrip || showsFloatingAppKeys
+            let liveMicGap: CGFloat = showsLiveMicByStrip ? 12 : 0
             let appKeysGap: CGFloat = showsFloatingAppKeys && showsStrip ? 12 : 0
             let panelGap: CGFloat = model.dictation.isActive && hasCardBase ? 12 : 0
             let clipboardGap: CGFloat = showsClipboardOffer && (hasCardBase || model.dictation.isActive) ? 12 : 0
@@ -953,6 +956,7 @@ struct RemoteSessionLayout: View {
                 if !toolbarDock.isTop {
                     clipboardOffer.padding(.bottom, clipboardGap)
                     dictationPanel.padding(.bottom, panelGap)
+                    liveMicByStrip.padding(.bottom, liveMicGap)
                     appKeysRow.padding(.bottom, appKeysGap)
                 }
                 if showsStrip {
@@ -978,6 +982,7 @@ struct RemoteSessionLayout: View {
                 }
                 if toolbarDock.isTop {
                     appKeysRow.padding(.top, appKeysGap)
+                    liveMicByStrip.padding(.top, liveMicGap)
                     dictationPanel.padding(.top, panelGap)
                     clipboardOffer.padding(.top, clipboardGap)
                 }
@@ -988,6 +993,7 @@ struct RemoteSessionLayout: View {
             .animation(dictationAnimation, value: model.dictation.isActive)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: showsFloatingAppKeys)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: stripStepsAsideForKeyboard)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: showsLiveMicByStrip)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toolbarAlignment)
             .padding(toolbarInsets)
             // A drag the system cancels (a notification, a system gesture) never ends, so
@@ -1006,6 +1012,24 @@ struct RemoteSessionLayout: View {
         #endif
         .coordinateSpace(.named(Self.toolbarSpace))
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
+    }
+    #endif
+
+    /// Live Mic's pill sits by the strip, in the corner the person chose: the top centre is where a
+    /// Mac has its menu bar, and where the apps that listen hang their own panels. With no strip on
+    /// screen it goes to the top, so a live microphone always shows.
+    private var showsLiveMicByStrip: Bool {
+        model.liveMic.isActive && showsFloatingControls && !model.areControlsHidden && !stripStepsAsideForKeyboard
+    }
+
+    #if !os(visionOS)
+    @ViewBuilder private var liveMicByStrip: some View {
+        if showsLiveMicByStrip {
+            LiveMicPill(liveMic: model.liveMic, host: host, isCompact: true)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { liveMicScreenFrame = $0 }
+                .offset(toolbarOffset)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: toolbarDock.anchor)))
+        }
     }
     #endif
 
@@ -1263,6 +1287,9 @@ struct RemoteSessionLayout: View {
                           width: size.width + 2 * Self.floatingMinimapPadding, height: size.height + 2 * Self.floatingMinimapPadding)
         if !model.areControlsHidden, let strip = stripScreenFrame, strip.intersects(pill.insetBy(dx: -8, dy: -8)) {
             bottom = min(bottom, strip.minY - 12)
+        }
+        if showsLiveMicByStrip, let liveMic = liveMicScreenFrame, liveMic.maxX > pill.minX - 8, liveMic.minY < bottom, liveMic.maxY > bottom - pill.height - 8 {
+            bottom = min(bottom, liveMic.minY - 12)
         }
         return CGRect(x: visible.minX, y: visible.minY, width: max(0, trailing - visible.minX), height: max(0, bottom - visible.minY))
     }

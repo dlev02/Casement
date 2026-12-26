@@ -279,15 +279,22 @@ struct SessionHintNotice: View {
     }
 }
 
-/// Unmistakable floating indicator shown at the top of the session while Live Mic is starting or
-/// streaming this device's microphone into Casement Microphone on the computer.
+/// Unmistakable floating indicator shown while Live Mic is starting or streaming this device's
+/// microphone into Casement Microphone on the computer: by the control strip, or at the top of the
+/// session while there's no strip to sit by.
 struct LiveMicPill: View {
     @Bindable var liveMic: LiveMicController
     let host: HostNoun
+    /// By the control strip: once live, the dot and the moving level say it without the words.
+    var isCompact = false
     @State private var showingInputHelp = false
 
     private var showRoutingHint: Bool {
         !host.isWindows && liveMic.needsInputSelection && !liveMic.isMuted
+    }
+
+    private var showsStatusText: Bool {
+        !isCompact || liveMic.state != .live || liveMic.isMuted
     }
 
     private var statusText: String {
@@ -312,7 +319,9 @@ struct LiveMicPill: View {
             if liveMic.state == .live {
                 LiveMicLevelMeter(level: liveMic.isMuted ? 0 : liveMic.level)
                     .frame(width: 22, height: 14)
-                    .accessibilityHidden(true)
+                    .accessibilityElement()
+                    .accessibilityLabel(statusText)
+                    .accessibilityHidden(showRoutingHint || showsStatusText)
             } else {
                 ProgressView()
                     .controlSize(.mini)
@@ -336,7 +345,7 @@ struct LiveMicPill: View {
                 .accessibilityLabel("Live Mic. No Mac app is listening.")
                 .accessibilityHint("Shows how to select Casement Microphone.")
                 .accessibilityIdentifier("session.liveMic.inputHelp")
-            } else {
+            } else if showsStatusText {
                 Text(statusText)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
