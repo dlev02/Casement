@@ -39,19 +39,25 @@ run() {
 group_id=$(asc testflight groups list --app $APP_ID --output json |
   python3 -c "import sys, json; print(next(g['id'] for g in json.load(sys.stdin)['data'] if g['attributes']['name'] == '$GROUP_NAME'))")
 
-skipped=()
-for platform in IOS MAC_OS VISION_OS; do
+work=$(mktemp -d -t casement-tf.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+
+submit_platform() {
+  local platform=$1
+  local skip_file="$work/$platform.skip"
   print "== $platform $version ($build)"
-  build_id=$(asc builds list --app $APP_ID --version "$version" --build-number "$build" --platform $platform \
+  local build_id
+  build_id=$(asc builds list --app $APP_ID --version "$version" --build-number "$build" --platform "$platform" \
     --processing-state VALID --output json | ids | head -1)
   if [[ -z $build_id ]]; then
     print "  no processed build yet; skipped"
-    skipped+=("$platform: not processed")
-    continue
+    print "$platform: not processed" > "$skip_file"
+    return 0
   fi
   print "  build $build_id"
 
   if [[ -n $notes_file ]]; then
+    local notes
     notes=$(<"$notes_file")
     if (( dry_run )); then
       print "  would set What to Test from $notes_file"
@@ -61,24 +67,48 @@ for platform in IOS MAC_OS VISION_OS; do
   fi
   run asc builds add-groups --build-id "$build_id" --group "$group_id"
 
+  local state
   state=$(external_state "$build_id")
   if [[ $state != READY_FOR_BETA_SUBMISSION ]]; then
     print "  external state $state; nothing to submit"
-    continue
+    return 0
   fi
 
-  blockers=$(asc builds list --app $APP_ID --version "$version" --platform $platform \
+  local blockers
+  blockers=$(asc builds list --app $APP_ID --version "$version" --platform "$platform" \
     --beta-review-state WAITING_FOR_REVIEW,IN_REVIEW --exclude-expired --output json | ids | grep -vx "$build_id" || true)
   if [[ -n $blockers ]]; then
     print "  skipped: build ${blockers//$'\n'/, } is still in beta review"
-    skipped+=("$platform: once that review ends, asc testflight review submit --build-id $build_id --confirm")
-    continue
+    print "$platform: once that review ends, asc testflight review submit --build-id $build_id --confirm" > "$skip_file"
+    return 0
   fi
   run asc testflight review submit --build-id "$build_id" --confirm
   (( dry_run )) || print "  submitted; external state $(external_state "$build_id")"
+}
+
+# Run the three independent platform pipelines concurrently and print in deterministic order.
+platforms=(IOS MAC_OS VISION_OS)
+pids=()
+for platform in "${platforms[@]}"; do
+  submit_platform "$platform" > "$work/$platform.out" 2>&1 &
+  pids+=("$!")
+done
+
+failed=0
+skipped=()
+for (( i = 1; i <= ${#platforms}; i++ )); do
+  platform="${platforms[$i]}"
+  if ! wait "${pids[$i]}"; then
+    failed=1
+  fi
+  cat "$work/$platform.out"
+  if [[ -f "$work/$platform.skip" ]]; then
+    skipped+=("$(<"$work/$platform.skip")")
+  fi
 done
 
 if (( ${#skipped} )); then
   print "\nNot submitted:"
   printf '  %s\n' "${skipped[@]}"
 fi
+(( failed == 0 ))
