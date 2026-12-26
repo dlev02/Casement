@@ -354,7 +354,9 @@ struct ScreenSessionModelTests {
 
         store.device.hostPublicKey = nil // Forget Identity
         model.retry()
-        try await waitUntil("connected") { model.isConnected }
+        try await waitUntil("connected and recorded new identity") {
+            model.isConnected && store.device.hostPublicKey == MockHost.identity.publicKeyData
+        }
         #expect(store.device.hostPublicKey == MockHost.identity.publicKeyData, "the new identity is learned and recorded")
         model.stop()
     }
@@ -373,7 +375,7 @@ struct ScreenSessionModelTests {
         #expect(model.dictation.phase == .transcribing)
 
         // The next pings make the mock drop the screen; the session reconnects on its own.
-        try await waitUntil("dropped") { !model.isConnected }
+        try await waitUntil("dropped and cleared picture") { !model.isConnected && !model.hasPicture }
         #expect(!model.hasPicture && !model.isLive)
         // The recording in flight is lost (text under review would be kept).
         guard case .failed(let failure) = model.dictation.phase else { Issue.record("\(model.dictation.phase)"); return }

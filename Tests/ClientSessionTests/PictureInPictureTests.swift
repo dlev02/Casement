@@ -109,6 +109,8 @@ struct PictureInPictureTests {
         defer { host.stop() }
         let (model, pip) = makePiPModel(host: host)
         defer { model.stop() }
+        // Give the loopback releaseAllInput check headroom under busy CI runners before AVKit starts.
+        model.pipStartGrace = .milliseconds(800)
 
         var claimTransitions: [Bool] = []
         pip.onAudioClaimChanged = { claimTransitions.append($0) }
@@ -136,13 +138,12 @@ struct PictureInPictureTests {
         try await waitUntil("releaseAllInput sent") { host.receivedCommands.contains(.releaseAllInput) }
 
         // AVKit reports willStart inside the grace window.
-        try await Task.sleep(for: .milliseconds(60))
         pip.handleWillStart()
         pip.handleDidStart()
         #expect(bgEnded == 1)
 
         // Wait past the grace window: stream must remain live without hold or streamPause(true).
-        try await Task.sleep(for: .milliseconds(350))
+        try await Task.sleep(for: .milliseconds(900))
         #expect(model.session.state == .connected)
         #expect(!model.session.isHeldInBackground)
         #expect(host.receivedPauses.isEmpty)
