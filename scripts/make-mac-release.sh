@@ -79,12 +79,16 @@ else
 fi
 (( stop_before_notarizing )) || xcrun notarytool history "${notary[@]}" >/dev/null || die "Apple refused those notarization credentials"
 
+pkg_flags=(-onlyUsePackageVersionsFromResolvedFile)
+[[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]] && pkg_flags+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
+
 overrides=()
 if (( throwaway )); then
   overrides=("MARKETING_VERSION=$version")
 else
   git diff --quiet HEAD -- || die "tracked files have changes: commit first, so the release is what's in the repository"
-  set_version=$(xcodebuild -showBuildSettings -project Vantage.xcodeproj -scheme VantageHost -configuration Release 2>/dev/null \
+  set_version=$(xcodebuild -showBuildSettings -project Vantage.xcodeproj -scheme VantageHost -configuration Release \
+    -derivedDataPath "$derived" "${pkg_flags[@]}" 2>/dev/null \
     | awk '$1 == "MARKETING_VERSION" { print $3; exit }')
   [[ "$set_version" == "$version" ]] || die "the project says $set_version, not $version: set MARKETING_VERSION first"
 fi
@@ -95,6 +99,7 @@ mkdir -p "$out"
 step "Archiving"
 xcodebuild archive -project Vantage.xcodeproj -scheme VantageHost -configuration Release \
   -destination generic/platform=macOS -derivedDataPath "$derived" -archivePath "$out/Host.xcarchive" \
+  "${pkg_flags[@]}" COMPILER_INDEX_STORE_ENABLE=NO \
   "${overrides[@]}" > "$out/archive.log" 2>&1 || { tail -30 "$out/archive.log"; die "the archive failed; see $out/archive.log"; }
 
 step "Signing with Developer ID"
