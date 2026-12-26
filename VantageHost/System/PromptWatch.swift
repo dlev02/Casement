@@ -58,7 +58,14 @@ nonisolated struct PromptWatch {
         let session = active ? CGSessionCopyCurrentDictionary() as? [String: Any] : nil
         let owner = (session?["kCGSSessionSecureInputPID"] ?? session?["CGSSessionSecureInputPID"]) as? NSNumber
         let pid = owner?.int32Value
-        let input = PromptRule.SecureInput(active: active, pid: pid, executable: pid.map(executable) ?? "")
+        var executables: [pid_t: String] = [:]
+        func executableFor(_ pid: pid_t) -> String {
+            if let cached = executables[pid] { return cached }
+            let path = executable(pid)
+            executables[pid] = path
+            return path
+        }
+        let input = PromptRule.SecureInput(active: active, pid: pid, executable: pid.map(executableFor) ?? "")
         var result: [Candidate] = []
         var checkedSettings = false
         var verified: [pid_t: Bool] = [:]
@@ -71,17 +78,22 @@ nonisolated struct PromptWatch {
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   let rect = PromptRule.normalized(frame, in: display) else { continue }
             if pid == settingsPID, !checkedSettings, input.allows(pid, requireOwner: true),
-               executable(pid).hasPrefix("/System/Applications/System Settings.app/") {
+               executableFor(pid).hasPrefix("/System/Applications/System Settings.app/") {
                 checkedSettings = true
                 result += sheets(pid: pid, display: display)
             }
-            guard let owner = info[kCGWindowOwnerName as String] as? String else { continue }
+            guard frame.width >= 48, frame.height >= 40,
+                  let owner = info[kCGWindowOwnerName as String] as? String else { continue }
             let system = PromptRule.systemOwners.contains(owner)
-            if !system, verified[pid] == nil {
-                verified[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == littleSnitchID
-                    && verifyLittleSnitch(pid)
+            if !system {
+                guard frame.width >= 300, frame.height >= 160,
+                      !(frame.minY <= display.minY + 48 && frame.width <= 440) else { continue }
+                if verified[pid] == nil {
+                    verified[pid] = isVerifiedLittleSnitch(pid)
+                }
+                guard verified[pid] == true else { continue }
             }
-            guard let password = PromptRule.acceptsPassword(owner: owner, executable: system ? executable(pid) : "",
+            guard let password = PromptRule.acceptsPassword(owner: owner, executable: system ? executableFor(pid) : "",
                                                             pid: pid, verifiedLittleSnitch: verified[pid] == true,
                                                             frame: frame, layer: layer, display: display, secureInput: input) else { continue }
             result.append(Candidate(key: .window(pid, id), rect: rect, acceptsPassword: password))
@@ -106,12 +118,28 @@ nonisolated struct PromptWatch {
         }
     }
 
-    // Only one agent is expected. Never reuse a signature decision across process lifetimes.
+    // Only one agent is expected. Never reuse a signature or bundle-ID decision across process lifetimes.
     private static let verifiedAgent = Mutex<Process?>(nil)
+    private static let nonLittleSnitchProcesses = Mutex<[pid_t: Process]>([:])
+    private static let maxCachedProcesses = 256
 
-    private static func verifyLittleSnitch(_ pid: pid_t) -> Bool {
+    private static func isVerifiedLittleSnitch(_ pid: pid_t) -> Bool {
         guard let process = Process(pid) else { return false }
         if verifiedAgent.withLock({ $0 == process }) { return true }
+        if nonLittleSnitchProcesses.withLock({ $0[pid] == process }) { return false }
+        // Launch Services can return nil while an application is starting.
+        guard let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+        guard bundleID == littleSnitchID else {
+            nonLittleSnitchProcesses.withLock { cache in
+                if cache.count >= maxCachedProcesses { cache.removeAll(keepingCapacity: true) }
+                cache[pid] = process
+            }
+            return false
+        }
+        return verifyLittleSnitch(pid, process: process)
+    }
+
+    private static func verifyLittleSnitch(_ pid: pid_t, process: Process) -> Bool {
         let started = ContinuousClock.now
         var code: SecCode?
         var requirement: SecRequirement?
@@ -129,9 +157,11 @@ nonisolated struct PromptWatch {
     }
 
     private static func executable(_ pid: pid_t) -> String {
-        var bytes = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        let length = proc_pidpath(pid, &bytes, UInt32(bytes.count))
-        return length > 0 ? String(decoding: bytes.prefix(Int(length)), as: UTF8.self) : ""
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Int(MAXPATHLEN) * 4) { buffer in
+            guard let base = buffer.baseAddress else { return "" }
+            let length = proc_pidpath(pid, base, UInt32(buffer.count))
+            return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : ""
+        }
     }
 
     private static func sheets(pid: pid_t, display: CGRect) -> [Candidate] {

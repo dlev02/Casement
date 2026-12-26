@@ -498,7 +498,7 @@ struct PairingCodePanel: View {
         VStack(spacing: 12) {
             if let link {
                 VStack(spacing: 8) {
-                    PairingQRCode(url: link)
+                    PairingQRCode(url: link).equatable()
                         .frame(width: 168, height: 168)
                     Text("Scan with the Camera on your iPhone or iPad.")
                         .font(.callout)
@@ -595,7 +595,7 @@ struct PairingCodePanel: View {
 
 /// The pairing link drawn as a QR code: crisp modules on white with a quiet zone, which every
 /// camera reads whatever the menu's appearance.
-struct PairingQRCode: View {
+struct PairingQRCode: View, Equatable {
     let url: URL
 
     var body: some View {
@@ -614,11 +614,13 @@ struct PairingQRCode: View {
         .accessibilityLabel("Pairing QR code")
     }
 
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
     static func image(for url: URL) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(url.absoluteString.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        return context.createCGImage(output, from: output.extent)
     }
 }
