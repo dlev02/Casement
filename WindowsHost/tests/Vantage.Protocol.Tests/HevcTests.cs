@@ -215,11 +215,18 @@ public class HevcSessionTests
     private static async Task<(StreamConfig Stream, VideoConfig Video, VideoFrame First, AuthResult Result)> StartAsync(TestHost host, VideoCodec? preferred)
     {
         var (connection, _, result) = await new TestClient().ConnectAsync(host.Port, "246810");
-        await connection.SendAsync(Select(preferred));
-        var stream = await Loopback.Next<StreamConfig>(connection);
-        var video = await Loopback.Next<VideoConfig>(connection);
-        var first = await Loopback.Next<VideoFrame>(connection);
-        return (stream, video, first, result);
+        try
+        {
+            await connection.SendAsync(Select(preferred));
+            var stream = await Loopback.Next<StreamConfig>(connection);
+            var video = await Loopback.Next<VideoConfig>(connection);
+            var first = await Loopback.Next<VideoFrame>(connection);
+            return (stream, video, first, result);
+        }
+        finally
+        {
+            connection.Close();
+        }
     }
 
     [Fact]

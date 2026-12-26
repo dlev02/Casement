@@ -23,7 +23,8 @@ internal sealed class TestHost : IAsyncDisposable
     public TestHost(string? pairingCode = "246810", bool displayAsleep = false, string? clipboardText = null, TimeSpan? captureFailsFor = null,
                     IPeerDirectory? peers = null, TimeSpan? pasteRestoreDelay = null, bool captureUnsupported = false,
                     IVideoEncoderFactory? encoders = null, IAudioSource? audio = null, IDisplayFitter? displayFitter = null,
-                    IHostStatusSource? status = null, IClipboard? clipboard = null, ILiveMicOutput? liveMic = null)
+                    IHostStatusSource? status = null, IClipboard? clipboard = null, ILiveMicOutput? liveMic = null,
+                    DisplayChoiceTiming? displayTiming = null, CaptureSupervisorTiming? captureTiming = null)
     {
         Files = new RecordingFileStore(Directory.CreateDirectory(Path.Combine(Root, "received")).FullName);
         Display = new FakeDisplay(displayAsleep, displayAsleep, NullLogger.Instance);
@@ -56,6 +57,8 @@ internal sealed class TestHost : IAsyncDisposable
             FixedPairingCode = pairingCode,
             CaptureFailsFor = captureFailsFor,
             PasteRestoreDelay = pasteRestoreDelay ?? ClipboardPaster.DefaultRestoreDelay,
+            DisplayTiming = displayTiming,
+            CaptureTiming = captureTiming,
         });
         Listener.StartAsync().GetAwaiter().GetResult();
     }
@@ -606,7 +609,15 @@ public class HostListenerTests
     [Fact]
     public async Task MissingPictureIsExplainedUntilFramesReturn()
     {
-        await using var host = new TestHost(captureFailsFor: TimeSpan.FromSeconds(4));
+        var timing = new CaptureSupervisorTiming
+        {
+            NoFrameLimit = TimeSpan.FromMilliseconds(400),
+            UnavailableNotice = TimeSpan.FromMilliseconds(200),
+            FirstRetryDelay = TimeSpan.FromMilliseconds(40),
+            MaxRetryDelay = TimeSpan.FromMilliseconds(250),
+            TickInterval = TimeSpan.FromMilliseconds(20),
+        };
+        await using var host = new TestHost(captureFailsFor: TimeSpan.FromMilliseconds(350), captureTiming: timing);
         var client = new TestClient();
         var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
         await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
@@ -822,7 +833,13 @@ public class HostListenerTests
     {
         // Issue #48's shape: every encoder fails, and each was replaced at once with no limit.
         var encoders = new FailingEncoderFactory();
-        await using var host = new TestHost(encoders: encoders);
+        var timing = new CaptureSupervisorTiming
+        {
+            FirstRetryDelay = TimeSpan.FromMilliseconds(30),
+            MaxRetryDelay = TimeSpan.FromMilliseconds(200),
+            TickInterval = TimeSpan.FromMilliseconds(15),
+        };
+        await using var host = new TestHost(encoders: encoders, captureTiming: timing);
         var client = new TestClient();
         var (connection, _, _) = await client.ConnectAsync(host.Port, "246810");
         await connection.SendAsync(new SelectDisplay { Selection = new DisplaySelection.Display(1), TargetFPS = 30, Quality = QualityPreset.Auto });
