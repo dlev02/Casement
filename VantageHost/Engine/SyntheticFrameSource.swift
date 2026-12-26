@@ -14,6 +14,9 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
     private let queue = DispatchQueue(label: "vantage.synthetic", qos: .userInteractive)
     private var pool: CVPixelBufferPool?
     private var tick = 0
+    // Queue-confined. A static picture can be handed to the encoder unchanged.
+    private var stillBuffer: CVPixelBuffer?
+    private var wallpaper: Data?
 
     /// Streamed instead of the test pattern when set (`--synthetic-image`).
     private let picture: CGImage?
@@ -63,6 +66,9 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
         queue.sync {
             timer?.cancel()
             timer = nil
+            stillBuffer = nil
+            wallpaper = nil
+            tick = 0
         }
     }
 
@@ -80,6 +86,10 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
     }
 
     private func render() -> CVPixelBuffer? {
+        if let stillBuffer {
+            tick += 1
+            return stillBuffer
+        }
         guard let pool else { return nil }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
@@ -95,28 +105,19 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
         let w = CGFloat(pixelWidth), h = CGFloat(pixelHeight)
         if let picture {
             context.draw(picture, in: CGRect(x: 0, y: 0, width: w, height: h))
+            stillBuffer = buffer
             return buffer
         }
 
-        // Wallpaper gradient.
-        let colors = [CGColor(red: 0.10, green: 0.16, blue: 0.32, alpha: 1), CGColor(red: 0.45, green: 0.20, blue: 0.55, alpha: 1)] as CFArray
-        if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0, 1]) {
-            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w, y: h), options: [])
-        }
-        // Menu bar.
-        context.setFillColor(CGColor(gray: 0.12, alpha: 0.85))
-        context.fill(CGRect(x: 0, y: h - 48, width: w, height: 48))
-        // A "window" with text-like lines to exercise sharpness.
-        let window = CGRect(x: w * 0.12, y: h * 0.18, width: w * 0.62, height: h * 0.6)
-        context.setFillColor(CGColor(gray: 0.97, alpha: 1))
-        context.fill(window)
-        context.setFillColor(CGColor(gray: 0.25, alpha: 1))
-        var y = window.maxY - 60
-        var row = 0
-        while y > window.minY + 30 {
-            let lineWidth = window.width * (0.35 + CGFloat((row * 37) % 50) / 100)
-            context.fill(CGRect(x: window.minX + 32, y: y, width: lineWidth, height: 4))
-            y -= 22; row += 1
+        // The pool can recycle a frame with old ink. Restore the static layer before
+        // drawing motion, keeping just one background per active synthetic display.
+        let size = CVPixelBufferGetBytesPerRow(buffer) * pixelHeight
+        if let wallpaper, wallpaper.count == size {
+            wallpaper.copyBytes(to: base.assumingMemoryBound(to: UInt8.self), count: size)
+        } else {
+            drawWallpaper(context, w: w, h: h)
+            context.flush()
+            wallpaper = Data(bytes: base, count: size)
         }
         // Moving element.
         let t = Double(tick) / Double(max(1, fps))
@@ -137,5 +138,28 @@ nonisolated final class SyntheticFrameSource: FrameSource, @unchecked Sendable {
             CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
         }
         return buffer
+    }
+
+    private func drawWallpaper(_ context: CGContext, w: CGFloat, h: CGFloat) {
+        // Wallpaper gradient.
+        let colors = [CGColor(red: 0.10, green: 0.16, blue: 0.32, alpha: 1), CGColor(red: 0.45, green: 0.20, blue: 0.55, alpha: 1)] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0, 1]) {
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w, y: h), options: [])
+        }
+        // Menu bar.
+        context.setFillColor(CGColor(gray: 0.12, alpha: 0.85))
+        context.fill(CGRect(x: 0, y: h - 48, width: w, height: 48))
+        // A "window" with text-like lines to exercise sharpness.
+        let window = CGRect(x: w * 0.12, y: h * 0.18, width: w * 0.62, height: h * 0.6)
+        context.setFillColor(CGColor(gray: 0.97, alpha: 1))
+        context.fill(window)
+        context.setFillColor(CGColor(gray: 0.25, alpha: 1))
+        var y = window.maxY - 60
+        var row = 0
+        while y > window.minY + 30 {
+            let lineWidth = window.width * (0.35 + CGFloat((row * 37) % 50) / 100)
+            context.fill(CGRect(x: window.minX + 32, y: y, width: lineWidth, height: 4))
+            y -= 22; row += 1
+        }
     }
 }
