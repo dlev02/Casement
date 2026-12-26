@@ -1,4 +1,4 @@
-# Builds and tests every push to main and every pull request.
+# Full builds on main. Pull requests skip platforms with no affected files.
 #
 # rules:   scripts/lint.sh on the files and the new commits' messages and added lines.
 # apple:   scripts/check.sh, the same script run before a pull request, on GitHub's
@@ -25,10 +25,36 @@ jobs:
     # The repo rules a script can check (scripts/lint.sh), on the files and on the new commits.
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      skip_apple: ${{ steps.scope.outputs.skip_apple }}
+      skip_windows: ${{ steps.scope.outputs.skip_windows }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Identify unaffected platforms
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Compare the tested merge tree to its base. Count both sides of moves.
+          changes=$(mktemp)
+          git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" > "$changes" || exit 0
+          [[ -s "$changes" ]] || exit 0
+          skip_apple=true
+          skip_windows=true
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              docs/*|README.md|CONTRIBUTING.md|SECURITY.md|TERMS.md|PRIVACY.md|GLOSSARY.md|CODING_STANDARDS.md|CLAUDE.md) ;;
+              Vantage/*|VantageHost/*|VantageWatch/*|VantageWidgets/*|Shared/*|Vantage.xcodeproj/*|CasementMic/*|Tests/*|Package.swift) skip_apple=false ;;
+              WindowsHost/src/*|WindowsHost/tools/*|GuestRelay/*) skip_windows=false ;;
+              # Shared code, golden vectors, build infrastructure and unknown paths.
+              *) skip_apple=false; skip_windows=false ;;
+            esac
+          done < "$changes"
+          echo "skip_apple=$skip_apple" >> "$GITHUB_OUTPUT"
+          echo "skip_windows=$skip_windows" >> "$GITHUB_OUTPUT"
       - name: Files
         run: scripts/lint.sh
       - name: Verify the browser viewer against the guest handshake vector
@@ -44,6 +70,8 @@ jobs:
           scripts/lint.sh --commits "$BASE..$HEAD"
 
   apple:
+    needs: rules
+    if: needs.rules.outputs.skip_apple != 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -57,6 +85,8 @@ jobs:
         run: scripts/check.sh
 
   windows:
+    needs: rules
+    if: needs.rules.outputs.skip_windows != 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
