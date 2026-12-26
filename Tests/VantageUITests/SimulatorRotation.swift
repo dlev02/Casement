@@ -17,6 +17,6 @@ nonisolated final class SimulatorRotation: XCTestCase {
         }
         XCTAssertNotEqual(orientation, .unknown, "VANTAGE_ROTATE is portrait, left, right or upsideDown")
         XCUIDevice.shared.orientation = orientation
-        Thread.sleep(forTimeInterval: 0.5)
+        Thread.sleep(forTimeInterval: 0.15)
     }
 }

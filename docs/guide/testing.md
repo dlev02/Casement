@@ -163,7 +163,9 @@ first 3 for a second host) rather than a fixed number: on 2026-11-22 a fixed 478
 taken by another worktree's PC host, and the Mac host that lost the race only logged "Address
 already in use" every 3 s. The fixed ports in the recipes here (47821, 47822, 47862) are the
 defaults for one checkout at a time; 47821–47829 is also the PC's firewall range, so the script
-never hands those out. quit the synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself.
+never hands those out. Pass `--ready-file <path>` (DEBUG) to have the host write its bound port
+atomically as soon as the listener enters `.ready` instead of sleeping after launch. Quit the
+synthetic host afterward, or launch it with `--exit-after <seconds>` (DEBUG) so it quits by itself.
 **Outside-Tailscale rules over loopback** (2026-11-29): by default a DEBUG client treats a computer
 saved at 127.0.0.1 like a Tailscale one (code pairing, key learned) and a DEBUG host answers its key
 share. To run the rules a VPN or home-network peer meets, start the host with
