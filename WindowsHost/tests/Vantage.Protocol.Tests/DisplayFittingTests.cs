@@ -62,6 +62,15 @@ public class DisplayFittingTests
 {
     private static readonly Viewport s_iPad = new() { WidthPoints = 1376, HeightPoints = 1032, Scale = 2 };
 
+    private static readonly DisplayChoiceTiming s_fastTiming = new()
+    {
+        ModeSettleLimit = TimeSpan.FromMilliseconds(40),
+        ModePollInterval = TimeSpan.FromMilliseconds(10),
+        LayoutSettle = TimeSpan.FromMilliseconds(60),
+        RedrawDone = TimeSpan.FromMilliseconds(90),
+        CaptureCatchUp = TimeSpan.FromMilliseconds(200),
+    };
+
     private static SelectDisplay Fit(Viewport viewport, bool useVirtualDisplay = true) => new()
     {
         Selection = new DisplaySelection.FitViewport(viewport), TargetFPS = 60, Quality = QualityPreset.Auto, UseVirtualDisplay = useVirtualDisplay,
@@ -69,7 +78,7 @@ public class DisplayFittingTests
 
     private static async Task WaitUntil(Func<bool> condition, string what)
     {
-        for (var i = 0; i < 100 && !condition(); i++) await Task.Delay(50);
+        for (var i = 0; i < 300 && !condition(); i++) await Task.Delay(10);
         Assert.True(condition(), what);
     }
 
@@ -83,7 +92,7 @@ public class DisplayFittingTests
             connection.Close();
         }
         var fitter = new RecordingDisplayFitter();
-        await using var host = new TestHost(displayFitter: fitter);
+        await using var host = new TestHost(displayFitter: fitter, displayTiming: s_fastTiming);
         var client = new TestClient();
         var (first, _, enabled) = await client.ConnectAsync(host.Port, "246810");
         Assert.True(enabled.Capabilities!.CanManageVirtualDisplay);
@@ -101,7 +110,7 @@ public class DisplayFittingTests
     public async Task FitsOnlyWhenAskedAndRestoresOnRequestAndAtTheEnd()
     {
         var fitter = new RecordingDisplayFitter();
-        await using var host = new TestHost(displayFitter: fitter);
+        await using var host = new TestHost(displayFitter: fitter, displayTiming: s_fastTiming);
         var client = new TestClient();
 
         // The default fitViewport streams the main display as it is.
@@ -144,7 +153,15 @@ public class DisplayFittingTests
     public async Task AFittedStreamIsOpenedWhileTheDesktopRedrawsAndShownAfter()
     {
         var encoders = new TimedEncoderFactory();
-        await using var host = new TestHost(displayFitter: new RecordingDisplayFitter(), encoders: encoders);
+        var timing = new DisplayChoiceTiming
+        {
+            ModeSettleLimit = TimeSpan.FromMilliseconds(40),
+            ModePollInterval = TimeSpan.FromMilliseconds(10),
+            LayoutSettle = TimeSpan.FromMilliseconds(220),
+            RedrawDone = TimeSpan.FromMilliseconds(300),
+            CaptureCatchUp = TimeSpan.FromMilliseconds(500),
+        };
+        await using var host = new TestHost(displayFitter: new RecordingDisplayFitter(), encoders: encoders, displayTiming: timing);
         var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
         var asked = HostClock.Nanos;
         await connection.SendAsync(Fit(s_iPad));
@@ -152,7 +169,7 @@ public class DisplayFittingTests
         var shown = HostClock.Nanos;
         var first = await Loopback.Next<VideoFrame>(connection);
 
-        var redraw = (ulong)DisplayChoice.RedrawDone.TotalNanoseconds;
+        var redraw = (ulong)timing.RedrawDone.TotalNanoseconds;
         Assert.True(shown - asked >= redraw, $"shown after {(shown - asked) / 1e6:0} ms");
         Assert.True(Assert.Single(encoders.MadeAt) < shown - redraw / 3, "the encoder was made during the wait");
         Assert.True(first.IsKeyframe);
@@ -182,7 +199,7 @@ public class DisplayFittingTests
     public async Task AViewportChangeOnlyForcesAKeyframeAndANewSelectionRefits()
     {
         var fitter = new RecordingDisplayFitter();
-        await using var host = new TestHost(displayFitter: fitter);
+        await using var host = new TestHost(displayFitter: fitter, displayTiming: s_fastTiming);
         var (connection, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
         await connection.SendAsync(Fit(s_iPad));
         await Loopback.Next<VideoFrame>(connection);
@@ -191,7 +208,7 @@ public class DisplayFittingTests
         await connection.SendAsync(new ViewportChanged { Viewport = portrait });
         VideoFrame frame;
         do frame = await Loopback.Next<VideoFrame>(connection); while (!frame.IsKeyframe);
-        await Task.Delay(300);
+        await Task.Delay(100);
         Assert.Equal(["fit 1376x1032"], fitter.Snapshot());
 
         await connection.SendAsync(Fit(portrait));
@@ -244,7 +261,7 @@ public class DisplayFittingTests
         await Loopback.Next<VideoFrame>(connection);
 
         await connection.SendAsync(Fit(s_iPad, useVirtualDisplay: false) with { Quality = QualityPreset.Text });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Loopback.Next<StreamConfig>(connection, TimeSpan.FromSeconds(1)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Loopback.Next<StreamConfig>(connection, TimeSpan.FromMilliseconds(250)));
 
         // Anything else about the selection still restarts it.
         await connection.SendAsync(Fit(s_iPad, useVirtualDisplay: false) with { Quality = QualityPreset.Text, TargetFPS = 30 });
@@ -256,7 +273,7 @@ public class DisplayFittingTests
     public async Task ASecondDeviceTakesTheScreenOver()
     {
         var fitter = new RecordingDisplayFitter();
-        await using var host = new TestHost(displayFitter: fitter);
+        await using var host = new TestHost(displayFitter: fitter, displayTiming: s_fastTiming);
         var (a, _, _) = await new TestClient().ConnectAsync(host.Port, "246810");
         await a.SendAsync(Fit(s_iPad));
         await Loopback.Next<VideoFrame>(a);

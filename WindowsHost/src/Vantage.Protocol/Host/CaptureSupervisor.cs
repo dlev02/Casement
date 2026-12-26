@@ -3,6 +3,17 @@ using Vantage.Protocol.Messages;
 
 namespace Vantage.Protocol.Host;
 
+internal sealed record CaptureSupervisorTiming
+{
+    public static readonly CaptureSupervisorTiming Default = new();
+
+    public TimeSpan NoFrameLimit { get; init; } = CaptureSupervisor.NoFrameLimit;
+    public TimeSpan UnavailableNotice { get; init; } = CaptureSupervisor.UnavailableNotice;
+    public TimeSpan FirstRetryDelay { get; init; } = CaptureSupervisor.FirstRetryDelay;
+    public TimeSpan MaxRetryDelay { get; init; } = CaptureSupervisor.MaxRetryDelay;
+    public TimeSpan TickInterval { get; init; } = CaptureSupervisor.TickInterval;
+}
+
 /// <summary>Something the session must do for the <see cref="CaptureSupervisor"/>, in the order given.</summary>
 internal abstract record CaptureStep
 {
@@ -51,8 +62,9 @@ internal abstract record CaptureStep
 /// not relayed yet is not seen. While <see cref="WantsTicks"/> is true the session calls
 /// <see cref="Tick"/> every <see cref="TickInterval"/>.
 /// </remarks>
-internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
+internal sealed class CaptureSupervisor(TimeProvider time, ILogger log, CaptureSupervisorTiming? timing = null)
 {
+    internal CaptureSupervisorTiming Timing { get; } = timing ?? CaptureSupervisorTiming.Default;
     /// <summary>A capture that started but sent nothing for this long counts as failed.</summary>
     public static readonly TimeSpan NoFrameLimit = TimeSpan.FromSeconds(5);
 
@@ -215,8 +227,8 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     private void EncoderBackoff()
     {
         if (_wanted is null || _displayAsleep) return;
-        var wait = FirstRetryDelay;
-        for (var i = 1; i < _encoderFailures; i++) wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, MaxRetryDelay.Ticks));
+        var wait = Timing.FirstRetryDelay;
+        for (var i = 1; i < _encoderFailures; i++) wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, Timing.MaxRetryDelay.Ticks));
         _retryDelay = wait;
         _nextRetry = time.GetUtcNow() + wait;
         log.LogInformation("a new encoder in {Ms} ms ({Count} failed in a row)", (int)wait.TotalMilliseconds, _encoderFailures);
@@ -301,7 +313,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         if (_capturing && _framed && !_displayAsleep && _wanted is not null && !_starting)
             steps.AddRange(BeginStart(RestartTargets(), "client asked to refresh a live display"));
         if (_lostAt is null || _capturing) return steps;
-        _retryDelay = FirstRetryDelay;
+        _retryDelay = Timing.FirstRetryDelay;
         _nextRetry = time.GetUtcNow() + _retryDelay;
         log.LogInformation("capture retry asked for by the client");
         if (!_starting)
@@ -341,7 +353,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
     {
         if (_wanted is null || _displayAsleep) return s_nothing;
         var now = time.GetUtcNow();
-        if (_capturing && !_framed && now - _startedAt > NoFrameLimit)
+        if (_capturing && !_framed && now - _startedAt > Timing.NoFrameLimit)
         {
             // The session stops it and reports CaptureStopped, which starts the retries.
             _lossReason = "capture started but sent no frames";
@@ -350,7 +362,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         if (_lostAt is not { } lostAt) return s_nothing;
         var steps = new List<CaptureStep>();
         var seconds = (int)(now - lostAt).TotalSeconds;
-        if (now - lostAt >= UnavailableNotice && !_screenUnavailable)
+        if (now - lostAt >= Timing.UnavailableNotice && !_screenUnavailable)
         {
             _screenUnavailable = true;
             log.LogError("capture unavailable for {Seconds} s: {Reason}; telling the client", seconds, _lossReason);
@@ -358,7 +370,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         }
         if (_capturing || _starting || now < _nextRetry) return steps;
         log.LogError("capture unavailable for {Seconds} s: {Reason}; trying again", seconds, _lossReason);
-        _retryDelay = TimeSpan.FromTicks(Math.Min(_retryDelay.Ticks * 2, MaxRetryDelay.Ticks));
+        _retryDelay = TimeSpan.FromTicks(Math.Min(_retryDelay.Ticks * 2, Timing.MaxRetryDelay.Ticks));
         _retrying = true; // the wait is counted from when this attempt ends (RetryAttemptEnded)
         steps.AddRange(BeginStart(RestartTargets(), $"capture unavailable for {seconds} s"));
         return steps;
@@ -386,7 +398,7 @@ internal sealed class CaptureSupervisor(TimeProvider time, ILogger log)
         if (_wanted is null || _capturing) return s_nothing;
         if (_displayAsleep || _lostAt is not null) return [new CaptureStep.SendStatus(Force: false)];
         _lostAt = time.GetUtcNow();
-        _retryDelay = FirstRetryDelay;
+        _retryDelay = Timing.FirstRetryDelay;
         _nextRetry = _lostAt.Value + _retryDelay;
         return [new CaptureStep.SendStatus(Force: false)];
     }
