@@ -27,7 +27,19 @@ export ASC_BYPASS_KEYCHAIN=1
 if [[ -n $notes_file && ! -r $notes_file ]]; then print -u2 "can't read $notes_file"; exit 66; fi
 
 # The ids of a JSON list response, one per line.
-ids() { python3 -c 'import sys, json; [print(x["id"]) for x in json.load(sys.stdin).get("data", [])]'; }
+ids() {
+  python3 -c '
+import json, sys
+response = json.load(sys.stdin)
+if not isinstance(response, dict) or not isinstance(response.get("data"), list):
+    sys.exit("Invalid asc builds list response: expected a data array")
+for build in response["data"]:
+    if not isinstance(build, dict) or not isinstance(build.get("id"), str) or not build["id"].strip():
+        sys.exit("Invalid asc builds list response: expected a nonempty string id for each build")
+for build in response["data"]:
+    print(build["id"])
+'
+}
 external_state() {
   asc builds build-beta-detail view --build-id "$1" --output json |
     python3 -c 'import sys, json; d = json.load(sys.stdin); print(d.get("data", d)["attributes"]["externalBuildState"])'
