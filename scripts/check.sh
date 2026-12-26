@@ -7,6 +7,18 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 sign=()
 dd=.deriveddata
 [[ -n ${CI:-} ]] && sign=(CODE_SIGNING_ALLOWED=NO) && dd=.deriveddata-unsigned
+host_arch=$(uname -m)
+# CLI builds never read Xcode's IDE index store, and pinned package versions avoid remote resolution churn.
+common_xcode=(
+    -project Vantage.xcodeproj
+    -derivedDataPath "$dd"
+    -onlyUsePackageVersionsFromResolvedFile
+    COMPILER_INDEX_STORE_ENABLE=NO
+    "${sign[@]}"
+)
+if [[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]]; then
+    common_xcode+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
+fi
 scripts/lint.sh
 # Bound `swift test` when coreutils `gtimeout` is installed so a wedged socket test never stalls a run silently.
 run_swift_test() {
@@ -18,14 +30,13 @@ run_swift_test() {
 }
 run_swift_test --package-path Packages/VantageCore
 run_swift_test
-xcodebuild build -project Vantage.xcodeproj -scheme VantageHost -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
-xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" "${sign[@]}"
+# VantageMacUITests builds Casement Host, the macOS client, and the Mac UI tests together in one pass.
+xcodebuild build-for-testing "${common_xcode[@]}" -scheme VantageMacUITests -destination 'platform=macOS'
+# Generic simulator destinations ignore ONLY_ACTIVE_ARCH and build both arm64 and x86_64 unless ARCHS is set.
+xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=iOS Simulator' ARCHS="$host_arch" ONLY_ACTIVE_ARCH=YES
 # UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.
 if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
-    xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generic/platform=visionOS Simulator' -derivedDataPath "$dd" "${sign[@]}"
+    xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=visionOS Simulator' ARCHS="$host_arch" ONLY_ACTIVE_ARCH=YES
 else
     echo "Skipping the Vision Pro client because the visionOS Simulator SDK is unavailable."
 fi
-xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
-# Compiles the Mac UI tests; running them needs Automation Mode (see docs/guide/mac-client.md).
-xcodebuild build-for-testing -project Vantage.xcodeproj -scheme VantageMacUITests -destination 'platform=macOS' -derivedDataPath "$dd" "${sign[@]}"
