@@ -27,8 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      skip_apple: ${{ steps.scope.outputs.skip_apple }}
-      skip_windows: ${{ steps.scope.outputs.skip_windows }}
+      skip_apple_tests: ${{ steps.scope.outputs.skip_apple_tests }}
+      skip_apple_macos: ${{ steps.scope.outputs.skip_apple_macos }}
+      skip_apple_ios: ${{ steps.scope.outputs.skip_apple_ios }}
+      skip_apple_visionos: ${{ steps.scope.outputs.skip_apple_visionos }}
+      skip_windows_tests: ${{ steps.scope.outputs.skip_windows_tests }}
+      skip_guest_relay: ${{ steps.scope.outputs.skip_guest_relay }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,19 +47,64 @@ jobs:
           changes=$(mktemp)
           git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" > "$changes" || exit 0
           [[ -s "$changes" ]] || exit 0
-          skip_apple=true
-          skip_windows=true
+          skip_apple_tests=true
+          skip_apple_macos=true
+          skip_apple_ios=true
+          skip_apple_visionos=true
+          skip_windows_tests=true
+          skip_guest_relay=true
           while IFS= read -r -d '' file; do
             case "$file" in
-              docs/*|README.md|CONTRIBUTING.md|SECURITY.md|TERMS.md|PRIVACY.md|GLOSSARY.md|CODING_STANDARDS.md|CLAUDE.md) ;;
-              Vantage/*|VantageHost/*|VantageWatch/*|VantageWidgets/*|Shared/*|Vantage.xcodeproj/*|CasementMic/*|Tests/*|Package.swift) skip_apple=false ;;
-              WindowsHost/src/*|WindowsHost/tools/*|GuestRelay/*) skip_windows=false ;;
-              # Shared code, golden vectors, build infrastructure and unknown paths.
-              *) skip_apple=false; skip_windows=false ;;
+              # Docs, policies, templates, and lint/release/local helper scripts (rules still runs lint.sh).
+              docs/*|README.md|CONTRIBUTING.md|SECURITY.md|TERMS.md|PRIVACY.md|GLOSSARY.md|CODING_STANDARDS.md|CLAUDE.md|LICENSE|WindowsHost/README.md|GuestRelay/README.md|.github/ISSUE_TEMPLATE/*|.github/FUNDING.yml|scripts/lint.sh|scripts/install-git-hooks.sh|scripts/git-hooks/*|scripts/make-mac-release.sh|scripts/submit-testflight.sh|scripts/check-host-profile.sh|scripts/sign-host-with-profile.sh|scripts/sim-rotate.sh|scripts/test-port.sh|scripts/click-target.swift) ;;
+              # GuestRelay embeds the app icon directly.
+              brand/casement-1024.png) skip_guest_relay=false ;;
+              brand/*) ;;
+              # Shared golden vectors used by both Swift (VantageCoreTests) and C# (Vantage.Protocol.Tests).
+              WindowsHost/tests/golden/*) skip_apple_tests=false; skip_windows_tests=false ;;
+              # Guest handshake transcript shared with HostSessionTests and Tests/GuestHandshake/viewer.mjs.
+              Tests/GuestHandshake/*) skip_apple_tests=false ;;
+              # GuestRelay is standalone .NET 10; scope it independently of Windows host tests.
+              GuestRelay/*|scripts/build-guest-relay.sh) skip_guest_relay=false ;;
+              # Shared .NET SDK pin used by both WindowsHost and GuestRelay builds.
+              WindowsHost/global.json) skip_windows_tests=false; skip_guest_relay=false ;;
+              # Windows host sources, tests, tools, scripts, driver, installer, and solution files.
+              WindowsHost/*) skip_windows_tests=false ;;
+              # Apple-only targets and test suites.
+              VantageWidgets/*|VantageWatch/*|Tests/VantageUITests/*) skip_apple_ios=false ;;
+              CasementMic/*|Tests/VantageMacUITests/*|scripts/mac-ui-test-hosts.sh) skip_apple_macos=false ;;
+              VantageHost/*) skip_apple_tests=false; skip_apple_macos=false ;;
+              Vantage/*|Shared/*|scripts/check.sh|scripts/xcb)
+                skip_apple_tests=false
+                skip_apple_macos=false
+                skip_apple_ios=false
+                skip_apple_visionos=false
+                ;;
+              Vantage.xcodeproj/*)
+                skip_apple_macos=false
+                skip_apple_ios=false
+                skip_apple_visionos=false
+                ;;
+              Package.swift|Tests/ClientSessionTests/*|Tests/HostSessionTests/*|Tests/HostWindowTests/*|Tests/HostDisplayTests/*|Tests/HostInputTests/*|Tests/HostDictationTests/*|Tests/HostFileArrivalTests/*|Tests/HostUpdateTests/*|Tests/HostClipboardTests/*|Tests/HostWindowSizingTests/*|Tests/HostAgentsTests/*)
+                skip_apple_tests=false
+                ;;
+              # Shared protocol code (Packages/VantageCore), workflow files, and unknown paths.
+              *)
+                skip_apple_tests=false
+                skip_apple_macos=false
+                skip_apple_ios=false
+                skip_apple_visionos=false
+                skip_windows_tests=false
+                skip_guest_relay=false
+                ;;
             esac
           done < "$changes"
-          echo "skip_apple=$skip_apple" >> "$GITHUB_OUTPUT"
-          echo "skip_windows=$skip_windows" >> "$GITHUB_OUTPUT"
+          echo "skip_apple_tests=$skip_apple_tests" >> "$GITHUB_OUTPUT"
+          echo "skip_apple_macos=$skip_apple_macos" >> "$GITHUB_OUTPUT"
+          echo "skip_apple_ios=$skip_apple_ios" >> "$GITHUB_OUTPUT"
+          echo "skip_apple_visionos=$skip_apple_visionos" >> "$GITHUB_OUTPUT"
+          echo "skip_windows_tests=$skip_windows_tests" >> "$GITHUB_OUTPUT"
+          echo "skip_guest_relay=$skip_guest_relay" >> "$GITHUB_OUTPUT"
       - name: Files
         run: scripts/lint.sh
       - name: Verify the browser viewer against the guest handshake vector
@@ -72,7 +121,7 @@ jobs:
 
   apple-tests:
     needs: rules
-    if: needs.rules.outputs.skip_apple != 'true'
+    if: needs.rules.outputs.skip_apple_tests != 'true'
     runs-on: xcode-27
     timeout-minutes: 12
     env:
@@ -87,7 +136,7 @@ jobs:
 
   apple-macos:
     needs: rules
-    if: needs.rules.outputs.skip_apple != 'true'
+    if: needs.rules.outputs.skip_apple_macos != 'true'
     runs-on: xcode-27
     timeout-minutes: 15
     env:
@@ -113,11 +162,13 @@ jobs:
 
   apple-simulators:
     needs: rules
-    if: github.event_name == 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    if: github.event_name == 'pull_request' && (needs.rules.outputs.skip_apple_ios != 'true' || needs.rules.outputs.skip_apple_visionos != 'true')
     runs-on: xcode-27
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      SKIP_IOS: ${{ needs.rules.outputs.skip_apple_ios }}
+      SKIP_VISIONOS: ${{ needs.rules.outputs.skip_apple_visionos }}
     steps:
       - uses: actions/checkout@v4
       - name: Restore Swift packages
@@ -127,12 +178,19 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Show the toolchain
         run: xcodebuild -version
-      - name: Build iOS and visionOS clients
-        run: scripts/check.sh --skip-lint --only simulators
+      - name: Build affected simulator clients
+        run: |
+          if [ "$SKIP_IOS" != "true" ] && [ "$SKIP_VISIONOS" != "true" ]; then
+            scripts/check.sh --skip-lint --only simulators
+          elif [ "$SKIP_IOS" != "true" ]; then
+            scripts/check.sh --skip-lint --only ios
+          else
+            scripts/check.sh --skip-lint --only visionos
+          fi
 
   apple-ios:
     needs: rules
-    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple_ios != 'true'
     runs-on: xcode-27
     timeout-minutes: 15
     env:
@@ -151,7 +209,7 @@ jobs:
 
   apple-visionos:
     needs: rules
-    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple_visionos != 'true'
     runs-on: xcode-27
     timeout-minutes: 15
     env:
@@ -175,7 +233,10 @@ jobs:
     timeout-minutes: 2
     env:
       EVENT_NAME: ${{ github.event_name }}
-      SKIP_APPLE: ${{ needs.rules.outputs.skip_apple }}
+      SKIP_TESTS: ${{ needs.rules.outputs.skip_apple_tests }}
+      SKIP_MACOS: ${{ needs.rules.outputs.skip_apple_macos }}
+      SKIP_IOS: ${{ needs.rules.outputs.skip_apple_ios }}
+      SKIP_VISIONOS: ${{ needs.rules.outputs.skip_apple_visionos }}
       RULES_RESULT: ${{ needs.rules.result }}
       TESTS_RESULT: ${{ needs.apple-tests.result }}
       MACOS_RESULT: ${{ needs.apple-macos.result }}
@@ -190,10 +251,6 @@ jobs:
             echo "rules did not succeed ($RULES_RESULT)" >&2
             exit 1
           fi
-          if [ "$SKIP_APPLE" = "true" ]; then
-            echo "Apple builds skipped for unaffected paths."
-            exit 0
-          fi
           failed=0
           require_success() {
             local name="$1" result="$2"
@@ -202,21 +259,31 @@ jobs:
               failed=1
             fi
           }
-          require_success apple-tests "$TESTS_RESULT"
-          require_success apple-macos "$MACOS_RESULT"
+          if [ "$SKIP_TESTS" != "true" ]; then
+            require_success apple-tests "$TESTS_RESULT"
+          fi
+          if [ "$SKIP_MACOS" != "true" ]; then
+            require_success apple-macos "$MACOS_RESULT"
+          fi
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            require_success apple-simulators "$SIMULATORS_RESULT"
+            if [ "$SKIP_IOS" != "true" ] || [ "$SKIP_VISIONOS" != "true" ]; then
+              require_success apple-simulators "$SIMULATORS_RESULT"
+            fi
           else
-            require_success apple-ios "$IOS_RESULT"
-            require_success apple-visionos "$VISIONOS_RESULT"
+            if [ "$SKIP_IOS" != "true" ]; then
+              require_success apple-ios "$IOS_RESULT"
+            fi
+            if [ "$SKIP_VISIONOS" != "true" ]; then
+              require_success apple-visionos "$VISIONOS_RESULT"
+            fi
           fi
           exit "$failed"
 
   windows:
     needs: rules
-    if: needs.rules.outputs.skip_windows != 'true'
+    if: needs.rules.outputs.skip_windows_tests != 'true' || needs.rules.outputs.skip_guest_relay != 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
@@ -229,6 +296,7 @@ jobs:
         with:
           global-json-file: WindowsHost/global.json
       - name: Cache NuGet packages
+        if: needs.rules.outputs.skip_windows_tests != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
@@ -236,6 +304,8 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-
       - name: Build the guest relay and embedded viewer
+        if: needs.rules.outputs.skip_guest_relay != 'true'
         run: dotnet build ../GuestRelay/GuestRelay.csproj --configuration Release
       - name: Test
+        if: needs.rules.outputs.skip_windows_tests != 'true'
         run: dotnet test --solution Vantage.Windows.slnx
