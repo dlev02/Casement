@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Vantage.Protocol.Input;
@@ -241,6 +242,8 @@ public static class HelperCodec
     /// <summary>The frame for <paramref name="message"/>: length, kind, payload.</summary>
     public static byte[] Encode(HelperMessage message)
     {
+        if (message is HelperFrame frame) return EncodeFrame(frame);
+
         using var payload = new MemoryStream();
         using (var writer = new BinaryWriter(payload, Encoding.UTF8, leaveOpen: true))
         {
@@ -280,23 +283,6 @@ public static class HelperCodec
                 case HelperDesktop desktop:
                     writer.Write((byte)desktop.Desktop);
                     break;
-                case HelperFrame frame:
-                    writer.Write(frame.Width);
-                    writer.Write(frame.Height);
-                    writer.Write(frame.TimestampNanos);
-                    writer.Write(frame.IsLastPart);
-                    writer.Write((ushort)frame.Strips.Length);
-                    foreach (var strip in frame.Strips)
-                    {
-                        if (strip.Pixels.Length != strip.Width * strip.Height * 4)
-                            throw new ArgumentException("A strip's pixels must be width × height × 4 bytes.", nameof(message));
-                        writer.Write(strip.X);
-                        writer.Write(strip.Y);
-                        writer.Write(strip.Width);
-                        writer.Write(strip.Height);
-                        writer.Write(strip.Pixels);
-                    }
-                    break;
                 case HelperCaptureStopped stopped:
                     WriteString(writer, stopped.Reason);
                     break;
@@ -312,25 +298,133 @@ public static class HelperCodec
         return frameBytes;
     }
 
+    private const int FrameHeaderBytes = 19; // Width(4) + Height(4) + Timestamp(8) + IsLastPart(1) + Count(2)
+    private const int StripHeaderBytes = 16; // X(4) + Y(4) + Width(4) + Height(4)
+
+    internal readonly record struct StripSlice(int X, int Y, int Width, int Height, byte[] Source, int Offset, int Length);
+
+    private static byte[] EncodeFrame(HelperFrame frame)
+    {
+        var payloadLength = MeasureFramePayload(frame.Strips);
+        var frameBytes = new byte[5 + payloadLength];
+        WriteFramePayload(frameBytes, frame.Width, frame.Height, frame.TimestampNanos, frame.IsLastPart, frame.Strips, payloadLength);
+        return frameBytes;
+    }
+
+    internal static int MeasureFramePayload(IReadOnlyList<HelperFrameStrip> strips)
+    {
+        long payloadLength = FrameHeaderBytes;
+        for (var i = 0; i < strips.Count; i++)
+        {
+            var strip = strips[i];
+            if (strip.Pixels.Length != (long)strip.Width * strip.Height * 4)
+                throw new ArgumentException("A strip's pixels must be width × height × 4 bytes.", nameof(strips));
+            payloadLength += StripHeaderBytes + strip.Pixels.Length;
+            if (payloadLength > HelperPipe.MaxPayload) throw new ArgumentException("Helper message too large.", nameof(strips));
+        }
+        return (int)payloadLength;
+    }
+
+    internal static int MeasureFramePayload(IReadOnlyList<StripSlice> strips)
+    {
+        long payloadLength = FrameHeaderBytes;
+        for (var i = 0; i < strips.Count; i++)
+        {
+            var strip = strips[i];
+            if (strip.Length != (long)strip.Width * strip.Height * 4)
+                throw new ArgumentException("A strip's pixels must be width × height × 4 bytes.", nameof(strips));
+            payloadLength += StripHeaderBytes + strip.Length;
+            if (payloadLength > HelperPipe.MaxPayload) throw new ArgumentException("Helper message too large.", nameof(strips));
+        }
+        return (int)payloadLength;
+    }
+
+    internal static void WriteFramePayload(Span<byte> destination, int width, int height, ulong timestampNanos, bool isLastPart,
+                                           IReadOnlyList<HelperFrameStrip> strips, int payloadLength)
+    {
+        var pos = WriteFrameEnvelope(destination, width, height, timestampNanos, isLastPart, strips.Count, payloadLength);
+        for (var i = 0; i < strips.Count; i++)
+        {
+            var strip = strips[i];
+            BinaryPrimitives.WriteInt32LittleEndian(destination[pos..], strip.X);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 4)..], strip.Y);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 8)..], strip.Width);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 12)..], strip.Height);
+            pos += StripHeaderBytes;
+            strip.Pixels.CopyTo(destination[pos..]);
+            pos += strip.Pixels.Length;
+        }
+    }
+
+    internal static void WriteFramePayload(Span<byte> destination, int width, int height, ulong timestampNanos, bool isLastPart,
+                                           IReadOnlyList<StripSlice> strips, int payloadLength)
+    {
+        var pos = WriteFrameEnvelope(destination, width, height, timestampNanos, isLastPart, strips.Count, payloadLength);
+        for (var i = 0; i < strips.Count; i++)
+        {
+            var strip = strips[i];
+            BinaryPrimitives.WriteInt32LittleEndian(destination[pos..], strip.X);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 4)..], strip.Y);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 8)..], strip.Width);
+            BinaryPrimitives.WriteInt32LittleEndian(destination[(pos + 12)..], strip.Height);
+            pos += StripHeaderBytes;
+            strip.Source.AsSpan(strip.Offset, strip.Length).CopyTo(destination[pos..]);
+            pos += strip.Length;
+        }
+    }
+
+    private static int WriteFrameEnvelope(Span<byte> destination, int width, int height, ulong timestampNanos, bool isLastPart,
+                                          int stripCount, int payloadLength)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, (uint)payloadLength);
+        destination[4] = (byte)HelperMessageKind.Frame;
+        BinaryPrimitives.WriteInt32LittleEndian(destination[5..], width);
+        BinaryPrimitives.WriteInt32LittleEndian(destination[9..], height);
+        BinaryPrimitives.WriteUInt64LittleEndian(destination[13..], timestampNanos);
+        destination[21] = isLastPart ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt16LittleEndian(destination[22..], (ushort)stripCount);
+        return 5 + FrameHeaderBytes;
+    }
+
     /// <summary>The next message, or null at the end of the stream. Throws <see cref="InvalidDataException"/> on garbage.</summary>
     public static async Task<HelperMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken)
     {
-        var header = new byte[5];
-        if (!await ReadExactlyOrEndAsync(stream, header, cancellationToken).ConfigureAwait(false)) return null;
-        var length = BinaryPrimitives.ReadUInt32LittleEndian(header);
+        var header = ArrayPool<byte>.Shared.Rent(5);
+        uint length;
+        HelperMessageKind kind;
+        try
+        {
+            if (!await ReadExactlyOrEndAsync(stream, header.AsMemory(0, 5), cancellationToken).ConfigureAwait(false)) return null;
+            length = BinaryPrimitives.ReadUInt32LittleEndian(header);
+            kind = (HelperMessageKind)header[4];
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(header);
+        }
         if (length > HelperPipe.MaxPayload) throw new InvalidDataException($"Helper message of {length} bytes is too large.");
-        var payload = new byte[length];
-        if (length > 0 && !await ReadExactlyOrEndAsync(stream, payload, cancellationToken).ConfigureAwait(false))
-            throw new InvalidDataException("The helper pipe ended inside a message.");
-        return Decode((HelperMessageKind)header[4], payload);
+        if (length == 0) return Decode(kind, []);
+        var payload = ArrayPool<byte>.Shared.Rent((int)length);
+        try
+        {
+            if (!await ReadExactlyOrEndAsync(stream, payload.AsMemory(0, (int)length), cancellationToken).ConfigureAwait(false))
+                throw new InvalidDataException("The helper pipe ended inside a message.");
+            return DecodeBuffer(kind, payload, (int)length);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(payload);
+        }
     }
 
     /// <summary>A message from its kind and payload.</summary>
-    public static HelperMessage Decode(HelperMessageKind kind, byte[] payload)
+    public static HelperMessage Decode(HelperMessageKind kind, byte[] payload) => DecodeBuffer(kind, payload, payload.Length);
+
+    private static HelperMessage DecodeBuffer(HelperMessageKind kind, byte[] payload, int length)
     {
         try
         {
-            using var reader = new BinaryReader(new MemoryStream(payload), Encoding.UTF8);
+            using var reader = new BinaryReader(new MemoryStream(payload, 0, length, writable: false), Encoding.UTF8);
             HelperMessage message = kind switch
             {
                 HelperMessageKind.Hello => new HelperHello(reader.ReadUInt32(), ReadBytes(reader)),
@@ -345,7 +439,7 @@ public static class HelperCodec
                 HelperMessageKind.CaptureStopped => new HelperCaptureStopped(ReadString(reader)),
                 _ => throw new InvalidDataException($"Unknown helper message kind {(byte)kind}."),
             };
-            if (reader.BaseStream.Position != payload.Length) throw new InvalidDataException($"Extra bytes after helper message {kind}.");
+            if (reader.BaseStream.Position != length) throw new InvalidDataException($"Extra bytes after helper message {kind}.");
             return message;
         }
         catch (EndOfStreamException ex)
@@ -462,12 +556,12 @@ public static class HelperCodec
         return bytes;
     }
 
-    private static async Task<bool> ReadExactlyOrEndAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+    private static async Task<bool> ReadExactlyOrEndAsync(Stream stream, Memory<byte> buffer, CancellationToken cancellationToken)
     {
         var read = 0;
         while (read < buffer.Length)
         {
-            var n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false);
+            var n = await stream.ReadAsync(buffer[read..], cancellationToken).ConfigureAwait(false);
             if (n == 0)
             {
                 if (read == 0) return false;
@@ -490,7 +584,80 @@ public sealed class HelperChannel(Stream stream) : IDisposable
     /// <summary>Sends a message; throws <see cref="IOException"/> once the pipe is gone.</summary>
     public async Task SendAsync(HelperMessage message, CancellationToken cancellationToken = default)
     {
+        if (message is HelperFrame frame)
+        {
+            var payloadLength = HelperCodec.MeasureFramePayload(frame.Strips);
+            var total = 5 + payloadLength;
+            var rented = ArrayPool<byte>.Shared.Rent(total);
+            try
+            {
+                HelperCodec.WriteFramePayload(rented, frame.Width, frame.Height, frame.TimestampNanos, frame.IsLastPart, frame.Strips, payloadLength);
+                await WriteFramedAsync(rented.AsMemory(0, total), cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+            return;
+        }
+
         var bytes = HelperCodec.Encode(message);
+        await WriteFramedAsync(bytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Sends a frame cut into strips of at most <see cref="HelperPipe.MaxStripBytes"/> each, one message per strip group.</summary>
+    public async Task SendFrameAsync(HelperFrame frame, CancellationToken cancellationToken = default)
+    {
+        await SendFrameAsync(frame, HelperPipe.MaxStripBytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task SendFrameAsync(HelperFrame frame, int maxStripBytes, CancellationToken cancellationToken = default)
+    {
+        var batch = new List<HelperCodec.StripSlice>();
+        var batchBytes = 0;
+        foreach (var strip in frame.Strips)
+        {
+            if (strip.Width <= 0 || strip.Height <= 0)
+                throw new ArgumentException("A strip must have positive dimensions.", nameof(frame));
+            var rowBytes = strip.Width * 4;
+            if (strip.Pixels.Length != (long)rowBytes * strip.Height)
+                throw new ArgumentException("A strip's pixels must be width × height × 4 bytes.", nameof(frame));
+            var rowsPerBand = Math.Max(1, maxStripBytes / rowBytes);
+            for (var row = 0; row < strip.Height; row += rowsPerBand)
+            {
+                var rows = Math.Min(rowsPerBand, strip.Height - row);
+                var length = rows * rowBytes;
+                if (batch.Count > 0 && batchBytes + length > maxStripBytes)
+                {
+                    await SendFramePartAsync(frame, batch, isLastPart: false, cancellationToken).ConfigureAwait(false);
+                    batch.Clear();
+                    batchBytes = 0;
+                }
+                batch.Add(new HelperCodec.StripSlice(strip.X, strip.Y + row, strip.Width, rows, strip.Pixels, row * rowBytes, length));
+                batchBytes += length;
+            }
+        }
+        await SendFramePartAsync(frame, batch, isLastPart: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SendFramePartAsync(HelperFrame frame, List<HelperCodec.StripSlice> batch, bool isLastPart, CancellationToken cancellationToken)
+    {
+        var payloadLength = HelperCodec.MeasureFramePayload(batch);
+        var total = 5 + payloadLength;
+        var rented = ArrayPool<byte>.Shared.Rent(total);
+        try
+        {
+            HelperCodec.WriteFramePayload(rented, frame.Width, frame.Height, frame.TimestampNanos, isLastPart, batch, payloadLength);
+            await WriteFramedAsync(rented.AsMemory(0, total), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private async Task WriteFramedAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+    {
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -501,13 +668,6 @@ public sealed class HelperChannel(Stream stream) : IDisposable
         {
             _writeLock.Release();
         }
-    }
-
-    /// <summary>Sends a frame cut into strips of at most <see cref="HelperPipe.MaxStripBytes"/> each, one message per strip group.</summary>
-    public async Task SendFrameAsync(HelperFrame frame, CancellationToken cancellationToken = default)
-    {
-        foreach (var part in HelperFrames.Split(frame, HelperPipe.MaxStripBytes))
-            await SendAsync(part, cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose()

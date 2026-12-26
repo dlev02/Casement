@@ -78,4 +78,23 @@ public sealed class HelperPipeTests
         Assert.Equal(pixels, painted);
         Assert.Equal(new HelperFrameStrip(2, 3, 1, 1, [9, 9, 9, 9]).Pixels, parts[^1].Strips[^1].Pixels);
     }
+
+    [Fact]
+    public async Task PooledChannelSendFrameMatchesSplitWireBytes()
+    {
+        const int width = 10, height = 7;
+        var pixels = Enumerable.Range(0, width * height * 4).Select(i => (byte)i).ToArray();
+        var frame = new HelperFrame(width, height, 9, [new HelperFrameStrip(0, 0, width, height, pixels), new HelperFrameStrip(2, 3, 1, 1, [9, 9, 9, 9])]);
+        var maxBytes = width * 4 * 3;
+
+        using var expected = new MemoryStream();
+        foreach (var part in HelperFrames.Split(frame, maxBytes))
+            expected.Write(HelperCodec.Encode(part));
+
+        using var actual = new MemoryStream();
+        using var channel = new HelperChannel(actual);
+        await channel.SendFrameAsync(frame, maxBytes);
+
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+    }
 }
