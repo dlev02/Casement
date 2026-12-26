@@ -76,7 +76,7 @@ def check_personal(lines: list[str]) -> None:
 
 
 def spawn_fixed_grep(needles: list[str], pathspecs: list[str], ignore_case: bool = False) -> subprocess.Popen[str]:
-    cmd = ["git", "grep"]
+    cmd = ["git", "grep", "-z"]
     if mode == "cached":
         cmd.append("--cached")
     cmd.append("-nIFi" if ignore_case else "-nIF")
@@ -86,20 +86,22 @@ def spawn_fixed_grep(needles: list[str], pathspecs: list[str], ignore_case: bool
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
 
 
-def read_lines(proc: subprocess.Popen[str]) -> list[str]:
+def read_matches(proc: subprocess.Popen[str]):
     out, err = proc.communicate()
     if proc.returncode not in (0, 1):
         sys.stderr.write(err)
         sys.exit(proc.returncode or 1)
-    return out.splitlines() if out else []
-
-
-CODE_COMMENT = re.compile(r"^[^:]+:[0-9]+:\s*(//|#)")
-LINE_PREFIX = re.compile(r"^([^:]+):([0-9]+):(.*)$")
-
-
-def is_code_line(line: str) -> bool:
-    return "lint:allow" not in line and not CODE_COMMENT.match(line)
+    # git grep -n -z writes path NUL number NUL content LF. Paths can contain LF.
+    start = 0
+    while start < len(out):
+        path_end = out.index("\0", start)
+        number_end = out.index("\0", path_end + 1)
+        end = out.index("\n", number_end + 1)
+        path = out[start:path_end]
+        number = out[path_end + 1:number_end]
+        content = out[number_end + 1:end]
+        yield path, content, f"{path}:{number}:{content}"
+        start = end + 1
 
 
 if mode != "commits":
@@ -135,28 +137,23 @@ if mode != "commits":
     )
     p_cs = spawn_fixed_grep(["Console.Write", "Console.Error"], cs_paths)
 
-    check_personal(read_lines(p_personal))
+    check_personal([line for _, _, line in read_matches(p_personal)])
 
     # --- User-facing documents (CLAUDE.md, "User-facing text") ---------------------------
     # Every link and picture that points inside the repository exists. A line inside an HTML
     # comment (a picture still to take) is skipped.
     link_re = re.compile(r'\]\(([^)\s]+)\)|(?:src|href|srcset)="([^"]+)"')
-    html_comment = re.compile(r"^[^:]+:[0-9]+:\s*<!--")
     broken_links = []
-    for line in read_lines(p_docs):
-        if "lint:allow" in line or html_comment.match(line):
+    for file_path, text, _ in read_matches(p_docs):
+        if "lint:allow" in text or text.lstrip().startswith("<!--"):
             continue
-        m = LINE_PREFIX.match(line)
-        if not m:
-            continue
-        file_path, _, text = m.groups()
         base_dir = os.path.dirname(file_path) or "."
         for lm in link_re.finditer(text):
             target = lm.group(1) or lm.group(2) or ""
             target = re.split(r"[\s#]", target, maxsplit=1)[0]
             if not target or re.match(r"^(https?:|mailto:)", target):
                 continue
-            if not os.path.exists(os.path.join(base_dir, target)):
+            if not os.path.exists(f"{base_dir}/{target}"):
                 broken_links.append(f"{file_path} \u2192 {target}")
     report("A link or picture in a user-facing document points at a file that isn't there", broken_links)
 
@@ -170,13 +167,9 @@ if mode != "commits":
     re_cs_console = re.compile(r"^\s*Console\.(Write|Error)")
 
     m_pointer, m_min_len, m_tcc, m_sec, m_print, m_host = [], [], [], [], [], []
-    for line in read_lines(p_swift):
-        if not is_code_line(line):
+    for file_path, content, line in read_matches(p_swift):
+        if "lint:allow" in content or content.lstrip().startswith(("//", "#")):
             continue
-        pm = LINE_PREFIX.match(line)
-        if not pm:
-            continue
-        file_path, _, content = pm.groups()
         if re_pointer_lock.search(content):
             m_pointer.append(line)
         if file_path.startswith("Packages/VantageCore/Sources/VantageCore/Transport/") and re_min_len.search(content):
@@ -190,25 +183,18 @@ if mode != "commits":
         if (file_path.startswith("Vantage/") or file_path.startswith("Shared/")) and re_host_current.search(content):
             m_host.append(line)
 
-    m_kofi = [line for line in read_lines(p_kofi) if "lint:allow" not in line]
+    m_kofi = [line for _, content, line in read_matches(p_kofi) if "lint:allow" not in content]
     m_hid, m_keychain = [], []
-    for line in read_lines(p_ent):
-        if "lint:allow" in line:
+    for file_path, content, line in read_matches(p_ent):
+        if "lint:allow" in content:
             continue
-        pm = LINE_PREFIX.match(line)
-        if not pm:
-            continue
-        file_path, _, content = pm.groups()
         if "hid.virtual.device" in content or "VantageHost-VirtualHID" in content:
             m_hid.append(line)
         if file_path == "VantageHost/VantageHost.entitlements" and "keychain-access-groups" in content:
             m_keychain.append(line)
     m_cs = []
-    for line in read_lines(p_cs):
-        if "lint:allow" in line:
-            continue
-        pm = LINE_PREFIX.match(line)
-        if pm and re_cs_console.search(pm.group(3)):
+    for _, content, line in read_matches(p_cs):
+        if "lint:allow" not in content and re_cs_console.search(content):
             m_cs.append(line)
 
     report("Pointer lock is asked for only while the device shows no picture, never unconditionally (docs/guide/input.md)", m_pointer)
@@ -229,6 +215,10 @@ else:
         stdout=subprocess.PIPE, text=True, errors="replace",
     )
     msg_out, _ = p_msgs.communicate()
+    diff_out, _ = p_diff.communicate()
+    if p_msgs.returncode or p_diff.returncode:
+        sys.exit(p_msgs.returncode or p_diff.returncode)
+
     ai_re = re.compile(r"co-authored-by|generated (with|by)|claude|anthropic", re.IGNORECASE)
     ai_hits = [
         f"{idx}:{line}"
@@ -237,7 +227,6 @@ else:
     ]
     report('No AI attribution in commit messages (CLAUDE.md, "Never name Claude")', ai_hits)
 
-    diff_out, _ = p_diff.communicate()
     added = []
     commit_sha = ""
     file_path = ""
