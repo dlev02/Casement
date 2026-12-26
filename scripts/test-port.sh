@@ -13,25 +13,24 @@ block=$(( $(printf '%s' "$root" | cksum | cut -d' ' -f1) % 100 ))
 base=$(( 47900 + block * 10 ))
 
 exec python3 -I - "$base" "$skip" <<'PY'
-import socket, sys
+import errno, socket, sys
 
 base = int(sys.argv[1])
 skip = int(sys.argv[2])
 
 
 def is_in_use(port: int) -> bool:
-    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    # The host binds every interface, so a listener on any one address is a collision. No
+    # SO_REUSEADDR: with it, a wildcard bind succeeds beside a listener on a specific address.
+    for family, addr in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
         try:
             with socket.socket(family, socket.SOCK_STREAM) as s:
-                s.settimeout(0.05)
-                if s.connect_ex((addr, port)) == 0:
-                    return True
-        except OSError:
-            pass
-        try:
-            with socket.socket(family, socket.SOCK_STREAM) as s:
+                if family == socket.AF_INET6:
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
                 s.bind((addr, port))
-        except OSError:
+        except OSError as error:
+            if family == socket.AF_INET6 and error.errno == errno.EAFNOSUPPORT:
+                continue
             return True
     return False
 

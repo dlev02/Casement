@@ -59,6 +59,9 @@ nonisolated final class TailscaleListener: @unchecked Sendable {
         log.info("listening on port \(self.port)\(acceptsLocal ? " (tailnet, local and VPN)" : "", privacy: .public)")
     }
 
+    /// Whether the listener running now is taking connections.
+    var isReady: Bool { current.withLock { $0?.state == .ready } }
+
     func stop() {
         current.withLock { listener in
             listener?.cancel()
