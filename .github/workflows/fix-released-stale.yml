@@ -101,6 +101,15 @@ jobs:
                   state: 'closed',
                   state_reason: 'completed',
                 })
+                if (await hasReplySince(issueNumber, fixLabeledAt)) {
+                  await github.rest.issues.update({
+                    ...context.repo,
+                    issue_number: issueNumber,
+                    state: 'open',
+                    state_reason: 'reopened',
+                  })
+                  await removeVerificationLabels(issueNumber)
+                }
               } else {
                 if (now - fixLabeledAt < REMINDER_DAYS * DAY_MS) continue
 
@@ -136,6 +145,7 @@ jobs:
         with:
           script: |
             const RACE_WINDOW_MS = 10 * 60 * 1000
+            const CLOSE_BODY = "I haven't heard back, so I'm closing this for now. If the problem returns, please let me know what happened and which version you're using."
             const issueNumber = context.issue.number
             const fresh = (await github.rest.issues.get({ ...context.repo, issue_number: issueNumber })).data
             const labels = new Set(fresh.labels.map((l) => l.name))
@@ -144,10 +154,24 @@ jobs:
             if (fresh.state === 'closed') {
               const closedAt = Date.parse(fresh.closed_at ?? '')
               const commentAt = Date.parse(context.payload.comment.created_at ?? '')
-              const closedInRace = labels.has('awaiting-verification') &&
+              const withinRaceWindow = labels.has('awaiting-verification') &&
                 !Number.isNaN(closedAt) && !Number.isNaN(commentAt) &&
-                commentAt - closedAt <= RACE_WINDOW_MS
-              if (!closedInRace) return
+                Math.abs(commentAt - closedAt) <= RACE_WINDOW_MS
+              if (!withinRaceWindow) return
+
+              const recentComments = await github.paginate(github.rest.issues.listComments, {
+                ...context.repo,
+                issue_number: issueNumber,
+                since: new Date(closedAt - RACE_WINDOW_MS).toISOString(),
+                per_page: 100,
+              })
+              const closedByWorkflow = recentComments.some((c) => {
+                const ts = Date.parse(c.created_at ?? '')
+                return c.user?.type === 'Bot' && c.body?.trim() === CLOSE_BODY &&
+                  !Number.isNaN(ts) && Math.abs(ts - closedAt) <= RACE_WINDOW_MS
+              })
+              if (!closedByWorkflow) return
+
               await github.rest.issues.update({
                 ...context.repo,
                 issue_number: issueNumber,
