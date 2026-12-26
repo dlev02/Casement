@@ -195,6 +195,10 @@ xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'generi
 xcodebuild build -project Vantage.xcodeproj -scheme Vantage -destination 'platform=macOS' -derivedDataPath .deriveddata
 ```
 
+Every pull request runs the rules and guest handshake checks. CI skips platform builds for
+known unrelated paths on pull requests. Shared and unknown paths and pushes to main run both.
+Keep the path list in the workflow current when introducing cross-platform dependencies.
+
 CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` on GitHub's `xcode-27` runner with Xcode 27.2,
 unsigned (`check.sh` skips signing when `CI` is set, and builds into `.deriveddata-unsigned` so a
 local `CI=1` run never leaves an unsigned Casement Host where tests launch hosts: an unsigned host
