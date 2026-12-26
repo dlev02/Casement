@@ -2,6 +2,31 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+only=all
+skip_lint=0
+while (( $# > 0 )); do
+    case "$1" in
+        --only)
+            (( $# >= 2 )) || { echo "usage: scripts/check.sh [--skip-lint] [--only all|tests|macos|ios|visionos|simulators]" >&2; exit 2; }
+            only="$2"
+            shift 2
+            ;;
+        --skip-lint)
+            skip_lint=1
+            shift
+            ;;
+        *)
+            echo "usage: scripts/check.sh [--skip-lint] [--only all|tests|macos|ios|visionos|simulators]" >&2
+            exit 2
+            ;;
+    esac
+done
+case "$only" in
+    all|tests|macos|ios|visionos|simulators) ;;
+    *) echo "unknown --only phase: $only" >&2; exit 2 ;;
+esac
+
 # CI runners have no signing identity for the team, so builds there go unsigned, into their own
 # folder: an unsigned Casement Host in .deriveddata would ask for the Keychain when a test starts it.
 sign=()
@@ -31,23 +56,58 @@ common_xcode=(
 if [[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]]; then
     common_xcode+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
 fi
-scripts/lint.sh
+if (( !skip_lint )); then
+    scripts/lint.sh
+fi
 # Bound `swift test` when coreutils `gtimeout` is installed so a wedged socket test never stalls a run silently.
 run_swift_test() {
     if command -v gtimeout >/dev/null 2>&1; then
-        gtimeout 300 xcrun swift test "$@"
+        gtimeout 300 xcrun swift test --disable-index-store "$@"
     else
-        xcrun swift test "$@"
+        xcrun swift test --disable-index-store "$@"
     fi
 }
-run_swift_test "${swift_jobs[@]}"
-# VantageMacUITests builds Casement Host, the macOS client, and the Mac UI tests together in one pass.
-xcodebuild build-for-testing "${common_xcode[@]}" -scheme VantageMacUITests -destination 'platform=macOS'
-# Generic simulator destinations ignore ONLY_ACTIVE_ARCH and build both arm64 and x86_64 unless ARCHS is set.
-xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=iOS Simulator' "${simulator_flags[@]}"
-# UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.
-if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
-    xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=visionOS Simulator' "${simulator_flags[@]}"
-else
-    echo "Skipping the Vision Pro client because the visionOS Simulator SDK is unavailable."
-fi
+run_macos() {
+    # VantageMacUITests builds Casement Host, the macOS client, and the Mac UI tests together in one pass.
+    xcodebuild build-for-testing "${common_xcode[@]}" -scheme VantageMacUITests -destination 'platform=macOS'
+}
+run_ios() {
+    # Generic simulator destinations ignore ONLY_ACTIVE_ARCH and build both arm64 and x86_64 unless ARCHS is set.
+    xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=iOS Simulator' "${simulator_flags[@]}"
+}
+run_visionos() {
+    # UIKit views also ship on visionOS, where some iPad navigation APIs are unavailable.
+    if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
+        xcodebuild build "${common_xcode[@]}" -scheme Vantage -destination 'generic/platform=visionOS Simulator' "${simulator_flags[@]}"
+    elif [[ -n ${CI:-} ]]; then
+        echo "visionOS Simulator SDK is unavailable in CI." >&2
+        exit 1
+    else
+        echo "Skipping the Vision Pro client because the visionOS Simulator SDK is unavailable."
+    fi
+}
+
+case "$only" in
+    all)
+        run_swift_test "${swift_jobs[@]}"
+        run_macos
+        run_ios
+        run_visionos
+        ;;
+    tests)
+        run_swift_test "${swift_jobs[@]}"
+        ;;
+    macos)
+        run_macos
+        ;;
+    ios)
+        run_ios
+        ;;
+    visionos)
+        run_visionos
+        ;;
+    simulators)
+        run_ios
+        run_visionos
+        ;;
+esac

@@ -1,8 +1,9 @@
 # Full builds on main. Pull requests skip platforms with no affected files.
 #
 # rules:   scripts/lint.sh on the files and the new commits' messages and added lines.
-# apple:   scripts/check.sh, the same script run before a pull request, on GitHub's
-#          Xcode 27 image. Builds go unsigned there (check.sh sees CI).
+# apple:   parallel SwiftPM tests, macOS build-for-testing, and simulator builds via
+#          scripts/check.sh on GitHub's Xcode 27 image (unsigned; check.sh sees CI),
+#          rolled up by the `apple` status check job.
 # windows: the Windows host's tests, including the golden vectors it shares with
 #          the Swift side, on Windows, where its platform tests belong.
 
@@ -69,25 +70,147 @@ jobs:
           fi
           scripts/lint.sh --commits "$BASE..$HEAD"
 
-  apple:
+  apple-tests:
     needs: rules
     if: needs.rules.outputs.skip_apple != 'true'
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 12
     env:
       # The image's default is 27.1; the project builds with 27.2.
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Cache Swift packages
-        uses: actions/cache@v4
+      - name: Show the toolchain
+        run: xcodebuild -version
+      - name: SwiftPM tests
+        run: scripts/check.sh --skip-lint --only tests
+
+  apple-macos:
+    needs: rules
+    if: needs.rules.outputs.skip_apple != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Swift packages
+        id: spm-cache
+        uses: actions/cache/restore@v4
         with:
           path: .deriveddata-unsigned/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Show the toolchain
         run: xcodebuild -version
-      - name: Test and build
-        run: scripts/check.sh
+      - name: Build macOS host, client, and UI tests
+        run: scripts/check.sh --skip-lint --only macos
+      - name: Save Swift packages
+        if: steps.spm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .deriveddata-unsigned/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+  apple-simulators:
+    needs: rules
+    if: github.event_name == 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Swift packages
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Show the toolchain
+        run: xcodebuild -version
+      - name: Build iOS and visionOS clients
+        run: scripts/check.sh --skip-lint --only simulators
+
+  apple-ios:
+    needs: rules
+    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Swift packages
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Show the toolchain
+        run: xcodebuild -version
+      - name: Build iOS client
+        run: scripts/check.sh --skip-lint --only ios
+
+  apple-visionos:
+    needs: rules
+    if: github.event_name != 'pull_request' && needs.rules.outputs.skip_apple != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Swift packages
+        uses: actions/cache/restore@v4
+        with:
+          path: .deriveddata-unsigned/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('Vantage.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Show the toolchain
+        run: xcodebuild -version
+      - name: Build visionOS client
+        run: scripts/check.sh --skip-lint --only visionos
+
+  apple:
+    needs: [rules, apple-tests, apple-macos, apple-simulators, apple-ios, apple-visionos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      SKIP_APPLE: ${{ needs.rules.outputs.skip_apple }}
+      RULES_RESULT: ${{ needs.rules.result }}
+      TESTS_RESULT: ${{ needs.apple-tests.result }}
+      MACOS_RESULT: ${{ needs.apple-macos.result }}
+      SIMULATORS_RESULT: ${{ needs.apple-simulators.result }}
+      IOS_RESULT: ${{ needs.apple-ios.result }}
+      VISIONOS_RESULT: ${{ needs.apple-visionos.result }}
+    steps:
+      - name: Verify Apple checks
+        run: |
+          set -euo pipefail
+          if [ "$RULES_RESULT" != "success" ]; then
+            echo "rules did not succeed ($RULES_RESULT)" >&2
+            exit 1
+          fi
+          if [ "$SKIP_APPLE" = "true" ]; then
+            echo "Apple builds skipped for unaffected paths."
+            exit 0
+          fi
+          failed=0
+          require_success() {
+            local name="$1" result="$2"
+            if [ "$result" != "success" ]; then
+              echo "$name: $result (expected success)" >&2
+              failed=1
+            fi
+          }
+          require_success apple-tests "$TESTS_RESULT"
+          require_success apple-macos "$MACOS_RESULT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            require_success apple-simulators "$SIMULATORS_RESULT"
+          else
+            require_success apple-ios "$IOS_RESULT"
+            require_success apple-visionos "$VISIONOS_RESULT"
+          fi
+          exit "$failed"
 
   windows:
     needs: rules
