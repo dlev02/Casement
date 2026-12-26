@@ -67,7 +67,6 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
-      NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
     defaults:
       run:
         working-directory: WindowsHost
@@ -79,8 +78,8 @@ jobs:
       - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
-          path: ${{ env.NUGET_PACKAGES }}
-          key: nuget-${{ runner.os }}-${{ hashFiles('WindowsHost/**/*.csproj', 'WindowsHost/Directory.Build.props', 'GuestRelay/GuestRelay.csproj') }}
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('WindowsHost/**/*.csproj', 'WindowsHost/Directory.Build.props', 'WindowsHost/Directory.Packages.props', 'GuestRelay/GuestRelay.csproj') }}
           restore-keys: |
             nuget-${{ runner.os }}-
       - name: Build the guest relay and embedded viewer
