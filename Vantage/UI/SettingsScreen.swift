@@ -151,7 +151,11 @@ struct ControlSettings: View {
     @AppStorage(ScreenSessionModel.keyboardForTextFieldsKey) private var keyboardForTextFields = true
     @AppStorage("vantage.softwareKeyboardMode") private var keyboardMode = SoftwareKeyboardMode.unicode
     @AppStorage("vantage.toolbarDock") private var dock = ToolbarDock.bottomLeft
+    #if os(visionOS)
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
+    #else
+    @AppStorage("vantage.autoCollapseControls") private var autoCollapseControls = true
+    #endif
     @AppStorage("vantage.pencilSqueeze") private var pencilSqueeze = PencilAction.collapseControls
     @AppStorage("vantage.pencilDoubleTap") private var pencilDoubleTap = PencilAction.rightClick
     @AppStorage("vantage.pencilHoverMovesPointer") private var pencilHoverMovesPointer = true
@@ -181,12 +185,12 @@ struct ControlSettings: View {
                         Label(position.label, systemImage: position.symbol).tag(position)
                     }
                 }
-                Toggle("Start Collapsed", isOn: $collapsed)
-                    .settingsAnchor("Start Collapsed")
+                Toggle("Collapse Automatically", isOn: $autoCollapseControls)
+                    .settingsAnchor("Collapse Automatically")
             } header: {
                 Text("Control Strip")
             } footer: {
-                Text("Drag the controls to any corner of a session window. Each computer can have its own set, from its settings or the Session menu.")
+                Text("Folds the strip once per session when Live Mic starts. Drag the controls to any corner of a session window. Each computer can have its own set, from its settings or the Session menu.")
             }
             #else
             #if os(visionOS)
@@ -241,12 +245,12 @@ struct ControlSettings: View {
                     }
                 .settingsAnchor("Position")
                 }
-                Toggle("Start Collapsed", isOn: $collapsed)
-                    .settingsAnchor("Start Collapsed")
+                Toggle("Collapse Automatically", isOn: $autoCollapseControls)
+                    .settingsAnchor("Collapse Automatically")
             } header: {
                 Text("Control Strip")
             } footer: {
-                Text("Drag the control strip to any corner during a session. Each computer can have its own set, from its settings or the session panel.")
+                Text("Folds once per session when you type on a hardware keyboard, use a mouse or trackpad with it, or start Live Mic. Expanding it keeps keyboards and Live Mic from folding it again in that session.")
             }
 
             #if os(iOS)
@@ -1058,9 +1062,9 @@ extension HelpScreen {
                 FAQEntry("How does Type Password type into password fields?",
                          "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password (and Return, unless you turn off Press Return After Typing Passwords in Settings → Privacy & Security), then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
-                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
+                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone and iPad, turn off Collapse Automatically in Settings → Controls to keep the strip open while typing or using Live Mic. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
                 FAQEntry("Can I make my own keyboard shortcuts?",
-                         "Yes. In Settings → Controls → Shortcuts, tap Add Shortcut, then press the keys on an attached keyboard or pick the modifiers and a key. Give it a name and a symbol, and choose whether it's for every app or one app on the Mac. Add any of them to the control strip in Customize Control Strip. A shortcut goes to the computer exactly as written; on a PC, ⌘ is the Windows key. With iCloud sync on, your shortcuts are on every device."),
+                         "Yes. In Settings → Controls → Shortcuts, tap Add Shortcut, then press the keys on an attached keyboard or pick the modifiers and a key. Give it a name and a symbol, and choose whether it's for every app or one app on the Mac. Add them in Customize Control Strip. Turn on Keep When Collapsed for up to two shortcuts to keep them in reach. A shortcut goes to the computer exactly as written; on a PC, ⌘ is the Windows key. With iCloud sync on, your shortcuts are on every device."),
                 FAQEntry("What are App Keys?",
                          "A row of shortcuts for the app in front on the Mac, which changes as you switch apps: back, forward, reload and the address bar in Safari, Chrome, Arc and Firefox, and a handful each for Finder, Mail, Messages, Notes, Xcode, VS Code, Terminal, Slack and Preview, then your own shortcuts for that app and for every app. Open it with App Keys in the control strip (the front app's icon), or bring up the keyboard on iPhone. Touch and hold a key to change it, or + to add one for that app. A PC doesn't say which app is in front, so it shows only your shortcuts."),
                 FAQEntry("How do App Mode and pinned Mac apps work?",

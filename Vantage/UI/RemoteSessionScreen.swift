@@ -121,10 +121,35 @@ struct RemoteSessionLayout: View {
     /// change, not `@AppStorage`. UI tests and screenshot launches pin these keys in the
     /// argument domain (`-vantage.toolbarDock bottomLeft`), which outranks every write, so an
     /// `@AppStorage` strip could never move or collapse during such a launch.
-    @State private var toolbarCollapsed = UserDefaults.standard.bool(forKey: "vantage.toolbarCollapsed")
-    /// Saved collapse state captured when App Mode temporarily auto-collapses the strip, so exiting
-    /// App Mode restores the user's prior state without overwriting `vantage.toolbarCollapsed`.
-    @State private var savedCollapsedBeforeAppMode: Bool?
+    @State private var collapse = ControlStripCollapseState(collapsed: UserDefaults.standard.bool(forKey: "vantage.toolbarCollapsed"))
+    @AppStorage("vantage.autoCollapseControls") private var autoCollapseControls = true
+    private var toolbarCollapsed: Bool { collapse.isCollapsed }
+
+    private var canAutoCollapse: Bool {
+        #if os(visionOS)
+        false
+        #else
+        autoCollapseControls && collapse.canAutoCollapse && !model.areControlsHidden
+            && !model.isInputOnly && externalScreen == nil && tabletop == nil
+        #endif
+    }
+
+    private func collapseAnimation() -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.08)
+    }
+
+    private func autoCollapse() {
+        guard canAutoCollapse else { return }
+        withAnimation(collapseAnimation()) {
+            collapse.collapseAutomatically()
+        }
+    }
+
+    private func collapseAfterAction() {
+        guard autoCollapseControls, !model.isInputOnly, externalScreen == nil, tabletop == nil else { return }
+        collapse.collapseForAction()
+    }
+
     @State private var toolbarDock = ToolbarDock(rawValue: UserDefaults.standard.string(forKey: "vantage.toolbarDock") ?? "") ?? .bottomLeft
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -214,6 +239,7 @@ struct RemoteSessionLayout: View {
         picture.isFrozen = model.isSelectingText
         picture.onSelectTextShortcut = selectTextAction
         #if os(iOS)
+        if model.isLive && canAutoCollapse { picture.onHardwareInput = { autoCollapse() } }
         picture.stylus = session.capabilities?.stylus == true
         picture.touch = session.capabilities?.touch == true
         picture.touchTimestamps = session.capabilities?.touchTimestamps == true
@@ -322,7 +348,7 @@ struct RemoteSessionLayout: View {
     /// What VoiceOver calls the picture of the host's screen.
     var screenLabel: String { model.isWindowSession ? model.windowTitle : "Screen of \(device.name)" }
 
-    var body: some View {
+    private var sessionContent: some View {
         ZStack {
             screenGeometry
             #if os(iOS)
@@ -625,6 +651,10 @@ struct RemoteSessionLayout: View {
         #if os(iOS)
         .modifier(SessionOnExternalDisplay(model: model, isExternal: externalScreen != nil))
         #endif
+    }
+
+    var body: some View {
+        sessionContent
         // A fold, rotation, display scale change, or resize: the model asks the host once it has settled.
         .onChange(of: measuredViewport) { _, viewport in
             if let viewport { model.viewportChanged(viewport) }
@@ -635,19 +665,19 @@ struct RemoteSessionLayout: View {
         }
         #endif
         .onChange(of: model.appModeAutoCollapseRequest) { _, _ in
-            if savedCollapsedBeforeAppMode == nil {
-                savedCollapsedBeforeAppMode = toolbarCollapsed
-            }
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.08)) {
-                toolbarCollapsed = true
+            guard model.isAppModeActive else { return }
+            withAnimation(collapseAnimation()) {
+                collapse.setAppMode(true)
             }
         }
         .onChange(of: model.isAppModeActive) { _, active in
-            guard !active, let prior = savedCollapsedBeforeAppMode else { return }
-            savedCollapsedBeforeAppMode = nil
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.08)) {
-                toolbarCollapsed = prior
+            guard !active else { return }
+            withAnimation(collapseAnimation()) {
+                collapse.setAppMode(false)
             }
+        }
+        .onChange(of: model.liveMic.state) { _, state in
+            if state == .live { autoCollapse() }
         }
         .onChange(of: toolbarDock) { _, value in UserDefaults.standard.set(value.rawValue, forKey: "vantage.toolbarDock") }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in model.usesVoiceOver = on }
@@ -840,8 +870,7 @@ struct RemoteSessionLayout: View {
 
     private var toolbarCollapsedBinding: Binding<Bool> {
         Binding(get: { toolbarCollapsed }, set: { value in
-            savedCollapsedBeforeAppMode = nil
-            toolbarCollapsed = value
+            collapse.choose(value)
             UserDefaults.standard.set(value, forKey: "vantage.toolbarCollapsed")
         })
     }
@@ -882,7 +911,9 @@ struct RemoteSessionLayout: View {
             onSelectText: selectTextAction,
             host: model.hostPlatform,
             isWindowSession: model.isWindowSession,
-            showsCollapseButton: showsCollapseButton
+            showsCollapseButton: showsCollapseButton,
+            isLiveMicActive: model.liveMic.isActive,
+            onAutoCollapse: collapseAfterAction
         )
     }
 
@@ -948,7 +979,7 @@ struct RemoteSessionLayout: View {
             // Only visible controls contribute spacing. The dictation wrapper stays mounted.
             let showsStrip = !model.areControlsHidden && !stripStepsAsideForKeyboard
             let hasCardBase = showsStrip || showsFloatingAppKeys
-            let liveMicGap: CGFloat = showsLiveMicByStrip ? 12 : 0
+            let liveMicGap: CGFloat = showsLiveMicByStrip && !toolbarCollapsed ? 12 : 0
             let appKeysGap: CGFloat = showsFloatingAppKeys && showsStrip ? 12 : 0
             let panelGap: CGFloat = model.dictation.isActive && hasCardBase ? 12 : 0
             let clipboardGap: CGFloat = showsClipboardOffer && (hasCardBase || model.dictation.isActive) ? 12 : 0
@@ -956,33 +987,15 @@ struct RemoteSessionLayout: View {
                 if !toolbarDock.isTop {
                     clipboardOffer.padding(.bottom, clipboardGap)
                     dictationPanel.padding(.bottom, panelGap)
-                    liveMicByStrip.padding(.bottom, liveMicGap)
+                    if !toolbarCollapsed { liveMicByStrip.padding(.bottom, liveMicGap) }
                     appKeysRow.padding(.bottom, appKeysGap)
                 }
                 if showsStrip {
-                    controlStrip
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
-                            if toolbarOffset == .zero { toolbarFrame = frame }
-                        }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                            if toolbarOffset == .zero { stripScreenFrame = frame }
-                        }
-                        .offset(toolbarOffset)
-                        .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .named(Self.toolbarSpace))
-                            .updating($isDraggingToolbar) { _, dragging, _ in dragging = true }
-                            .onChanged { value in
-                                stripTapGuard.dragMoved()
-                                toolbarOffset = ToolbarPlacement(area: toolbarArea(in: geometry.size), frame: toolbarFrame)
-                                    .constrained(value.translation)
-                            }
-                            .onEnded { value in
-                                settleToolbar(translation: value.translation,
-                                              predicted: value.predictedEndTranslation, in: geometry.size)
-                            })
+                    dockedStrip(in: geometry.size)
                 }
                 if toolbarDock.isTop {
                     appKeysRow.padding(.top, appKeysGap)
-                    liveMicByStrip.padding(.top, liveMicGap)
+                    if !toolbarCollapsed { liveMicByStrip.padding(.top, liveMicGap) }
                     dictationPanel.padding(.top, panelGap)
                     clipboardOffer.padding(.top, clipboardGap)
                 }
@@ -1023,6 +1036,47 @@ struct RemoteSessionLayout: View {
     }
 
     #if !os(visionOS)
+    @ViewBuilder private func dockedStrip(in size: CGSize) -> some View {
+        let showsInlineLiveMic = toolbarCollapsed && showsLiveMicByStrip
+        let liveMicNeedsWide = model.liveMic.isMuted || model.liveMic.state != .live
+        let prefersHorizontal = showsInlineLiveMic
+            && !dynamicTypeSize.isAccessibilitySize
+            && (host.isWindows || !model.liveMic.needsInputSelection)
+            && toolbarArea(in: size).width >= (liveMicNeedsWide ? 560 : 420)
+        let layout = prefersHorizontal
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(VStackLayout(alignment: toolbarAlignment.horizontal, spacing: 12))
+        let liveMicFirst = prefersHorizontal ? !toolbarDock.isLeading : !toolbarDock.isTop
+        layout {
+            if showsInlineLiveMic && liveMicFirst { liveMicByStrip }
+            draggableStrip(in: size)
+            if showsInlineLiveMic && !liveMicFirst { liveMicByStrip }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.toolbarSpace)) } action: { frame in
+            if toolbarOffset == .zero { toolbarFrame = frame }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.1), value: prefersHorizontal)
+    }
+
+    private func draggableStrip(in size: CGSize) -> some View {
+        controlStrip
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                if toolbarOffset == .zero { stripScreenFrame = frame }
+            }
+            .offset(toolbarOffset)
+            .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .named(Self.toolbarSpace))
+                .updating($isDraggingToolbar) { _, dragging, _ in dragging = true }
+                .onChanged { value in
+                    stripTapGuard.dragMoved()
+                    toolbarOffset = ToolbarPlacement(area: toolbarArea(in: size), frame: toolbarFrame)
+                        .constrained(value.translation)
+                }
+                .onEnded { value in
+                    settleToolbar(translation: value.translation,
+                                  predicted: value.predictedEndTranslation, in: size)
+                })
+    }
+
     @ViewBuilder private var liveMicByStrip: some View {
         if showsLiveMicByStrip {
             LiveMicPill(liveMic: model.liveMic, host: host, isCompact: true)

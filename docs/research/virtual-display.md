@@ -503,6 +503,24 @@ Casement Host's helper (`VirtualDisplayHelper`, rules 1–6 above, modes at fact
 - `CGDisplayIsOnline` returns -1 (true) for a removed display id; check `CGGetOnlineDisplayList`. A
   process with no run loop keeps seeing a removed display in that list.
 
+#### Mixed aspect ratios on macOS 27.3.1 (2026-12-25)
+
+I tried both lists of five pixel modes in one temporary display at 60 Hz, with a
+2420 × 1668 px maximum and 242 × 166.8 mm descriptor. CoreGraphics listed 42 modes,
+including 900 × 750 pt at 1800 × 1500 px and 1210 × 834 pt at 2420 × 1668 px.
+With the larger list first, the first read took 2.346 s from creation start. Switching
+down took 522 ms and back took 611 ms on the same display ID. With the smaller list
+first, macOS still opened at 1210 × 834 pt after 1.196 s. Switching down took 718 ms
+and back took 754 ms. The smaller mode reported 241.9 × 167.1 mm, close to the
+larger panel's physical size. Both configuration calls returned success on each switch.
+These timings cover CoreGraphics in the probe process, without ScreenCaptureKit.
+I kept the single-shape helper pending a check on 27.2.
+
+Separately, 720 × 758 pt opened at 1440 × 1516 pt (1×) after 1.422 s. The exact
+720 × 758 pt twin was already among 29 modes at that first read. The display stayed
+at 1× for the next four seconds without an explicit switch. This run gave no reason
+to broaden the one-point matching tolerance.
+
 ### 2.5 Entitlements, distribution, and visibility
 
 - **No entitlements are required.** BetterDisplay — which uses these exact classes **[verified locally via `nm -u`]** — ships with only `com.apple.security.cs.allow-jit` and `com.apple.security.network.client`. **[verified locally]** Developer ID + notarisation is enough.

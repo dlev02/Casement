@@ -235,7 +235,11 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   window root and every device-list sheet (sheets are windows of their own); the views stay
   alive, so sessions stay connected. Never swap a Mac window's view for the lock: that
   disconnects the session. The session's input capture must also ignore input while locked.
-- **Control strip**: shown as on iPad. The Mac's default is `ControlStripLayout.macStandard`
+- **Control strip**: Hide Control Strip persists for desktop sessions (`vantage.mac.controlsHidden`).
+  Individual windows always hide it and leave that preference alone. Settings → Controls → Control Strip
+  replaces Start Collapsed with **Collapse Automatically** (default on): Live Mic folds the strip
+  once and omits Dictate in the compact pill; stopping leaves it folded. Hardware input
+  never folds it on Mac. Up to two shortcuts marked Keep When Collapsed stay in strip order. The Mac's default is `ControlStripLayout.macStandard`
   (Start, Spotlight, Mission Control, Application Windows, Show Desktop, Task Manager, Type Password, Clipboard,
   Dictate; `platformStandard` picks it). `StripItem.unavailableHere` (`.keyboard` on the Mac) is
   skipped by `visibleItems()`/`hiddenItems()`, never removed: a layout synced from an iPad keeps

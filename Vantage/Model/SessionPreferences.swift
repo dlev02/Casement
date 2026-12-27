@@ -204,3 +204,43 @@ nonisolated enum TouchModeMigration {
         defaults.set(true, forKey: migratedKey)
     }
 }
+
+/// App Mode overlays the session choice until a person explicitly changes it.
+nonisolated struct ControlStripCollapseState {
+    private var collapsed: Bool
+    private var appMode = false
+    private var manuallyExpanded = false
+
+    init(collapsed: Bool) { self.collapsed = collapsed }
+
+    var isCollapsed: Bool { appMode || collapsed }
+    var canAutoCollapse: Bool { !isCollapsed && !manuallyExpanded }
+
+    mutating func choose(_ value: Bool) {
+        appMode = false
+        collapsed = value
+        if !value { manuallyExpanded = true }
+    }
+
+    mutating func collapseAutomatically() {
+        if canAutoCollapse { collapsed = true }
+    }
+
+    /// Collapses after an explicit one-shot action on a compact screen without writing the saved
+    /// preference or being permanently disabled by an earlier manual expand.
+    mutating func collapseForAction() {
+        if !isCollapsed { collapsed = true }
+    }
+
+    mutating func setAppMode(_ active: Bool) { appMode = active }
+}
+
+nonisolated struct ViewportResizeCoalescer {
+    private var previous: ContinuousClock.Instant?
+
+    mutating func delay(at now: ContinuousClock.Instant = .now) -> Duration {
+        defer { previous = now }
+        guard let previous, now - previous < .milliseconds(1200) else { return .milliseconds(150) }
+        return .milliseconds(450)
+    }
+}

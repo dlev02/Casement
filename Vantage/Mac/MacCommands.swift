@@ -208,10 +208,12 @@ private struct SessionViewItems: View {
 
     var body: some View {
         Button(session?.areControlsHidden == true ? "Show Control Strip" : "Hide Control Strip") {
-            withAnimation(.smooth(duration: 0.3)) { session?.areControlsHidden.toggle() }
+            guard let session, !session.isWindowSession else { return }
+            withAnimation(.smooth(duration: 0.3)) { session.areControlsHidden.toggle() }
+            UserDefaults.standard.set(session.areControlsHidden, forKey: "vantage.mac.controlsHidden")
         }
         .keyboardShortcut("c", modifiers: MacCommands.vantageChord)
-        .disabled(session == nil)
+        .disabled(session?.isWindowSession != false)
         Button("Actual Size") { windowShape?.actualSize() }
             .keyboardShortcut("0", modifiers: MacCommands.vantageChord)
             .disabled(windowShape == nil)

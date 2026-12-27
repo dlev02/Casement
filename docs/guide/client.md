@@ -512,7 +512,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
   in one place (`watch`, built on `Observations`: a lost connection resets the first frame,
   dictation and sound; connecting records the platform and host identity; a refused Curtain clears
   the saved choice and says why), owns the notices that clear themselves (`TimedNotice`: received
-  file, sound, Wake), the 250 ms feedback loop and the 150 ms viewport debounce, Type Password's
+  file, sound, Wake), the 250 ms feedback loop and the adaptive viewport debounce (150 ms, 450 ms during a resize burst), Type Password's
   routing (`TypePasswordDecision`, pure, in `TypePassword.swift`), the Disconnect guard
   (`disconnectWouldStopFiles`), and every action the control strip, session menu, Mac menu bar,
   toolbar and visionOS ornament call. `start(viewport:)` and `stop()` are explicit and idempotent;
@@ -523,7 +523,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
   that changed since the last read is applied, because UI tests and screenshot launches pin keys
   in the argument domain (`-vantage.toolbarDock bottomLeft`), which outranks every write. For the
   same reason the strip's dock and collapsed state are `@State` seeded from the defaults and
-  written back on change, never `@AppStorage` (an `@AppStorage` strip can't move during a
+  written back on manual changes, never `@AppStorage` (an `@AppStorage` strip can't move during a
   pinned launch, which `testToolbarThrowsLandInTheIntendedCorner` catches). `RemoteSessionScreen` makes the model when it appears (a `@State`
   initialiser can't see `device`, and making one per view init would make a connection per
   re-render) and `RemoteSessionLayout` is layout over it, waiting for the first non-zero layout
@@ -546,7 +546,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
   cancels the dictation it began once the finger travels. On compact layouts (`horizontalSizeClass ==
   .compact || verticalSizeClass == .compact`), one-shot strip actions (`StripItem.collapsesStrip`:
   launchers, desktop switches, Siri, Type Password, Clipboard, Send Files) auto-collapse an
-  expanded strip so multi-row pills don't linger over what just opened, and the floating strip
+  expanded strip under the same automatic policy so multi-row pills don't linger over what just opened, and the floating strip
   steps aside for the software keyboard's accessory row (`usesCompactKeyboardBar`). On iOS,
   `floatingControls` ignores horizontal container safe areas so `SessionChromeLayout.toolbarMargins`
   can apply `CameraSide.insets` directly — keeping the full Dynamic Island inset on the camera side
@@ -562,7 +562,18 @@ before showing a picture. A browser link opens directly in a browser and needs n
   category: `modifiers`, `keys`, `navigation`, `shortcuts`, `actions`) followed by the always-present session menu and collapse button. Pill breaks go
   wherever the category changes; narrow widths wrap via `ViewThatFits` into 2–5 rows cut at those
   boundaries (`ControlStripLayout.rows`, most even split). The collapsed pill always keeps the session
-  menu (`⋯`) and collapse button, plus Dictate/Keyboard if the layout has them. Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
+  menu (`⋯`) and collapse button. Up to two shortcuts marked **Keep When Collapsed** lead in
+  strip order, followed by Dictate unless Live Mic is active and Keyboard unless a hardware
+  keyboard is connected, each only when present in the layout. The shortcut flag is stored
+  only when true. Existing records default to false.
+  **Collapse Automatically** on iPhone, iPad and Mac defaults on. On iPhone and iPad, a forwarded
+  key, pointer use with a keyboard, or Live Mic going live folds once per session; manual expansion
+  vetoes those triggers for the rest of the session. Compact one-shot actions (`afterAction`) also
+  fold temporarily while **Collapse Automatically** is on without being blocked by an earlier
+  expand. Trackpad & Keyboard, external displays, folded laptop layouts and visionOS skip these
+  triggers. Only manual changes write `vantage.toolbarCollapsed`. App Mode temporarily overlays
+  that choice until exit or intervention.
+  Default layout: `@AppStorage("vantage.controlStrip")` (JSON array via
   `RawRepresentable`); per Mac: `SavedDevice.controlStrip` (nil = default), set through
   `DeviceStore.setControlStrip`, which bumps `updatedAt` so it syncs with the list. Decoding drops
   unknown raw values and repeats, so a new case needs only its `StripItem` rows and a button in
@@ -969,11 +980,14 @@ before showing a picture. A browser link opens directly in a browser and needs n
   its password. A failed save throws `DeviceSecrets.SaveError`
   and the Edit sheet and the password sheet stay open with an alert.
 - **Live Mic** (iPhone and iPad, desktop Mac sessions where `HostCapabilities.liveMic` is true):
-  the Control Strip's mic button stays **Dictation**; the session panel adds a **Live Mic** tile
+  the expanded control strip’s mic button stays **Dictation**; the session panel adds a **Live Mic** tile
   (showing `"Install Casement Microphone in Casement Host Settings."` if the Mac driver isn't
   installed yet). While starting or live, `LiveMicPill` floats by the Control
   Strip, in whichever corner the strip is (`showsLiveMicByStrip`), with a local level meter, Mute
   button, and Stop button; once live it drops its words unless it's muted or no app is listening.
+  A collapsed strip keeps its corner with the live pill 12 pt inward on separate glass (starting at
+  420 pt width when live, or 560 pt while starting or muted). It stacks for routing help,
+  accessibility sizes, narrower windows and expanded controls.
   With no strip on screen (controls hidden, a compact screen's keyboard up, Select Text, the deck)
   it shows at the top of the session instead, so a live microphone never goes unseen. It isn't at
   the top otherwise: that covered the Mac's menu bar and the panels listening apps hang there. On a Mac, **No app listening**
@@ -1037,7 +1051,7 @@ before showing a picture. A browser link opens directly in a browser and needs n
     Size scaling). Older Mac hosts or Windows PCs clear `requestedAppBundleID`, fall back to Full
     Desktop, and show a notice. In-place App Mode ↔ Full Desktop switches keep the existing fitted
     display and apply/clear `PictureFocus` locally. The control strip auto-collapses once live
-    and restores the prior state on exit without overwriting `vantage.toolbarCollapsed`. Session
+    and restores the prior state on exit unless manually changed, without overwriting `vantage.toolbarCollapsed`. Session
     Panel's title becomes the app (the pinned icon when it isn't running) and folds out the other
     pinned and running apps (`session.appMode.switchApp`; in-place via `AppCommand.open`, zero
     reconnect); the computer's name takes the route's place in the status line, whose symbol and

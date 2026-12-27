@@ -380,7 +380,11 @@ struct LiveMicPill: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 5)
+        #if os(visionOS)
         .platformGlass(in: .capsule)
+        #else
+        .glassEffect(.regular.tint(isCompact && liveMic.state == .live && !liveMic.isMuted ? .red.opacity(0.14) : nil), in: .capsule)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.liveMic.pill")
         .announcing(showRoutingHint ? "Live Mic. No Mac app is listening." : statusText)

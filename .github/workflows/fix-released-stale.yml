@@ -1,0 +1,189 @@
+name: Check released fixes
+
+on:
+  schedule:
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  check:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    concurrency: check-released-fixes
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const DAY_MS = 24 * 60 * 60 * 1000
+            const REMINDER_DAYS = 7
+            const CLOSE_DAYS = 7
+            const REMINDER_BODY = "Have you had a chance to try the new build? If you're still seeing the problem, please reply here. I'll close this in a week if I don't hear back."
+            const CLOSE_BODY = "I haven't heard back, so I'm closing this for now. If the problem returns, please let me know what happened and which version you're using."
+
+            const isQualifyingReply = (comment) =>
+              comment.user?.type !== 'Bot' && comment.user?.login !== context.repo.owner
+
+            async function removeVerificationLabels(issueNumber) {
+              for (const name of ['fix-released', 'awaiting-verification']) {
+                try {
+                  await github.rest.issues.removeLabel({ ...context.repo, issue_number: issueNumber, name })
+                } catch (error) {
+                  if (error.status !== 404) throw error
+                }
+              }
+            }
+
+            async function latestLabelTime(issueNumber, labelName) {
+              const events = await github.paginate(github.rest.issues.listEventsForIssue, {
+                ...context.repo,
+                issue_number: issueNumber,
+                per_page: 100,
+              })
+              let latest = null
+              for (const event of events) {
+                if (event.event === 'labeled' && event.label?.name === labelName) {
+                  const ts = Date.parse(event.created_at)
+                  if (!Number.isNaN(ts) && (latest === null || ts > latest)) latest = ts
+                }
+              }
+              return latest
+            }
+
+            async function hasReplySince(issueNumber, sinceMs) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                ...context.repo,
+                issue_number: issueNumber,
+                since: new Date(sinceMs).toISOString(),
+                per_page: 100,
+              })
+              return comments.some((c) => isQualifyingReply(c) && Date.parse(c.created_at) >= sinceMs)
+            }
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo,
+              state: 'open',
+              labels: 'fix-released',
+              per_page: 100,
+            })
+
+            const now = Date.now()
+            for (const candidate of issues) {
+              if (candidate.pull_request) continue
+              const issueNumber = candidate.number
+              const fixLabeledAt = (await latestLabelTime(issueNumber, 'fix-released')) ?? Date.parse(candidate.updated_at)
+              if (await hasReplySince(issueNumber, fixLabeledAt)) {
+                await removeVerificationLabels(issueNumber)
+                continue
+              }
+
+              const hasAwaiting = candidate.labels.some((l) => l.name === 'awaiting-verification')
+              if (hasAwaiting) {
+                const awaitingAt = (await latestLabelTime(issueNumber, 'awaiting-verification')) ?? Date.parse(candidate.updated_at)
+                if (now - awaitingAt < CLOSE_DAYS * DAY_MS) continue
+
+                const fresh = (await github.rest.issues.get({ ...context.repo, issue_number: issueNumber })).data
+                const freshLabels = new Set(fresh.labels.map((l) => l.name))
+                if (fresh.state !== 'open' || !freshLabels.has('fix-released') || !freshLabels.has('awaiting-verification')) continue
+                if (await hasReplySince(issueNumber, fixLabeledAt)) {
+                  await removeVerificationLabels(issueNumber)
+                  continue
+                }
+
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issueNumber, body: CLOSE_BODY })
+                await github.rest.issues.update({
+                  ...context.repo,
+                  issue_number: issueNumber,
+                  state: 'closed',
+                  state_reason: 'completed',
+                })
+                if (await hasReplySince(issueNumber, fixLabeledAt)) {
+                  await github.rest.issues.update({
+                    ...context.repo,
+                    issue_number: issueNumber,
+                    state: 'open',
+                    state_reason: 'reopened',
+                  })
+                  await removeVerificationLabels(issueNumber)
+                }
+              } else {
+                if (now - fixLabeledAt < REMINDER_DAYS * DAY_MS) continue
+
+                const fresh = (await github.rest.issues.get({ ...context.repo, issue_number: issueNumber })).data
+                const freshLabels = new Set(fresh.labels.map((l) => l.name))
+                if (fresh.state !== 'open' || !freshLabels.has('fix-released') || freshLabels.has('awaiting-verification')) continue
+                if (await hasReplySince(issueNumber, fixLabeledAt)) {
+                  await removeVerificationLabels(issueNumber)
+                  continue
+                }
+
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issueNumber, body: REMINDER_BODY })
+                await github.rest.issues.addLabels({
+                  ...context.repo,
+                  issue_number: issueNumber,
+                  labels: ['awaiting-verification'],
+                })
+              }
+            }
+
+  reply:
+    if: >-
+      github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot' &&
+      github.event.comment.user.login != github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'fix-released')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fix-released-reply-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const RACE_WINDOW_MS = 10 * 60 * 1000
+            const CLOSE_BODY = "I haven't heard back, so I'm closing this for now. If the problem returns, please let me know what happened and which version you're using."
+            const issueNumber = context.issue.number
+            const fresh = (await github.rest.issues.get({ ...context.repo, issue_number: issueNumber })).data
+            const labels = new Set(fresh.labels.map((l) => l.name))
+            if (!labels.has('fix-released')) return
+
+            if (fresh.state === 'closed') {
+              const closedAt = Date.parse(fresh.closed_at ?? '')
+              const commentAt = Date.parse(context.payload.comment.created_at ?? '')
+              const withinRaceWindow = labels.has('awaiting-verification') &&
+                !Number.isNaN(closedAt) && !Number.isNaN(commentAt) &&
+                Math.abs(commentAt - closedAt) <= RACE_WINDOW_MS
+              if (!withinRaceWindow) return
+
+              const recentComments = await github.paginate(github.rest.issues.listComments, {
+                ...context.repo,
+                issue_number: issueNumber,
+                since: new Date(closedAt - RACE_WINDOW_MS).toISOString(),
+                per_page: 100,
+              })
+              const closedByWorkflow = recentComments.some((c) => {
+                const ts = Date.parse(c.created_at ?? '')
+                return c.user?.type === 'Bot' && c.body?.trim() === CLOSE_BODY &&
+                  !Number.isNaN(ts) && Math.abs(ts - closedAt) <= RACE_WINDOW_MS
+              })
+              if (!closedByWorkflow) return
+
+              await github.rest.issues.update({
+                ...context.repo,
+                issue_number: issueNumber,
+                state: 'open',
+                state_reason: 'reopened',
+              })
+            }
+
+            for (const name of ['fix-released', 'awaiting-verification']) {
+              try {
+                await github.rest.issues.removeLabel({ ...context.repo, issue_number: issueNumber, name })
+              } catch (error) {
+                if (error.status !== 404) throw error
+              }
+            }
