@@ -167,6 +167,7 @@ private final class MockScreenHost: @unchecked Sendable {
     func setCurtain(_ on: Bool, for id: UUID) { device.curtain = on }
     func setUseVirtualDisplay(_ on: Bool, for id: UUID) { device.useVirtualDisplay = on; device.fitDisplayChosen = true }
     func setQuality(_ preset: QualityPreset, for id: UUID) { device.quality = preset }
+    func setDisplaySize(_ position: Double, for id: UUID) { device.displaySizePosition = position }
 }
 
 private enum Failure: Error { case timedOut(String) }
@@ -525,6 +526,41 @@ struct ScreenSessionModelTests {
             #expect(host.receivedDisplayEvents[2] == .restoreDisplays)
             model.stop()
         }
+    }
+
+    /// The Display Size slider asks the computer for nothing while a finger is on it and once when
+    /// it's let go, for where it ended. Without a finger each step counts, but a computer still
+    /// fitting hears only the last.
+    @Test @MainActor func displaySizeSliderAsksOnceWhenLetGo() async throws {
+        let host = try await MockScreenHost(keepsFiles: true, canManageVirtualDisplay: true, platform: .macOS)
+        defer { host.stop() }
+        let store = FakeStore(device: SavedDevice(name: "Desk Mac", host: "127.0.0.1", port: host.port, os: "macOS"))
+        let model = try makeModel(host: host, store: store)
+        model.start(viewport: viewport)
+        try await waitUntil("connected") { model.isConnected && host.receivedDisplayEvents.count == 1 }
+        try await host.sendStreamConfig()
+        let answered = CGSize(width: 1366, height: 1024), chosen = CGSize(width: 920, height: 690)
+        try await waitUntil("fitted") { model.fittedDisplaySize == answered }
+
+        model.isDraggingDisplaySize = true
+        #expect(model.fittedDisplaySize == answered, "touched, not moved")
+        for position in [0.2, 0.41, 0.6] { model.moveDisplaySize(to: position) }
+        #expect(model.fittedDisplaySize == chosen && store.device.displaySizePosition == 0, "shown, not asked for")
+        model.isDraggingDisplaySize = false
+        #expect(model.fittedDisplaySize == chosen && store.device.displaySizePosition == 0.6)
+        try await waitUntil("asked") { host.receivedDisplayEvents.count == 2 }
+        guard case .select(let letGo) = host.receivedDisplayEvents[1] else { Issue.record("expected a refit"); return }
+        #expect(letGo.selection == .fitViewport(Viewport(widthPoints: 920, heightPoints: 690, scale: 1600.0 / 920)))
+
+        for position in [0.8, 1] { model.moveDisplaySize(to: position) }
+        try await host.sendStreamConfig()
+        try await waitUntil("asked for the last step") { host.receivedDisplayEvents.count == 3 }
+        guard case .select(let last) = host.receivedDisplayEvents[2] else { Issue.record("expected a refit"); return }
+        #expect(last.selection == .fitViewport(DisplaySize.moreSpace.applied(to: viewport, on: .macOS)))
+        try await host.sendStreamConfig()
+        try await waitUntil("what the computer has") { model.fittedDisplaySize == answered }
+        #expect(host.receivedDisplayEvents.count == 3)
+        model.stop()
     }
 
     /// Dictation Send + Return waits after `textInput` before sending Return so Electron and

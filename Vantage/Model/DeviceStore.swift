@@ -284,9 +284,9 @@ final class DeviceStore {
         save()
     }
 
-    func setDisplaySize(_ size: DisplaySize, for id: UUID) {
-        guard let index = devices.firstIndex(where: { $0.id == id }), (devices[index].displaySize ?? .standard) != size else { return }
-        devices[index].displaySize = size == .standard ? nil : size
+    func setDisplaySize(_ position: Double, for id: UUID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].displaySizePosition != position else { return }
+        devices[index].displaySizePosition = position
         devices[index].updatedAt = Date()
         save()
     }

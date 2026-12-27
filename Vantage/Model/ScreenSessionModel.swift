@@ -41,12 +41,13 @@ protocol ScreenSessionStore: AnyObject {
     func setUseVirtualDisplay(_ on: Bool, for id: UUID)
     func setQuality(_ preset: QualityPreset, for id: UUID)
     func setFillWindows(_ on: Bool, for id: UUID)
-    func setDisplaySize(_ size: DisplaySize, for id: UUID)
+    /// `position` is the place on the slider (`DisplaySize.position`).
+    func setDisplaySize(_ position: Double, for id: UUID)
 }
 
 extension ScreenSessionStore {
     func setFillWindows(_ on: Bool, for id: UUID) {}
-    func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
+    func setDisplaySize(_ position: Double, for id: UUID) {}
     func recordModel(_ model: String, for id: UUID) {}
     func replaceHostKey(_ key: Data, for id: UUID) {}
     func markLeft(_ id: UUID) {}
@@ -1071,15 +1072,36 @@ final class ScreenSessionModel {
         }
     }
 
-    /// This computer's Display Size (Default until chosen).
-    var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
+    /// Where Display Size is on its slider (`DisplaySize.position`): under the finger while one moves
+    /// it, else as saved for this computer.
+    var displaySizePosition: Double { draggedDisplaySize ?? savedDevice.displaySizePosition }
+    private var draggedDisplaySize: Double?
+
+    /// A finger is on the Display Size slider. The computer is asked for the size once, when it lets
+    /// go: on a Mac each one can be a new virtual display.
+    var isDraggingDisplaySize = false {
+        didSet {
+            guard !isDraggingDisplaySize, let position = draggedDisplaySize else { return }
+            draggedDisplaySize = nil
+            setDisplaySize(position)
+        }
+    }
+
+    /// The Display Size slider moved: under a finger, or a stop at a time without one (VoiceOver),
+    /// when each stop counts at once.
+    func moveDisplaySize(to position: Double) {
+        let stop = DisplaySize.stop(nearest: position)
+        if isDraggingDisplaySize { draggedDisplaySize = stop } else { setDisplaySize(stop) }
+    }
 
     /// The viewport the computer is asked to fit: this device's, scaled by Display Size FIRST. In
     /// native App Mode, adds the cached physical Mac menu bar height afterwards so Display Size
     /// scaling never distorts the Mac's menu bar height.
-    var requestedViewport: Viewport {
+    var requestedViewport: Viewport { requestedViewport(atDisplaySize: savedDevice.displaySizePosition) }
+
+    private func requestedViewport(atDisplaySize position: Double) -> Viewport {
         if isWindowSession { return viewport }
-        var scaled = displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
+        var scaled = DisplaySize.applied(at: position, to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
         if isAppModeActive {
             let menuBar = lastMeasuredMenuBarHeight ?? 30
             scaled.heightPoints += max(0, menuBar)
@@ -1090,15 +1112,19 @@ final class ScreenSessionModel {
     /// Display Size offers itself while the computer fits its display to this device.
     var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }
 
-    /// Saved for this computer; the watcher asks the computer to refit.
-    func setDisplaySize(_ size: DisplaySize) {
-        store.setDisplaySize(size, for: device.id)
+    /// Saved for this computer, which is asked to refit.
+    func setDisplaySize(_ position: Double) {
+        store.setDisplaySize(position, for: device.id)
+        session.updateViewport(requestedViewport)
     }
 
-    /// The computer's display as fitted now, in points ("1336 × 700"), once it has answered.
+    /// The computer's display in points ("1336 × 700"): what it's asked for while the slider moves
+    /// and until it answers, else what it has.
     var fittedDisplaySize: CGSize? {
         guard isFittingDisplay, let display = session.activeConfig?.display else { return nil }
-        return CGSize(width: display.pointWidth, height: display.pointHeight)
+        guard draggedDisplaySize != nil || session.isRefitting else { return CGSize(width: display.pointWidth, height: display.pointHeight) }
+        let asked = requestedViewport(atDisplaySize: displaySizePosition)
+        return CGSize(width: asked.widthPoints, height: asked.heightPoints)
     }
 
     /// Wake/Retry, or a tap on the computer's screen while there's no live picture.
@@ -3086,7 +3112,7 @@ final class ScreenSessionModel {
         watch({ $0.effectivePointerPreferences }) { model, prefs in model.input.preferences = prefs }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
-        watch({ $0.displaySize }) { model, _ in
+        watch({ $0.savedDevice.displaySizePosition }) { model, _ in
             model.awaitingDisplaySize = model.isFittingDisplay
             model.session.updateViewport(model.requestedViewport)
         }

@@ -118,9 +118,15 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// by earlier builds decode; syncs with the rest of the entry.
     var quality: QualityPreset?
     /// How much fits on the computer's display while it is fitted to this device (the session
-    /// panel's Display Size); nil is Default. Optional so devices saved by earlier builds decode;
-    /// syncs with the rest of the entry.
+    /// panel's Display Size); nil is Default. Read it through `displaySizePosition`: between two
+    /// named sizes this is the nearer one, for earlier builds, which know only these names and
+    /// couldn't read the list with any other value in it. Optional so devices saved by earlier
+    /// builds decode; syncs with the rest of the entry.
     var displaySize: DisplaySize?
+    /// Display Size between two named sizes, as its place on the slider (`DisplaySize.position`);
+    /// nil at a named one. An earlier build that re-saves the entry drops it, which leaves the
+    /// nearer name.
+    var displaySizeBetween: Double?
     /// On a PC, the keyboard's ⌘ presses Ctrl (and Control the Windows key), so ⌘C copies as it
     /// does on a Mac (`KeyRemap`). Nil means on for a PC; a Mac ignores it. Optional so devices
     /// saved by earlier builds decode.
@@ -195,6 +201,16 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
     /// Whether the computer's sound plays here: the person's choice once made, on until then.
     var playsAudio: Bool { playMacAudioChosen == true ? playMacAudio == true : true }
 
+    /// Display Size as its place on the slider (`DisplaySize.position`), Default until chosen.
+    var displaySizePosition: Double {
+        get { displaySizeBetween ?? (displaySize ?? .standard).position }
+        set {
+            let nearest = DisplaySize(position: newValue.rounded()) ?? .standard
+            displaySize = nearest == .standard ? nil : nearest
+            displaySizeBetween = nearest.position == newValue ? nil : newValue
+        }
+    }
+
     /// The keyboard remapping this device's sessions use.
     var keyRemap: KeyRemap {
         KeyRemap.forHost(platform, commandSendsControl: commandSendsControl, optionTabSendsCommand: optionTabSendsCommand)
@@ -256,6 +272,28 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    /// This size's place on the Display Size slider: one end, the middle or the other end.
+    var position: Double {
+        switch self {
+        case .larger: -1
+        case .standard: 0
+        case .moreSpace: 1
+        }
+    }
+
+    /// The size exactly at `position`; nil between two of them.
+    init?(position: Double) {
+        guard let size = Self.allCases.first(where: { $0.position == position }) else { return nil }
+        self = size
+    }
+
+    /// The slider's steps from one named size to the next: about 5% each on an iPad, and never as
+    /// little as a Mac ignores (`VirtualDisplayManager.reuseTolerance`).
+    static let stepsPerSize = 5.0
+
+    /// The slider's stop nearest to `position`.
+    static func stop(nearest position: Double) -> Double { (position.clamped(-1, 1) * stepsPerSize).rounded() / stepsPerSize }
+
     /// The short side below which a device is a phone here: a Mac's virtual display refuses 2×
     /// under about 526 points and raises anything smaller to 560 (`VirtualDisplayGeometry`).
     static let phoneFloor: Double = 560
@@ -281,8 +319,7 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
         let short = min(viewport.widthPoints, viewport.heightPoints)
         if short > 0, short < Self.phoneFloor {
             let ratio = phoneShortSide / short
-            func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
-            return Viewport(widthPoints: even(viewport.widthPoints * ratio), heightPoints: even(viewport.heightPoints * ratio),
+            return Viewport(widthPoints: Self.even(viewport.widthPoints * ratio), heightPoints: Self.even(viewport.heightPoints * ratio),
                             scale: viewport.scale / ratio)
         }
         guard self != .standard else {
@@ -299,16 +336,30 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
                         scale: viewport.scale / factor)
     }
 
+    /// `viewport` as the computer is asked to fit it at `position` on the slider: a named size as
+    /// above, and between two of them as far between their points, even ones as a Mac's display has,
+    /// with the scale brought along to keep the pixels.
+    static func applied(at position: Double, to viewport: Viewport, on host: HostPlatform?, panelNativeScale: Double? = nil) -> Viewport {
+        func named(_ size: DisplaySize) -> Viewport { size.applied(to: viewport, on: host, panelNativeScale: panelNativeScale) }
+        let position = position.clamped(-1, 1)
+        if let size = DisplaySize(position: position) { return named(size) }
+        let (fewer, more, part) = position < 0 ? (named(.larger), named(.standard), position + 1) : (named(.standard), named(.moreSpace), position)
+        let width = even(fewer.widthPoints + (more.widthPoints - fewer.widthPoints) * part)
+        return Viewport(widthPoints: width, heightPoints: even(fewer.heightPoints + (more.heightPoints - fewer.heightPoints) * part),
+                        scale: fewer.scale * fewer.widthPoints / width)
+    }
+
     /// The device's own pixels from a Mac for an iPadOS More Space panel (`nativeScale < viewport.scale`).
     /// The Mac's virtual display is always 2×, so points × 2 overstates a downsampled panel
     /// (for example 1600 × 1200 at 1.72× becomes 3200 × 2400 instead of 2752 × 2064). Rounded to
     /// even points at 2× to match `VirtualDisplayGeometry`.
     static func pixelExact(_ viewport: Viewport, nativeScale: Double) -> Viewport {
-        func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
-        return Viewport(widthPoints: even(viewport.widthPoints * nativeScale / 2),
-                        heightPoints: even(viewport.heightPoints * nativeScale / 2),
-                        scale: 2)
+        Viewport(widthPoints: even(viewport.widthPoints * nativeScale / 2),
+                 heightPoints: even(viewport.heightPoints * nativeScale / 2),
+                 scale: 2)
     }
+
+    private static func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
 }
 
 enum DeviceSort: String, CaseIterable, Identifiable {

@@ -756,6 +756,14 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   floor, 2560 pt long-side cap, and even-point rounding (and Split View windows use their own
   viewport bounds). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
   Virtual display); a PC chooses its mode and scale from them.
+  The slider under the three has them at its ends and in the middle, with four sizes between each two
+  (`DisplaySize.applied(at:to:on:panelNativeScale:)`): as far between the two names' own points, in even
+  ones, with the same pixels, so no device ever asks for less than Larger Text or more than More Space.
+  The computer is asked once, when the slider is let go (`ScreenSessionModel.isDraggingDisplaySize`):
+  on a Mac a size that isn't one of the display's modes is a new virtual display. VoiceOver steps it,
+  each step at once; one request stays in flight, so of quick steps the last counts.
+  `SavedDevice.displaySize` is saved as the nearer name, all an earlier build can read there, and
+  `displaySizeBetween` as the exact place, which an earlier build drops if it saves the computer.
   `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
 - **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,
   `authResultSiri`): the Mac host advertises it to screen and input-only sessions when its

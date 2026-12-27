@@ -819,6 +819,8 @@ final class ClientSession {
     /// A fitted request went out before the first picture: frames before it don't count.
     var onFitRequested: ((String) -> Void)?
     private var fitRequestedViewport: Viewport?
+    /// A fitted display was asked for and the host hasn't answered yet.
+    var isRefitting: Bool { fitRequestedViewport != nil }
     private var fitWaitLimit: Task<Void, Never>?
 
     private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true, reason: String = "refit") {

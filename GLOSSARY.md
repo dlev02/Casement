@@ -165,7 +165,7 @@ What the control strip's session button opens on iPhone and iPad: the computer's
 _Avoid_: quick panel, control center, overlay
 
 **Display Size**:
-While the computer's display is fitted to the device, how much fits on it: **Larger Text**, **Default** or **More Space**, per computer. The device asks for its own size in points scaled by 0.8 or 1.25, keeping every pixel. Code name: `DisplaySize`, `SavedDevice.displaySize`.
+While the computer's display is fitted to the device, how much fits on it: **Larger Text**, **Default** or **More Space**, or a size between two of them on the slider, per computer. The device asks for its own size in points scaled by 0.8 or 1.25, keeping every pixel. Code name: `DisplaySize`, `SavedDevice.displaySizePosition`.
 _Avoid_: resolution, zoom, scale
 
 **Select Text**:

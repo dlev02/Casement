@@ -472,15 +472,47 @@ struct SessionPanel: View {
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 ForEach(DisplaySize.allCases) { size in
-                    DisplaySizeOption(size: size, isSelected: model.displaySize == size,
+                    DisplaySizeOption(size: size, isSelected: model.displaySizePosition == size.position,
                                       isRow: dynamicTypeSize.isAccessibilitySize) {
-                        withAnimation(.snappy(duration: 0.2)) { model.setDisplaySize(size) }
+                        withAnimation(.snappy(duration: 0.2)) { model.setDisplaySize(size.position) }
                     }
                 }
             }
+            displaySizeSlider
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.panel.displaySize")
+    }
+
+    /// The three sizes at its ends and in the middle, and the ones between them.
+    private var displaySizeSlider: some View {
+        let step = 1 / DisplaySize.stepsPerSize
+        return Slider(value: Binding(get: { model.displaySizePosition }, set: { model.moveDisplaySize(to: $0) }), in: -1...1, step: step) {
+            Text("Display Size")
+        } onEditingChanged: { isEditing in
+            model.isDraggingDisplaySize = isEditing
+        }
+        // Closed under the finger, which then never lets go of it.
+        .onDisappear { model.isDraggingDisplaySize = false }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Display Size")
+        .accessibilityValue(spokenDisplaySize)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.moveDisplaySize(to: model.displaySizePosition + step)
+            case .decrement: model.moveDisplaySize(to: model.displaySizePosition - step)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("session.panel.displaySize.slider")
+        // Three pictures across: brings each one's stop under its name.
+        .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 36)
+    }
+
+    /// The size's name, or its points between two names.
+    private var spokenDisplaySize: String {
+        if let named = DisplaySize(position: model.displaySizePosition) { return named.label }
+        return model.fittedDisplaySize.map { String(localized: "\(Int($0.width)) by \(Int($0.height)) points") } ?? ""
     }
 
     // MARK: More
