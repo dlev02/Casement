@@ -456,6 +456,7 @@ struct ConnectionSettings: View {
     #if os(iOS)
     @AppStorage(ScreenSessionModel.pictureInPictureKey) private var pictureInPicture = true
     @AppStorage(ClipboardOffer.settingKey) private var offersClipboard = true
+    @AppStorage(ClipboardOffer.autoSendKey) private var sendsClipboard = false
     #endif
 
     var body: some View {
@@ -564,6 +565,15 @@ struct ConnectionSettings: View {
                 Text("Clipboard")
             } footer: {
                 Text("The Clipboard button lets you paste from the computer or \(LocalDevice.this). When you return with something copied, the control strip can also offer to send it. Set Paste from Other Apps to Allow to skip the iOS prompt.")
+            }
+
+            // A group of its own, so the footer about passwords is right under the switch.
+            Section {
+                Toggle("Send Text and Links Automatically", isOn: $sendsClipboard)
+                    .accessibilityIdentifier("settings.autoSendClipboard")
+                    .settingsAnchor("Send Text and Links Automatically")
+            } footer: {
+                Text("Sends text or a link you copied as soon as you return, instead of offering to. A copied password goes too, unless its app marks it private, and not every app does.")
             }
             #endif
 
@@ -1026,7 +1036,7 @@ extension HelpScreen {
     #if os(visionOS)
     private static let clipboardAnswer = "Open Clipboard in the control strip or session menu. Choose the Mac or PC to paste what’s already there, or This Apple Vision Pro to send and paste what you copied here. Send Clipboard transfers it without pasting. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy. For files, use Send Files."
     #else
-    private static let clipboardAnswer = "Open Clipboard in the control strip or Files & Clipboard in the session panel. Choose the Mac or PC to paste what’s already there, or \(LocalDevice.thisCapitalized) to send and paste what you copied here. Send Clipboard transfers it without pasting. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy.\n\nWhen you return from another app, Casement can offer to send your new copy. It reads the contents only when you choose to send or paste from \(LocalDevice.this). Change the offer or paste permission in Settings → Connection → Clipboard. For files, use Send Files."
+    private static let clipboardAnswer = "Open Clipboard in the control strip or Files & Clipboard in the session panel. Choose the Mac or PC to paste what’s already there, or \(LocalDevice.thisCapitalized) to send and paste what you copied here. Send Clipboard transfers it without pasting. In a screen session, copies arrive automatically. In an individual window, use ⌘C or ⌘X in the remote app to bring back a copy.\n\nWhen you return from another app, Casement can offer to send your new copy. It reads the contents only when you choose to send or paste from \(LocalDevice.this). With Send Text and Links Automatically on, it reads and sends text and links as you return. That includes a password you copied, unless its app marks it private, and not every app does. Change the offer or paste permission in Settings → Connection → Clipboard. For files, use Send Files."
     #endif
     #if os(visionOS) // look and pinch always points absolutely
     private static let touchEntries: [FAQEntry] = []

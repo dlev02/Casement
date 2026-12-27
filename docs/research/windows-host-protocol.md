@@ -851,7 +851,8 @@ Windows mapping:
 
 - Host → client: watch for changes (the Mac polls every 0.5 s) and send the whole payload whenever
   the clipboard changes. The payload carries text, RTF (if present), and PNG (if an image, ≤ 24 MiB).
-- Client → host: sent only when the user taps "Send Clipboard"; apply it with **echo suppression**.
+- Client → host: sent when the user sends or pastes it, or comes back with new text or a link and has
+  "Send Text and Links Automatically" on; apply it with **echo suppression**.
 - The payload also goes out once when a stream starts, if not empty.
 - A copy marked as not meant to travel, as password managers mark theirs, is never sent, either way:
   `org.nspasteboard.ConcealedType` or `TransientType` on the Mac; on Windows

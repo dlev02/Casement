@@ -57,11 +57,12 @@ before showing a picture. A browser link opens directly in a browser and needs n
 - **Clipboard** (iPhone, iPad, Vision Pro; `ClipboardSync` in `Model/ClipboardSync.swift`;
   the wire and host rules are Clipboard in [mac-client.md](mac-client.md)): the computer's copies
   arrive by themselves (`apply`, written `localOnly`). The host sends its clipboard as every session
-  starts, after every reconnect, so a payload whose SHA-256 fingerprint matches the last one written
-  here (`vantage.clipboard.lastReceived`, kept across launches; never the content) isn't written
-  again: until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
-  and Send Clipboard then sent the computer's old text back (checked in the simulator against the
-  PC synthetic host's `--clipboard-text` and a cold relaunch).
+  starts, after every reconnect, so a payload whose SHA-256 fingerprint matches the last one it sent
+  or the last one sent to it (`LastSharedCopy`, both kept across launches; never the content) isn't
+  written again. It takes both: a copy sent into a dying connection never arrives, and the computer
+  then says the one before it. Until 2026-11-29 that resend overwrote whatever the person had just
+  copied on the phone, and Send Clipboard then sent the computer's old text back (checked in the
+  simulator against the PC synthetic host's `--clipboard-text` and a cold relaunch).
   **Which clipboard?** (2026-12-12). The strip's Clipboard button and the session's
   Files & Clipboard list use the same `ClipboardCommand` choices. Paste from PC or Mac sends
   only that computer's Paste shortcut. Paste from This iPhone or This iPad reads the local
@@ -106,6 +107,33 @@ before showing a picture. A browser link opens directly in a browser and needs n
   to UIKit's Paste (whose read never prompts) was tried and dropped: the view takes keys in
   `pressesBegan`, so a plain `paste(_:)` never ran, and a `UIKeyCommand` for it lost one of two ⌘V
   presses in a hardware-key UI test; it needs a real iPad and keyboard to get right.
+  **Send Text and Links Automatically** (2026-12-27; iPhone and iPad; Settings → Connection, below
+  Clipboard, `vantage.autoSendClipboard`, off by default): the copy the offer would name is sent
+  instead (`passOn` in `ScreenSessionModel`), by `sendClipboard(automatically:)`, so the notes and
+  notices are Send Clipboard's. On a held connection it goes with the first frame after the return
+  (`ClientSession.awaitingResumedFrame`): that connection may have died meanwhile, and what goes
+  into it is lost. Otherwise it goes 1 s after the computer can take it
+  (`clipboardUnavailableReason`: connected again, the Mac unlocked), within the offer's 15 s: the
+  computer's own clipboard comes as a session starts, and before that is known a Mac's copy could go
+  back over itself with fewer formats (`sendCopySoon`). If that clipboard is new it replaces the
+  device's copy, as without the switch. Still only offered: a picture, which can be large and comes
+  back re-encoded from Universal Clipboard, so it can't be told from the Mac's own; a copy with an
+  nspasteboard.org concealed or transient marker (`ClipboardSync.isMarkedPrivate`, asked without
+  reading it); and anything in a single window, which a clipboard sent there would bring to the
+  front of the Mac. **Passwords go too** unless they carry that marker, and nothing else tells them
+  apart: Bitwarden, KeePassium and Strongbox don't set it on iPhone and iPad (read in their source,
+  2026-12-27). Help says so, and so does the footer, which is why the switch has a group of its own:
+  in the Clipboard group the warning was two rows below it. A copy from another of the person's
+  devices that Universal Clipboard brought here is sent as well. Text equal to the computer's last
+  copy stays here (`LastSharedCopy.isComputers`), because Universal Clipboard brings a Mac's copies
+  to the device as if another app had made them. Telling them apart takes a read, so each change of
+  the clipboard while away costs one: with Paste from Other Apps on Ask, iOS asks then, and on an
+  iPad iPadOS's notice about the read holds a hardware keyboard for about 2.4 s, so keys pressed
+  meanwhile don't reach the computer. A copy made beside Casement, without leaving it, isn't
+  noticed, as with the offer. It's for a PC, another Apple Account and a computer far away: where
+  Universal Clipboard works, a copy sent here replaces the one it brought. Tests:
+  `LastSharedCopyTests`; the switch, its footer and Help were looked at in 27.3 simulators. Needs a
+  device check: Ask and Allow, a new connection, and Universal Clipboard from the Mac.
 - **Select Text** (2026-11-30; iPhone, iPad, Vision Pro; `ScreenSessionModel.beginSelectText`/`endSelectText`,
   `SelectTextScreen`/`SelectTextView` in `UI/SelectTextView.swift`): freezes the computer's picture and lays
   Apple's Live Text over it, so text the computer won't let you select (a serial number in About This Mac, a
@@ -138,7 +166,8 @@ before showing a picture. A browser link opens directly in a browser and needs n
   (`viewportHeldForSelectText`). **Copy** goes to this device's clipboard (the system's own Copy); on the way
   back a copy made inside it is offered to the computer by the existing pill (`ClipboardOffer.takeCopyMadeHere`,
   "Send Text to Mac" / Paste, under Offer to Send What I Copy; it counts as offered, so returning from another
-  app doesn't offer it again). VisionKit runs on the device; nothing is stored or sent, no new destination. Not
+  app doesn't offer it again), or sent, with Send Text and Links Automatically on. VisionKit runs on the device;
+  nothing is stored or sent, no new destination. Not
   on the native Mac client (`StripItem.unavailableHere`): a Mac has its own tools for text in a window. Hidden
   where Live Text isn't supported (`ImageAnalyzer.isSupported`), in Trackpad & Keyboard and while the picture is
   on a connected display. Checked on the iPad Pro 13" and iPhone 18 Pro Max simulators against a synthetic host
