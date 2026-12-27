@@ -56,6 +56,8 @@ nonisolated struct HostEnvironment: Sendable {
     /// The computer's Natural Scrolling setting, read per session (`HostCapabilities.naturalScroll`);
     /// nil leaves it out.
     var naturalScroll: @Sendable () -> Bool? = { nil }
+    /// The main display's refresh rate, for the glide in an input-only session, which streams none.
+    var mainDisplayRefreshRate: @Sendable () -> Double = { 60 }
     /// The running apps for the Apps rail; nil advertises no `apps` (and no Fill Windows or text
     /// focus, which come with it).
     var apps: (any HostApps)? = nil
@@ -145,6 +147,9 @@ nonisolated protocol InputSink: AnyObject, Sendable {
     func updateDisplay(id: UInt32, frame: CGRect)
     /// An input-only session: clicks land where the pointer is, and `moveBy` moves it.
     func followPointer()
+    /// How many steps a second the glide after a flick takes: the display's refresh rate, unless the
+    /// device asked for 60 frames a second or fewer.
+    func setGlideRate(_ stepsPerSecond: Double)
     func handle(_ event: PointerEvent)
     /// Apple Pencil samples, as tablet events.
     func handle(_ event: StylusEvent)

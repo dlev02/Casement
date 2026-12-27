@@ -50,6 +50,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
     private var momentum: ScrollMomentum?
     private var momentumTimer: DispatchSourceTimer?
     private var momentumFlags: CGEventFlags = []
+    /// Steps a second for the next glide (`setGlideRate`).
+    private var glideRate = 60.0
     /// An input-only session: there's no picture to aim at, so clicks land wherever the pointer
     /// is and only `moveBy` moves it (`followPointer`).
     private var followsPointer = false
@@ -184,6 +186,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
     func setNaturalScroll(_ enabled: Bool) {
         queue.async { self.naturalScroll = enabled }
+    }
+
+    func setGlideRate(_ stepsPerSecond: Double) {
+        queue.async { self.glideRate = stepsPerSecond }
     }
 
     /// From now on clicks, drags and scrolls happen where the pointer already is, and `moveBy`
@@ -454,7 +460,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
             // phase on the `ended` event itself would break the one-phase-at-a-time rule.
             postScroll(deltaX: Double(event.deltaX), deltaY: Double(event.deltaY), isContinuous: true,
                        phase: .ended, momentum: .none, flags: flags)
-            startMomentum(ScrollMomentum(velocityX: Double(event.velocityX), velocityY: Double(event.velocityY)), flags: flags)
+            startMomentum(ScrollMomentum(velocityX: Double(event.velocityX), velocityY: Double(event.velocityY),
+                                         frameRate: glideRate), flags: flags)
             return
         }
         postScroll(deltaX: Double(event.deltaX), deltaY: Double(event.deltaY), isContinuous: event.isContinuous,
@@ -485,20 +492,19 @@ nonisolated final class InputInjector: @unchecked Sendable {
         guard let glide else { return }
         momentum = glide
         momentumFlags = flags
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + ScrollMomentum.frameInterval, repeating: ScrollMomentum.frameInterval)
+        // Strict, or macOS moves steps by up to half a refresh to save power, and the page stutters.
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        timer.schedule(deadline: .now() + glide.frameInterval, repeating: glide.frameInterval)
         timer.setEventHandler { [weak self] in self?.stepMomentum() }
         timer.resume()
         momentumTimer = timer
     }
 
     private func stepMomentum() {
-        guard var glide = momentum, let frame = glide.next() else {
-            stopMomentum()
-            return
-        }
+        guard var glide = momentum else { return stopMomentum() }
+        let frame = glide.next()
         momentum = glide
-        postMomentum(frame)
+        if let frame { postMomentum(frame) }
         if glide.isFinished { stopMomentum() }
     }
 

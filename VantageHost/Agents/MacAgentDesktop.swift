@@ -425,6 +425,7 @@ nonisolated final class MacAgentDesktop: AgentDesktop, @unchecked Sendable {
         func updateDisplayFrame(_ frame: CGRect) {}
         func updateDisplay(id: UInt32, frame: CGRect) {}
         func followPointer() {}
+        func setGlideRate(_ stepsPerSecond: Double) {}
         func handle(_ event: PointerEvent) {}
         func handle(_ event: StylusEvent) {}
         func handle(_ event: TouchEvent) {}
