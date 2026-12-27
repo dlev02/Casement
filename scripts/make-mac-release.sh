@@ -52,7 +52,7 @@ tag="host-$version"
 repo=https://github.com/dlev02/Casement
 out="build/mac-release/$version"
 derived=.deriveddata
-sparkle_bin="$derived/SourcePackages/artifacts/sparkle/Sparkle/bin"
+sparkle_bin="${CASEMENT_SOURCE_PACKAGES:-$derived/SourcePackages}/artifacts/sparkle/Sparkle/bin"
 dmg="Casement-Host-$version-mac.dmg"
 zip="Casement-Host-$version-mac.zip"
 
@@ -79,12 +79,16 @@ else
 fi
 (( stop_before_notarizing )) || xcrun notarytool history "${notary[@]}" >/dev/null || die "Apple refused those notarization credentials"
 
+pkg_flags=(-onlyUsePackageVersionsFromResolvedFile)
+[[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]] && pkg_flags+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
+
 overrides=()
 if (( throwaway )); then
   overrides=("MARKETING_VERSION=$version")
 else
   git diff --quiet HEAD -- || die "tracked files have changes: commit first, so the release is what's in the repository"
-  set_version=$(xcodebuild -showBuildSettings -project Vantage.xcodeproj -scheme VantageHost -configuration Release 2>/dev/null \
+  set_version=$(xcodebuild -showBuildSettings -project Vantage.xcodeproj -scheme VantageHost -configuration Release \
+    -derivedDataPath "$derived" "${pkg_flags[@]}" 2>/dev/null \
     | awk '$1 == "MARKETING_VERSION" { print $3; exit }')
   [[ "$set_version" == "$version" ]] || die "the project says $set_version, not $version: set MARKETING_VERSION first"
 fi
@@ -95,7 +99,10 @@ mkdir -p "$out"
 step "Archiving"
 xcodebuild archive -project Vantage.xcodeproj -scheme VantageHost -configuration Release \
   -destination generic/platform=macOS -derivedDataPath "$derived" -archivePath "$out/Host.xcarchive" \
+  "${pkg_flags[@]}" COMPILER_INDEX_STORE_ENABLE=NO \
   "${overrides[@]}" > "$out/archive.log" 2>&1 || { tail -30 "$out/archive.log"; die "the archive failed; see $out/archive.log"; }
+
+[[ -x "$sparkle_bin/generate_appcast" ]] || die "missing or non-executable Sparkle tool at $sparkle_bin/generate_appcast"
 
 step "Signing with Developer ID"
 # The export signs nested code from the inside out, Sparkle's helpers included.
