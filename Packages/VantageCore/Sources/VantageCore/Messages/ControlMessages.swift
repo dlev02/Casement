@@ -647,7 +647,13 @@ public struct ProtocolErrorMessage: Codable, Sendable, Error {
 
 public struct TextInput: Codable, Sendable {
     public var text: String
-    public init(text: String) { self.text = text }
+    /// Dictated words. A Mac pastes them however few they are, because macOS corrects typed text
+    /// (capitals, apostrophes, quotes, dashes). Nil for everything else, and from older apps.
+    public var isDictation: Bool?
+    public init(text: String, isDictation: Bool? = nil) {
+        self.text = text
+        self.isDictation = isDictation
+    }
 }
 
 /// Key modifier flags shared by both platforms (mirrors the meaningful CGEventFlags bits).

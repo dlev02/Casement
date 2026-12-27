@@ -592,9 +592,9 @@ final class InputController {
         tapChord(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
     }
 
-    func typeText(_ text: String) {
+    func typeText(_ text: String, isDictation: Bool = false) {
         flushPendingMoves()
-        send?(.textInput(TextInput(text: text)))
+        send?(.textInput(TextInput(text: text, isDictation: isDictation ? true : nil)))
     }
 
     /// Types `text` as real key presses (US layout). Characters with no key mapping fall back to

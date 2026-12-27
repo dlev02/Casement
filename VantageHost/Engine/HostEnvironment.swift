@@ -165,7 +165,8 @@ nonisolated protocol HostClipboard: AnyObject, Sendable {
     func currentPayload() -> ClipboardPayload
     /// Applies the device's clipboard; returns once the pasteboard holds it.
     @discardableResult func apply(_ payload: ClipboardPayload) async -> Bool
-    /// Pastes long text through the pasteboard and puts the old contents back afterwards.
+    /// Pastes text through the pasteboard and puts the old contents back afterwards. The computer's
+    /// own clipboard runs `pressPaste` on the main thread.
     func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async
 }
 

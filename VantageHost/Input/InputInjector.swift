@@ -591,9 +591,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
         currentFlags = keyboard.modifierFlags
     }
 
-    /// ⌘V, pressed the way a Mac keyboard does (`KeyboardSequencer`).
+    /// ⌘V, pressed the way a Mac keyboard does (`KeyboardSequencer`). On the main thread, where
+    /// `ClipboardBridge.paste` calls it: the lookup needs that.
     func pressPaste() {
-        let v: UInt16 = 0x09 // kVK_ANSI_V
+        let v = MainActor.assumeIsolated { PasteKey.current }
         handle(KeyEvent(keyCode: v, isDown: true, modifiers: .command))
         handle(KeyEvent(keyCode: v, isDown: false, modifiers: .command))
     }

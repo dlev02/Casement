@@ -630,8 +630,9 @@ actor HostSession {
                 videoPipeline.interruptStill()
                 guard admitsInput(isRelease: false), let injector else { break }
                 // More than one key event's worth (a dictation, a paste from the iPad) is pasted:
-                // Chromium and Electron apps drop keys from a fast burst of typed text.
-                if input.text.utf16.count > 16, let clipboard {
+                // Chromium and Electron apps drop keys from a fast burst of typed text. A dictation
+                // is pasted at any length: macOS would correct its capitals, quotes and dashes.
+                if input.isDictation == true || input.text.utf16.count > 16, let clipboard {
                     await clipboard.paste(input.text) { injector.pressPaste() }
                     textSettleDeadline = now + Self.pasteSettleDelay
                 } else {

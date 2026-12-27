@@ -303,12 +303,12 @@ nonisolated enum DictationLanguage {
 }
 
 /// How dictated text that went to the computer is taken back, from how the host delivered it.
-/// Casement Host types text up to 16 UTF-16 units as key presses and pastes anything longer
-/// (both hosts: `HostSession` on the Mac, `ClipboardPaster` on a PC), so typed text is undone one
-/// character at a time with Backspace and pasted text with the computer's own Undo. A PC whose
-/// clipboard another app is holding types long text instead; its Ctrl Z undoes typing in the same
-/// apps it undoes a paste. After Return the text may already be gone (a message sent, a command
-/// run), so nothing can honestly take it back.
+/// Casement Host pastes text over 16 UTF-16 units (both hosts: `HostSession` on the Mac,
+/// `ClipboardPaster` on a PC), which the computer's own Undo takes back. A shorter dictation is
+/// typed by a PC and by an older Mac host and pasted by a current one; one Backspace per character
+/// takes it back either way. A PC whose clipboard another app is holding types long text instead;
+/// its Ctrl Z undoes typing in the same apps it undoes a paste. After Return the text may already
+/// be gone (a message sent, a command run), so nothing can honestly take it back.
 nonisolated struct DictationUndo: Equatable, Sendable {
     enum Method: Equatable, Sendable {
         /// This many Backspaces (one per character, as typed).
@@ -321,7 +321,7 @@ nonisolated struct DictationUndo: Equatable, Sendable {
     /// Nil when it can't be taken back.
     var method: Method?
 
-    /// Longer than this, the host pastes rather than types.
+    /// Longer than this, every host pastes rather than types.
     static let typedLimit = 16
 
     init(text: String, pressedReturn: Bool, host: HostPlatform) {

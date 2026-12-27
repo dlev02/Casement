@@ -2788,7 +2788,7 @@ final class ScreenSessionModel {
     /// Types a past dictation on the computer again, as it was sent the first time.
     func resendDictation(_ text: String) {
         stickyModifiers = []
-        input.typeText(text)
+        input.typeText(text, isDictation: true)
         DictationHistory.shared.add(text, computer: savedDevice.name)
     }
 
@@ -2885,7 +2885,7 @@ final class ScreenSessionModel {
     private func deliverDictation(_ text: String, pressReturn: Bool) {
         dictationReturnTask?.cancel()
         dictationReturnTask = nil
-        input.typeText(text)
+        input.typeText(text, isDictation: true)
         DictationHistory.shared.add(text, computer: savedDevice.name)
         // After the send above, which clears the last one.
         sentDictation = DictationUndo(text: text, pressedReturn: pressReturn, host: hostPlatform)

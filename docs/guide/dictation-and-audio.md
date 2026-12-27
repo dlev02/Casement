@@ -50,8 +50,8 @@ no host dictation engines and exposes no saved-password action.
   **Sent and Undo**: after Send the card stays (`Phase.sent`, 5 s, 15 with VoiceOver; a click,
   key or typing on the computer closes it at once) saying "Sent to Mac" with the text dimmed and
   Undo, which takes the text back off the computer (`ScreenSessionModel.undoDictation`, rule in
-  `DictationUndo`: the host types up to 16 UTF-16 units, so one Backspace per character, and
-  pastes longer text, so ⌘Z on a Mac or Ctrl Z on a PC, sent as written through `tapChord`; a
+  `DictationUndo`: up to 16 UTF-16 units, typed or pasted, one Backspace per character; longer
+  text, always pasted, ⌘Z on a Mac or Ctrl Z on a PC, sent as written through `tapChord`; a
   PC that types long text because another app holds its clipboard undoes that with Ctrl Z too)
   and puts it back in review to fix and send again (`.tookBack` haptic). Undo is dimmed, with the
   reason as its hint, after Send + Return, once anything else reached the computer, and in every
@@ -67,7 +67,11 @@ no host dictation engines and exposes no saved-password action.
   uses the Mac only when that list contains `macwhisper` (older hosts drop the session on unknown
   kinds). Text arrives as `textInput`; the host types up to 16 UTF-16 units and pastes anything
   longer (`ClipboardBridge.paste`: this-Mac-only, transient-marked, ⌘V, the old clipboard back
-  after 1.5 s unless something was copied meanwhile, never synced to the client). Never go back to
+  after 1.5 s unless something was copied meanwhile, never synced to the client). The V is the key
+  that types it on the Mac's current layout (`PasteKey`; tests in `HostInputTests`): a key goes out by
+  its place, and until 2026-12-27 a paste was ⌘K on Dvorak and ⌘C on Turkish F. A Mac pastes a
+  shorter dictation too (`TextInput.isDictation`, optional): macOS corrects typed text, so its
+  capitals, apostrophes, quotes and dashes arrived changed. A PC types it. Never go back to
   typing long text: a burst of Unicode key events drops keys in Chromium and Electron apps (a
   98.7 s dictation lost letters mid-word; a 1,111-character burst kept only 32 in Chrome). Never log transcripts except `.private`.
   **Long recordings** (2026-12-12). `DictationRecording` starts a new clip at a quarter-second

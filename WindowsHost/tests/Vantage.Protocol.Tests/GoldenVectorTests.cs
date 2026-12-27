@@ -337,6 +337,7 @@ public class GoldenVectorTests
         ("disconnectMovedTo", new DisconnectMessage { Reason = "Now on another device.", MovedToName = "Alex’s iPad", MovedToModel = "iPad16,6" }),
         ("attachMedia", new AttachMedia { SessionToken = Token }),
         ("textInput", new TextInput { Text = "héllo\n\t😀" }),
+        ("textInputDictation", new TextInput { Text = "Ship it", IsDictation = true }),
         ("videoConfig", new VideoConfig
         {
             Codec = VideoCodec.H264, Width = 1600, Height = 1000, ParameterSets = [[0x67, 0x64, 0x00, 0x28, 0xAC], [0x68, 0xEE, 0x3C, 0xB0]],
