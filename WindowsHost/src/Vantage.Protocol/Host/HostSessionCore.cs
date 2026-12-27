@@ -128,8 +128,8 @@ public sealed class HostSessionCore
         Peer = connection.PeerAddress;
         _log = _env.Logging.CreateLogger("Vantage.Session");
         _queue = new SerialQueue(_log);
-        _supervisor = new CaptureSupervisor(_env.Time, _log);
-        _display = new DisplayChoice(Id, () => Fingerprint, listener.DisplayHolds, _env.Screen, _env.Time, _log);
+        _supervisor = new CaptureSupervisor(_env.Time, _log, listener.Options.CaptureTiming);
+        _display = new DisplayChoice(Id, () => Fingerprint, listener.DisplayHolds, _env.Screen, _env.Time, _log, listener.Options.DisplayTiming);
         _ticker = _env.Time.CreateTimer(_ => _queue.Post(TickSupervisorAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _peerLookup = new Lazy<Task>(() => Task.Run(LookUpPeerAsync));
         _connection.VideoDrained += () => _queue.Post(OnVideoDrained);
@@ -1094,7 +1094,8 @@ public sealed class HostSessionCore
     {
         if (_tickerRunning) return;
         _tickerRunning = true;
-        _ticker.Change(CaptureSupervisor.TickInterval, CaptureSupervisor.TickInterval);
+        var tick = _supervisor.Timing.TickInterval;
+        _ticker.Change(tick, tick);
     }
 
     private void StopTicker()

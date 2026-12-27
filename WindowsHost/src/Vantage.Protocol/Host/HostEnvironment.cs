@@ -153,4 +153,10 @@ public sealed record HostListenerOptions
 
     /// <summary>How often detached file channels are checked for idleness.</summary>
     public TimeSpan DetachedFileChannelCheckInterval { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Optional test overrides for display mode settle timers; null uses production defaults.</summary>
+    internal DisplayChoiceTiming? DisplayTiming { get; init; }
+
+    /// <summary>Optional test overrides for capture watchdog/retry timers; null uses production defaults.</summary>
+    internal CaptureSupervisorTiming? CaptureTiming { get; init; }
 }

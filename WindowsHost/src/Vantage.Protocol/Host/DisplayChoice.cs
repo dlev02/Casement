@@ -3,6 +3,17 @@ using Vantage.Protocol.Messages;
 
 namespace Vantage.Protocol.Host;
 
+internal sealed record DisplayChoiceTiming
+{
+    public static readonly DisplayChoiceTiming Default = new();
+
+    public TimeSpan ModeSettleLimit { get; init; } = DisplayChoice.ModeSettleLimit;
+    public TimeSpan ModePollInterval { get; init; } = TimeSpan.FromMilliseconds(100);
+    public TimeSpan LayoutSettle { get; init; } = DisplayChoice.LayoutSettle;
+    public TimeSpan RedrawDone { get; init; } = DisplayChoice.RedrawDone;
+    public TimeSpan CaptureCatchUp { get; init; } = DisplayChoice.CaptureCatchUp;
+}
+
 /// <summary>
 /// Which display a screen session streams, and what it changed to get there that must be put back:
 /// the Windows stand-in for the Mac's virtual display. Given the device's <c>selectDisplay</c> it
@@ -20,8 +31,10 @@ namespace Vantage.Protocol.Host;
 /// replaces it. Refits come from the <c>selectDisplay</c> Casement resends when its viewport changes;
 /// <c>viewportChanged</c> only forces a keyframe, as on the Mac.
 /// </remarks>
-internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHolds? fitter, IScreenSource screen, TimeProvider time, ILogger log)
+internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHolds? fitter, IScreenSource screen, TimeProvider time, ILogger log,
+                                    DisplayChoiceTiming? timing = null)
 {
+    private readonly DisplayChoiceTiming _timing = timing ?? DisplayChoiceTiming.Default;
     /// <summary>How long to wait for the monitor to report a changed mode's size before describing the old one.</summary>
     public static readonly TimeSpan ModeSettleLimit = TimeSpan.FromSeconds(1);
 
@@ -55,7 +68,7 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
     public bool IsSettling => _settlingSince is not null;
 
     /// <summary>The desktop has had <see cref="LayoutSettle"/>, so <see cref="SettleAsync"/> wouldn't wait.</summary>
-    public bool HasSettled => _settlingSince is not { } since || time.GetElapsedTime(since) >= LayoutSettle;
+    public bool HasSettled => _settlingSince is not { } since || time.GetElapsedTime(since) >= _timing.LayoutSettle;
 
     /// <summary>The device sent this <c>selectDisplay</c>: remember whether it wants the display fitted.</summary>
     public void Wanted(SelectDisplay select) =>
@@ -86,12 +99,12 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
     /// </summary>
     public async Task<DisplayInfo> SettleAsync(SelectDisplay select)
     {
-        await WaitUntilAsync(LayoutSettle).ConfigureAwait(false);
+        await WaitUntilAsync(_timing.LayoutSettle).ConfigureAwait(false);
         return Pick(select, await screen.GetDisplaysAsync(CancellationToken.None).ConfigureAwait(false)) ?? throw Missing(select);
     }
 
     /// <summary>After <see cref="SettleAsync"/>: waits until a capture running since before then shows a finished desktop.</summary>
-    public Task WaitForRedrawAsync() => WaitUntilAsync(RedrawDone);
+    public Task WaitForRedrawAsync() => WaitUntilAsync(_timing.RedrawDone);
 
     private async Task WaitUntilAsync(TimeSpan afterChange)
     {
@@ -125,7 +138,7 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
     public bool CaptureSizedForOldMode(int frameWidth, int frameHeight, DisplayInfo chosen)
     {
         if (_modeChangedAt is not { } changedAt) return false;
-        if ((frameWidth == chosen.PixelWidth && frameHeight == chosen.PixelHeight) || time.GetUtcNow() - changedAt >= CaptureCatchUp)
+        if ((frameWidth == chosen.PixelWidth && frameHeight == chosen.PixelHeight) || time.GetUtcNow() - changedAt >= _timing.CaptureCatchUp)
         {
             _modeChangedAt = null;
             return false;
@@ -211,15 +224,15 @@ internal sealed class DisplayChoice(Guid owner, Func<string> device, DisplayHold
             var after = main is null ? null : newMain is not null && newMain.Id != main.Id ? newMain : now.FirstOrDefault(d => d.Id == main.Id);
             if (main is null || after is null || after.Id != main.Id || after.PixelWidth != main.PixelWidth || after.PixelHeight != main.PixelHeight
                 || after.Scale != main.Scale
-                || time.GetElapsedTime(started) >= ModeSettleLimit)
+                || time.GetElapsedTime(started) >= _timing.ModeSettleLimit)
             {
                 if (after is not null)
                     log.LogInformation("display {Id} now {Width}x{Height} at {Scale}x ({PointWidth}x{PointHeight} points); the desktop gets {Ms} ms to redraw",
-                                       after.Id, after.PixelWidth, after.PixelHeight, after.Scale, after.PointWidth, after.PointHeight, (int)LayoutSettle.TotalMilliseconds);
+                                       after.Id, after.PixelWidth, after.PixelHeight, after.Scale, after.PointWidth, after.PointHeight, (int)_timing.LayoutSettle.TotalMilliseconds);
                 _settlingSince = time.GetTimestamp();
                 return now;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(100), time, CancellationToken.None).ConfigureAwait(false);
+            await Task.Delay(_timing.ModePollInterval, time, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
