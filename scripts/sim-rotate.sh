@@ -20,8 +20,12 @@ products="$derived/Build/Products"
 find_xctestrun() { ls -t "$products"/VantageUITests_iphonesimulator*.xctestrun 2>/dev/null | head -1; }
 xctestrun=$(find_xctestrun || true)
 if [[ -z $xctestrun || ${REBUILD:-0} == 1 ]]; then
+  pkg_flags=()
+  [[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]] && pkg_flags=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
   xcodebuild build-for-testing -project Vantage.xcodeproj -scheme VantageUITests \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" -quiet
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
+    -onlyUsePackageVersionsFromResolvedFile "${pkg_flags[@]}" \
+    COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES -quiet
   xctestrun=$(find_xctestrun)
 fi
 
@@ -34,6 +38,7 @@ plutil -replace VantageUITests.DependentProductPaths -json "[\"$runner\", \"$run
 plutil -replace VantageUITests.TestingEnvironmentVariables.VANTAGE_ROTATE -string "$orientation" "$copy"
 
 xcodebuild test-without-building -xctestrun "$copy" -destination "id=$udid" \
+  -parallel-testing-enabled NO -collect-test-diagnostics never \
   -only-testing VantageUITests/SimulatorRotation/testRotate -quiet 2>&1 \
   | grep -vE '^(Testing started|Test Suite|Test Case|\s*$)' || true
 echo "rotated $udid to $orientation"

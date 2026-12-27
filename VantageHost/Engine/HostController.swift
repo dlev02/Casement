@@ -241,14 +241,15 @@ final class HostController {
         listener.onAccept = { [weak self] connection in
             Task { @MainActor in self?.accept(connection) }
         }
-        listener.onStateChange = { [weak self] state in
-            Task { @MainActor in self?.handleListenerState(state) }
+        listener.onStateChange = { [weak self] source, state in
+            Task { @MainActor in self?.handleListenerState(state, from: source) }
         }
         startListener()
         agents.start()
     }
 
     private func startListener() {
+        removeReadyFile()
         listener.localAdvertisement = acceptsLocalNetwork
             ? TailscaleListener.LocalAdvertisement(fingerprint: identity.fingerprint, platform: environment.platform)
             : nil
@@ -344,6 +345,7 @@ final class HostController {
     func stop() {
         agents.stop()
         keepAwake.release()
+        removeReadyFile()
         listener.stop()
         listenerRetry?.cancel()
         listenerRetry = nil
@@ -971,25 +973,59 @@ final class HostController {
         UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
-    private func handleListenerState(_ state: NWListener.State) {
+    /// Only the listener running now counts. The check is here, on the main actor that starts and
+    /// stops listeners, so a late word from a replaced one can't take away the new one's ready
+    /// file, mark it as failed or restart it.
+    private func handleListenerState(_ state: NWListener.State, from source: NWListener) {
+        guard listener.isCurrent(source) else { return }
         switch state {
         case .failed(let error):
+            removeReadyFile()
             listenerError = error.localizedDescription
             refreshStatus()
             log.error("listener failed: \(error)")
             retryListener()
         case .waiting(let error):
             // No network to listen on yet; it becomes ready by itself when there is.
+            removeReadyFile()
             listenerError = error.localizedDescription
             refreshStatus()
             log.error("listener waiting: \(error)")
         case .ready:
+            guard source.state == .ready else { return }
             if listenerError != nil { log.info("listener ready again") }
             listenerError = nil
             listenerRetryDelay = Self.firstListenerRetry
+            writeReadyFile()
             refreshStatus()
+        case .cancelled:
+            removeReadyFile()
         default: break
         }
+    }
+
+    /// `--ready-file` (DEBUG): the port, once the listener takes connections.
+    private func writeReadyFile() {
+        #if DEBUG
+        guard let path = HostOptions.shared.readyFile else { return }
+        let url = URL(fileURLWithPath: path)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "\(HostOptions.shared.port)\n".write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            log.error("couldn't write the ready file \(path, privacy: .private): \(error)")
+        }
+        #endif
+    }
+
+    /// Takes the ready file away whenever the listener isn't taking connections. `unlink` rather
+    /// than `FileManager`, which would delete a whole folder given by mistake.
+    private func removeReadyFile() {
+        #if DEBUG
+        guard let path = HostOptions.shared.readyFile, unlink(path) != 0 else { return }
+        let code = errno
+        if code != ENOENT { log.error("couldn't remove the ready file \(path, privacy: .private): errno \(code)") }
+        #endif
     }
 
     private func refreshTrusted() {
