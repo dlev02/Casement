@@ -1,0 +1,104 @@
+#!/bin/zsh
+# Fast local xcodebuild wrapper for Casement:
+# - Pin DEVELOPER_DIR to regular Xcode (not Xcode-beta).
+# - Disable IDE index-store writes (COMPILER_INDEX_STORE_ENABLE=NO) for CLI builds.
+# - Lock SwiftPM resolution to Package.resolved (-onlyUsePackageVersionsFromResolvedFile).
+# - Build only the host architecture for Simulator destinations (generic Simulator builds otherwise
+#   compile both arm64 and x86_64) unless GITHUB_REF is refs/heads/main or the caller sets ARCHS.
+# - Seed a fresh worktree's .deriveddata/SourcePackages from a local APFS copy-on-write cache
+#   ($HOME/Library/Caches/Casement/SourcePackages) without workspace-state.json so remote packages
+#   never re-clone over the network while local Packages/VantageCore resolves to this checkout.
+#
+#   scripts/xcb build -scheme VantageHost -destination 'platform=macOS'
+#   scripts/xcb build -scheme Vantage -destination 'generic/platform=iOS Simulator'
+set -euo pipefail
+cd "${0:A:h:h}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+dd=.deriveddata
+[[ -n ${CI:-} ]] && dd=.deriveddata-unsigned
+
+has_project=0
+has_derived=0
+has_resolved=0
+has_index=0
+has_archs=0
+has_jobs=0
+has_source_packages=0
+is_simulator=0
+
+args=("$@")
+for (( i = 1; i <= $#args; i++ )); do
+    arg="${args[$i]}"
+    case "$arg" in
+        -project|-workspace) has_project=1 ;;
+        -derivedDataPath)
+            has_derived=1
+            if (( i < $#args )); then dd="${args[$((i + 1))]}"; fi
+            ;;
+        -onlyUsePackageVersionsFromResolvedFile) has_resolved=1 ;;
+        -clonedSourcePackagesDirPath) has_source_packages=1 ;;
+        -jobs) has_jobs=1 ;;
+        COMPILER_INDEX_STORE_ENABLE=*) has_index=1 ;;
+        ARCHS=*|ONLY_ACTIVE_ARCH=*) has_archs=1 ;;
+        -destination)
+            if (( i < $#args )) && [[ "${args[$((i + 1))]}" == *Simulator* ]]; then
+                is_simulator=1
+            fi
+            ;;
+        -sdk)
+            if (( i < $#args )) && [[ "${(L)args[$((i + 1))]}" == *simulator* ]]; then
+                is_simulator=1
+            fi
+            ;;
+    esac
+done
+
+extra=()
+(( has_project )) || extra+=(-project Vantage.xcodeproj)
+(( has_derived )) || extra+=(-derivedDataPath "$dd")
+(( has_resolved )) || extra+=(-onlyUsePackageVersionsFromResolvedFile)
+(( has_index )) || extra+=(COMPILER_INDEX_STORE_ENABLE=NO)
+if (( is_simulator && !has_archs )) && [[ ${GITHUB_REF:-} != refs/heads/main ]]; then
+    extra+=(ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES)
+fi
+if (( !has_jobs )) && [[ -n ${CHECK_JOBS:-} ]]; then
+    [[ $CHECK_JOBS == <1-> ]] || { echo "CHECK_JOBS must be a positive integer" >&2; exit 2; }
+    extra+=(-jobs "$CHECK_JOBS")
+fi
+if (( !has_source_packages )) && [[ -n ${CASEMENT_SOURCE_PACKAGES:-} ]]; then
+    extra+=(-clonedSourcePackagesDirPath "$CASEMENT_SOURCE_PACKAGES")
+    has_source_packages=1
+fi
+
+cache_dir="${CASEMENT_SOURCE_PACKAGES_CACHE:-$HOME/Library/Caches/Casement/SourcePackages}"
+packages="$dd/SourcePackages"
+
+# Publish a complete copy of one package folder at a path that doesn't exist yet, or nothing at all.
+# Best effort: after any failure xcodebuild resolves packages as usual.
+copy_packages() {
+    local from="$1" to="$2"
+    local tmp="${to:h}/.${to:t}.tmp.$$" lock="${to:h}/.${to:t}.lock"
+    (
+        trap 'rm -rf "$tmp"' EXIT
+        trap 'exit 1' INT TERM
+        rm -rf "$tmp"
+        mkdir -p "$tmp" || exit 1
+        for sub in repositories checkouts artifacts; do
+            [[ -d "$from/$sub" ]] || continue
+            cp -cR "$from/$sub" "$tmp/$sub" || exit 1
+        done
+        # mv would nest the copy inside a folder another build published first, so check and move
+        # under a lock. The kernel drops it when this subshell exits, even if it's killed.
+        zmodload zsh/system && : >> "$lock" && zsystem flock "$lock" || exit 1
+        [[ ! -e "$to" ]] && mv "$tmp" "$to"
+    ) 2>/dev/null || true
+}
+
+if [[ -z ${CI:-} ]] && (( !has_source_packages )) && [[ ! -e "$packages" && -d "$cache_dir/repositories" ]]; then
+    copy_packages "$cache_dir" "$packages"
+fi
+xcodebuild "${args[@]}" "${extra[@]}"
+if [[ -z ${CI:-} ]] && (( !has_source_packages )) && [[ ! -e "$cache_dir" && -d "$packages/repositories" ]]; then
+    copy_packages "$packages" "$cache_dir"
+fi
