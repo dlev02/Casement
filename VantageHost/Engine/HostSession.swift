@@ -116,7 +116,9 @@ actor HostSession {
     /// What the device wants streamed and how the picture is kept coming: events in, decisions
     /// out (`dispatch`), executed here.
     private var lifecycle: CaptureLifecycle
-    /// Runs the lifecycle's 250 ms ticks while it wants them (`syncTicker`).
+    private let lifecycleTiming: CaptureLifecycle.Timing
+    private let lifecycleTickInterval: Duration
+    /// Runs the lifecycle's ticks while it wants them (`syncTicker`).
     private var ticker: Task<Void, Never>?
     /// Dictation audio waiting for `commit`. Only filled for clients that asked for dictation.
     private var dictationClips = DictationClipStore()
@@ -204,6 +206,8 @@ actor HostSession {
          onStreaming: @escaping @Sendable (HostSession, String, String, String) -> Void = { _, _, _, _ in },
          onAuthenticated: @escaping @Sendable (HostSession) -> Void = { _ in },
          handoff: ScreenHandoff? = nil,
+         lifecycleTiming: CaptureLifecycle.Timing = .init(),
+         lifecycleTickInterval: Duration = .milliseconds(250),
          onEnded: @escaping @Sendable (HostSession) -> Void) {
         self.channel = channel
         self.handoff = handoff
@@ -214,7 +218,9 @@ actor HostSession {
         let power = environment.makePower()
         self.power = power
         self.lockMonitor = environment.makeStatusMonitor()
-        self.lifecycle = CaptureLifecycle(restartsByDisplayID: environment.screen.canRestartByDisplayID)
+        self.lifecycleTiming = lifecycleTiming
+        self.lifecycleTickInterval = lifecycleTickInterval
+        self.lifecycle = CaptureLifecycle(restartsByDisplayID: environment.screen.canRestartByDisplayID, timing: lifecycleTiming)
         self.peerDescription = peerDescription
         self.reach = reach
         self.peerHost = peerHost
@@ -388,7 +394,7 @@ actor HostSession {
                     return false
                 }
                 windowSession = make()
-                lifecycle = CaptureLifecycle(restartsByDisplayID: false)
+                lifecycle = CaptureLifecycle(restartsByDisplayID: false, timing: lifecycleTiming)
             } else if let handoff {
                 guard await handoff.claim(self, name: hello.clientName, model: hello.deviceModel),
                       state == .handshaking else { return false }
@@ -1647,13 +1653,13 @@ actor HostSession {
         await dispatch(.captureFailed(reason: failure, encoder: encoderFailed))
     }
 
-    /// Runs the lifecycle's ticks (every 250 ms) only while it has something to watch.
+    /// Runs the lifecycle's ticks only while it has something to watch.
     private func syncTicker() {
         if lifecycle.wantsTicks {
             guard ticker == nil else { return }
-            ticker = Task { [weak self, clock = env.clock] in
+            ticker = Task { [weak self, clock = env.clock, interval = lifecycleTickInterval] in
                 while !Task.isCancelled {
-                    try? await clock.sleep(for: .milliseconds(250))
+                    try? await clock.sleep(for: interval)
                     guard !Task.isCancelled, let self else { return }
                     await self.dispatch(.tick)
                 }
