@@ -1,23 +1,21 @@
 #if canImport(UIKit)
 import CoreTransferable
-import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
 import VantageCore
 import os
 
 /// Bridges `UIPasteboard` and the wire clipboard payload. Reading is only done on explicit
-/// user action (Send Clipboard); writing is silent.
+/// user action (Send Clipboard), or on coming back with a new copy when the person has turned on
+/// Send Text and Links Automatically; writing is silent.
 @MainActor
 enum ClipboardSync {
     private static let log = Log(.clipboard)
     /// The pasteboard's change count after the last write from the computer or read for sending.
     private static var lastChangeCount = -1
 
-    /// A one-way fingerprint of the last payload written here, kept across launches (never the
-    /// content), so the clipboard a host sends as each session starts isn't written again after a
-    /// relaunch either.
-    static let lastReceivedKey = "vantage.clipboard.lastReceived"
+    /// What the computer sent last, or was sent last: neither is a new copy when it comes again.
+    static var lastShared = LastSharedCopy()
 
     /// The computer's clipboard arrived. Written for this device only (`localOnly`), so Universal
     /// Clipboard doesn't carry it on to the person's Mac as a copy that comes back later. The same
@@ -27,8 +25,7 @@ enum ClipboardSync {
     static func apply(_ payload: ClipboardPayload) {
         guard !payload.isEmpty else { return }
         let board = UIPasteboard.general
-        let fingerprint = fingerprint(of: payload)
-        if fingerprint == UserDefaults.standard.string(forKey: lastReceivedKey) {
+        guard lastShared.takeFromComputer(payload) else {
             log.info("from the computer: \(payload.summary, privacy: .public), the same as last time; kept what's here")
             return
         }
@@ -37,7 +34,6 @@ enum ClipboardSync {
         if let rtf = payload.rtf { item[UTType.rtf.identifier] = rtf }
         if let png = payload.imagePNG { item[UTType.png.identifier] = png }
         board.setItems([item], options: [.localOnly: true])
-        UserDefaults.standard.set(fingerprint, forKey: lastReceivedKey)
         lastChangeCount = board.changeCount
         log.info("from the computer: \(payload.summary, privacy: .public)")
     }
@@ -143,20 +139,17 @@ enum ClipboardSync {
         return result
     }
 
-    private static func fingerprint(of payload: ClipboardPayload) -> String {
-        var hash = SHA256()
-        for part in [payload.text.map { Data($0.utf8) }, payload.rtf, payload.imagePNG] {
-            hash.update(data: Data([part == nil ? 0 : 1]))
-            if let part { hash.update(data: part) }
-        }
-        return Data(hash.finalize()).base64EncodedString()
-    }
-
     /// Bigger than this (about 40 MP) a picture isn't converted at all: its PNG wouldn't fit.
     nonisolated static let maxImagePixels: CGFloat = 40_000_000
 
     /// The pasteboard's change count as of Casement's own last read or write.
     static var ownChangeCount: Int { lastChangeCount }
+
+    /// The copy carries an nspasteboard.org marker: a password manager's, made here or brought from
+    /// a Mac. Asking which kinds the pasteboard holds never shows the paste prompt.
+    static var isMarkedPrivate: Bool {
+        UIPasteboard.general.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"])
+    }
 }
 
 #if os(iOS)
@@ -192,11 +185,14 @@ nonisolated struct SystemClipboardItem: Transferable {
 /// "Offer to Send What I Copy": something copied in another app while Casement was away is
 /// offered once the session is back on screen. Only the change count and the kinds the pasteboard
 /// says it holds are read, which iOS allows without asking; the content is read only when the
-/// person taps the offer. A copy is offered once, however often the app comes and goes.
+/// person taps the offer. A copy is offered once, however often the app comes and goes. With "Send
+/// Text and Links Automatically" the session sends such a copy instead of offering it.
 @MainActor
 struct ClipboardOffer {
     /// Settings → Connection → Offer to Send What I Copy (`vantage.offerClipboard`, on by default).
     static let settingKey = "vantage.offerClipboard"
+    /// Settings → Connection → Send Text and Links Automatically (off by default).
+    static let autoSendKey = "vantage.autoSendClipboard"
     /// Set once the one-time note about Paste from Other Apps has shown.
     static let noteShownKey = "vantage.clipboard.pasteNoteShown"
     /// A read of another app's copy that took this long waited on iOS's paste prompt.

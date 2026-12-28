@@ -1231,9 +1231,10 @@ final class ScreenSessionModel {
 
     /// Send Clipboard: whatever is on the clipboard here, now, and a word when that isn't what the
     /// person expects (nothing there, a file, the paste prompt declined, too large). Large image
-    /// PNG encoding runs off `@MainActor` so the stream and UI never hitch.
+    /// PNG encoding runs off `@MainActor` so the stream and UI never hitch. `automatically` leaves
+    /// out the computer's own copy, which Universal Clipboard can bring here as a new one.
     @discardableResult
-    func sendClipboard(paste: Bool = false, onSent: (() -> Void)? = nil) -> Bool {
+    func sendClipboard(paste: Bool = false, automatically: Bool = false, onSent: (() -> Void)? = nil) -> Bool {
         let command: ClipboardCommand = paste ? .pasteFromDevice : .sendClipboard
         guard clipboardUnavailableReason(command) == nil else { return false }
         let target = session.inputTargetRevision
@@ -1246,6 +1247,12 @@ final class ScreenSessionModel {
         let waited = ContinuousClock.now - started
         // The system paste prompt can outlive this session or its input target.
         guard target == session.inputTargetRevision, clipboardUnavailableReason(command) == nil else { return false }
+        #if canImport(UIKit)
+        if automatically, ClipboardSync.lastShared.isComputers(prepared.basePayload.text) {
+            Self.clipboardLog.info("send: the computer's own copy came back; not sent")
+            return false
+        }
+        #endif
 
         if !prepared.needsBackgroundWork {
             #if os(macOS)
@@ -1309,6 +1316,9 @@ final class ScreenSessionModel {
                                      onSent: (() -> Void)?) -> Bool {
         if !payload.isEmpty {
             session.send(.clipboard(payload))
+            #if canImport(UIKit)
+            ClipboardSync.lastShared.noteSent(payload)
+            #endif
             if paste { pasteOnComputer() }
             onSent?()
         }
@@ -1350,6 +1360,7 @@ final class ScreenSessionModel {
         }
         clipboardWatch.noteRead()
         session.send(.clipboard(payload))
+        ClipboardSync.lastShared.noteSent(payload)
         if command == .pasteFromDevice { pasteOnComputer() }
     }
     #endif
@@ -2174,9 +2185,8 @@ final class ScreenSessionModel {
         guard returningToSession else { return }
         if keyboardWasUp { keyboardRequest = KeyboardRequest(show: true, serial: (keyboardRequest?.serial ?? 0) &+ 1) }
         #if os(iOS)
-        if Self.offersClipboard, let pasteboardBefore, let kind = clipboardWatch.takeCopyMadeHere(since: pasteboardBefore) {
-            Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied in Select Text")
-            clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))
+        if sendsCopies || Self.offersClipboard, let pasteboardBefore, let kind = clipboardWatch.takeCopyMadeHere(since: pasteboardBefore) {
+            passOn(kind, copied: "in Select Text")
         }
         #endif
     }
@@ -3103,7 +3113,15 @@ final class ScreenSessionModel {
             }
         }
         #if os(iOS)
-        watch({ $0.isLive }) { model, live in if live { model.offerClipboardIfDue() } }
+        watch({ $0.isLive }) { model, live in if live, !model.sendsCopies { model.offerClipboardIfDue() } }
+        // A copy that goes by itself waits for a frame after the return, because the held connection
+        // may have died meanwhile, and while the Mac or Casement is still locked.
+        watch({ $0.session.awaitingResumedFrame }) { model, waiting in
+            if !waiting, model.sendsCopies { model.offerClipboardIfDue() }
+        }
+        watch({ $0.clipboardUnavailableReason(.sendClipboard) == nil }) { model, canSend in
+            if canSend, model.sendsCopies { model.sendCopySoon() }
+        }
         #endif
         watch({ $0.session.isAwaitingFittedStream }) { model, _ in model.updatePicture() }
         // Select Text holds a picture of one display while it's live: a switch to another display,
@@ -3319,12 +3337,42 @@ final class ScreenSessionModel {
         UserDefaults.standard.object(forKey: ClipboardOffer.settingKey) as? Bool ?? true
     }
 
-    /// Something new was copied while the app was away: once the session is live, offer it.
+    /// Settings → Connection → Send Text and Links Automatically (off unless turned on). Never into
+    /// a single window, which a clipboard sent there would bring to the front of the Mac.
+    private var sendsCopies: Bool {
+        UserDefaults.standard.bool(forKey: ClipboardOffer.autoSendKey) && !isWindowSession
+    }
+
+    /// Something new was copied while the app was away: once the session is live, send or offer it.
     private func offerClipboardIfDue() {
-        guard Self.offersClipboard, isLive, session.mayControlWindow,
-              let kind = clipboardWatch.takeOffer(at: .now) else { return }
-        Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied while away")
-        clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))
+        let isTime = sendsCopies ? clipboardUnavailableReason(.sendClipboard) == nil && !session.awaitingResumedFrame
+            : Self.offersClipboard && isLive && session.mayControlWindow
+        guard isTime, let kind = clipboardWatch.takeOffer(at: .now) else { return }
+        passOn(kind, copied: "while away")
+    }
+
+    /// In a second: the computer's own copy comes as a session starts, and has to be known by then.
+    /// Universal Clipboard may have brought that copy here, and it would go back with fewer formats.
+    private func sendCopySoon() {
+        guard clipboardSendTask == nil else { return }
+        clipboardSendTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard let self else { return }
+            clipboardSendTask = nil
+            offerClipboardIfDue()
+        }
+    }
+
+    /// Text or a link goes to the computer by itself when that's on. The rest is offered: a picture,
+    /// which can be large and can't be told from the computer's own, and a copy marked private.
+    private func passOn(_ kind: ClipboardOfferKind, copied origin: String) {
+        if sendsCopies, kind != .picture, !ClipboardSync.isMarkedPrivate {
+            Self.clipboardLog.info("send: \(String(describing: kind), privacy: .public) copied \(origin, privacy: .public)")
+            sendClipboard(automatically: true)
+        } else if Self.offersClipboard {
+            Self.clipboardLog.info("offer: \(String(describing: kind), privacy: .public) copied \(origin, privacy: .public)")
+            clipboardOffer.show(kind, for: .seconds(usesVoiceOver ? 15 : 6))
+        }
     }
     #endif
 

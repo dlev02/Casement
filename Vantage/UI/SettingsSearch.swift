@@ -345,6 +345,7 @@ extension SettingsSearchItem {
             .init("Stay Connected After Leaving", .connection, keywords: "background switch apps keep session"),
             .init("Picture in Picture", .connection, keywords: "pip floating window background multitasking video"),
             .init("Offer to Send What I Copy", .connection, section: "Clipboard", keywords: "clipboard copy paste send"),
+            .init("Send Text and Links Automatically", .connection, section: "Clipboard", keywords: "clipboard copy paste send automatic sync"),
             .init("Paste from Other Apps", .connection, section: "Clipboard", keywords: "clipboard paste permission allow"),
         ]
         #endif

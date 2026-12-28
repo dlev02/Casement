@@ -485,7 +485,7 @@ final class ClientSession {
     /// The host holds video and sound on request (`streamPause`). False for older hosts and a PC.
     var hostOffersStreamPause: Bool { capabilities?.streamPause == true }
     /// Since the resume, no frame has come yet; checked by `watchForResumedPicture`.
-    private var awaitingResumedFrame = false {
+    private(set) var awaitingResumedFrame = false {
         didSet {
             fastPathState.withLock { $0.awaitingResumedFrame = awaitingResumedFrame }
         }
