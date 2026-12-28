@@ -1057,6 +1057,33 @@ extension HostSessionTests {
         await connection.close()
     }
 
+    /// macOS corrects typed text, so dictated words are pasted however few they are. Other short
+    /// text, from an older app or a keyboard, is still typed.
+    @Test func aShortDictationIsPastedAndOtherShortTextIsTyped() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(makeInputSink: { _, _ in sink }, makeClipboard: { RecordingClipboard() })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil)
+        try await connection.send(.selectDisplay(SelectDisplay(selection: .display(1), targetFPS: 30, quality: .auto, preferredCodec: .h264)))
+        _ = try await next(.videoFrame, on: connection)
+
+        try await connection.send(.textInput(TextInput(text: "Ship it", isDictation: true)))
+        try await connection.send(.textInput(TextInput(text: "Ship it")))
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while sink.recorded.count < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let log = sink.recorded
+        guard log.count == 2, case .paste = log[0], case .text("Ship it", _) = log[1] else {
+            Issue.record("unexpected injection order: \(log)")
+            await connection.close()
+            return
+        }
+        await connection.close()
+    }
+
     /// The other way round (#57): a third-party Japanese keyboard deletes its kana and types the
     /// candidate at once, and text posted right behind a HID Backspace overtook it.
     @Test func textAfterAKeyWaitsForTheKeyToLand() async throws {

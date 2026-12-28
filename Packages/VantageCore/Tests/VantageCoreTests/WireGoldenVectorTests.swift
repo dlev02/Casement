@@ -166,6 +166,7 @@ import Testing
         ("disconnectMovedTo", .disconnect(DisconnectMessage(reason: "Now on another device.", movedToName: "Alex’s iPad", movedToModel: "iPad16,6"))),
         ("attachMedia", .attachMedia(AttachMedia(sessionToken: token))),
         ("textInput", .textInput(TextInput(text: "héllo\n\t😀"))),
+        ("textInputDictation", .textInput(TextInput(text: "Ship it", isDictation: true))),
         ("videoConfig", .videoConfig(VideoConfig(codec: .h264, width: 1600, height: 1000,
                                                  parameterSets: [Data([0x67, 0x64, 0x00, 0x28, 0xAC]), Data([0x68, 0xEE, 0x3C, 0xB0])],
                                                  nalLengthSize: 4, fps: 60))),

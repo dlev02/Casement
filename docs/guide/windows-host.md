@@ -203,11 +203,13 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   focus; the translator's sequences were checked here with a throwaway test.
 - **Long text is pasted**: a `textInput` over 16 UTF-16 units (dictation, a paste from the iPad)
   goes through the clipboard as on the Mac, since Electron/Chromium apps and some games drop
-  `KEYEVENTF_UNICODE` bursts; 16 or fewer are typed. `ClipboardPaster` (one per listener) calls
+  `KEYEVENTF_UNICODE` bursts; 16 or fewer are typed, a dictation too (a Mac pastes that one,
+  `isDictation`). `ClipboardPaster` (one per listener) calls
   `IClipboard.WriteForPaste` (one clipboard open: save every memory-block format,
   `ClipboardFormats.CanSave`, then the text marked out of Win+V history, cloud clipboard and
-  clipboard managers), sends `PasteChord` (V with Control: Ctrl 1D, V 2F through the translator),
-  and after 1.5 s (the Mac's `pasteRestoreDelay`, on the session's `TimeProvider`) calls
+  clipboard managers), sends `PasteChord` (V with Control: Ctrl 1D, V 2F through the translator, so
+  by V's place on a US keyboard; a Mac asks its layout, `PasteKey`), and after 1.5 s (the Mac's
+  `pasteRestoreDelay`, on the session's `TimeProvider`) calls
   `RestoreAfterPaste`, which puts the saved formats back only while the sequence number is still
   the paste's (a copy made meanwhile wins). Pastes in a row keep the first one's saved clipboard;
   stopping the listener restores at once. Neither write reaches the client (the window owns the
@@ -739,7 +741,7 @@ answered with `AuthResult.DisplaySelected` and handled at the start of `ReceiveL
 `selectDisplay` that arrived first (see The first request in [connection.md](connection.md)).
 `audioRequest` is taken by the receive loop itself, so sound still opens while the display is fitted.
 
-**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 109 messages
+**Golden vectors**: `WindowsHost/tests/golden/{swift,csharp}/<name>.frame`, the same 110 messages
 defined in `Packages/VantageCore/Tests/VantageCoreTests/WireGoldenVectorTests.swift` and
 `WindowsHost/tests/Vantage.Protocol.Tests/GoldenVectorTests.cs` (including `authenticateSelectDisplay`, `authResultDisplaySelected`, `authResultCursorVisibility`, `windowOptionsHideCursor`, `authResultStillFrame`, `helloStillFrame`, `stillFramePNG`, `stillFrameJPEG`, `authResultTouch`, `touchEvent`, `touchEventEmpty`). `TouchEvent` (kind 126, fingers as real touches) is decoded and injected via `WindowsTouchInjector` (`PT_TOUCH`) when `HostCapabilities.Touch` is advertised. Each side decodes the other's
 (JSON compared key for key after canonicalising, binary byte for byte);

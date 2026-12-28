@@ -453,9 +453,9 @@ the grant and target after any Accessibility call that can block.
   cancels goes through the session in order, and so do moving fingers while a press is being
   measured against `tapSlop` (`tracksPress`) and everything in a window session.
 - **Taking dictation back** (`DictationUndo`, `ScreenSessionModel.undoDictation`): Undo on the
-  dictation panel removes the last text sent the way the host delivered it: one Backspace (0x33)
-  per character for text up to 16 UTF-16 units (typed), Z with ⌘ on a Mac or Ctrl on a PC for
-  longer text (pasted), both through `tapChord`, so neither is remapped. Possible only while
+  dictation panel removes the last text sent: one Backspace (0x33) per character for text up to
+  16 UTF-16 units (a PC types it, a Mac pastes it), Z with ⌘ on a Mac or Ctrl on a PC for
+  longer text (always pasted), both through `tapChord`, so neither is remapped. Possible only while
   nothing else has reached the computer since (`inputSent` clears it on a click, key, typing or
   stylus touch) and never after Return. Details in [dictation-and-audio.md](dictation-and-audio.md).
 - **Dictate button press handling** (`DictationPressTracker` in `Model/StripActions.swift`,

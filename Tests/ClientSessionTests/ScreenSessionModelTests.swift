@@ -553,7 +553,7 @@ struct ScreenSessionModelTests {
             model.stop()
             return
         }
-        #expect(typed.text == "Ship it")
+        #expect(typed.text == "Ship it" && typed.isDictation == true)
         #expect(down.keyCode == 0x24 && down.isDown)
         #expect(up.keyCode == 0x24 && !up.isDown)
         #expect(events[1].at - events[0].at >= ScreenSessionModel.dictationReturnDelay - .milliseconds(30))

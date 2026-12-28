@@ -339,7 +339,7 @@ to the top left of the captured display, clipped to its bounds.
 
 **DisconnectMessage (52)**: `reason` String, `movedToName` String?, `movedToModel` String? (§9.6). **ProtocolErrorMessage (53)**: `code` String, `message` String.
 
-**TextInput (61)**: `text` String. **ModifierState (62)**: `modifiers` Number.
+**TextInput (61)**: `text` String, `isDictation` Bool? (§7.4). **ModifierState (62)**: `modifiers` Number.
 
 **VideoConfig (71, H→C)** (all required)
 - `codec`
@@ -691,6 +691,8 @@ modifier keys are held. On Windows, press the missing modifier keys around the c
 
 **`textInput`:**
 - Up to 16 UTF-16 units (a typed character, a short burst from the software keyboard): type it.
+  The Mac host pastes it when `isDictation` is true, because macOS corrects typed text; Windows
+  ignores the field.
   Windows: `KEYEVENTF_UNICODE` down and up per UTF-16 unit (surrogates in order). Map `\n` (and
   `\r\n`) to a VK_RETURN press and `\t` to VK_TAB. Unicode 0x0A isn't Enter in most Windows apps.
 - More than 16 units (a dictation, a paste from the iPad): paste it, as the Mac host does. Chromium

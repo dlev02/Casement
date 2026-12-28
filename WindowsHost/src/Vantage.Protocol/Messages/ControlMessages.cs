@@ -490,6 +490,8 @@ public sealed record TextInput : IMessage
 {
     MessageKind IMessage.Kind => MessageKind.TextInput;
     [JsonPropertyName("text")] public required string Text { get; init; }
+    /// <summary>Dictated words, which a Mac pastes at any length because macOS corrects typed text. This host doesn't use it.</summary>
+    [JsonPropertyName("isDictation")] public bool? IsDictation { get; init; }
 }
 
 /// <summary>Never sent by current clients; ignored.</summary>
