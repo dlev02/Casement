@@ -57,9 +57,10 @@ before showing a picture. A browser link opens directly in a browser and needs n
 - **Clipboard** (iPhone, iPad, Vision Pro; `ClipboardSync` in `Model/ClipboardSync.swift`;
   the wire and host rules are Clipboard in [mac-client.md](mac-client.md)): the computer's copies
   arrive by themselves (`apply`, written `localOnly`). The host sends its clipboard as every session
-  starts, after every reconnect, so a payload whose SHA-256 fingerprint matches the last one written
-  here (`vantage.clipboard.lastReceived`, kept across launches; never the content) isn't written
-  again: until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
+  starts. `ClipboardHistory` compares SHA-256 fingerprints per saved computer across launches
+  (last received and pending send, removed with that computer). A repeat of either is skipped,
+  including a send echoed after reconnect. A failed send leaves the last received value intact.
+  This matters because until 2026-11-29 that resend overwrote whatever the person had just copied on the phone,
   and Send Clipboard then sent the computer's old text back (checked in the simulator against the
   PC synthetic host's `--clipboard-text` and a cold relaunch).
   **Which clipboard?** (2026-12-12). The strip's Clipboard button and the session's

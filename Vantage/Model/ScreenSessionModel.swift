@@ -1335,6 +1335,9 @@ final class ScreenSessionModel {
                                      onSent: (() -> Void)?) -> Bool {
         if !payload.isEmpty {
             session.send(.clipboard(payload))
+            #if canImport(UIKit)
+            ClipboardHistory(device.id).noteSent(payload)
+            #endif
             if paste { pasteOnComputer() }
             onSent?()
         }
@@ -2940,7 +2943,11 @@ final class ScreenSessionModel {
         session.onVideoFastPath = { [video] message in video.consume(message) }
         session.onClipboard = { [weak self] payload in
             guard let self, !self.isWindowSession || self.clipboardUnavailableReason(.sendClipboard) == nil else { return }
+            #if canImport(UIKit)
+            ClipboardSync.apply(payload, from: self.device.id)
+            #else
             ClipboardSync.apply(payload)
+            #endif
         }
         session.onCursorShape = { [input] shape in input.setCursorShape(shape) }
         session.onCursor = { [input] position in input.setCursorVisible(position.isVisible) }

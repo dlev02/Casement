@@ -208,6 +208,9 @@ final class DeviceStore {
         ComputerCoverStore.shared.remove(id)
         PinnedAppsStore.shared.removePins(for: id)
         ConnectionHistory.remove(id)
+        #if canImport(UIKit)
+        ClipboardHistory(id).clear()
+        #endif
         ConnectAtLaunch.set(false, for: id)
     }
 
