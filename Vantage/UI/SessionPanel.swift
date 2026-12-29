@@ -93,8 +93,12 @@ struct SessionPanel: View {
             if model.isAppMode, isShowingAppSwitcher { appSwitcherList.transition(.opacity) }
             toggles
             if isOnDeck { keyboardStyleSection }
-            if !model.isInputOnly { display }
+            if !model.isInputOnly {
+                if !model.isWindowSession { display }
+                quality
+            }
             more
+            disconnect
         }
     }
 
@@ -273,19 +277,15 @@ struct SessionPanel: View {
     // MARK: Toggles
 
     /// Three tiles across (two for two or four), edge to edge with the header and Display, each row
-    /// as tall as its tallest name. Disconnect, always last, widens over what's left of its row.
-    /// At accessibility sizes one column of rows (the circle, then its name), as Control Center's
-    /// own lists do: two across broke "Disconnect" inside the word.
+    /// as tall as its tallest name. At accessibility sizes the tiles become a single column.
     private var toggles: some View {
         Group(subviews: toggleItems) { tiles in
             let perRow = dynamicTypeSize.isAccessibilitySize ? 1 : (tiles.count == 4 ? 2 : min(3, max(1, tiles.count)))
-            Grid(horizontalSpacing: 8, verticalSpacing: dynamicTypeSize.isAccessibilitySize ? 14 : 8) {
+            VStack(spacing: dynamicTypeSize.isAccessibilitySize ? 14 : 8) {
                 ForEach(Array(stride(from: 0, to: tiles.count, by: perRow)), id: \.self) { start in
-                    GridRow {
+                    HStack(spacing: 8) {
                         let end = min(start + perRow, tiles.count)
-                        ForEach(tiles[start..<end]) { tile in
-                            tile.gridCellColumns(tile.id == tiles[end - 1].id ? start + perRow - end + 1 : 1)
-                        }
+                        ForEach(tiles[start..<end]) { tile in tile }
                     }
                 }
             }
@@ -388,13 +388,19 @@ struct SessionPanel: View {
                 model.exitAppMode()
             }
         }
+    }
 
-        PanelToggle(title: "Disconnect", symbol: "rectangle.on.rectangle.slash", isOn: false, unavailableReason: nil, showsState: false,
-                    isDestructive: true,
-                    identifier: "session.panel.disconnect") {
+    private var disconnect: some View {
+        Button(role: .destructive) {
             close()
             model.disconnect()
+        } label: {
+            Label("Disconnect", systemImage: "rectangle.on.rectangle.slash")
+                .frame(maxWidth: .infinity)
         }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .accessibilityIdentifier("session.panel.disconnect")
     }
 
     private func flip(_ wasOn: Bool, _ toggle: () -> Void) {
@@ -406,38 +412,25 @@ struct SessionPanel: View {
 
     private var display: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if model.isWindowSession {
-                sectionTitle("Window Quality")
-            } else {
-                sectionTitle("Display")
-                let fit = model.fitDisplayToggle
-                Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
-                    Label(model.fitDisplayLabel, systemImage: "aspectratio")
-                }
-                .disabled(!fit.isAvailable)
-                .accessibilityHint(fit.unavailableReason ?? "")
-                .accessibilityIdentifier("session.menu.fitDisplay")
-                if let reason = fit.unavailableReason {
-                    Text(reason)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if model.isDisplaySizeAvailable {
-                    displaySize
-                        .transition(.opacity)
-                }
+            sectionTitle("Display")
+            let fit = model.fitDisplayToggle
+            Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
+                Label(model.fitDisplayLabel, systemImage: "aspectratio")
+            }
+            .disabled(!fit.isAvailable)
+            .accessibilityHint(fit.unavailableReason ?? "")
+            .accessibilityIdentifier("session.menu.fitDisplay")
+            if let reason = fit.unavailableReason {
+                Text(reason)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
-                ForEach(QualityPreset.offered, id: \.self) { preset in
-                    Text(preset.label).tag(preset)
-                }
+            if model.isDisplaySizeAvailable {
+                displaySize
+                    .transition(.opacity)
             }
-            .pickerStyle(.segmented)
-            .disabled(!model.qualityChoice.isAvailable)
-            .accessibilityIdentifier("session.menu.quality")
 
             let apps = model.appsAction
             // App Mode always fills, so there's nothing to choose there.
@@ -451,8 +444,22 @@ struct SessionPanel: View {
         .animation(motion, value: model.isDisplaySizeAvailable)
     }
 
-    private var displaySize: some View {
+    private var quality: some View {
         VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(model.isWindowSession ? "Window Quality" : "Quality")
+            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
+                ForEach(QualityPreset.offered, id: \.self) { preset in
+                    Text(preset.label).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.qualityChoice.isAvailable)
+            .accessibilityIdentifier("session.menu.quality")
+        }
+    }
+
+    private var displaySize: some View {
+        VStack(alignment: .leading, spacing: 0) {
             let titleLayout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
             titleLayout {
@@ -467,18 +474,29 @@ struct SessionPanel: View {
                 }
             }
             .animation(motion, value: model.fittedDisplaySize)
-            // Three across, or at accessibility sizes one under another with the name beside its
-            // picture: three across broke the names inside words ("Larg-er Te…", "De-fault").
-            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            displaySizeSlider
+
+            let stacked = dynamicTypeSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 ForEach(DisplaySize.allCases) { size in
-                    DisplaySizeOption(size: size, isSelected: model.displaySizePosition == size.position,
-                                      isRow: dynamicTypeSize.isAccessibilitySize) {
+                    let selected = model.displaySizePosition == size.position
+                    Button {
                         withAnimation(.snappy(duration: 0.2)) { model.setDisplaySize(size.position) }
+                    } label: {
+                        Text(size.label)
+                            .font(.subheadline.weight(selected ? .bold : .regular))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: stacked ? .leading : .center)
+                            .contentShape(.rect)
+                            .hoverEffect(.highlight)
                     }
+                    .buttonStyle(PanelPressStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("session.panel.displaySize.\(size.rawValue)")
                 }
             }
-            displaySizeSlider
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.panel.displaySize")
@@ -505,7 +523,7 @@ struct SessionPanel: View {
             }
         }
         .accessibilityIdentifier("session.panel.displaySize.slider")
-        // Three pictures across: brings each one's stop under its name.
+        // Align the end stops with the centers of the outer shortcuts.
         .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 36)
     }
 
@@ -857,10 +875,8 @@ private struct PanelToggle: View {
     let isOn: Bool
     let unavailableReason: String?
     /// False for a choice between two modes (Touch), whose name says which, and for an action
-    /// (Disconnect), which VoiceOver read as a switch that was Off.
+    /// that VoiceOver should announce as a button.
     var showsState = true
-    var isDestructive = false
-    var glyphColor: Color = .primary
     let identifier: String
     let action: () -> Void
 
@@ -887,23 +903,16 @@ private struct PanelToggle: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private var fill: AnyShapeStyle {
-        if lit { return AnyShapeStyle(Color.accentColor) }
-        if isDestructive { return AnyShapeStyle(Color.red.opacity(0.14)) }
-        return AnyShapeStyle(Color.primary.opacity(0.09))
-    }
+    private var fill: Color { lit ? .accentColor : .primary.opacity(0.09) }
 
     private var glyph: some View {
         Image(systemName: symbol)
             .font(.title3.weight(.medium))
             .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(lit ? Color.white : (isDestructive ? Color.red : glyphColor))
+            .foregroundStyle(labelColor)
     }
 
-    private var labelColor: Color {
-        if lit { return .white }
-        return isDestructive ? .red : .primary
-    }
+    private var labelColor: Color { lit ? .white : .primary }
 
     private var tile: some View {
         VStack(spacing: 5) {
@@ -953,79 +962,6 @@ private struct PanelPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
             .animation(.snappy(duration: 0.18), value: configuration.isPressed)
-    }
-}
-
-/// A Display Size choice: a small desktop whose windows are larger or smaller, like what the
-/// computer's screen will look like, with the name under it.
-private struct DisplaySizeOption: View {
-    let size: DisplaySize
-    let isSelected: Bool
-    /// The picture small on the leading side and the name beside it (accessibility sizes).
-    var isRow = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            let layout = isRow ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
-            layout {
-                DesktopPicture(scale: 1 / size.factor)
-                    .aspectRatio(1.6, contentMode: .fit)
-                    .padding(3)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSelected ? 2.5 : 1)
-                    }
-                    .frame(width: isRow ? 72 : nil)
-                Text(size.label)
-                    .font(.caption)
-                    .foregroundStyle(.primary) // the outline shows the choice; plum fades on grey glass
-                    .lineLimit(isRow ? nil : 2)
-                    .multilineTextAlignment(isRow ? .leading : .center)
-                    .fixedSize(horizontal: false, vertical: true)
-                if isRow { Spacer(minLength: 0) }
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(.rect)
-            .hoverEffect(.highlight)
-        }
-        .buttonStyle(PanelPressStyle())
-        .accessibilityLabel(size.label)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityIdentifier("session.panel.displaySize.\(size.rawValue)")
-    }
-}
-
-/// A desktop in miniature: a menu bar and two windows, drawn at `scale` (larger for Larger Text).
-private struct DesktopPicture: View {
-    let scale: CGFloat
-
-    var body: some View {
-        Canvas { context, canvas in
-            let corner: CGFloat = 7
-            let screen = CGRect(origin: .zero, size: canvas).insetBy(dx: 0.5, dy: 0.5)
-            context.fill(Path(roundedRect: screen, cornerRadius: corner, style: .continuous),
-                         with: .linearGradient(Gradient(colors: [Color.accentColor.opacity(0.35), Color.accentColor.opacity(0.12)]),
-                                               startPoint: .zero, endPoint: CGPoint(x: canvas.width, y: canvas.height)))
-            let unit = canvas.height / 10 * scale
-            let bar = CGRect(x: 0, y: 0, width: canvas.width, height: max(2, unit * 0.9))
-            context.clip(to: Path(roundedRect: screen, cornerRadius: corner, style: .continuous))
-            context.fill(Path(bar), with: .color(.primary.opacity(0.18)))
-            let back = CGRect(x: unit * 2.6, y: bar.maxY + unit * 1.4, width: unit * 9, height: unit * 5.4)
-            let front = CGRect(x: unit * 0.9, y: bar.maxY + unit * 0.8, width: unit * 7.5, height: unit * 4.6)
-            for window in [back, front] {
-                let shape = Path(roundedRect: window, cornerRadius: unit * 0.5, style: .continuous)
-                context.fill(shape, with: .color(Color(white: window == front ? 0.98 : 0.9)))
-                context.stroke(shape, with: .color(.black.opacity(0.08)), lineWidth: 0.5)
-                for (index, color) in [Color.red, .yellow, .green].enumerated() {
-                    let dot = CGRect(x: window.minX + unit * (0.45 + CGFloat(index) * 0.55), y: window.minY + unit * 0.4,
-                                     width: unit * 0.35, height: unit * 0.35)
-                    context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.8)))
-                }
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 

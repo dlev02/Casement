@@ -756,7 +756,7 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   floor, 2560 pt long-side cap, and even-point rounding (and Split View windows use their own
   viewport bounds). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
   Virtual display); a PC chooses its mode and scale from them.
-  The slider under the three has them at its ends and in the middle, with four sizes between each two
+  The slider has three tappable names below it, one at each end and one in the middle, with four intermediate sizes per gap
   (`DisplaySize.applied(at:to:on:panelNativeScale:)`): as far between the two names' own points, in even
   ones, with the same pixels, so no device ever asks for less than Larger Text or more than More Space.
   On a Mac the intermediate steps use the endpoints after the 560 pt floor and 2560 pt cap.

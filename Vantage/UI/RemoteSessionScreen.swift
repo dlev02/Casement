@@ -1428,10 +1428,10 @@ struct RemoteSessionLayout: View {
         horizontalSizeClass == .compact && verticalSizeClass == .regular && tabletop == nil
     }
 
-    /// Keep the slider clear of the bottom edge on an upright phone. The regular
+    /// Keep Quality visible below the size shortcuts on an upright phone. The regular
     /// panel and Trackpad & Keyboard keep their shorter sheet.
     private var sessionSheetDetent: PresentationDetent {
-        model.isDisplaySizeAvailable ? .height(494) : .fraction(0.56)
+        model.isDisplaySizeAvailable ? .height(564) : .fraction(0.56)
     }
 
     /// Whether the window is upright on an iPhone right now, from UIKit's live traits. The sheet's
