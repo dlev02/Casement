@@ -158,14 +158,14 @@ nonisolated protocol InputSink: AnyObject, Sendable {
     func handle(_ event: ScrollEvent)
     func handle(_ event: KeyEvent)
     func typeText(_ text: String)
-    func pressPaste()
+    @MainActor func pressPaste()
     func releaseAll()
 }
 
 extension InputSink {
     /// Capture takes whole refreshes. At 90 fps on a 120 Hz display, 90 steps would
     /// alternate between one and two steps per picture.
-    func configureGlide(displayRefresh: Double, fpsCap: Int) {
+    nonisolated func configureGlide(displayRefresh: Double, fpsCap: Int) {
         setGlideRate(fpsCap > 60 ? displayRefresh : 60)
     }
 }
@@ -179,7 +179,7 @@ nonisolated protocol HostClipboard: AnyObject, Sendable {
     /// Applies the device's clipboard; returns once the pasteboard holds it.
     @discardableResult func apply(_ payload: ClipboardPayload) async -> Bool
     /// Pastes long text through the pasteboard and puts the old contents back afterwards.
-    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async
+    func paste(_ text: String, pressPaste: @escaping @MainActor @Sendable () -> Void) async
 }
 
 /// The computer's sound.

@@ -197,7 +197,7 @@ nonisolated final class ClipboardBridge: @unchecked Sendable {
     /// and puts back what was there `pasteRestoreDelay` later. Typing long text drops keys in
     /// Chromium and Electron apps; a paste arrives whole. Neither write is sent to the client,
     /// pastes in a row keep the original clipboard, and a copy made in between wins.
-    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async {
+    func paste(_ text: String, pressPaste: @escaping @MainActor @Sendable () -> Void) async {
         guard !stopped.withLock({ $0 }), await prepareWindowPaste?() != false else { return }
         if let windowHasFocus = self.windowHasFocus, await Self.checkWindowFocus(windowHasFocus) == false {
             return

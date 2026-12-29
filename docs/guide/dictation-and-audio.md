@@ -67,7 +67,10 @@ no host dictation engines and exposes no saved-password action.
   uses the Mac only when that list contains `macwhisper` (older hosts drop the session on unknown
   kinds). Text arrives as `textInput`; the host types up to 16 UTF-16 units and pastes anything
   longer (`ClipboardBridge.paste`: this-Mac-only, transient-marked, ⌘V, the old clipboard back
-  after 1.5 s unless something was copied meanwhile, never synced to the client). Never go back to
+  after 1.5 s unless something was copied meanwhile, never synced to the client).
+  For this paste the Mac resolves Command-V in the current keyboard layout (`PasteKey`).
+  A host-generated paste never arms the window copy watcher, even on Turkish F where V
+  is at the US C position. Other shortcuts still use their physical key codes. Never go back to
   typing long text: a burst of Unicode key events drops keys in Chromium and Electron apps (a
   98.7 s dictation lost letters mid-word; a 1,111-character burst kept only 32 in Chrome). Never log transcripts except `.private`.
   **Long recordings** (2026-12-12). `DictationRecording` starts a new clip at a quarter-second

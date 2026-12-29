@@ -993,7 +993,7 @@ private nonisolated final class RecordingClipboard: HostClipboard, @unchecked Se
     func stop() {}
     func currentPayload() -> ClipboardPayload { ClipboardPayload() }
     func apply(_ payload: ClipboardPayload) async -> Bool { true }
-    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async { pressPaste() }
+    func paste(_ text: String, pressPaste: @escaping @MainActor @Sendable () -> Void) async { await pressPaste() }
 }
 
 extension HostSessionTests {
