@@ -25,6 +25,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     /// or frame from a discarded cached-snapshot attempt can never affect the retry stream.
     private var activeStreamToken: SCStream?
     private let displayID: CGDirectDisplayID
+    private let displayRefresh: Double?
     /// Fixed at construction. A window stream never constructs a display filter, including
     /// during Curtain changes or when taking a still.
     private let window: SCWindow?
@@ -52,9 +53,10 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
     /// Strictly non-decreasing capture timestamp on `sampleQueue` (nanoseconds, same basis as `MonotonicClock.nanos()`).
     private var lastDisplayNanos: UInt64 = 0
 
-    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, showsCursor: Bool = true,
+    init(displayID: CGDirectDisplayID, pixelWidth: Int, pixelHeight: Int, fps: Int, displayRefresh: Double? = nil, showsCursor: Bool = true,
          excludingBundleIDs: [String] = [], window: SCWindow? = nil, initialContent: InitialContent? = nil) {
         self.displayID = displayID
+        self.displayRefresh = displayRefresh
         self.window = window
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
@@ -335,7 +337,7 @@ nonisolated final class ScreenCapture: NSObject, FrameSource, SCStreamOutput, SC
         let config = SCStreamConfiguration()
         config.width = pixelWidth
         config.height = pixelHeight
-        config.minimumFrameInterval = CaptureRate.minimumInterval(fps: settings.fps)
+        config.minimumFrameInterval = CaptureRate.minimumInterval(fps: settings.fps, displayRefresh: displayRefresh)
         // A surface must come back within interval × (depth − 1): 52 ms at 120 fps with 8, while
         // the pacer holds the latest frame and the encoder one more.
         config.queueDepth = 8

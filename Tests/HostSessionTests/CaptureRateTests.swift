@@ -8,7 +8,7 @@ struct CaptureRateTests {
     /// Frames a second captured from a display that changes at every refresh, each one up to 4 % of a
     /// refresh early or late.
     private func captured(fps: Int, refresh: Double) -> Double {
-        let interval = CMTimeGetSeconds(CaptureRate.minimumInterval(fps: fps)), refreshes = 1_200
+        let interval = CMTimeGetSeconds(CaptureRate.minimumInterval(fps: fps, displayRefresh: refresh)), refreshes = 1_200
         var last = -Double.infinity, count = 0
         for tick in 0 ..< refreshes {
             let uneven = (Double(tick) * 0.618).truncatingRemainder(dividingBy: 1) * 2 - 1 // the same every run
@@ -25,8 +25,8 @@ struct CaptureRateTests {
     }
 
     /// The slack is small enough that common faster displays don't take a stream over its rate.
-    @Test(arguments: [144.0, 165, 240])
-    func aFasterDisplayStaysWithinTheStreamsRate(_ refresh: Double) {
-        #expect(captured(fps: 120, refresh: refresh) <= 120)
+    @Test(arguments: [(120, 144.0), (120, 165), (120, 240), (90, 96), (90, 100), (30, 165), (30, 240)])
+    func aFasterDisplayStaysWithinTheStreamsRate(_ fps: Int, _ refresh: Double) {
+        #expect(captured(fps: fps, refresh: refresh) <= Double(fps))
     }
 }

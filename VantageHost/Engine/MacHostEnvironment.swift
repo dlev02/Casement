@@ -215,7 +215,7 @@ nonisolated final class MacScreen: HostScreen, Sendable {
         if excludingClientOnThisComputer { excluded = AudioCapture.clientBundleIDs }
         #endif
         return ScreenCapture(displayID: display.id, pixelWidth: display.pixelWidth, pixelHeight: display.pixelHeight, fps: fps,
-                             excludingBundleIDs: excluded, initialContent: initialContent)
+                             displayRefresh: display.refreshRate, excludingBundleIDs: excluded, initialContent: initialContent)
     }
 
     func restoreDisplays() async {

@@ -9,7 +9,7 @@ import VantageCore
 /// (2)…, end (3), with decaying deltas (docs/research/input.md A.4). Posting momentum `began` and
 /// never `end`, as the host used to, left apps mid-momentum, and Safari (which doesn't invent its
 /// own) stopped dead. This decays the velocity like `UIScrollView`'s normal deceleration (0.998
-/// per millisecond), one frame every 1/60 s, in whole pixels with the fraction carried, and ends
+/// per millisecond), at least 60 steps a second, in whole pixels with the fraction carried, and ends
 /// with a zero-delta `end` once the speed drops under `stopSpeed` or after `maximumDuration`.
 /// At a higher rate it goes the same path in the same time, in smaller steps.
 ///
