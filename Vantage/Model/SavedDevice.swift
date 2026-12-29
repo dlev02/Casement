@@ -203,7 +203,7 @@ struct SavedDevice: Codable, Identifiable, Hashable, Sendable {
 
     /// Display Size as its place on the slider (`DisplaySize.position`), Default until chosen.
     var displaySizePosition: Double {
-        get { displaySizeBetween ?? (displaySize ?? .standard).position }
+        get { displaySizeBetween.map { DisplaySize.stop(nearest: $0) } ?? (displaySize ?? .standard).position }
         set {
             let nearest = DisplaySize(position: newValue.rounded()) ?? .standard
             displaySize = nearest == .standard ? nil : nearest
@@ -341,9 +341,22 @@ nonisolated enum DisplaySize: String, Codable, CaseIterable, Identifiable, Senda
     /// with the scale brought along to keep the pixels.
     static func applied(at position: Double, to viewport: Viewport, on host: HostPlatform?, panelNativeScale: Double? = nil) -> Viewport {
         func named(_ size: DisplaySize) -> Viewport { size.applied(to: viewport, on: host, panelNativeScale: panelNativeScale) }
+        guard viewport.widthPoints > 0, viewport.heightPoints > 0 else { return viewport }
         let position = position.clamped(-1, 1)
         if let size = DisplaySize(position: position) { return named(size) }
-        let (fewer, more, part) = position < 0 ? (named(.larger), named(.standard), position + 1) : (named(.standard), named(.moreSpace), position)
+        // A small iPad window can put several stops below the Mac's 560-point floor.
+        // Spread the intermediate stops over the space the virtual display can actually use.
+        func endpoint(_ size: DisplaySize) -> Viewport {
+            let view = named(size)
+            guard host == .macOS else { return view }
+            let floor = phoneFloor / min(view.widthPoints, view.heightPoints)
+            let cap = 2560 / max(view.widthPoints, view.heightPoints)
+            let factor = min(cap, max(1, floor))
+            return Viewport(widthPoints: view.widthPoints * factor, heightPoints: view.heightPoints * factor,
+                            scale: view.scale / factor)
+        }
+        let (fewer, more, part) = position < 0 ? (endpoint(.larger), endpoint(.standard), position + 1)
+                                              : (endpoint(.standard), endpoint(.moreSpace), position)
         let width = even(fewer.widthPoints + (more.widthPoints - fewer.widthPoints) * part)
         return Viewport(widthPoints: width, heightPoints: even(fewer.heightPoints + (more.heightPoints - fewer.heightPoints) * part),
                         scale: fewer.scale * fewer.widthPoints / width)

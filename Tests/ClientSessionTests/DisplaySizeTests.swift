@@ -71,6 +71,7 @@ struct DisplaySizeTests {
             (Viewport(widthPoints: 1210, heightPoints: 834, scale: 2), 2), (Viewport(widthPoints: 1600, heightPoints: 1200, scale: 2), 1.72),
             (Viewport(widthPoints: 402, heightPoints: 778, scale: 3), 3), (Viewport(widthPoints: 788, heightPoints: 371, scale: 3), 3),
             (Viewport(widthPoints: 1920, heightPoints: 1080, scale: 1), nil),
+            (Viewport(widthPoints: 900, heightPoints: 600, scale: 2), 2),
         ]
         for (device, native) in devices {
             let asked = Self.stops.map { DisplaySize.applied(at: $0, to: device, on: host, panelNativeScale: native) }
