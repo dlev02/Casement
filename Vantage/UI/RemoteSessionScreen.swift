@@ -797,8 +797,8 @@ struct RemoteSessionLayout: View {
                                     set: { if !$0 && Self.windowUsesPanelSheet { model.isShowingSessionPanel = false } })) {
             sessionPanel(floats: false)
                 .preferredColorScheme(isOnDeck ? .dark : nil)
-                .presentationDetents([.fraction(Self.sessionSheetFraction), .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(Self.sessionSheetFraction)))
+                .presentationDetents([sessionSheetDetent, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: sessionSheetDetent))
                 .presentationContentInteraction(.scrolls)
                 .presentationDragIndicator(.visible)
         }
@@ -1428,7 +1428,11 @@ struct RemoteSessionLayout: View {
         horizontalSizeClass == .compact && verticalSizeClass == .regular && tabletop == nil
     }
 
-    private static let sessionSheetFraction: CGFloat = 0.56
+    /// Keep the slider clear of the bottom edge on an upright phone. The regular
+    /// panel and Trackpad & Keyboard keep their shorter sheet.
+    private var sessionSheetDetent: PresentationDetent {
+        model.isDisplaySizeAvailable ? .height(494) : .fraction(0.56)
+    }
 
     /// Whether the window is upright on an iPhone right now, from UIKit's live traits. The sheet's
     /// dismissal during a turn to sideways arrives before SwiftUI's size classes change, so the
