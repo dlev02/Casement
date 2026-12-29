@@ -6,7 +6,7 @@ import VantageCore
 /// Vantage Host types with CGEvent, which macOS drops while a password field, an authentication
 /// dialog, or the lock screen holds Secure Event Input. Apple's screensharingd is exempt, so for
 /// those moments the iPad signs in to it directly over Tailscale (port 5900) with the saved account
-/// name and password, sends the keystrokes, and disconnects. It works even when Vantage Host isn't
+/// name and password and sends the keystrokes. It works even when Vantage Host isn't
 /// running, as long as Screen Sharing or Remote Management is on for that account.
 enum ScreenSharingPassword {
     /// `atLockScreen`: the Mac reports its lock screen, so the password field is woken and
@@ -14,13 +14,15 @@ enum ScreenSharingPassword {
     /// `pressReturn`: lock screens always submit; password fields and Keychain dialogs follow
     /// `TypePasswordSettings.pressesReturn`.
     static func type(for device: SavedDevice, atLockScreen: Bool, pressReturn: Bool = true,
+                     onLockScreenReturn: (@Sendable (ScreenSharingTyper.IdleConnection) async -> Void)? = nil,
                      stillValid: @escaping @Sendable () async -> Bool) async throws {
         try Task.checkCancellation()
         guard let password = DeviceSecrets.password(for: device),
               let username = DeviceSecrets.username(for: device)
         else { throw ScreenSharingTyper.TypeError.authenticationFailed("missing credentials") }
         try await ScreenSharingTyper.type(password, pressReturn: pressReturn, host: device.host,
-                                          username: username, password: password, wakeLockScreen: atLockScreen, stillValid: stillValid)
+                                          username: username, password: password, wakeLockScreen: atLockScreen,
+                                          onLockScreenReturn: onLockScreenReturn, stillValid: stillValid)
     }
 
     /// Only a Mac with both credentials can log in through Screen Sharing.

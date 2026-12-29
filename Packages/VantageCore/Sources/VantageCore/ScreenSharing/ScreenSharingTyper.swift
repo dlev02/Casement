@@ -9,8 +9,8 @@ import Network
 /// Input), but screensharingd is part of the OS and can — that's how Screens types a Mac password.
 /// This client does the bare minimum: RFB 3.889 handshake, Apple Remote Desktop authentication
 /// (security type 30, Diffie-Hellman → MD5 → AES-128-ECB credentials), ClientInit, KeyEvents,
-/// then disconnects. It never requests framebuffer updates. It needs Screen Sharing (or Remote
-/// Management) turned on for the Mac account whose username and password it's given.
+/// then disconnects or stays idle after a lock-screen Return. It never requests framebuffer
+/// updates. Screen Sharing (or Remote Management) must be on for the supplied Mac account.
 public enum ScreenSharingTyper {
     public static let defaultPort: UInt16 = 5900
 
@@ -23,7 +23,15 @@ public enum ScreenSharingTyper {
         case timedOut
     }
 
-    /// Connects, authenticates, types `text` (plus Return if asked), and disconnects.
+    /// Only the transport survives submission. Its owner can drop it but cannot send more keys.
+    public final class IdleConnection: Sendable {
+        private let connection: RFBConnection
+        fileprivate init(_ connection: RFBConnection) { self.connection = connection }
+        deinit { connection.close() }
+    }
+
+    /// Connects, authenticates, types `text` (plus Return if asked), and disconnects unless
+    /// the foreground session takes ownership of a submitted lock-screen connection.
     ///
     /// `wakeLockScreen` is for the lock screen and the login window: a Shift tap first wakes the
     /// password field (the first key at a sleeping lock screen only brings the field up), then
@@ -32,15 +40,17 @@ public enum ScreenSharingTyper {
     public static func type(_ text: String, pressReturn: Bool, host: String, port: UInt16 = defaultPort,
                             username: String, password: String, wakeLockScreen: Bool = false,
                             timeout: Duration = .seconds(12),
+                            onLockScreenReturn: (@Sendable (IdleConnection) async -> Void)? = nil,
                             stillValid: @escaping @Sendable () async -> Bool = { true }) async throws {
         let steps = plan(for: text, pressReturn: pressReturn, wakeLockScreen: wakeLockScreen)
         let session = RFBConnection(host: host, port: port)
-        defer { session.close() }
+        var transferred = false
+        defer { if !transferred { session.close() } }
         // Closing the socket fails any read still waiting on it.
-        let expired = OnceFlag()
+        let finished = OnceFlag()
         let watchdog = Task {
             try await Task.sleep(for: timeout)
-            if expired.claim() { session.close() }
+            if finished.claim() { session.close() }
         }
         defer { watchdog.cancel() }
         let clock = ContinuousClock()
@@ -58,29 +68,40 @@ public enum ScreenSharingTyper {
                 try await session.handshakeAndAuthenticate(username: username, password: password)
                 timings.append("signed in \((clock.now - started).milliseconds) ms")
                 stage = "typing"
-                for step in steps {
+                for (index, step) in steps.enumerated() {
                     switch step {
                     case .keys(let events):
                         // Authentication and the cold server's warm-up can outlast a prompt.
                         // No key (including Return) is valid for a different input target.
                         guard await stillValid() else { throw CancellationError() }
                         try Task.checkCancellation()
-                        try await session.send(Data(events.flatMap(\.bytes)))
+                        let data = Data(events.flatMap(\.bytes))
+                        // Only the explicit final Return, never a newline inside the password.
+                        // Claim the socket in the write completion, before the task resumes:
+                        // the unlock notification can cancel typing immediately after Return.
+                        if wakeLockScreen, pressReturn, let onLockScreenReturn,
+                           index == steps.count - 2, events == tap(returnKeysym) {
+                            try await session.send(data, finish: finished)
+                            transferred = true
+                            await onLockScreenReturn(IdleConnection(session))
+                            return // no closing pause or further input on an idle socket
+                        }
+                        try await session.send(data)
                     case .pause(let pause): try await Task.sleep(for: pause)
                     }
                 }
             } onCancel: {
-                session.close()
+                if finished.claim() { session.close() }
             }
             timings.append("typed \((clock.now - started).milliseconds) ms")
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             // The watchdog got there first: the error is only the socket it closed.
-            let failure: any Error = expired.claim() ? error : TypeError.timedOut
+            let failure: any Error = finished.claim() ? error : TypeError.timedOut
             log.warning("Screen Sharing at \(host, privacy: .private(mask: .hash)) failed while \(stage, privacy: .public) after \((clock.now - started).milliseconds) ms: \(failure)")
             throw failure
         }
-        _ = expired.claim()
+        _ = finished.claim()
         log.info("Screen Sharing at \(host, privacy: .private(mask: .hash)): \(timings.joined(separator: ", "), privacy: .public); lock screen wake \(wakeLockScreen)")
     }
 
@@ -263,10 +284,11 @@ private final class RFBConnection: @unchecked Sendable {
 
     func close() { connection.cancel() }
 
-    func send(_ data: Data) async throws {
+    func send(_ data: Data, finish: OnceFlag? = nil) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: ScreenSharingTyper.TypeError.unreachable(error.localizedDescription)) }
+                else if let finish, !finish.claim() { continuation.resume(throwing: ScreenSharingTyper.TypeError.timedOut) }
                 else { continuation.resume() }
             })
         }

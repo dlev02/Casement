@@ -361,6 +361,8 @@ final class ScreenSessionModel {
     private var feedbackTask: Task<Void, Never>?
     private var heldTicks = 0
     private var screenSharingTask: Task<Void, Never>?
+    @ObservationIgnored private var idleUnlock: ScreenSharingTyper.IdleConnection?
+    @ObservationIgnored private var unlockDeadline: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var autoUnlockTask: Task<Void, Never>?
     private var dictationReturnTask: Task<Void, Never>?
@@ -660,6 +662,7 @@ final class ScreenSessionModel {
         isPiPStreamPaused = false
         pictureInPicture.invalidate()
         viewportDebounce?.cancel()
+        releaseUnlock()
         cancelPasswordEntry()
         autoUnlockTask?.cancel()
         autoUnlockTask = nil
@@ -1769,15 +1772,59 @@ final class ScreenSessionModel {
         return nil
     }
 
+    // Unlock changes the input target. It must still cancel typing, but closing Screen Sharing
+    // with it can make macOS restore the lock. Bind the idle socket to the session instead.
+    private nonisolated struct UnlockScope: Sendable, Equatable {
+        let revision: UInt64
+        let foreground: UInt64
+        let key: Data?
+    }
+
+    @ObservationIgnored private var foregroundRevision: UInt64 = 0
+
+    private var unlockScope: UnlockScope? {
+        guard phase == .running, isConnected, !isInBackground, !session.isHeldInBackground,
+              !isAppLockedProvider(), session.goingAway == nil, !host.isWindows,
+              let saved = store.savedDevice(device.id), saved.host == device.host, saved.port == device.port,
+              saved.hostPublicKey == nil || saved.hostPublicKey == session.hostPublicKey else { return nil }
+        return UnlockScope(revision: session.unlockRevision, foreground: foregroundRevision, key: saved.hostPublicKey)
+    }
+
+    private func holdUnlock(_ connection: ScreenSharingTyper.IdleConnection, in scope: UnlockScope) {
+        guard scope == unlockScope else { return }
+        releaseUnlock()
+        idleUnlock = connection
+        // Independent of the typing task and its cancellation on focus changes.
+        unlockDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3.5)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if session.hostStatus?.isScreenLocked != false { releaseUnlock() }
+        }
+    }
+
+    private func releaseUnlock() {
+        unlockDeadline?.cancel()
+        unlockDeadline = nil
+        idleUnlock = nil
+    }
+
     /// Keep the same secure prompt selected from approval through the last keystroke.
     private func typeThroughScreenSharing(at target: PasswordTarget, pressReturnOverride: Bool? = nil) {
         stickyModifiers = []
         screenSharingTyping = .typing
         let atLockScreen = target.focus == .lockScreen
         let pressReturn = pressReturnOverride ?? (atLockScreen || TypePasswordSettings.pressesReturn)
+        let onReturn: (@Sendable (ScreenSharingTyper.IdleConnection) async -> Void)?
+        if atLockScreen, pressReturn, let scope = unlockScope {
+            releaseUnlock()
+            onReturn = { [weak self] connection in await self?.holdUnlock(connection, in: scope) }
+        } else {
+            onReturn = nil
+        }
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn) { [weak self] in
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn,
+                                                     onLockScreenReturn: onReturn) { [weak self] in
                     await self?.canContinueTyping(at: target) == true
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -3098,6 +3145,7 @@ final class ScreenSessionModel {
                 model.pastePermissionNote.clear()
             }
         }
+        watch({ $0.unlockScope }) { model, _ in model.releaseUnlock() }
         watch({ $0.passwordTarget }) { model, latest in
             if let target = model.activeTarget, latest != target { model.cancelPasswordEntry() }
         }
@@ -3335,6 +3383,8 @@ final class ScreenSessionModel {
 
     /// The app is leaving the screen: note the clipboard, to offer what's copied meanwhile.
     private func noteLeaving() {
+        foregroundRevision &+= 1
+        releaseUnlock()
         cancelPasswordEntry()
         endSelectText(returningToSession: false)
         sentDictation = nil

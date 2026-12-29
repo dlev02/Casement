@@ -564,9 +564,9 @@ the grant and target after any Accessibility call that can block.
   window in `screensharingd` (`HandleKeyEventMessage`) that drops every key-down (`ignore key
   event`), and a lock screen loses keys sent faster than it takes them, so an unlock used to fail
   its first try whenever `screensharingd` cold-started. Now the run waits 2200 ms after
-  ServerInit, sends one character per write 20 ms apart, waits 40 ms before Return and 350 ms
-  before closing. At the lock screen and the login window (`wakeLockScreen`: the Mac reports
-  `isScreenLocked`, and every Log In) it first taps Shift and waits 250 ms for the password field,
+  ServerInit, sends one character per write 20 ms apart and waits 40 ms before Return. Normally
+  it closes the socket after a final 350 ms for the last keys to land. At the lock screen and the
+  login window (`wakeLockScreen`, for `isScreenLocked` and every Log In) it first taps Shift and waits 250 ms for the password field,
   then ⌘A and Backspace and 80 ms, clearing what an earlier try left. Never in a field or dialog
   in the session, and never Escape. screensharingd reads **Super_L (0xFFEB) as Command** and
   Meta_L (0xFFE7) as Option; if ⌘ didn't take, the stray "a" is what the Backspace deletes. Every
@@ -574,6 +574,16 @@ the grant and target after any Accessibility call that can block.
   in and typing took, or the stage it failed at; never the password or its length. The live handshake test is opt-in:
   `VANTAGE_LIVE_SCREEN_SHARING=1 xcrun swift test --package-path Packages/VantageCore` (a bogus
   account, expects a clean rejection). A real sign-in still needs a device check.
+- **After unlocking a Mac during a session** ([#121](https://github.com/dlev02/Casement/issues/121)).
+  Screen Sharing can restore the original lock state on disconnect. The report saw a successful unlock
+  followed 72 ms later by a lock request from ScreensharingAgent while Casement stayed connected.
+  The final Return write claims the connection before resuming the typing task. This skips the
+  closing pause so a change of input target can still cancel typing immediately without closing
+  the connection. Only the same foreground session can hold it, with no further keys or requests
+  for screen images. Release it if the host hasn't confirmed unlock within 3.5 seconds, the Mac
+  locks again, the app locks or backgrounds, or the session ends or changes. Password dialogs,
+  credential checks, the Watch relay and Log In after restart keep the short-lived path.
+  Never retry a password on relock or change the Mac's lock restoration preference.
 - **Virtual HID** (Casement Host for Mac, `VirtualHIDInput`, 2026-11-29): when the host is signed
   with `com.apple.developer.hid.virtual.device` and a profile that grants it (releases made with
   `--hid-profile`, see [releases.md](releases.md)), each screen or Trackpad & Keyboard session's
