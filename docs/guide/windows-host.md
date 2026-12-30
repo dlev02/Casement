@@ -191,7 +191,8 @@ not on `PATH`: `export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$PATH DOTNET
   sink in `MomentumInputSink`, which plays `ScrollMomentum` (the Mac's numbers: 1/60 s frames,
   0.998 per ms, ≥ 60 pt/s to start, ends under 10 pt/s or at 3 s) as momentum scrolls through the
   translator's wheel conversion, ticking on the session's `TimeProvider` and the lane's queue (frames due by
-  the clock, so Windows' 15.6 ms timer doesn't slow it). The next scroll, a button press,
+  the clock, so Windows' 15.6 ms timer doesn't slow it). A Mac can take more than 60 steps a second; a
+  PC doesn't, because that timer would send them in pairs. The next scroll, a button press,
   `releaseAll` and teardown end it. The synthetic host's input log shows the frames (`momentum`).
   Tests: `ScrollMomentumTests`, `HostListenerTests.FlickGlidesUntilTheSessionEnds`.
 - **Search closes on the second tap** (2026-11-30): Win S opens Windows Search but doesn't close it

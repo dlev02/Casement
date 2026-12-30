@@ -40,8 +40,13 @@ the grant and target after any Accessibility call that can block.
   (continuous vs discrete) — never put `allowedScrollTypesMask` back on the movement pan, it turns
   scrolling into pointer motion. A flick's momentum is the host's job (`ScrollMomentum`): the
   iPad ends a scroll with `ended` + momentum `began` + velocity; the host posts `ended` alone, then
-  momentum began/continue/end frames at 60 Hz decaying 0.998 per ms (UIScrollView's rate) in whole
-  pixels; it needs ≥ 60 pt/s, stops under 10 pt/s or after 3 s, and the next scroll, a click or
+  momentum began/continue/end frames decaying 0.998 per ms (UIScrollView's rate) in whole pixels,
+  one for each refresh of the display when the device asks for more than 60 fps (also in Sharp Text,
+  which sends at most 60) or there is no stream (an input-only session), and 60 a second otherwise
+  (`InputSink.setGlideRate`). Not the stream's own rate: capture takes whole refreshes, so 90 steps a
+  second on a 120 Hz display would move one picture by one step and the next by two. More steps are
+  smaller, but the path and the time stay those of 60.
+  It needs ≥ 60 pt/s, stops under 10 pt/s or after 3 s, and the next scroll, a click or
   `releaseAll` ends it (`ScrollMomentumTests`). **Natural Scrolling** stays one per-computer toggle, the
   only inversion the client applies (`SavedDevice.naturalScroll`), but until the person changes it in
   Edit Computer (`naturalScrollChosen`) each connection copies the computer's own setting: a Mac

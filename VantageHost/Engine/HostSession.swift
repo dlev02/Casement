@@ -468,6 +468,7 @@ actor HostSession {
             if let makeInputSink = env.makeInputSink {
                 let sink = makeInputSink(.zero, isLoopbackPeer)
                 sink.followPointer()
+                sink.setGlideRate(env.mainDisplayRefreshRate())
                 injector = sink
             }
             startClipboard()
@@ -1040,6 +1041,9 @@ actor HostSession {
             capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer,
                                              holder: ObjectIdentifier(self))
         }
+        // In step with the display, not the stream: capture takes whole refreshes (every second one for
+        // Vision Pro's 90 fps from a 120 Hz display), so each picture has then moved evenly.
+        injector?.setGlideRate(fpsCap > 60 ? chosen.refreshRate : 60)
 
         let captureID = ObjectIdentifier(capture)
         // Known as the current capture before it starts, so a stop that fires while it's starting

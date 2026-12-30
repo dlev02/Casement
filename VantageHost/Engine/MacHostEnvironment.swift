@@ -31,7 +31,9 @@ nonisolated enum MacHostEnvironment {
                         dictation: MacDictation(), peers: TailscalePeers(),
                         fileDestination: fileDestination, resumeFolder: { ResumeFolders.shared.folder(for: $0) },
                         captureFailsFor: captureFailsFor, clock: SystemHostClock(),
-                        naturalScroll: { naturalScrollSetting }, apps: MacApps(), windows: MacWindowAssist(),
+                        naturalScroll: { naturalScrollSetting },
+                        mainDisplayRefreshRate: { DisplayEnumerator.refreshRate(of: CGMainDisplayID()) },
+                        apps: MacApps(), windows: MacWindowAssist(),
                         makeWindowSession: { MacWindowSession() },
                         openSiri: { Task { @MainActor in openSiri() } },
                         liveMic: VirtualMicOutput.shared)
