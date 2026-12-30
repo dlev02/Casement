@@ -415,7 +415,7 @@ struct SessionPanel: View {
             sectionTitle("Display")
             let fit = model.fitDisplayToggle
             Toggle(isOn: Binding(get: { fit.isOn }, set: { _ in withAnimation(motion) { fit.onToggle() } })) {
-                Label(model.fitDisplayLabel, systemImage: "aspectratio")
+                Text(model.fitDisplayLabel)
             }
             .disabled(!fit.isAvailable)
             .accessibilityHint(fit.unavailableReason ?? "")
@@ -436,7 +436,7 @@ struct SessionPanel: View {
             // App Mode always fills, so there's nothing to choose there.
             if apps.isFillAvailable, !model.isAppModeActive {
                 Toggle(isOn: Binding(get: { apps.fillsWindows }, set: { _ in apps.onToggleFill() })) {
-                    Label("Fill Windows", systemImage: "macwindow")
+                    Text("Fill Windows")
                 }
                 .accessibilityIdentifier("session.menu.fillWindows")
             }
@@ -488,7 +488,8 @@ struct SessionPanel: View {
                             .font(.subheadline.weight(selected ? .bold : .regular))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: stacked ? .leading : .center)
+                            .frame(maxWidth: .infinity, minHeight: 44,
+                                   alignment: stacked ? .leading : displaySizeAlignment(size))
                             .contentShape(.rect)
                             .hoverEffect(.highlight)
                     }
@@ -500,6 +501,14 @@ struct SessionPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.panel.displaySize")
+    }
+
+    private func displaySizeAlignment(_ size: DisplaySize) -> Alignment {
+        switch size {
+        case .larger: .leading
+        case .standard: .center
+        case .moreSpace: .trailing
+        }
     }
 
     /// The three sizes at its ends and in the middle, and the ones between them.
@@ -523,8 +532,6 @@ struct SessionPanel: View {
             }
         }
         .accessibilityIdentifier("session.panel.displaySize.slider")
-        // Align the end stops with the centers of the outer shortcuts.
-        .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 36)
     }
 
     /// The size's name, or its points between two names.
