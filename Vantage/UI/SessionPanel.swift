@@ -68,7 +68,7 @@ struct SessionPanel: View {
             }
         }
         // Soften bright window edges behind both the floating glass and the phone sheet.
-        .background(Color(uiColor: .systemBackground).opacity(0.22))
+        .background(Color(uiColor: .systemBackground).opacity(0.35))
         .modifier(PanelGlass(floats: floats))
         .haptic(trigger: switched) { _, tap in tap.latched ? .switchedOn : .switchedOff }
         .haptic(.changeApplied, trigger: model.quality)
