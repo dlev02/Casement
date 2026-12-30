@@ -781,7 +781,11 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   Vision Pro), 60 in Low Power Mode or when the device is hot, and asks again when either changes
   (the host restarts the stream). `StreamRefreshHint` keeps a ProMotion panel at the stream's
   rate with a display link while frames arrive (a sample-buffer layer alone doesn't ask for
-  120) and lets it slow down half a second after they stop. A whole-screen HEVC stream above 60 fps on Apple silicon leaves the
+  120) and lets it slow down half a second after they stop. The Mac's capture leaves nine tenths of a
+  frame between two (`CaptureRate.minimumInterval`): told to leave a whole one, ScreenCaptureKit gave
+  108 fps of 120 on an M3 Ultra, most likely because it leaves out each refresh that comes a moment
+  early. It never gives more than one frame a refresh. On Windows `WgcCaptureStream` lets a frame
+  come 2 ms early. A whole-screen HEVC stream above 60 fps on Apple silicon leaves the
   encoder's real-time mode (`VideoEncoder.Configuration.encodesAtFullSpeed`), which gave 91 fps
   at 2752 × 2064 on an M3 Ultra against 120 without it. It goes by what the device asked for, so
   Sharp Text leaves that mode too, though it still sends at most 60. The starting bitrate is the 60 fps
