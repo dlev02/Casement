@@ -41,12 +41,13 @@ protocol ScreenSessionStore: AnyObject {
     func setUseVirtualDisplay(_ on: Bool, for id: UUID)
     func setQuality(_ preset: QualityPreset, for id: UUID)
     func setFillWindows(_ on: Bool, for id: UUID)
-    func setDisplaySize(_ size: DisplaySize, for id: UUID)
+    /// `position` is the place on the slider (`DisplaySize.position`).
+    func setDisplaySize(_ position: Double, for id: UUID)
 }
 
 extension ScreenSessionStore {
     func setFillWindows(_ on: Bool, for id: UUID) {}
-    func setDisplaySize(_ size: DisplaySize, for id: UUID) {}
+    func setDisplaySize(_ position: Double, for id: UUID) {}
     func recordModel(_ model: String, for id: UUID) {}
     func replaceHostKey(_ key: Data, for id: UUID) {}
     func markLeft(_ id: UUID) {}
@@ -360,6 +361,8 @@ final class ScreenSessionModel {
     private var feedbackTask: Task<Void, Never>?
     private var heldTicks = 0
     private var screenSharingTask: Task<Void, Never>?
+    @ObservationIgnored private var idleUnlock: ScreenSharingTyper.IdleConnection?
+    @ObservationIgnored private var unlockDeadline: Task<Void, Never>?
     private var confirmationTask: Task<Void, Never>?
     private var autoUnlockTask: Task<Void, Never>?
     private var dictationReturnTask: Task<Void, Never>?
@@ -659,6 +662,7 @@ final class ScreenSessionModel {
         isPiPStreamPaused = false
         pictureInPicture.invalidate()
         viewportDebounce?.cancel()
+        releaseUnlock()
         cancelPasswordEntry()
         autoUnlockTask?.cancel()
         autoUnlockTask = nil
@@ -1071,15 +1075,36 @@ final class ScreenSessionModel {
         }
     }
 
-    /// This computer's Display Size (Default until chosen).
-    var displaySize: DisplaySize { savedDevice.displaySize ?? .standard }
+    /// Where Display Size is on its slider (`DisplaySize.position`): under the finger while one moves
+    /// it, else as saved for this computer.
+    var displaySizePosition: Double { draggedDisplaySize ?? savedDevice.displaySizePosition }
+    private var draggedDisplaySize: Double?
+
+    /// A finger is on the Display Size slider. The computer is asked for the size once, when it lets
+    /// go: on a Mac each one can be a new virtual display.
+    var isDraggingDisplaySize = false {
+        didSet {
+            guard !isDraggingDisplaySize, let position = draggedDisplaySize else { return }
+            draggedDisplaySize = nil
+            setDisplaySize(position)
+        }
+    }
+
+    /// The Display Size slider moved: under a finger, or a stop at a time without one (VoiceOver),
+    /// when each stop counts at once.
+    func moveDisplaySize(to position: Double) {
+        let stop = DisplaySize.stop(nearest: position)
+        if isDraggingDisplaySize { draggedDisplaySize = stop } else { setDisplaySize(stop) }
+    }
 
     /// The viewport the computer is asked to fit: this device's, scaled by Display Size FIRST. In
     /// native App Mode, adds the cached physical Mac menu bar height afterwards so Display Size
     /// scaling never distorts the Mac's menu bar height.
-    var requestedViewport: Viewport {
+    var requestedViewport: Viewport { requestedViewport(atDisplaySize: savedDevice.displaySizePosition) }
+
+    private func requestedViewport(atDisplaySize position: Double) -> Viewport {
         if isWindowSession { return viewport }
-        var scaled = displaySize.applied(to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
+        var scaled = DisplaySize.applied(at: position, to: viewport, on: hostPlatform, panelNativeScale: panelNativeScale)
         if isAppModeActive {
             let menuBar = lastMeasuredMenuBarHeight ?? 30
             scaled.heightPoints += max(0, menuBar)
@@ -1090,15 +1115,19 @@ final class ScreenSessionModel {
     /// Display Size offers itself while the computer fits its display to this device.
     var isDisplaySizeAvailable: Bool { isConnected && isFittingDisplay && !isInputOnly }
 
-    /// Saved for this computer; the watcher asks the computer to refit.
-    func setDisplaySize(_ size: DisplaySize) {
-        store.setDisplaySize(size, for: device.id)
+    /// Saved for this computer, which is asked to refit.
+    func setDisplaySize(_ position: Double) {
+        store.setDisplaySize(position, for: device.id)
+        session.updateViewport(requestedViewport)
     }
 
-    /// The computer's display as fitted now, in points ("1336 × 700"), once it has answered.
+    /// The computer's display in points ("1336 × 700"): what it's asked for while the slider moves
+    /// and until it answers, else what it has.
     var fittedDisplaySize: CGSize? {
         guard isFittingDisplay, let display = session.activeConfig?.display else { return nil }
-        return CGSize(width: display.pointWidth, height: display.pointHeight)
+        guard draggedDisplaySize != nil || session.isRefitting else { return CGSize(width: display.pointWidth, height: display.pointHeight) }
+        let asked = requestedViewport(atDisplaySize: displaySizePosition)
+        return CGSize(width: asked.widthPoints, height: asked.heightPoints)
     }
 
     /// Wake/Retry, or a tap on the computer's screen while there's no live picture.
@@ -1309,6 +1338,9 @@ final class ScreenSessionModel {
                                      onSent: (() -> Void)?) -> Bool {
         if !payload.isEmpty {
             session.send(.clipboard(payload))
+            #if canImport(UIKit)
+            ClipboardHistory(device.id).noteSent(payload)
+            #endif
             if paste { pasteOnComputer() }
             onSent?()
         }
@@ -1740,15 +1772,59 @@ final class ScreenSessionModel {
         return nil
     }
 
+    // Unlock changes the input target. It must still cancel typing, but closing Screen Sharing
+    // with it can make macOS restore the lock. Bind the idle socket to the session instead.
+    private nonisolated struct UnlockScope: Sendable, Equatable {
+        let revision: UInt64
+        let foreground: UInt64
+        let key: Data?
+    }
+
+    @ObservationIgnored private var foregroundRevision: UInt64 = 0
+
+    private var unlockScope: UnlockScope? {
+        guard phase == .running, isConnected, !isInBackground, !session.isHeldInBackground,
+              !isAppLockedProvider(), session.goingAway == nil, !host.isWindows,
+              let saved = store.savedDevice(device.id), saved.host == device.host, saved.port == device.port,
+              saved.hostPublicKey == nil || saved.hostPublicKey == session.hostPublicKey else { return nil }
+        return UnlockScope(revision: session.unlockRevision, foreground: foregroundRevision, key: saved.hostPublicKey)
+    }
+
+    private func holdUnlock(_ connection: ScreenSharingTyper.IdleConnection, in scope: UnlockScope) {
+        guard scope == unlockScope else { return }
+        releaseUnlock()
+        idleUnlock = connection
+        // Independent of the typing task and its cancellation on focus changes.
+        unlockDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3.5)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if session.hostStatus?.isScreenLocked != false { releaseUnlock() }
+        }
+    }
+
+    private func releaseUnlock() {
+        unlockDeadline?.cancel()
+        unlockDeadline = nil
+        idleUnlock = nil
+    }
+
     /// Keep the same secure prompt selected from approval through the last keystroke.
     private func typeThroughScreenSharing(at target: PasswordTarget, pressReturnOverride: Bool? = nil) {
         stickyModifiers = []
         screenSharingTyping = .typing
         let atLockScreen = target.focus == .lockScreen
         let pressReturn = pressReturnOverride ?? (atLockScreen || TypePasswordSettings.pressesReturn)
+        let onReturn: (@Sendable (ScreenSharingTyper.IdleConnection) async -> Void)?
+        if atLockScreen, pressReturn, let scope = unlockScope {
+            releaseUnlock()
+            onReturn = { [weak self] connection in await self?.holdUnlock(connection, in: scope) }
+        } else {
+            onReturn = nil
+        }
         screenSharingTask = Task { [weak self, device = savedDevice] in
             do {
-                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn) { [weak self] in
+                try await ScreenSharingPassword.type(for: device, atLockScreen: atLockScreen, pressReturn: pressReturn,
+                                                     onLockScreenReturn: onReturn) { [weak self] in
                     await self?.canContinueTyping(at: target) == true
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -2914,7 +2990,11 @@ final class ScreenSessionModel {
         session.onVideoFastPath = { [video] message in video.consume(message) }
         session.onClipboard = { [weak self] payload in
             guard let self, !self.isWindowSession || self.clipboardUnavailableReason(.sendClipboard) == nil else { return }
+            #if canImport(UIKit)
+            ClipboardSync.apply(payload, from: self.device.id)
+            #else
             ClipboardSync.apply(payload)
+            #endif
         }
         session.onCursorShape = { [input] shape in input.setCursorShape(shape) }
         session.onCursor = { [input] position in input.setCursorVisible(position.isVisible) }
@@ -3065,6 +3145,7 @@ final class ScreenSessionModel {
                 model.pastePermissionNote.clear()
             }
         }
+        watch({ $0.unlockScope }) { model, _ in model.releaseUnlock() }
         watch({ $0.passwordTarget }) { model, latest in
             if let target = model.activeTarget, latest != target { model.cancelPasswordEntry() }
         }
@@ -3086,7 +3167,7 @@ final class ScreenSessionModel {
         watch({ $0.effectivePointerPreferences }) { model, prefs in model.input.preferences = prefs }
         watch({ $0.wantsFitDisplay }) { model, on in model.session.setFitDisplay(on) }
         watch({ $0.quality }) { model, quality in model.session.setQuality(quality) }
-        watch({ $0.displaySize }) { model, _ in
+        watch({ $0.savedDevice.displaySizePosition }) { model, _ in
             model.awaitingDisplaySize = model.isFittingDisplay
             model.session.updateViewport(model.requestedViewport)
         }
@@ -3302,6 +3383,8 @@ final class ScreenSessionModel {
 
     /// The app is leaving the screen: note the clipboard, to offer what's copied meanwhile.
     private func noteLeaving() {
+        foregroundRevision &+= 1
+        releaseUnlock()
         cancelPasswordEntry()
         endSelectText(returningToSession: false)
         sentDictation = nil

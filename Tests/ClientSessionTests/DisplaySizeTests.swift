@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import VantageCore
 @testable import VantageClientLogic
@@ -56,5 +57,65 @@ struct DisplaySizeTests {
         #expect(defaultOne == monitor)
         #expect(larger.widthPoints == 1536 && larger.heightPoints == 864)
         #expect(defaultOne.widthPoints > larger.widthPoints)
+    }
+
+    // MARK: Between the named sizes
+
+    private static let stops = stride(from: -DisplaySize.stepsPerSize, through: DisplaySize.stepsPerSize, by: 1).map { $0 / DisplaySize.stepsPerSize }
+
+    /// Every stop of the slider on devices whose named sizes are spaced differently: an iPad, one in
+    /// iPadOS More Space, an iPhone upright and sideways, a 1× monitor.
+    @Test(arguments: [HostPlatform.macOS, .windows])
+    func theSliderRunsFromLargerTextToMoreSpace(on host: HostPlatform) throws {
+        let devices: [(viewport: Viewport, native: Double?)] = [
+            (Viewport(widthPoints: 1210, heightPoints: 834, scale: 2), 2), (Viewport(widthPoints: 1600, heightPoints: 1200, scale: 2), 1.72),
+            (Viewport(widthPoints: 402, heightPoints: 778, scale: 3), 3), (Viewport(widthPoints: 788, heightPoints: 371, scale: 3), 3),
+            (Viewport(widthPoints: 1920, heightPoints: 1080, scale: 1), nil),
+            (Viewport(widthPoints: 900, heightPoints: 600, scale: 2), 2),
+        ]
+        for (device, native) in devices {
+            let asked = Self.stops.map { DisplaySize.applied(at: $0, to: device, on: host, panelNativeScale: native) }
+            for size in DisplaySize.allCases {
+                let index = try #require(Self.stops.firstIndex(of: size.position))
+                #expect(asked[index] == size.applied(to: device, on: host, panelNativeScale: native), "\(size) is a stop of its own")
+            }
+            for (fewer, more) in zip(asked, asked.dropFirst()) {
+                // A Mac keeps the display it has for a difference of 8 points or less.
+                #expect(max(more.widthPoints - fewer.widthPoints, more.heightPoints - fewer.heightPoints) > 8, "\(fewer) → \(more)")
+            }
+            let shape = device.widthPoints / device.heightPoints
+            for viewport in asked {
+                #expect(abs(viewport.widthPoints / viewport.heightPoints - shape) / shape < 0.004, "\(device) → \(viewport)")
+                // A PC's display is made from the pixels; a Mac's only from the points.
+                if host == .windows { #expect(abs(viewport.widthPoints * viewport.scale - device.widthPoints * device.scale) < 3) }
+            }
+        }
+    }
+
+    /// The iPad with the widest gap: a 13-inch in iPadOS More Space had nothing between 1376 and 2000.
+    @Test func theSliderFillsTheGapAboveDefault() {
+        let iPad = Viewport(widthPoints: 1600, heightPoints: 1200, scale: 2)
+        let widths = Self.stops.map { DisplaySize.applied(at: $0, to: iPad, on: .macOS, panelNativeScale: 1.72).widthPoints }
+        #expect(widths == [1280, 1300, 1318, 1338, 1356, 1376, 1500, 1626, 1750, 1876, 2000])
+    }
+
+    /// Earlier builds know three names for Display Size and can't read the list with anything else in
+    /// its place, so every stop is saved as the nearest name with the exact place beside it.
+    @Test @MainActor func earlierBuildsReadEverySavedSize() throws {
+        struct EarlierBuild: Decodable { var displaySize: DisplaySize? }
+        var device = SavedDevice(name: "Mac", host: "mac.example")
+        for stop in Self.stops {
+            device.displaySizePosition = stop
+            let saved = try JSONEncoder().encode([device])
+            #expect(try JSONDecoder().decode([SavedDevice].self, from: saved).map(\.displaySizePosition) == [stop])
+            let name = try #require(try JSONDecoder().decode([EarlierBuild].self, from: saved).first).displaySize ?? .standard
+            #expect(abs(name.position - stop) < 0.5, "\(stop) reads as \(name)")
+
+            // Saved again by that build, which drops what it doesn't know.
+            var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(device)) as? [String: Any])
+            object["displaySizeBetween"] = nil
+            let resaved = try JSONDecoder().decode(SavedDevice.self, from: JSONSerialization.data(withJSONObject: object))
+            #expect(resaved.displaySizePosition == name.position)
+        }
     }
 }

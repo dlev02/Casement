@@ -51,7 +51,9 @@ final class ClientSession {
     private let deviceName: String
     private let deviceModel: String
 
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        didSet { if oldValue == .connected, state != .connected { unlockRevision &+= 1 } }
+    }
     private(set) var pairingError: String?
     /// Why the last attempt didn't get through, in the terms a person can act on; nil once a
     /// session is up, and before the first attempt has ended.
@@ -152,7 +154,14 @@ final class ClientSession {
     var windowPaused: Bool { isWindowSession && hostStatus?.isWindowPaused == true }
     var mayControlWindow: Bool { !isWindowSession || activeConfig?.windowControl == true && !windowPaused }
     var mayResizeWindow: Bool { isWindowSession && !windowPaused && activeConfig?.windowResize == true }
-    private(set) var hostStatus: HostStatus?
+    /// An idle Screen Sharing connection cannot cross a reconnect or a new lock, even
+    /// if observation coalesces a quick unlock → lock → unlock into a single update.
+    private(set) var unlockRevision: UInt64 = 0
+    private(set) var hostStatus: HostStatus? {
+        didSet {
+            if oldValue?.isScreenLocked == false, hostStatus?.isScreenLocked == true { unlockRevision &+= 1 }
+        }
+    }
     /// A receipt for the current connection and input focus. Change it on the receive
     /// path so an observer coalescing two status updates cannot miss a dismissed prompt.
     private(set) var inputTargetRevision: UInt64 = 0
@@ -819,6 +828,8 @@ final class ClientSession {
     /// A fitted request went out before the first picture: frames before it don't count.
     var onFitRequested: ((String) -> Void)?
     private var fitRequestedViewport: Viewport?
+    /// A fitted display was asked for and the host hasn't answered yet.
+    var isRefitting: Bool { fitRequestedViewport != nil }
     private var fitWaitLimit: Task<Void, Never>?
 
     private func awaitFittedStream(for viewport: Viewport, holdPicture: Bool = true, reason: String = "refit") {

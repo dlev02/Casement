@@ -468,6 +468,7 @@ actor HostSession {
             if let makeInputSink = env.makeInputSink {
                 let sink = makeInputSink(.zero, isLoopbackPeer)
                 sink.followPointer()
+                sink.setGlideRate(env.mainDisplayRefreshRate())
                 injector = sink
             }
             startClipboard()
@@ -1040,6 +1041,7 @@ actor HostSession {
             capture = env.screen.makeCapture(for: chosen, fps: startFPS, excludingClientOnThisComputer: isLoopbackPeer,
                                              holder: ObjectIdentifier(self))
         }
+        injector?.configureGlide(displayRefresh: chosen.refreshRate, fpsCap: fpsCap)
 
         let captureID = ObjectIdentifier(capture)
         // Known as the current capture before it starts, so a stop that fires while it's starting

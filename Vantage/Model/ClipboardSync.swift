@@ -1,9 +1,57 @@
+import CryptoKit
+import Foundation
+import VantageCore
+
+/// A reconnect replays that computer's clipboard. Keep only fingerprints, scoped to the
+/// saved computer, so switching computers can't erase or inherit a pending send.
+nonisolated struct ClipboardHistory {
+    private let defaults: UserDefaults
+    private let received: String
+    private let sent: String
+
+    init(_ computer: UUID, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        received = "vantage.clipboard.lastReceived.\(computer)"
+        sent = "vantage.clipboard.lastSent.\(computer)"
+    }
+
+    func noteSent(_ payload: ClipboardPayload) {
+        defaults.set(Self.fingerprint(of: payload), forKey: sent)
+    }
+
+    func shouldApply(_ payload: ClipboardPayload) -> Bool {
+        let copy = Self.fingerprint(of: payload)
+        // The old global value has no computer ID. Honor it once on upgrade.
+        let legacy = "vantage.clipboard.lastReceived"
+        let previous = defaults.string(forKey: received) ?? defaults.string(forKey: legacy)
+        if defaults.object(forKey: legacy) != nil { defaults.removeObject(forKey: legacy) }
+        defaults.set(copy, forKey: received)
+        let echo = copy == defaults.string(forKey: sent)
+        // A dropped send can leave the previous copy on the host. Suppress both until
+        // the host confirms the send or supplies a different copy.
+        if echo || copy != previous { defaults.removeObject(forKey: sent) }
+        return copy != previous && !echo
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: received)
+        defaults.removeObject(forKey: sent)
+    }
+
+    private static func fingerprint(of payload: ClipboardPayload) -> String {
+        var hash = SHA256()
+        for part in [payload.text.map { Data($0.utf8) }, payload.rtf, payload.imagePNG] {
+            hash.update(data: Data([part == nil ? 0 : 1]))
+            if let part { hash.update(data: part) }
+        }
+        return Data(hash.finalize()).base64EncodedString()
+    }
+}
+
 #if canImport(UIKit)
 import CoreTransferable
-import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
-import VantageCore
 import os
 
 /// Bridges `UIPasteboard` and the wire clipboard payload. Reading is only done on explicit
@@ -14,21 +62,15 @@ enum ClipboardSync {
     /// The pasteboard's change count after the last write from the computer or read for sending.
     private static var lastChangeCount = -1
 
-    /// A one-way fingerprint of the last payload written here, kept across launches (never the
-    /// content), so the clipboard a host sends as each session starts isn't written again after a
-    /// relaunch either.
-    static let lastReceivedKey = "vantage.clipboard.lastReceived"
-
     /// The computer's clipboard arrived. Written for this device only (`localOnly`), so Universal
     /// Clipboard doesn't carry it on to the person's Mac as a copy that comes back later. The same
     /// payload again (the host sends its clipboard as every session starts, after every reconnect)
     /// is skipped: the pasteboard already holds it, or something the person copied here since,
     /// which it must not overwrite.
-    static func apply(_ payload: ClipboardPayload) {
+    static func apply(_ payload: ClipboardPayload, from computer: UUID) {
         guard !payload.isEmpty else { return }
         let board = UIPasteboard.general
-        let fingerprint = fingerprint(of: payload)
-        if fingerprint == UserDefaults.standard.string(forKey: lastReceivedKey) {
+        guard ClipboardHistory(computer).shouldApply(payload) else {
             log.info("from the computer: \(payload.summary, privacy: .public), the same as last time; kept what's here")
             return
         }
@@ -37,7 +79,6 @@ enum ClipboardSync {
         if let rtf = payload.rtf { item[UTType.rtf.identifier] = rtf }
         if let png = payload.imagePNG { item[UTType.png.identifier] = png }
         board.setItems([item], options: [.localOnly: true])
-        UserDefaults.standard.set(fingerprint, forKey: lastReceivedKey)
         lastChangeCount = board.changeCount
         log.info("from the computer: \(payload.summary, privacy: .public)")
     }
@@ -141,15 +182,6 @@ enum ClipboardSync {
             logSendResult(result, waited: prepared.waited)
         }
         return result
-    }
-
-    private static func fingerprint(of payload: ClipboardPayload) -> String {
-        var hash = SHA256()
-        for part in [payload.text.map { Data($0.utf8) }, payload.rtf, payload.imagePNG] {
-            hash.update(data: Data([part == nil ? 0 : 1]))
-            if let part { hash.update(data: part) }
-        }
-        return Data(hash.finalize()).base64EncodedString()
     }
 
     /// Bigger than this (about 40 MP) a picture isn't converted at all: its PNG wouldn't fit.
@@ -258,7 +290,6 @@ struct ClipboardOffer {
 }
 #elseif os(macOS)
 import AppKit
-import VantageCore
 import os
 
 /// Bridges the Mac's general pasteboard and the wire clipboard payload (same calls as on iOS).

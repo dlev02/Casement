@@ -756,6 +756,16 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   floor, 2560 pt long-side cap, and even-point rounding (and Split View windows use their own
   viewport bounds). A Mac's virtual display takes the points, raised to its 560 pt short-side floor (see
   Virtual display); a PC chooses its mode and scale from them.
+  The slider has three tappable names below it, one at each end and one in the middle, with four intermediate sizes per gap
+  (`DisplaySize.applied(at:to:on:panelNativeScale:)`): as far between the two names' own points, in even
+  ones, with the same pixels, so no device ever asks for less than Larger Text or more than More Space.
+  On a Mac the intermediate steps use the endpoints after the 560 pt floor and 2560 pt cap.
+  Very close sizes can still share a mode within the 8 pt reuse tolerance.
+  The computer is asked once, when the slider is let go (`ScreenSessionModel.isDraggingDisplaySize`):
+  on a Mac a size that isn't one of the display's modes is a new virtual display. VoiceOver steps it,
+  each step at once; one request stays in flight, so of quick steps the last counts.
+  `SavedDevice.displaySize` is saved as the nearer name, all an earlier build can read there, and
+  `displaySizeBetween` as the exact place, which an earlier build drops if it saves the computer.
   `--synthetic-fits-display` (DEBUG) makes a synthetic host offer fitting (`canManageVirtualDisplay`).
 - **Siri** (`HostCommand.openSiri`, `HostCapabilities.siri`, golden vectors `hostCommandOpenSiri`,
   `authResultSiri`): the Mac host advertises it to screen and input-only sessions when its
@@ -773,7 +783,12 @@ choose a display. The browser relay speaks a separate protocol and never enters 
   Vision Pro), 60 in Low Power Mode or when the device is hot, and asks again when either changes
   (the host restarts the stream). `StreamRefreshHint` keeps a ProMotion panel at the stream's
   rate with a display link while frames arrive (a sample-buffer layer alone doesn't ask for
-  120) and lets it slow down half a second after they stop. A whole-screen HEVC stream above 60 fps on Apple silicon leaves the
+  120) and lets it slow down half a second after they stop. On a Mac display refreshing at one to eight whole multiples of the
+  requested rate, capture leaves nine tenths of a frame between two (`CaptureRate.minimumInterval`): told to leave a whole one, ScreenCaptureKit gave
+  108 fps of 120 on an M3 Ultra, most likely because it leaves out each refresh that comes a moment
+  early. For other ratios and windows the interval stays a whole frame so the extra allowance
+  cannot push e.g. 90 fps up to 96 on a 96 Hz display. On Windows `WgcCaptureStream` lets a frame
+  come 2 ms early. A whole-screen HEVC stream above 60 fps on Apple silicon leaves the
   encoder's real-time mode (`VideoEncoder.Configuration.encodesAtFullSpeed`), which gave 91 fps
   at 2752 × 2064 on an M3 Ultra against 120 without it. It goes by what the device asked for, so
   Sharp Text leaves that mode too, though it still sends at most 60. The starting bitrate is the 60 fps

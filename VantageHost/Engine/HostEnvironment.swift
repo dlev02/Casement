@@ -56,6 +56,8 @@ nonisolated struct HostEnvironment: Sendable {
     /// The computer's Natural Scrolling setting, read per session (`HostCapabilities.naturalScroll`);
     /// nil leaves it out.
     var naturalScroll: @Sendable () -> Bool? = { nil }
+    /// The main display's refresh rate, for the glide in an input-only session, which streams none.
+    var mainDisplayRefreshRate: @Sendable () -> Double = { 60 }
     /// The running apps for the Apps rail; nil advertises no `apps` (and no Fill Windows or text
     /// focus, which come with it).
     var apps: (any HostApps)? = nil
@@ -145,6 +147,9 @@ nonisolated protocol InputSink: AnyObject, Sendable {
     func updateDisplay(id: UInt32, frame: CGRect)
     /// An input-only session: clicks land where the pointer is, and `moveBy` moves it.
     func followPointer()
+    /// How many steps a second the glide after a flick takes: the display's refresh rate, unless the
+    /// device asked for 60 frames a second or fewer.
+    func setGlideRate(_ stepsPerSecond: Double)
     func handle(_ event: PointerEvent)
     /// Apple Pencil samples, as tablet events.
     func handle(_ event: StylusEvent)
@@ -153,8 +158,16 @@ nonisolated protocol InputSink: AnyObject, Sendable {
     func handle(_ event: ScrollEvent)
     func handle(_ event: KeyEvent)
     func typeText(_ text: String)
-    func pressPaste()
+    @MainActor func pressPaste()
     func releaseAll()
+}
+
+extension InputSink {
+    /// Capture takes whole refreshes. At 90 fps on a 120 Hz display, 90 steps would
+    /// alternate between one and two steps per picture.
+    nonisolated func configureGlide(displayRefresh: Double, fpsCap: Int) {
+        setGlideRate(fpsCap > 60 ? displayRefresh : 60)
+    }
 }
 
 /// The computer's pasteboard, both ways.
@@ -166,7 +179,7 @@ nonisolated protocol HostClipboard: AnyObject, Sendable {
     /// Applies the device's clipboard; returns once the pasteboard holds it.
     @discardableResult func apply(_ payload: ClipboardPayload) async -> Bool
     /// Pastes long text through the pasteboard and puts the old contents back afterwards.
-    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async
+    func paste(_ text: String, pressPaste: @escaping @MainActor @Sendable () -> Void) async
 }
 
 /// The computer's sound.

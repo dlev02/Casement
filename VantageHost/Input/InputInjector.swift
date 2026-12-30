@@ -50,6 +50,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
     private var momentum: ScrollMomentum?
     private var momentumTimer: DispatchSourceTimer?
     private var momentumFlags: CGEventFlags = []
+    /// Steps a second for the next glide (`setGlideRate`).
+    private var glideRate = 60.0
     /// An input-only session: there's no picture to aim at, so clicks land wherever the pointer
     /// is and only `moveBy` moves it (`followPointer`).
     private var followsPointer = false
@@ -184,6 +186,10 @@ nonisolated final class InputInjector: @unchecked Sendable {
 
     func setNaturalScroll(_ enabled: Bool) {
         queue.async { self.naturalScroll = enabled }
+    }
+
+    func setGlideRate(_ stepsPerSecond: Double) {
+        queue.async { self.glideRate = stepsPerSecond }
     }
 
     /// From now on clicks, drags and scrolls happen where the pointer already is, and `moveBy`
@@ -454,7 +460,8 @@ nonisolated final class InputInjector: @unchecked Sendable {
             // phase on the `ended` event itself would break the one-phase-at-a-time rule.
             postScroll(deltaX: Double(event.deltaX), deltaY: Double(event.deltaY), isContinuous: true,
                        phase: .ended, momentum: .none, flags: flags)
-            startMomentum(ScrollMomentum(velocityX: Double(event.velocityX), velocityY: Double(event.velocityY)), flags: flags)
+            startMomentum(ScrollMomentum(velocityX: Double(event.velocityX), velocityY: Double(event.velocityY),
+                                         frameRate: glideRate), flags: flags)
             return
         }
         postScroll(deltaX: Double(event.deltaX), deltaY: Double(event.deltaY), isContinuous: event.isContinuous,
@@ -485,20 +492,19 @@ nonisolated final class InputInjector: @unchecked Sendable {
         guard let glide else { return }
         momentum = glide
         momentumFlags = flags
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + ScrollMomentum.frameInterval, repeating: ScrollMomentum.frameInterval)
+        // Strict, or macOS moves steps by up to half a refresh to save power, and the page stutters.
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        timer.schedule(deadline: .now() + glide.frameInterval, repeating: glide.frameInterval)
         timer.setEventHandler { [weak self] in self?.stepMomentum() }
         timer.resume()
         momentumTimer = timer
     }
 
     private func stepMomentum() {
-        guard var glide = momentum, let frame = glide.next() else {
-            stopMomentum()
-            return
-        }
+        guard var glide = momentum else { return stopMomentum() }
+        let frame = glide.next()
         momentum = glide
-        postMomentum(frame)
+        if let frame { postMomentum(frame) }
         if glide.isFinished { stopMomentum() }
     }
 
@@ -546,7 +552,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
     /// Keys go out the way a Mac keyboard sends them (`KeyboardSequencer`): modifiers as their own
     /// flagsChanged presses, Fn on arrows and function keys. ⌘Space opens (or closes) Raycast
     /// directly when Raycast has taken it over, since Raycast ignores anything but a physical keyboard.
-    private func injectKey(_ event: KeyEvent) {
+    private func injectKey(_ event: KeyEvent, isPaste: Bool = false) {
         if windowTarget == nil, SearchShortcut.isCommandSpace(event, heldFlags: keyboard.modifierFlags), let url = SearchShortcut.launcherURL() {
             keyboard.consume(event)
             log.info("⌘Space: \(url.absoluteString, privacy: .public)")
@@ -557,7 +563,7 @@ nonisolated final class InputInjector: @unchecked Sendable {
         if let hid {
             pressWithHID(hid, strokes)
         } else {
-            post(strokes)
+            post(strokes, isPaste: isPaste)
             if logsPaths, !strokes.isEmpty { log.debug("key 0x\(String(event.keyCode, radix: 16), privacy: .public) \(event.isDown ? "down" : "up", privacy: .public) path cgevent") }
         }
     }
@@ -580,22 +586,26 @@ nonisolated final class InputInjector: @unchecked Sendable {
         currentFlags = keyboard.modifierFlags
     }
 
-    private func post(_ strokes: [KeyboardSequencer.Stroke]) {
+    private func post(_ strokes: [KeyboardSequencer.Stroke], isPaste: Bool = false) {
         for stroke in strokes {
             guard let cgEvent = CGEvent(keyboardEventSource: source, virtualKey: stroke.keyCode, keyDown: stroke.kind == .keyDown) else { continue }
             if stroke.kind == .flagsChanged { cgEvent.type = .flagsChanged }
             cgEvent.flags = stroke.flags
             if stroke.isRepeat { cgEvent.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
-            post(cgEvent)
+            post(cgEvent, isPaste: isPaste)
         }
         currentFlags = keyboard.modifierFlags
     }
 
     /// ⌘V, pressed the way a Mac keyboard does (`KeyboardSequencer`).
-    func pressPaste() {
-        let v: UInt16 = 0x09 // kVK_ANSI_V
-        handle(KeyEvent(keyCode: v, isDown: true, modifiers: .command))
-        handle(KeyEvent(keyCode: v, isDown: false, modifiers: .command))
+    @MainActor func pressPaste() {
+        let v = PasteKey.current
+        let preceding = flushCoalescedMoveBarrier()
+        queue.async {
+            if let preceding { self.injectPointer(preceding) }
+            self.injectKey(KeyEvent(keyCode: v, isDown: true, modifiers: .command), isPaste: true)
+            self.injectKey(KeyEvent(keyCode: v, isDown: false, modifiers: .command), isPaste: true)
+        }
     }
 
     /// Types a Unicode string (software keyboard / dictation / emoji path), chunked to 16 units.
@@ -820,10 +830,13 @@ nonisolated final class InputInjector: @unchecked Sendable {
     // MARK: Helpers
 
     /// Posts `event` stamped as Vantage's own (see `VantageProtocol.injectedEventMarker`).
-    private func post(_ event: CGEvent, prepared: WindowInputTarget.PreparedPointer? = nil) {
+    private func post(_ event: CGEvent, prepared: WindowInputTarget.PreparedPointer? = nil, isPaste: Bool = false) {
         event.setIntegerValueField(.eventSourceUserData, value: VantageProtocol.injectedEventMarker)
         if let windowTarget {
-            windowTarget.post(event, lastPointer: lastPointer, releasing: releasing, clipboard: windowClipboard, prepared: prepared)
+            // On Turkish F, Paste is physical Command-C. Never arm the window copy
+            // watcher for a paste generated by the host.
+            windowTarget.post(event, lastPointer: lastPointer, releasing: releasing,
+                              clipboard: isPaste ? nil : windowClipboard, prepared: prepared)
             return
         }
         event.post(tap: tap)

@@ -578,13 +578,13 @@ final class TestHost: Sendable {
          frameLimit: Int? = nil, lostAnswer: UInt64? = nil, encoderStopFreezes: Bool = false,
          failingEncoder: FailingEncoder.Mode? = nil,
          lifecycleTiming: CaptureLifecycle.Timing = .init(),
-         lifecycleTickInterval: Duration = .milliseconds(250),
+         lifecycleTickInterval: Duration = .milliseconds(250), refreshRate: Double = 60,
          makeInputSink: (@Sendable (CGRect, Bool) -> any InputSink)? = nil,
          makeClipboard: (@Sendable () -> any HostClipboard)? = nil) async throws {
         let display = FakeDisplay(asleep: displayAsleep)
         self.display = display
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "HostSessionTests-\(UUID().uuidString)")
-        var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, fileDestination: {
+        var made = SyntheticHostEnvironment.make(hostName: "Test Mac", display: display, refreshRate: refreshRate, fileDestination: {
             FileDestination(directory: folder, configuration: FileTransferConfiguration(receiveDirectory: folder))
         }, captureFailsFor: captureFailsFor, prompt: prompt)
         if let makeInputSink { made.makeInputSink = makeInputSink }
@@ -930,7 +930,8 @@ nonisolated final class TestClient: Sendable {
 
     /// A screen session, or a files-only one (Send Files from the device list).
     func connect(to port: UInt16, pairingCode: String?, filesOnly: Bool = false, name: String = "Test iPad",
-                 model: String = "iPad16,6", window: Bool = false, select: SelectDisplay? = nil) async throws -> (MessageChannel, AuthResult) {
+                 model: String = "iPad16,6", window: Bool = false, inputOnly: Bool = false,
+                 select: SelectDisplay? = nil) async throws -> (MessageChannel, AuthResult) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: VantageNetwork.tcpParameters())
         let channel = MessageChannel(connection: connection)
         let watchdog = channel.closeIfStalled()
@@ -944,7 +945,8 @@ nonisolated final class TestClient: Sendable {
             : Hello(clientName: name, deviceModel: model, appVersion: "1.0", clientPublicKey: identity.publicKeyData,
                     supportedCodecs: [.hevc, .h264], maxDecodeWidth: 4096, maxDecodeHeight: 4096,
                     viewport: Viewport(widthPoints: 1210, heightPoints: 834, scale: 2),
-                    features: ClientFeatures(curtain: true, windowSharing: window ? true : nil), clientNonce: nonce)
+                    features: ClientFeatures(curtain: true, inputOnly: inputOnly ? true : nil, windowSharing: window ? true : nil),
+                    clientNonce: nonce)
         try await channel.send(.hello(hello))
         guard case .challenge(let challenge)? = try await channel.receive() else { throw HostSessionTests.Failure.unexpected }
         _ = try HostIdentityCheck.verify(challenge, clientNonce: nonce, clientPublicKey: identity.publicKeyData, expected: nil)
@@ -968,10 +970,13 @@ private nonisolated final class RecordingInputSink: InputSink, @unchecked Sendab
 
     private let entries = Mutex<[Entry]>([])
     var recorded: [Entry] { entries.withLock { $0 } }
+    private let rates = Mutex<[Double]>([])
+    var glideRates: [Double] { rates.withLock { $0 } }
 
     func updateDisplayFrame(_ frame: CGRect) {}
     func updateDisplay(id: UInt32, frame: CGRect) {}
     func followPointer() {}
+    func setGlideRate(_ stepsPerSecond: Double) { rates.withLock { $0.append(stepsPerSecond) } }
     func handle(_ event: PointerEvent) { entries.withLock { $0.append(.pointer(event, .now)) } }
     func handle(_ event: StylusEvent) {}
     func handle(_ event: TouchEvent) {}
@@ -988,7 +993,7 @@ private nonisolated final class RecordingClipboard: HostClipboard, @unchecked Se
     func stop() {}
     func currentPayload() -> ClipboardPayload { ClipboardPayload() }
     func apply(_ payload: ClipboardPayload) async -> Bool { true }
-    func paste(_ text: String, pressPaste: @escaping @Sendable () -> Void) async { pressPaste() }
+    func paste(_ text: String, pressPaste: @escaping @MainActor @Sendable () -> Void) async { await pressPaste() }
 }
 
 extension HostSessionTests {
@@ -1012,6 +1017,32 @@ extension HostSessionTests {
         let deadline = ContinuousClock.now + .seconds(5)
         while sink.recorded.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(sink.recorded.count == 1)
+        await connection.close()
+    }
+
+    /// The glide after a flick takes a step for each refresh of the display, also where the stream
+    /// can't show them all (Vision Pro asks for 90). A device that asks for 60 keeps 60.
+    @Test(arguments: [(120.0, 120, 120.0), (120, 90, 120), (144, 120, 144), (120, 60, 60), (60, 120, 60)])
+    func aGlideStepsWithTheDisplay(display: Double, asked: Int, glide: Double) async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(refreshRate: display, makeInputSink: { _, _ in sink })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let select = SelectDisplay(selection: .display(1), targetFPS: asked, quality: .auto, preferredCodec: .h264)
+        let (connection, _) = try await TestClient.shared.connect(to: host.port, pairingCode: nil, select: select)
+        _ = try await next(.streamConfig, on: connection)
+        #expect(sink.glideRates.last == glide)
+        await connection.close()
+    }
+
+    /// Trackpad & Keyboard has no stream: the person watches the Mac's own display.
+    @Test func aGlideWithoutAStreamStepsWithTheMainDisplay() async throws {
+        let sink = RecordingInputSink()
+        let host = try await TestHost(refreshRate: 120, makeInputSink: { _, _ in sink })
+        defer { host.stop() }
+        host.trust.trusted.insert(DeviceIdentity.fingerprint(of: TestClient.shared.identity.publicKeyData))
+        let (connection, result) = try await TestClient.shared.connect(to: host.port, pairingCode: nil, inputOnly: true)
+        #expect(result.status == .ok && sink.glideRates.last == 120)
         await connection.close()
     }
 

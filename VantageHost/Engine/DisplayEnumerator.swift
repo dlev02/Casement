@@ -28,7 +28,6 @@ nonisolated enum DisplayEnumerator {
         let pointWidth = mode.map { $0.width } ?? Int(display.frame.width)
         let pointHeight = mode.map { $0.height } ?? Int(display.frame.height)
         let scale = pointWidth > 0 ? Double(pixelWidth) / Double(pointWidth) : 2.0
-        let refresh = mode.map { $0.refreshRate } ?? 60
         return DisplayInfo(
             id: id,
             name: displayName(id) ?? "Display \(id)",
@@ -42,8 +41,16 @@ nonisolated enum DisplayEnumerator {
             isMain: id == mainID,
             isBuiltIn: CGDisplayIsBuiltin(id) != 0,
             isVirtual: isVirtual(id),
-            refreshRate: refresh == 0 ? 60 : refresh
+            refreshRate: refreshRate(of: mode)
         )
+    }
+
+    static func refreshRate(of id: CGDirectDisplayID) -> Double { refreshRate(of: CGDisplayCopyDisplayMode(id)) }
+
+    /// A built-in panel can report 0.
+    private static func refreshRate(of mode: CGDisplayMode?) -> Double {
+        guard let mode, mode.refreshRate > 0 else { return 60 }
+        return mode.refreshRate
     }
 
     /// Casement's own virtual display, or one with no serial and no vendor (almost certainly

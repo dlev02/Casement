@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMedia
 import CoreVideo
 import Foundation
 
@@ -8,6 +9,23 @@ nonisolated struct CapturedFrame: @unchecked Sendable {
     var displayNanos: UInt64
     /// Fraction of the frame area that changed since the previous frame (0...1).
     var dirtyRatio: Double
+}
+
+/// How soon after a frame ScreenCaptureKit may hand over the next.
+nonisolated enum CaptureRate {
+    /// Nine tenths of a frame at `fps`. ScreenCaptureKit leaves out a refresh that comes sooner than
+    /// this, and refreshes are never quite even: asked to wait a whole frame, it left out one in ten.
+    /// Allow jitter only for whole refresh multiples, including nominal 59.94 Hz. Otherwise
+    /// the slack can admit an extra refresh (e.g. 96 fps on a stream that asked for 90).
+    /// Window capture has no fixed display. Keep its original interval too.
+    static func minimumInterval(fps: Int, displayRefresh: Double?) -> CMTime {
+        guard let refresh = displayRefresh, refresh > 0,
+              refresh.rounded().truncatingRemainder(dividingBy: Double(fps)) == 0,
+              refresh.rounded() <= 8 * Double(fps) else {
+            return CMTime(value: 1, timescale: CMTimeScale(fps))
+        }
+        return CMTime(value: 9, timescale: CMTimeScale(fps * 10))
+    }
 }
 
 /// A source of display frames for the encoder. Implemented by ScreenCaptureKit capture (normal

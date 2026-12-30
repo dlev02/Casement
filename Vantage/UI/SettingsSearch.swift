@@ -410,7 +410,7 @@ extension SettingsSearchItem {
                   keywords: "live microphone passthrough virtual audio cable vb-cable steam streaming casement microphone skydive mac pc windows"),
             .init("Mac Audio", elsewhere: both, keywords: "sound audio speakers pc audio play music volume"),
             .init("Virtual Display", elsewhere: both, keywords: "fit display resolution betterdisplay screen size"),
-            .init("Display Size", elsewhere: "In \(session)", keywords: "larger text more space scale zoom bigger smaller"),
+            .init("Display Size", elsewhere: "In \(session)", keywords: "slider larger text more space scale zoom bigger smaller"),
             .init("Fill Windows", elsewhere: both, keywords: "window full maximize maximise"),
             .init("Siri", elsewhere: "In \(session), for a Mac", keywords: "siri voice assistant"),
             .init("Mac Password", elsewhere: "In Edit Computer", keywords: "log in login password account sign in screen sharing type password"),

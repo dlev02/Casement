@@ -25,6 +25,7 @@ nonisolated enum SyntheticHostEnvironment {
                         makeInputSink: nil, takesTouch: { _ in touch }, makeClipboard: nil,
                         audio: SyntheticAudio(), curtain: nil, dictation: nil, peers: nil,
                         fileDestination: fileDestination, resumeFolder: resumeFolder, captureFailsFor: captureFailsFor, clock: clock,
+                        mainDisplayRefreshRate: { refreshRate },
                         apps: apps, windows: SyntheticWindowAssist(apps: apps, textFocusOnClick: textFocusOnClick, prompt: prompt),
                         makeWindowSession: { SyntheticWindowSession(apps: apps, picture: picture) },
                         openSiri: { Log(.session).info("open Siri (synthetic: nothing to open)") })
