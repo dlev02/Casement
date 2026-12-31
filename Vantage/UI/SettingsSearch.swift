@@ -291,11 +291,15 @@ extension SettingsSearchItem {
         #if os(visionOS)
         items.append(.init("Start Collapsed", .controls, section: "Control Strip", keywords: "hide minimise minimize"))
         #elseif os(macOS)
-        items.append(.init("Collapse Automatically", .controls, section: "Control Strip", keywords: "hide minimise minimize collapse live mic skydive automatic"))
+        items += [
+            .init("Layout", .controls, section: "Control Strip", keywords: "vertical horizontal orientation column row dock"),
+            .init("Collapse Automatically", .controls, section: "Control Strip", keywords: "hide minimise minimize collapse live mic skydive automatic"),
+        ]
         #else
         items += [
             .init("Collapse Automatically", .controls, section: "Control Strip", keywords: "hide minimise minimize collapse keyboard mouse trackpad live mic skydive automatic"),
             .init("Position", .controls, section: "Control Strip", keywords: "corner move dock top bottom left right"),
+            .init("Layout", .controls, section: "Control Strip", keywords: "vertical horizontal orientation column row dock"),
         ]
         if UIDevice.current.userInterfaceIdiom == .phone {
             items += [

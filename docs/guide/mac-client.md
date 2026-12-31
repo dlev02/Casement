@@ -239,7 +239,8 @@ branches). `ContentView` is iOS/visionOS only; the Mac starts at `MacRootView`.
   Individual windows always hide it and leave that preference alone. Settings → Controls → Control Strip
   replaces Start Collapsed with **Collapse Automatically** (default on): Live Mic folds the strip
   once and omits Dictate in the compact pill; stopping leaves it folded. Hardware input
-  never folds it on Mac. Up to two shortcuts marked Keep When Collapsed stay in strip order. The Mac's default is `ControlStripLayout.macStandard`
+  never folds it on Mac. **Layout** there, and in the Session menu and the strip's right-click menu, runs it
+  as rows (the default) or a column (Vertical control strip in `client.md`). Up to two shortcuts marked Keep When Collapsed stay in strip order. The Mac's default is `ControlStripLayout.macStandard`
   (Start, Spotlight, Mission Control, Application Windows, Show Desktop, Task Manager, Type Password, Clipboard,
   Dictate; `platformStandard` picks it). `StripItem.unavailableHere` (`.keyboard` on the Mac) is
   skipped by `visibleItems()`/`hiddenItems()`, never removed: a layout synced from an iPad keeps

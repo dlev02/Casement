@@ -151,6 +151,7 @@ struct ControlSettings: View {
     @AppStorage(ScreenSessionModel.keyboardForTextFieldsKey) private var keyboardForTextFields = true
     @AppStorage("vantage.softwareKeyboardMode") private var keyboardMode = SoftwareKeyboardMode.unicode
     @AppStorage("vantage.toolbarDock") private var dock = ToolbarDock.bottomLeft
+    @AppStorage(StripOrientation.defaultsKey) private var orientation: StripOrientation?
     #if os(visionOS)
     @AppStorage("vantage.toolbarCollapsed") private var collapsed = false
     #else
@@ -167,6 +168,24 @@ struct ControlSettings: View {
     @AppStorage(TabletopDeckMode.defaultsKey) private var tabletopDeck = TabletopDeckMode.trackpad
     @AppStorage(MacKeyboardSettings.captureShortcutsKey) private var captureShortcuts = true
     @AppStorage(MacKeyboardSettings.swapCommandControlKey) private var swapCommandControl = false
+
+    #if !os(visionOS)
+    /// Which way the strip runs. Only an iPhone has Automatic: it changes with how it's held.
+    private var layoutPicker: some View {
+        #if os(iOS)
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        let isPhone = false
+        #endif
+        return Picker("Layout", selection: Binding(get: { isPhone ? orientation : orientation ?? .horizontal },
+                                                   set: { orientation = $0 })) {
+            if isPhone { Text("Automatic").tag(StripOrientation?.none) }
+            ForEach(StripOrientation.allCases) { Text($0.label).tag(Optional($0)) }
+        }
+        .accessibilityIdentifier("settings.stripLayout")
+        .settingsAnchor("Layout")
+    }
+    #endif
 
     var body: some View {
         Form {
@@ -185,6 +204,7 @@ struct ControlSettings: View {
                         Label(position.label, systemImage: position.symbol).tag(position)
                     }
                 }
+                layoutPicker
                 Toggle("Collapse Automatically", isOn: $autoCollapseControls)
                     .settingsAnchor("Collapse Automatically")
             } header: {
@@ -245,6 +265,7 @@ struct ControlSettings: View {
                     }
                 .settingsAnchor("Position")
                 }
+                layoutPicker
                 Toggle("Collapse Automatically", isOn: $autoCollapseControls)
                     .settingsAnchor("Collapse Automatically")
             } header: {
@@ -978,7 +999,7 @@ extension HelpScreen {
         FAQEntry("How does Type Password get into password fields?",
                  "Save the Mac's account name and password in its settings in Casement. When macOS is blocking ordinary typing, Casement signs in to the Mac's built-in Screen Sharing over Tailscale, types the password and Return, then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
         FAQEntry("Can I change the buttons in the control strip?",
-                 "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want. To give one Mac its own set, choose Customize Control Strip… in the Session menu, or the Controls row in that Mac's settings. Every control is also in the Session menu."),
+                 "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want. To give one Mac its own set, choose Customize Control Strip… in the Session menu, or the Controls row in that Mac's settings. To stand the strip on end, choose Vertical in the Session menu or under Layout in Settings → Controls. Every control is also in the Session menu."),
         FAQEntry("Can I dictate to the Mac?",
                  "Yes. Choose Dictate in the Session menu (⌃⌥⌘D) or use the microphone in the control strip, speak, then Send (or Send + Return). Casement can transcribe on the other Mac with MacWhisper (using the model you've picked there) or with Casement Host's built-in Parakeet model, and the other Mac picks which in Casement Host Settings → Dictation; otherwise this Mac transcribes on its own, with Apple's speech recognition or with Parakeet if you download it in Settings → Dictation (handy for a PC, which has no engine of its own). Pause holds the recording while you think and Resume carries on. Choose the Mac or this one with Transcribe in Settings → Dictation. Audio is only used for that one transcript and isn't kept."),
         dictationHistoryEntry,
@@ -1062,7 +1083,7 @@ extension HelpScreen {
                 FAQEntry("How does Type Password type into password fields?",
                          "Save your Mac's account name and password in the Mac's settings in Casement. When macOS is blocking ordinary typing, Type Password signs in to the Mac's built-in Screen Sharing over Tailscale, types the password (and Return, unless you turn off Press Return After Typing Passwords in Settings → Privacy & Security), then disconnects. Turn on Screen Sharing in System Settings → General → Sharing and allow your account. The Mac may briefly show that someone is sharing its screen."),
                 FAQEntry("Can I change the buttons in the control strip?",
-                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone and iPad, turn off Collapse Automatically in Settings → Controls to keep the strip open while typing or using Live Mic. On iPhone the strip starts with two short rows; Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
+                         "Yes. Go to Settings → Controls → Customize Control Strip to choose which buttons show and drag them into the order you want; Siri, which starts Siri on a Mac, is one you can add, and so is any shortcut of your own. To give one Mac its own set, open Customize Control Strip… from the session panel's Controls, or the Controls row in that Mac's settings. On iPhone and iPad, turn off Collapse Automatically in Settings → Controls to keep the strip open while typing or using Live Mic. On an iPhone held upright the strip starts as a column along the side. To change that, choose Horizontal or Vertical in the session panel's Controls, or under Layout in Settings → Controls. Disconnect is in the session panel, and you can add it back. While the keyboard is up on iPhone, the strip steps aside and the row above the keyboard has esc, ⌃ ⌥ ⇧ ⌘, the app keys, and the button that puts the keyboard away."),
                 FAQEntry("Can I make my own keyboard shortcuts?",
                          "Yes. In Settings → Controls → Shortcuts, tap Add Shortcut, then press the keys on an attached keyboard or pick the modifiers and a key. Give it a name and a symbol, and choose whether it's for every app or one app on the Mac. Add them in Customize Control Strip. Turn on Keep When Collapsed for up to two shortcuts to keep them in reach. A shortcut goes to the computer exactly as written; on a PC, ⌘ is the Windows key. With iCloud sync on, your shortcuts are on every device."),
                 FAQEntry("What are App Keys?",

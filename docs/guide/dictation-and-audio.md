@@ -18,7 +18,8 @@ no host dictation engines and exposes no saved-password action.
   Vision Pro, landscape phones) Send + Return (`Send ⏎`) and Send render as labeled Liquid Glass
   capsule pills matching `RoundButton`'s height; `ViewThatFits` falls back to tighter spacing and
   compact round buttons on a narrow phone or at large text sizes (at 46 + 10 it overflowed an
-  upright iPhone and pushed the strip off screen). While dictation is active on iPad, the floating
+  upright iPhone and pushed the strip off screen). Beside a vertical strip the narrowest row shows only
+  what can be used: Undo once something was sent, the Send buttons before. While dictation is active on iPad, the floating
   viewport minimap hides so it never overlaps the panel. **Send + Return timing**:
   `ScreenSessionModel.deliverDictation` waits `dictationReturnDelay` (150 ms) after `textInput`
   before tapping Return (`0x24`), keeping `.sent(pressedReturn: true)` and disabled Undo intact;

@@ -235,4 +235,70 @@ import VantageCore
         let keys: [StripItem] = [.escape, .tab, .leftArrow, .upArrow, .downArrow, .rightArrow]
         #expect(widths(ControlStripLayout.rows(keys, count: 2) { $0.category }) == [3, 3])
     }
+
+    // MARK: Vertical
+
+    private enum Slot: Hashable { case item(StripItem), menu, collapse }
+    private let metrics = ControlStripLayout.ColumnMetrics(button: 44)
+
+    private func category(_ slot: Slot) -> StripItem.Category {
+        if case .item(let item) = slot { item.category } else { .actions }
+    }
+
+    private func columns(_ layout: ControlStripLayout, _ dock: ToolbarDock, height: CGFloat) -> [[Slot]] {
+        ControlStripLayout.columns(layout.items.map(Slot.item), fixed: [.menu, .collapse], dock: dock,
+                                   maxLength: height, metrics: metrics, category: category)
+    }
+
+    /// 6.3-inch iPhone: 754 pt between the margins upright, 357 sideways. iPad 11-inch sideways: 754.
+    @Test(arguments: ToolbarDock.allCases)
+    func verticalStripKeepsOrderAndCollapseInItsCorner(dock: ToolbarDock) throws {
+        for (layout, height, count) in [(ControlStripLayout.phoneStandard, 754.0, 1), (.phoneStandard, 357, 2), (.standard, 754, 1),
+                                        (ControlStripLayout(items: StripItem.allCases), 754, 3)] {
+            let columns = columns(layout, dock, height: height)
+            #expect(columns.count == count)
+            #expect(columns.allSatisfy { metrics.length(of: $0, category: category) <= height })
+            // Collapse is the end of the column on the docked edge, in the corner itself.
+            let edge = try #require(dock.isLeading ? columns.first : columns.last)
+            #expect((dock.isTop ? edge.first : edge.last) == .collapse)
+            // Read from the column the strip starts in, the controls are in their saved order.
+            let reading = dock.isTop == dock.isLeading ? columns : columns.reversed()
+            #expect(reading.flatMap { $0 }.filter { $0 != .menu && $0 != .collapse } == layout.items.map(Slot.item))
+        }
+    }
+
+    @Test func verticalStripAddsAColumnOnlyWhenOneOverflows() {
+        let all = columns(.phoneStandard, .bottomRight, height: .infinity)
+        let exact = metrics.length(of: all[0], category: category)
+        let expected: CGFloat = 644 // 13 buttons of 44 in five pills: 8 inside each, 8 between
+        #expect(exact == expected)
+        #expect(columns(.phoneStandard, .bottomRight, height: exact).count == 1)
+        #expect(columns(.phoneStandard, .bottomRight, height: exact - 1).count == 2)
+        // No height at all still ends, one button to a column.
+        #expect(columns(.phoneStandard, .bottomRight, height: 0).count == 13)
+    }
+
+    @Test func stripLayoutDefaultsByHowThePhoneIsHeldAndSurvivesARelaunch() throws {
+        #expect(StripOrientation.automatic(isUprightPhone: true) == .vertical)
+        #expect(StripOrientation.automatic(isUprightPhone: false) == .horizontal)
+        let defaults = try #require(UserDefaults(suiteName: "ControlStripLayoutTests.\(UUID())"))
+        #expect(defaults.string(forKey: StripOrientation.defaultsKey).flatMap(StripOrientation.init) == nil)
+        for choice in StripOrientation.allCases {
+            defaults.set(choice.rawValue, forKey: StripOrientation.defaultsKey)
+            #expect(defaults.string(forKey: StripOrientation.defaultsKey).flatMap(StripOrientation.init) == choice)
+        }
+        #expect(StripOrientation.vertical.rawValue == "vertical" && StripOrientation.defaultsKey == "vantage.toolbarOrientation")
+    }
+
+    @Test func cardsStandBesideAVerticalStripOnlyWhereTheyFit() {
+        func orientation(width: CGFloat, columns: Int, cards: Bool = true, large: Bool = false) -> StripOrientation {
+            SessionChromeLayout.stripOrientation(chosen: .vertical, areaWidth: width, verticalStripWidth: metrics.width(columns: columns),
+                                                 hasCards: cards, isAccessibilitySize: large)
+        }
+        #expect(orientation(width: 378, columns: 1) == .vertical) // 402 pt iPhone: 314 for the card
+        #expect(orientation(width: 378, columns: 1, large: true) == .horizontal)
+        #expect(orientation(width: 351, columns: 2) == .horizontal) // 375 pt iPhone, two columns
+        #expect(orientation(width: 351, columns: 2, cards: false) == .vertical)
+        #expect(orientation(width: 800, columns: 2, large: true) == .vertical) // sideways
+    }
 }

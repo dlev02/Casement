@@ -20,7 +20,7 @@ enum SoftwareKeyboardMode: String, CaseIterable, Identifiable {
     var label: String { self == .unicode ? "Unicode Text" : "Keystrokes" }
 }
 
-enum ToolbarDock: String, CaseIterable, Identifiable {
+nonisolated enum ToolbarDock: String, CaseIterable, Identifiable {
     case topLeft, topRight, bottomLeft, bottomRight
     var id: String { rawValue }
     var isTop: Bool { self == .topLeft || self == .topRight }
@@ -47,6 +47,22 @@ enum ToolbarDock: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which way the control strip runs from its corner. Saved on this device only, like its corner;
+/// nothing saved means `automatic`.
+nonisolated enum StripOrientation: String, CaseIterable, Identifiable, Sendable {
+    case horizontal, vertical
+
+    static let defaultsKey = "vantage.toolbarOrientation"
+
+    var id: String { rawValue }
+    var label: String { self == .horizontal ? "Horizontal" : "Vertical" }
+    var symbol: String { self == .horizontal ? "rectangle.split.3x1" : "rectangle.split.1x2" }
+
+    /// Until someone chooses: vertical on an iPhone held upright, where a horizontal strip needs
+    /// two rows, and horizontal wherever one row fits (a sideways iPhone, iPad, the Mac).
+    static func automatic(isUprightPhone: Bool) -> StripOrientation { isUprightPhone ? .vertical : .horizontal }
+}
+
 /// The geometry of dragging the control strip between corners: how far it may go while the
 /// finger holds it, and which corner a release lands in.
 struct ToolbarPlacement {
@@ -66,12 +82,21 @@ struct ToolbarPlacement {
     /// along one axis only moves along that axis, so a sideways flick that drifts a little
     /// down doesn't also swap top for bottom; the other axis goes by where the finger actually
     /// left the strip.
-    func corner(translation: CGSize, predicted: CGSize) -> ToolbarDock {
+    ///
+    /// A vertical strip names the corner it's in (`from`): most of the screen's height, its centre
+    /// is always near the middle, where a nudge would swap top for bottom, so it goes by the end
+    /// in the corner instead.
+    func corner(translation: CGSize, predicted: CGSize, from dock: ToolbarDock? = nil) -> ToolbarDock {
         var projected = predicted
         let angle = atan2(abs(predicted.height), abs(predicted.width)) * 180 / .pi
         if angle < 25 { projected.height = translation.height }
         if angle > 65 { projected.width = translation.width }
-        let centre = CGPoint(x: frame.midX + projected.width, y: frame.midY + projected.height)
+        var held = frame
+        if let dock, frame.height > area.height / 3 {
+            held.size.height = area.height / 3
+            if !dock.isTop { held.origin.y = frame.maxY - held.height }
+        }
+        let centre = CGPoint(x: held.midX + projected.width, y: held.midY + projected.height)
         return ToolbarDock(top: centre.y < area.midY, leading: centre.x < area.midX)
     }
 
@@ -134,6 +159,32 @@ nonisolated enum SessionChromeLayout {
         let overlapsHorizontally = strip.maxX + horizontalGap > bannerMinX && strip.minX - horizontalGap < bannerMaxX
         guard overlapsHorizontally else { return 0 }
         return max(0, strip.maxY + verticalGap - baseTopPadding)
+    }
+
+    /// The narrowest a card (dictation, Live Mic, App Keys, the clipboard offer) can stand beside a
+    /// vertical strip; at accessibility sizes the cards need nearly a phone's whole width.
+    static func minimumCardWidth(isAccessibilitySize: Bool) -> CGFloat { isAccessibilitySize ? 440 : 290 }
+
+    /// Between the strip and its cards, and between cards.
+    static let cardGap: CGFloat = 12
+
+    /// How the strip runs right now. A vertical strip keeps its cards beside it; where that leaves
+    /// them too narrow, the strip runs horizontally, with the cards stacked on it, until they go.
+    static func stripOrientation(chosen: StripOrientation, areaWidth: CGFloat, verticalStripWidth: CGFloat,
+                                 hasCards: Bool, isAccessibilitySize: Bool) -> StripOrientation {
+        guard chosen == .vertical, hasCards else { return chosen }
+        let beside = areaWidth - verticalStripWidth - cardGap
+        return beside >= minimumCardWidth(isAccessibilitySize: isAccessibilitySize) ? .vertical : .horizontal
+    }
+
+    /// Room for centred banners to leave on the strip's side when a vertical strip reaches the end
+    /// of the screen they're at: moving them below it, as a horizontal strip does, would send them
+    /// to the far end. Judged against the widest banner, never the measured one, which this narrows.
+    static func bannerSideInset(safeWidth: CGFloat, stripFrame: CGRect?, dockIsLeading: Bool,
+                                widestBanner: CGFloat = 560, gap: CGFloat = 4) -> CGFloat {
+        guard let strip = stripFrame, strip.width > 0, safeWidth > 0 else { return 0 }
+        let inset = (dockIsLeading ? strip.maxX : safeWidth - strip.minX) + gap
+        return inset > (safeWidth - widestBanner) / 2 ? max(0, inset) : 0
     }
 }
 

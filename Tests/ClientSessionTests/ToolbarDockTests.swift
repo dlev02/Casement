@@ -85,4 +85,25 @@ import Testing
         #expect(!StripItem.undo.collapsesStrip)
         #expect(!StripItem.keyboard.collapsesStrip)
     }
+
+    /// A vertical strip nearly fills an upright iPhone, so its centre is always close to the middle.
+    @Test func verticalStripStaysInItsCornerUnlessThrown() {
+        let area = CGRect(x: 12, y: 12, width: 378, height: 754)
+        let strip = ToolbarPlacement(area: area, frame: CGRect(x: 338, y: 122, width: 52, height: 644))
+        let nudge = CGSize(width: -10, height: -90)
+        #expect(strip.corner(translation: nudge, predicted: nudge, from: .bottomRight) == .bottomRight)
+        #expect(strip.corner(translation: CGSize(width: -10, height: -150), predicted: CGSize(width: -40, height: -700),
+                             from: .bottomRight) == .topRight)
+        #expect(strip.corner(translation: CGSize(width: -150, height: -20), predicted: CGSize(width: -500, height: -40),
+                             from: .bottomRight) == .bottomLeft)
+    }
+
+    @Test func bannersStepAsideForAVerticalStrip() {
+        let strip = CGRect(x: 338, y: 12, width: 52, height: 644)
+        #expect(SessionChromeLayout.bannerSideInset(safeWidth: 402, stripFrame: strip, dockIsLeading: false) == 68)
+        #expect(SessionChromeLayout.bannerSideInset(safeWidth: 402, stripFrame: nil, dockIsLeading: false) == 0)
+        // A wide iPad has room for the widest banner already.
+        let iPad = CGRect(x: 12, y: 44, width: 52, height: 644)
+        #expect(SessionChromeLayout.bannerSideInset(safeWidth: 1024, stripFrame: iPad, dockIsLeading: true) == 0)
+    }
 }
