@@ -106,4 +106,19 @@ import Testing
         let iPad = CGRect(x: 12, y: 44, width: 52, height: 644)
         #expect(SessionChromeLayout.bannerSideInset(safeWidth: 1024, stripFrame: iPad, dockIsLeading: true) == 0)
     }
+
+    @Test(arguments: ToolbarDock.allCases)
+    func verticalOverlaysClearTheCardAtEveryCorner(dock: ToolbarDock) {
+        let safe = CGRect(x: 12, y: 60, width: 378, height: 754)
+        let rail = CGRect(x: dock.isLeading ? 74 : 266, y: safe.minY, width: 62, height: safe.height)
+        for width: CGFloat in [150, 314] {
+            let card = CGRect(x: dock.isLeading ? 76 : 326 - width, y: dock.isTop ? safe.minY : safe.maxY - 80,
+                              width: width, height: 80)
+            let frame = SessionChromeLayout.besideStrip(rail, avoiding: card, in: safe, leading: dock.isLeading,
+                                                        top: dock.isTop, minimumHeight: 62)
+            #expect(safe.contains(frame))
+            #expect(!frame.intersects(card))
+            #expect(frame.height == (width == 150 ? safe.height : safe.height - 92))
+        }
+    }
 }

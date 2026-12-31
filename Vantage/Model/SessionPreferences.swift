@@ -177,6 +177,22 @@ nonisolated enum SessionChromeLayout {
         return beside >= minimumCardWidth(isAccessibilitySize: isAccessibilitySize) ? .vertical : .horizontal
     }
 
+    /// The rail and floating session panel share the strip's inner edge with its cards.
+    /// Move farther in where there's room, otherwise use the space above or below the cards.
+    static func besideStrip(_ frame: CGRect, avoiding cards: CGRect?, in safeArea: CGRect,
+                            leading: Bool, top: Bool, minimumHeight: CGFloat) -> CGRect {
+        guard let cards, !cards.isEmpty, frame.intersects(cards) else { return frame }
+        let x = leading ? cards.maxX + cardGap : cards.minX - cardGap - frame.width
+        if x >= safeArea.minX, x + frame.width <= safeArea.maxX {
+            return CGRect(origin: CGPoint(x: x, y: frame.minY), size: frame.size)
+        }
+        let start = top ? cards.maxY + cardGap : safeArea.minY
+        let end = top ? safeArea.maxY : cards.minY - cardGap
+        let height = min(frame.height, end - start)
+        guard height >= minimumHeight else { return frame }
+        return CGRect(x: frame.minX, y: top ? start : end - height, width: frame.width, height: height)
+    }
+
     /// Room for centred banners to leave on the strip's side when a vertical strip reaches the end
     /// of the screen they're at: moving them below it, as a horizontal strip does, would send them
     /// to the far end. Judged against the widest banner, never the measured one, which this narrows.

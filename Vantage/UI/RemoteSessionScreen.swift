@@ -574,7 +574,10 @@ struct RemoteSessionLayout: View {
             #endif
             #if os(iOS)
             floatingViewportMinimap
-            if railPresented { appsRail }
+            if railPresented {
+                let covered = isStripVertical && showsFloatingSessionPanel
+                appsRail.opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered)
+            }
             floatingSessionPanel
             #endif
 
@@ -1031,6 +1034,10 @@ struct RemoteSessionLayout: View {
     private func stripCards(_ orientation: StripOrientation) -> some View {
         let gap = SessionChromeLayout.cardGap
         let liveMic = showsLiveMicCard(orientation)
+        // As with the portrait sheet, keep the draft out from behind the panel's glass.
+        // Leave it mounted so closing the panel restores the same editor and selection.
+        let covered = orientation == .vertical && model.isShowingSessionPanel
+        let draft = dictationPanel.opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered)
         let away: Edge.Set = toolbarDock.isTop ? .top : .bottom
         let liveMicGap = liveMic && showsFloatingAppKeys ? gap : 0
         let panelGap = model.dictation.isActive && (liveMic || showsFloatingAppKeys) ? gap : 0
@@ -1038,13 +1045,13 @@ struct RemoteSessionLayout: View {
         return VStack(alignment: toolbarAlignment.horizontal, spacing: 0) {
             if !toolbarDock.isTop {
                 clipboardOffer.padding(away, clipboardGap)
-                dictationPanel.padding(away, panelGap)
+                draft.padding(away, panelGap)
                 if liveMic { liveMicByStrip.padding(away, liveMicGap) }
                 appKeysRow
             } else {
                 appKeysRow
                 if liveMic { liveMicByStrip.padding(away, liveMicGap) }
-                dictationPanel.padding(away, panelGap)
+                draft.padding(away, panelGap)
                 clipboardOffer.padding(away, clipboardGap)
             }
         }
@@ -1062,11 +1069,13 @@ struct RemoteSessionLayout: View {
     /// How the strip runs in this much room: as chosen, unless its cards wouldn't fit beside it.
     private func stripOrientation(in size: CGSize) -> StripOrientation {
         guard layoutChoice.wrappedValue == .vertical else { return .horizontal }
+        guard hasStripCards(.vertical) else { return .vertical }
         let area = toolbarArea(in: size)
+        guard area.height > 0 else { return .horizontal }
         return SessionChromeLayout.stripOrientation(
             chosen: .vertical, areaWidth: area.width,
             verticalStripWidth: strip(.vertical, height: area.height).verticalWidth,
-            hasCards: hasStripCards(.vertical), isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            hasCards: true, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
 
     private func strip(_ orientation: StripOrientation, height: CGFloat) -> ControlStrip {
@@ -1083,7 +1092,8 @@ struct RemoteSessionLayout: View {
         #if os(visionOS)
         false
         #else
-        showsFloatingControls && stripOrientation(in: controlsSize) == .vertical
+        showsFloatingControls && !model.areControlsHidden && !stripStepsAsideForKeyboard
+            && stripOrientation(in: controlsSize) == .vertical
         #endif
     }
 
@@ -1245,7 +1255,7 @@ struct RemoteSessionLayout: View {
     /// Room for the banners at the top (or the capsule at the bottom) to leave beside a vertical
     /// strip that reaches them.
     private func bannerSideInset(atTop: Bool) -> EdgeInsets {
-        guard isStripVertical, !model.areControlsHidden, !stripStepsAsideForKeyboard else { return EdgeInsets() }
+        guard isStripVertical else { return EdgeInsets() }
         let reaches = atTop ? toolbarFrame.minY < 200 : toolbarFrame.maxY > controlsSize.height - 100
         let inset = SessionChromeLayout.bannerSideInset(safeWidth: safeAreaWidth, stripFrame: reaches ? inSafeArea(toolbarFrame) : nil,
                                                         dockIsLeading: toolbarDock.isLeading)
@@ -1433,7 +1443,9 @@ struct RemoteSessionLayout: View {
         if !model.areControlsHidden, let strip = stripScreenFrame, strip.intersects(pill.insetBy(dx: -8, dy: -8)) {
             bottom = min(bottom, strip.minY - 12)
         }
-        if showsLiveMicByStrip, let liveMic = liveMicScreenFrame, liveMic.maxX > pill.minX - 8, liveMic.minY < bottom, liveMic.maxY > bottom - pill.height - 8 {
+        if let cards = verticalCards(relativeTo: .zero), cards.intersects(pill.insetBy(dx: -8, dy: -8)) {
+            bottom = min(bottom, cards.minY - 12)
+        } else if showsLiveMicByStrip, let liveMic = liveMicScreenFrame, liveMic.maxX > pill.minX - 8, liveMic.minY < bottom, liveMic.maxY > bottom - pill.height - 8 {
             bottom = min(bottom, liveMic.minY - 12)
         }
         return CGRect(x: visible.minX, y: visible.minY, width: max(0, trailing - visible.minX), height: max(0, bottom - visible.minY))
@@ -1455,6 +1467,14 @@ struct RemoteSessionLayout: View {
     // MARK: Apps rail
 
     #if os(iOS)
+    /// Convert the cards from toolbar space to the overlay's coordinates using the strip,
+    /// which is measured in both spaces. A vertical strip has no inline Live Mic.
+    private func verticalCards(relativeTo origin: CGPoint) -> CGRect? {
+        guard isStripVertical, hasStripCards(.vertical), let strip = stripScreenFrame else { return nil }
+        return stripCardsFrame.offsetBy(dx: strip.minX - toolbarFrame.minX - origin.x,
+                                        dy: strip.minY - toolbarFrame.minY - origin.y)
+    }
+
     /// The rail over the picture, where `AppsRailPlacement` puts it.
     private var appsRail: some View {
         GeometryReader { proxy in
@@ -1463,7 +1483,7 @@ struct RemoteSessionLayout: View {
                 screen: proxy.size, insets: phoneLandscapeInsets,
                 strip: stripScreenFrame.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) },
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop, isStripVertical: isStripVertical,
-                isPhoneLandscape: verticalSizeClass == .compact && tabletop == nil,
+                cards: verticalCards(relativeTo: origin), isPhoneLandscape: verticalSizeClass == .compact && tabletop == nil,
                 pictureBottom: tabletop?.picture.maxY, count: model.apps.apps.count)
             let stack = appsStackFrame.map { CGPoint(x: $0.midX - origin.x - placement.frame.minX, y: $0.midY - origin.y - placement.frame.minY) }
             ZStack(alignment: .topLeading) {
@@ -1570,6 +1590,7 @@ struct RemoteSessionLayout: View {
             let placement = SessionPanelPlacement.make(
                 screen: proxy.size, insets: phoneLandscapeInsets, strip: model.areControlsHidden ? nil : strip,
                 dockIsLeading: toolbarDock.isLeading, dockIsTop: toolbarDock.isTop, isStripVertical: isStripVertical,
+                cards: showsLiveMicByStrip ? verticalCards(relativeTo: origin) : nil,
                 isPhoneLandscape: verticalSizeClass == .compact, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
                 tabletopDeckTop: tabletop?.deck.minY)
             // Against the strip: down from a strip at the top (and from the top of a sideways

@@ -1009,7 +1009,8 @@ struct SessionPanelPlacement: Equatable {
     static let margin: CGFloat = 12
 
     static func make(screen: CGSize, insets: EdgeInsets, strip: CGRect?, dockIsLeading: Bool, dockIsTop: Bool,
-                     isStripVertical: Bool = false, isPhoneLandscape: Bool, isAccessibilitySize: Bool,
+                     isStripVertical: Bool = false, cards: CGRect? = nil,
+                     isPhoneLandscape: Bool, isAccessibilitySize: Bool,
                      tabletopDeckTop: CGFloat? = nil) -> SessionPanelPlacement {
         let width = min(isAccessibilitySize ? 440 : 372, screen.width - 2 * margin)
         let top = max(insets.top, margin)
@@ -1034,10 +1035,15 @@ struct SessionPanelPlacement: Equatable {
         case (false, false): .bottomTrailing
         }
         if isStripVertical, let strip {
-            let beside = dockIsLeading ? strip.maxX + margin : strip.minX - margin - width
-            // Clamped to the screen: a window too narrow for both has the panel over the strip.
-            let x = max(margin, min(beside, trailingEdge - width))
-            return SessionPanelPlacement(frame: CGRect(x: x, y: top, width: width, height: max(0, bottom - top)), anchor: anchor)
+            let safe = CGRect(x: leadingEdge, y: top, width: trailingEdge - leadingEdge, height: max(0, bottom - top))
+            let available = (dockIsLeading ? trailingEdge - strip.maxX : strip.minX - leadingEdge) - margin
+            let panelWidth = min(width, max(SessionChromeLayout.minimumCardWidth(isAccessibilitySize: isAccessibilitySize), available))
+            let beside = dockIsLeading ? strip.maxX + margin : strip.minX - margin - panelWidth
+            let x = max(leadingEdge, min(beside, trailingEdge - panelWidth))
+            let frame = CGRect(x: x, y: top, width: panelWidth, height: safe.height)
+            return SessionPanelPlacement(frame: SessionChromeLayout.besideStrip(frame, avoiding: cards, in: safe,
+                                                                               leading: dockIsLeading, top: dockIsTop, minimumHeight: 180),
+                                         anchor: anchor)
         }
         if isPhoneLandscape, dockIsTop, let strip {
             // Under a strip in a top corner, not over it: the column covered its leading half.

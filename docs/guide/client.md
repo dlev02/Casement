@@ -572,7 +572,10 @@ before showing a picture. A browser link opens directly in a browser and needs n
   the Control key. The dictation panel, Live Mic and App Keys stand **beside** the column
   (`StripAndCardsLayout`, private to `RemoteSessionScreen`), as do the Apps rail, the floating
   session panel, the picture when it makes room and the iPad's minimap; top banners and the transfer
-  capsule are narrowed clear of it (`SessionChromeLayout.bannerSideInset`). Cards need 290 pt beside it
+  capsule are narrowed clear of it (`SessionChromeLayout.bannerSideInset`). The rail clears the
+  cards and the floating panel clears Live Mic by moving farther in or using the space above or
+  below (`SessionChromeLayout.besideStrip`). The rail and draft step aside while the floating
+  panel is open, keeping their state. Cards need 290 pt beside the strip
   (440 at accessibility sizes); without that the strip runs as rows under them until they go
   (`SessionChromeLayout.stripOrientation`), as when a transcript is edited upright with the keyboard up.
   A tall strip's drag is judged by its docked end, not its middle (`ToolbarPlacement.corner`), so
