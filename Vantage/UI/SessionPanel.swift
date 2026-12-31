@@ -12,6 +12,7 @@ struct SessionPanel: View {
     /// Glass of its own, floating over the picture; false inside a sheet, which has its own.
     var floats = true
     @Binding var dock: ToolbarDock
+    @Binding var layoutChoice: StripOrientation
     let isKeyboardShown: Bool
     let isControlsCollapsed: Bool
     /// Whether the session is showing `TabletopDeck` (Trackpad & Keyboard, tabletop, or external display).
@@ -665,6 +666,14 @@ struct SessionPanel: View {
                 .pickerStyle(.segmented)
                 .padding(.vertical, 8)
                 .accessibilityIdentifier("session.panel.moveControls")
+                Picker("Layout", selection: Binding(get: { layoutChoice }, set: { choice in
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.1)) { layoutChoice = choice }
+                })) {
+                    ForEach(StripOrientation.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("session.panel.stripLayout")
                 row("Customize Control Strip…", symbol: "slider.horizontal.3") {
                     closeThen { model.isEditingControls = true }
                 }
@@ -991,6 +1000,7 @@ private struct PanelGlass: ViewModifier {
 
 /// Where the floating panel goes: on a phone held sideways, a column the screen's height on the
 /// strip's side; on an iPad, beside the strip's corner, above it (or below a strip at the top).
+/// A vertical strip has it alongside, the screen's height, wherever the panel floats.
 struct SessionPanelPlacement: Equatable {
     var frame: CGRect
     /// The corner it grows from: the session button's.
@@ -999,6 +1009,7 @@ struct SessionPanelPlacement: Equatable {
     static let margin: CGFloat = 12
 
     static func make(screen: CGSize, insets: EdgeInsets, strip: CGRect?, dockIsLeading: Bool, dockIsTop: Bool,
+                     isStripVertical: Bool = false, cards: CGRect? = nil,
                      isPhoneLandscape: Bool, isAccessibilitySize: Bool,
                      tabletopDeckTop: CGFloat? = nil) -> SessionPanelPlacement {
         let width = min(isAccessibilitySize ? 440 : 372, screen.width - 2 * margin)
@@ -1022,6 +1033,17 @@ struct SessionPanelPlacement: Equatable {
         case (false, true): .topTrailing
         case (true, false): .bottomLeading
         case (false, false): .bottomTrailing
+        }
+        if isStripVertical, let strip {
+            let safe = CGRect(x: leadingEdge, y: top, width: trailingEdge - leadingEdge, height: max(0, bottom - top))
+            let available = (dockIsLeading ? trailingEdge - strip.maxX : strip.minX - leadingEdge) - margin
+            let panelWidth = min(width, max(SessionChromeLayout.minimumCardWidth(isAccessibilitySize: isAccessibilitySize), available))
+            let beside = dockIsLeading ? strip.maxX + margin : strip.minX - margin - panelWidth
+            let x = max(leadingEdge, min(beside, trailingEdge - panelWidth))
+            let frame = CGRect(x: x, y: top, width: panelWidth, height: safe.height)
+            return SessionPanelPlacement(frame: SessionChromeLayout.besideStrip(frame, avoiding: cards, in: safe,
+                                                                               leading: dockIsLeading, top: dockIsTop, minimumHeight: 180),
+                                         anchor: anchor)
         }
         if isPhoneLandscape, dockIsTop, let strip {
             // Under a strip in a top corner, not over it: the column covered its leading half.

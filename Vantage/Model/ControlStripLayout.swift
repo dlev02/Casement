@@ -657,6 +657,53 @@ nonisolated struct ControlStripLayout: Hashable, Sendable {
         }
         return rows
     }
+
+    /// The sizes a vertical strip is made of: square buttons in pills with `inset` at each end and
+    /// `gap` between them (and between columns).
+    struct ColumnMetrics {
+        var button: CGFloat
+        var inset: CGFloat = 4
+        var gap: CGFloat = 8
+
+        var columnWidth: CGFloat { button + 2 * inset }
+
+        func width(columns: Int) -> CGFloat {
+            CGFloat(columns) * columnWidth + CGFloat(max(0, columns - 1)) * gap
+        }
+
+        func length<Element>(of column: [Element], extra: (Element) -> CGFloat = { _ in 0 },
+                             category: (Element) -> StripItem.Category) -> CGFloat {
+            guard !column.isEmpty else { return 0 }
+            let breaks = zip(column, column.dropFirst()).count { category($0) != category($1) }
+            return CGFloat(column.count) * button + 2 * inset + CGFloat(breaks) * (gap + 2 * inset)
+                + column.reduce(0) { $0 + extra($1) }
+        }
+    }
+
+    /// A vertical strip's columns, from the leading edge to the trailing one, each from the top
+    /// down. `fixed` (the session button, then collapse) sits at the docked end with collapse in
+    /// the very corner, so it's in the same place expanded and collapsed; the controls keep their
+    /// order from the top down either way. Another column is added only when they don't fit
+    /// `maxLength`, split like `rows`, and the column with `fixed` stays against the edge.
+    static func columns<Element>(_ controls: [Element], fixed: [Element], dock: ToolbarDock, maxLength: CGFloat,
+                                 metrics: ColumnMetrics, extra: (Element) -> CGFloat = { _ in 0 },
+                                 category: (Element) -> StripItem.Category) -> [[Element]] {
+        let ordered = dock.isTop ? fixed.reversed() + controls : controls + fixed
+        guard !ordered.isEmpty else { return [] }
+        let breakWeight = Double((metrics.gap + 2 * metrics.inset) / metrics.button)
+        var columns = [ordered]
+        search: for count in 1...ordered.count {
+            for splitting in [false, true] {
+                let candidate = rows(ordered, count: count, separatorWeight: breakWeight,
+                                     splittingGroups: splitting, category: category)
+                guard candidate.count == count else { continue }
+                columns = candidate
+                if candidate.allSatisfy({ metrics.length(of: $0, extra: extra, category: category) <= maxLength }) { break search }
+            }
+        }
+        // The first column holds `fixed` at the top, the last one at the bottom.
+        return dock.isTop == dock.isLeading ? columns : columns.reversed()
+    }
 }
 
 extension ControlStripLayout: Codable {

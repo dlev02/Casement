@@ -67,6 +67,12 @@ struct ControlStrip: View {
     /// floating sessions; omitted on a deck while a keyboard is showing to keep one compact row).
     var showsCollapseButton = true
     var isLiveMicActive = false
+    /// Which way the strip runs, and for a vertical one the height its columns have. A deck, the
+    /// visionOS ornament and the editor's preview are always horizontal.
+    var orientation = StripOrientation.horizontal
+    var availableHeight: CGFloat = .infinity
+    /// The saved choice behind `orientation`, for the Mac's menus; nil leaves it out of them.
+    var layoutChoice: Binding<StripOrientation>?
     var onAutoCollapse: () -> Void = {}
     /// A picture of the strip for the controls editor: plain glass, and nothing for VoiceOver
     /// (the editor describes it instead).
@@ -90,6 +96,7 @@ struct ControlStrip: View {
 
     private var noun: HostNoun { HostNoun(host) }
     private var items: [StripItem] { entries.compactMap(\.item) }
+    private var isVertical: Bool { orientation == .vertical }
 
     var body: some View {
         if isPreview {
@@ -129,6 +136,7 @@ struct ControlStrip: View {
                         Button { move(to: position) } label: { Label(position.label, systemImage: position.symbol) }
                     }
                 }
+                layoutPicker
             }
             #endif
         #endif
@@ -205,25 +213,51 @@ struct ControlStrip: View {
         }.prefix(2)
     }
 
-    private var compact: some View {
-        HStack(spacing: 0) {
-            ForEach(keptShortcuts) { ownShortcutButton($0) }
-            ForEach(compactItems) { item in
-                itemView(item)
+    @ViewBuilder private var compact: some View {
+        if isVertical {
+            // The corner's end first, as in `columns`, so the collapse button never moves.
+            VStack(spacing: 0) {
+                if dock.isTop {
+                    if showsCollapseButton { collapseButton }
+                    sessionMenu
+                }
+                compactControls
+                if !dock.isTop {
+                    sessionMenu
+                    if showsCollapseButton { collapseButton }
+                }
             }
-            sessionMenu
-            if showsCollapseButton { collapseButton }
+            .padding(4)
+        } else {
+            HStack(spacing: 0) {
+                compactControls
+                sessionMenu
+                if showsCollapseButton { collapseButton }
+            }
+            .padding(4)
         }
-        .padding(4)
+    }
+
+    @ViewBuilder private var compactControls: some View {
+        ForEach(keptShortcuts) { ownShortcutButton($0) }
+        ForEach(compactItems) { item in
+            itemView(item)
+        }
     }
 
     /// The layout in one row where it fits, otherwise in two to five rows split where the
     /// category changes (see `ControlStripLayout.rows`), or, where whole groups would need
     /// another row, carrying a group on into the next one.
     private var expanded: some View {
-        ViewThatFits(in: .horizontal) {
-            ForEach(Array(rowLayouts.enumerated()), id: \.offset) { _, rows in
-                rowsView(rows)
+        Group {
+            if isVertical {
+                columnsView
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(rowLayouts.enumerated()), id: \.offset) { _, rows in
+                        rowsView(rows)
+                    }
+                }
             }
         }
         // Glass hosts its content in a view of its own, so hiding the preview has to happen in
@@ -232,18 +266,34 @@ struct ControlStrip: View {
     }
 
     /// The layout followed by the fixed trailing buttons.
-    private var slots: [StripSlot] {
+    private var slots: [StripSlot] { placedSlots + fixedSlots }
+
+    private var fixedSlots: [StripSlot] { showsCollapseButton ? [.menu, .collapse] : [.menu] }
+
+    private var placedSlots: [StripSlot] {
         let known = Dictionary(shortcuts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let places: [StripSlot] = entries.compactMap { entry in
+        return entries.compactMap { entry in
             switch entry {
             case .item(let item): .item(item)
             case .shortcut(let id): known[id].map(StripSlot.shortcut)
             }
         }
-        return showsCollapseButton ? places + [.menu, .collapse] : places + [.menu]
     }
 
     private static let pillSpacing: CGFloat = 8
+    /// Disconnect keeps a little distance from whatever it follows.
+    private static let disconnectGap: CGFloat = 12
+    private static let columnMetrics = ControlStripLayout.ColumnMetrics(button: stripButtonSide, gap: pillSpacing)
+
+    /// A vertical strip's columns, side by side (`ControlStripLayout.columns`).
+    private var columns: [[StripSlot]] {
+        ControlStripLayout.columns(placedSlots, fixed: fixedSlots, dock: dock, maxLength: availableHeight,
+                                   metrics: Self.columnMetrics,
+                                   extra: { $0 == .item(.disconnect) ? Self.disconnectGap : 0 }) { $0.category }
+    }
+
+    /// How wide the strip is when vertical, for the session to tell whether its cards fit beside it.
+    var verticalWidth: CGFloat { Self.columnMetrics.width(columns: isCollapsed ? 1 : columns.count) }
 
     /// Candidates from fewest rows to most, dropping counts that can't be filled. Each count
     /// tries whole groups first, then the same count with a group carried on into the next row,
@@ -277,6 +327,19 @@ struct ControlStrip: View {
         return groups
     }
 
+    /// Columns meet the docked edge, so the collapse button stays in the corner.
+    private var columnsView: some View {
+        HStack(alignment: dock.isTop ? .top : .bottom, spacing: Self.pillSpacing) {
+            ForEach(columns, id: \.first) { column in
+                VStack(spacing: Self.pillSpacing) {
+                    ForEach(pillGroups(in: column), id: \.first) { group in
+                        pillView(group)
+                    }
+                }
+            }
+        }
+    }
+
     private func rowsView(_ rows: [[StripSlot]]) -> some View {
         VStack(alignment: rowAlignment, spacing: Self.pillSpacing) {
             ForEach(rows, id: \.first) { row in
@@ -290,13 +353,11 @@ struct ControlStrip: View {
     }
 
     @ViewBuilder private func pillView(_ group: [StripSlot]) -> some View {
-        let content = HStack(spacing: 0) {
+        let line = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let content = line {
             ForEach(Array(group.enumerated()), id: \.element) { index, slot in
-                HStack(spacing: 0) {
-                    // Disconnect keeps a little distance from whatever it follows.
-                    if index > 0, slot == .item(.disconnect) { Spacer().frame(width: 12) }
-                    slotView(slot)
-                }
+                slotView(slot)
+                    .padding(isVertical ? .top : .leading, index > 0 && slot == .item(.disconnect) ? Self.disconnectGap : 0)
             }
         }
         .padding(4)
@@ -664,9 +725,7 @@ struct ControlStrip: View {
 
     private var collapseButton: some View {
         Button { guarded(toggleCollapsed) } label: {
-            Image(systemName: isCollapsed
-                ? (dock.isLeading ? "chevron.right" : "chevron.left")
-                : (dock.isLeading ? "chevron.left" : "chevron.right"))
+            Image(systemName: collapseSymbol)
                 .font(.system(size: stripGlyphSize, weight: .semibold)) // fixed like the other glyphs; it outgrew its 44 pt at large text sizes
         }
         .buttonStyle(StripButtonStyle())
@@ -674,6 +733,13 @@ struct ControlStrip: View {
         .accessibilityLabel(isCollapsed ? "Expand controls" : "Collapse controls")
         .accessibilityIdentifier("session.toolbar.collapse")
         .accessibilityHint("Drag the controls to move them to another corner.")
+    }
+
+    /// Points the way the strip will go. The vertical ones are the wide, flat chevrons: a plain
+    /// chevron up is the Control key's glyph.
+    private var collapseSymbol: String {
+        if isVertical { return isCollapsed == dock.isTop ? "chevron.compact.down" : "chevron.compact.up" }
+        return isCollapsed == dock.isLeading ? "chevron.right" : "chevron.left"
     }
 
     @ViewBuilder private var sessionMenu: some View {
@@ -919,6 +985,7 @@ struct ControlStrip: View {
         } label: {
             Label("Move Controls", systemImage: "arrow.up.left.and.arrow.down.right")
         }
+        layoutPicker
         #endif
         if let onCustomize {
             Button(action: onCustomize) {
@@ -932,6 +999,19 @@ struct ControlStrip: View {
         }
         #endif
     }
+
+    #if !os(visionOS)
+    @ViewBuilder private var layoutPicker: some View {
+        if let layoutChoice {
+            Picker(selection: layoutChoice) {
+                ForEach(StripOrientation.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+            } label: {
+                Label("Layout", systemImage: layoutChoice.wrappedValue.symbol)
+            }
+            .pickerStyle(.menu)
+        }
+    }
+    #endif
 
     private var disconnectRow: some View {
         Button(role: .destructive, action: onDisconnect) {

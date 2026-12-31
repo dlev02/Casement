@@ -328,10 +328,13 @@ struct DictationPanel: View {
             buttonRow(spacing: 6, labeledSend: true)
             buttonRow(spacing: 10, labeledSend: false)
             buttonRow(spacing: 4, labeledSend: false)
+            buttonRow(spacing: 4, labeledSend: false, onlyUsable: true)
         }
     }
 
-    private func buttonRow(spacing: CGFloat, labeledSend: Bool) -> some View {
+    /// `onlyUsable` is for a card beside a vertical control strip on an iPhone: Undo works only
+    /// once the text is sent and the Send buttons only before, so just the ones that work show.
+    private func buttonRow(spacing: CGFloat, labeledSend: Bool, onlyUsable: Bool = false) -> some View {
         HStack(spacing: spacing) {
             RoundButton(title: dictation.isSent ? "Close" : "Cancel", symbol: "xmark") {
                 guard dictation.isActive else { return }
@@ -351,8 +354,10 @@ struct DictationPanel: View {
                 .buttonStyle(.onCardProminent)
                 .controlSize(.large)
             } else {
-                undoButton
-                if isTypingBlocked || isFailedWithText {
+                if !onlyUsable || dictation.isSent { undoButton }
+                if onlyUsable && dictation.isSent {
+                    EmptyView()
+                } else if isTypingBlocked || isFailedWithText {
                     if labeledSend {
                         PillButton(title: "Copy", isProminent: true) {
                             Label("Copy", systemImage: "doc.on.doc")

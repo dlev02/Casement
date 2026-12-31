@@ -316,10 +316,23 @@ struct AppsRailPlacement: Equatable {
     /// the band the picture leaves empty, running from the strip to the far end. Everywhere else (a phone upright, iPad, a folded iPhone Duo):
     /// a row by the strip, on the side facing the picture, as long as the apps need and no longer
     /// than the screen allows. Above the keyboard when it's up, since the strip is.
+    /// A vertical strip has it alongside, on the picture's side, from the same corner.
     static func make(screen: CGSize, insets: EdgeInsets, strip: CGRect?, dockIsLeading: Bool, dockIsTop: Bool,
+                     isStripVertical: Bool = false, cards: CGRect? = nil,
                      isPhoneLandscape: Bool, pictureBottom: CGFloat?, count: Int) -> AppsRailPlacement {
         let thickness = AppsRail.thickness
         let wanted = AppsRail.length(for: max(count, 1))
+        if isStripVertical, pictureBottom == nil, let strip {
+            let top = max(insets.top, 8), bottom = screen.height - max(insets.bottom, 8)
+            let height = max(0, min(wanted, bottom - top))
+            let y = dockIsTop ? min(max(strip.minY, top), bottom - height) : max(min(strip.maxY, bottom) - height, top)
+            let frame = CGRect(x: dockIsLeading ? strip.maxX + 10 : strip.minX - 10 - thickness, y: y,
+                               width: thickness, height: height)
+            let safe = CGRect(x: insets.leading, y: top, width: screen.width - insets.leading - insets.trailing, height: bottom - top)
+            return AppsRailPlacement(frame: SessionChromeLayout.besideStrip(frame, avoiding: cards, in: safe,
+                                                                          leading: dockIsLeading, top: dockIsTop, minimumHeight: thickness),
+                                     axis: .vertical)
+        }
         if isPhoneLandscape {
             // Just inside the camera's inset, clear of the Dynamic Island, over the edge of the
             // band the picture leaves; between the strip and the far end of the screen.

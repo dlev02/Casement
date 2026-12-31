@@ -148,7 +148,7 @@ A physical or virtual panel attached to the computer, such as a Mac's built-in d
 _Avoid_: screen (for the panel itself), monitor (unless it really is one)
 
 **Control strip**:
-The floating row of buttons over the screen (shortcuts, keyboard, dictation, files, sound) that docks in a corner and can be rearranged per computer. Code name: `ControlStrip`.
+The floating row or column of buttons over the screen (shortcuts, keyboard, dictation, files, sound) that docks in a corner and can be rearranged per computer. Code name: `ControlStrip`.
 _Avoid_: session controls, toolbar, dock, palette
 
 **Going away**:
